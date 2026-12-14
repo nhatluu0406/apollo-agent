@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: planning. Release branch `dev/v1.0.0`. The [Core architecture draft](docs/core-architecture.md) is the proposed contract boundary. [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference. Core proceeds through a headless slice before native integration.
+Status: C1 implementation. Release branch `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the frozen [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference. Core proceeds through a headless slice before native integration.
 
 ## Scope and non-goals
 
@@ -8,7 +8,7 @@ Prove one complete workflow on Windows without a GUI process. A person submits o
 
 ## Tracking
 
-The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The next checkpoint is **C0.5**. The test commands named below are planned entry points until their owning subtasks land.
+The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The next subtask is **C1.1**. The test commands named below are planned entry points until their owning subtasks land.
 
 ## Preparation and contract review
 
@@ -30,7 +30,7 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 - [x] **C0.2** Define identity, admission, revocation replay, state transitions, event cursors, Stop and retry in the [run contract](contracts/v1/runs.md).
 - [x] **C0.3** Define grants, decisions, verified reports and crash recovery in the [outcome contract](contracts/v1/outcomes.md).
 - [x] **C0.4** Define the [API and CLI](contracts/v1/api-cli.md), schemas and examples. Verifier `python scripts/verify_core_contracts.py`.
-- [ ] **C0.5** Review and freeze the contract at the Core milestone. Technical review is complete. Gemini checked replay and effect recovery, and the review aligned restart settlement with Stop, grant revocation and proven publication ownership. The owner checks the milestone before C1. Rust and native round-trips occur in C1 and D1.
+- [x] **C0.5** Freeze the [v1 contracts](contracts/v1/) for C1 implementation. Gemini reviewed replay and effect recovery. Commit `1182870` aligned restart settlement with Stop, grant revocation and proven publication ownership. The contract verifier passed 23 valid and 9 rejected examples. Rust and native round-trips occur in C1 and D1.
 
 ### C1. Runtime boot
 
@@ -112,4 +112,4 @@ After agreement on stable scope and all selected feature/native gates. High risk
 - [ ] **R1.1** Verify clean Windows install, upgrade/rollback, export/import with schedules paused, diagnostics and retained evidence.
 - [ ] **R1.2** Record release evidence and confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
 
-Keep Core changes sequential while wire types, migrations and journal semantics are shared. Once C4 is green, Desktop and downstream feature work may overlap with fixed contracts, distinct owned files and isolated worktrees. Serialize W1 and S1 changes to shared migrations and wire outputs. Keep planning and bootstrap changes unstaged until official implementation is authorized.
+Keep Core changes sequential while wire types, migrations and journal semantics are shared. Once C4 is green, Desktop and downstream feature work may overlap with fixed contracts, distinct owned files and isolated worktrees. Serialize W1 and S1 changes to shared migrations and wire outputs.
