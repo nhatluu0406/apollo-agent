@@ -8,7 +8,7 @@ Prove one complete workflow on Windows without a GUI process. A person submits o
 
 ## Tracking
 
-The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The next unblocked item is **C0.2**. The test commands named below are planned entry points until their owning subtasks land.
+The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The next checkpoint is **C0.5**. The test commands named below are planned entry points until their owning subtasks land.
 
 ## Preparation and contract review
 
@@ -27,10 +27,10 @@ Core stages are high risk and sequential. `apollo-service` and `apollo-cli` are 
 After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 
 - [x] **C0.1** Record the shared data-root rules, Windows profile lock, protected discovery, instance-bound loopback TLS and authentication. Define status, capability negotiation and bounded reconnect behavior. See the [accepted runtime bootstrap contract](contracts/v1/runtime-bootstrap.md).
-- [ ] **C0.2** Define Task and Run identity, normalized idempotency keys and replay after revocation, run transitions, event/snapshot cursor, watch transport, Stop, interruption and explicit retry.
-- [ ] **C0.3** Define project/grant inputs, typed Decision and denial/expiry behavior, Check, Outcome, ArtifactRef and EvidenceRef. Record verification, publication and Stop ordering, reconciliation and retained evidence rules.
-- [ ] **C0.4** Pin API and CLI commands, envelopes, exit codes and positive/negative golden JSON examples. Validate examples and malformed requests against the draft schemas.
-- [ ] **C0.5** Review and freeze the contract. Record explicit human review of the remaining trade-offs. Rust and native round-trips occur in C1 and D1.
+- [x] **C0.2** Define identity, admission, revocation replay, state transitions, event cursors, Stop and retry in the [run contract](contracts/v1/runs.md).
+- [x] **C0.3** Define grants, decisions, verified reports and crash recovery in the [outcome contract](contracts/v1/outcomes.md).
+- [x] **C0.4** Define the [API and CLI](contracts/v1/api-cli.md), schemas and examples. Verifier `python scripts/verify_core_contracts.py`.
+- [ ] **C0.5** Review and freeze the contract at the Core milestone. The owner reviews the completed stage. Rust and native round-trips occur in C1 and D1.
 
 ### C1. Runtime boot
 

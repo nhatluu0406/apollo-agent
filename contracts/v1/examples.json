@@ -1,0 +1,542 @@
+[
+  {
+    "name": "status",
+    "definition": "StatusEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "profile_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "instance_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+        "service_version": "1.0.0",
+        "protocol_range": {
+          "major": 1,
+          "min_minor": 0,
+          "max_minor": 0
+        },
+        "schema_version": 1,
+        "started_at": "2026-12-15T01:00:00Z",
+        "state": "ready"
+      }
+    }
+  },
+  {
+    "name": "capabilities",
+    "definition": "CapabilitiesEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "protocol_version": {
+          "major": 1,
+          "minor": 0
+        },
+        "features": {
+          "status": true,
+          "capabilities": true
+        },
+        "limits": {
+          "max_request_bytes": 16384
+        }
+      }
+    }
+  },
+  {
+    "name": "discovery",
+    "definition": "Discovery",
+    "valid": true,
+    "value": {
+      "discovery_version": 1,
+      "scheme": "https",
+      "host": "127.0.0.1",
+      "port": 59432,
+      "profile_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+      "instance_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+      "tls_ca_cert_pem": "synthetic-certificate-placeholder",
+      "bearer_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "protocol_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "started_at": "2026-12-15T01:00:00Z",
+      "pid": 8320
+    }
+  },
+  {
+    "name": "routine-submit",
+    "definition": "Submit",
+    "valid": true,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare the policy revisions.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ]
+    }
+  },
+  {
+    "name": "decision-submit",
+    "definition": "Submit",
+    "valid": true,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare the policy revisions.",
+      "source_ids": [
+        "policy-old"
+      ]
+    }
+  },
+  {
+    "name": "submission-key",
+    "definition": "IdempotencyKey",
+    "valid": true,
+    "value": "core.compare:001"
+  },
+  {
+    "name": "admission-replay",
+    "definition": "AdmissionEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+        "replayed": true
+      }
+    }
+  },
+  {
+    "name": "show-queued",
+    "definition": "SnapshotEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+        "attempt_number": 1,
+        "parent_run_id": null,
+        "state": "queued",
+        "cancel_requested": false,
+        "cursor_seq": 1,
+        "min_retained_seq": 1,
+        "decision": null,
+        "outcome": null
+      }
+    }
+  },
+  {
+    "name": "show-waiting",
+    "definition": "SnapshotEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+        "attempt_number": 1,
+        "parent_run_id": null,
+        "state": "waiting_for_input",
+        "cancel_requested": false,
+        "cursor_seq": 3,
+        "min_retained_seq": 1,
+        "decision": {
+          "decision_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+          "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+          "kind": "select_source",
+          "option_ids": [
+            "policy-new"
+          ],
+          "expires_at": "2026-12-15T01:00:00Z"
+        },
+        "outcome": null
+      }
+    }
+  },
+  {
+    "name": "show-verified",
+    "definition": "SnapshotEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+        "attempt_number": 1,
+        "parent_run_id": null,
+        "state": "succeeded",
+        "cancel_requested": false,
+        "cursor_seq": 8,
+        "min_retained_seq": 1,
+        "decision": null,
+        "outcome": {
+          "state": "succeeded",
+          "reason": null,
+          "checks": [
+            {
+              "code": "citation_resolves",
+              "status": "passed",
+              "evidence": [
+                {
+                  "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+                  "sha256": "abababababababababababababababababababababababababababababababab",
+                  "kind": "source_snapshot"
+                }
+              ]
+            }
+          ],
+          "report": {
+            "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "kind": "report"
+          },
+          "evidence": [
+            {
+              "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+              "sha256": "abababababababababababababababababababababababababababababababab",
+              "kind": "source_snapshot"
+            }
+          ],
+          "reconciliation_required": false
+        }
+      }
+    }
+  },
+  {
+    "name": "show-denied",
+    "definition": "SnapshotEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+        "attempt_number": 1,
+        "parent_run_id": null,
+        "state": "failed",
+        "cancel_requested": false,
+        "cursor_seq": 4,
+        "min_retained_seq": 1,
+        "decision": null,
+        "outcome": {
+          "state": "failed",
+          "reason": "decision_denied",
+          "checks": [],
+          "report": null,
+          "evidence": [],
+          "reconciliation_required": false
+        }
+      }
+    }
+  },
+  {
+    "name": "show-cancelled",
+    "definition": "SnapshotEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+        "attempt_number": 1,
+        "parent_run_id": null,
+        "state": "cancelled",
+        "cancel_requested": true,
+        "cursor_seq": 5,
+        "min_retained_seq": 1,
+        "decision": null,
+        "outcome": {
+          "state": "cancelled",
+          "reason": "stop_requested",
+          "checks": [],
+          "report": null,
+          "evidence": [],
+          "reconciliation_required": false
+        }
+      }
+    }
+  },
+  {
+    "name": "show-interrupted",
+    "definition": "SnapshotEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+        "attempt_number": 1,
+        "parent_run_id": null,
+        "state": "interrupted",
+        "cancel_requested": false,
+        "cursor_seq": 5,
+        "min_retained_seq": 1,
+        "decision": null,
+        "outcome": {
+          "state": "interrupted",
+          "reason": "reconciliation_required",
+          "checks": [
+            {
+              "code": "citation_resolves",
+              "status": "passed",
+              "evidence": [
+                {
+                  "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+                  "sha256": "abababababababababababababababababababababababababababababababab",
+                  "kind": "source_snapshot"
+                }
+              ]
+            }
+          ],
+          "report": null,
+          "evidence": [
+            {
+              "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+              "sha256": "abababababababababababababababababababababababababababababababab",
+              "kind": "source_snapshot"
+            }
+          ],
+          "reconciliation_required": true
+        }
+      }
+    }
+  },
+  {
+    "name": "watch-event",
+    "definition": "Event",
+    "valid": true,
+    "value": {
+      "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+      "seq": 1,
+      "type": "admitted",
+      "state": "queued",
+      "occurred_at": "2026-12-15T01:00:00Z"
+    }
+  },
+  {
+    "name": "watch-cursor",
+    "definition": "Cursor",
+    "valid": true,
+    "value": 3
+  },
+  {
+    "name": "decision-select",
+    "definition": "DecisionResponse",
+    "valid": true,
+    "value": {
+      "action": "select",
+      "option_id": "policy-new"
+    }
+  },
+  {
+    "name": "decision-deny",
+    "definition": "DecisionResponse",
+    "valid": true,
+    "value": {
+      "action": "deny"
+    }
+  },
+  {
+    "name": "decision-replay",
+    "definition": "DecisionReceiptEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "decision_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+        "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+        "action": "select",
+        "replayed": true
+      }
+    }
+  },
+  {
+    "name": "exact-content",
+    "definition": "ContentEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+        "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+        "sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+        "media_type": "text/markdown; charset=utf-8",
+        "encoding": "base64",
+        "bytes": "aGVsbG8K"
+      }
+    }
+  },
+  {
+    "name": "expired-cursor",
+    "definition": "ErrorEnvelope",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "cursor_expired",
+        "message": "cursor expired",
+        "details": {
+          "current_cursor_seq": 7,
+          "min_retained_seq": 4
+        }
+      }
+    }
+  },
+  {
+    "name": "protocol-mismatch",
+    "definition": "ErrorEnvelope",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "protocol_major_incompatible",
+        "message": "protocol major incompatible",
+        "details": {
+          "protocol_range": {
+            "major": 1,
+            "min_minor": 0,
+            "max_minor": 0
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "idempotency-conflict",
+    "definition": "ErrorEnvelope",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "idempotency_conflict",
+        "message": "idempotency conflict",
+        "details": {}
+      }
+    }
+  },
+  {
+    "name": "invalid-request",
+    "definition": "ErrorEnvelope",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "invalid_request",
+        "message": "invalid request",
+        "details": {}
+      }
+    }
+  },
+  {
+    "name": "unknown-submit-field",
+    "definition": "Submit",
+    "valid": false,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare.",
+      "source_ids": [
+        "old"
+      ],
+      "path": "C:\\outside"
+    }
+  },
+  {
+    "name": "missing-required-source",
+    "definition": "Submit",
+    "valid": false,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare.",
+      "source_ids": []
+    }
+  },
+  {
+    "name": "duplicate-source",
+    "definition": "Submit",
+    "valid": false,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare.",
+      "source_ids": [
+        "old",
+        "old"
+      ]
+    }
+  },
+  {
+    "name": "key-with-whitespace",
+    "definition": "IdempotencyKey",
+    "valid": false,
+    "value": " key"
+  },
+  {
+    "name": "nonloopback-discovery",
+    "definition": "Discovery",
+    "valid": false,
+    "value": {
+      "discovery_version": 1,
+      "scheme": "http",
+      "host": "localhost"
+    }
+  },
+  {
+    "name": "decision-denial-with-option",
+    "definition": "DecisionResponse",
+    "valid": false,
+    "value": {
+      "action": "deny",
+      "option_id": "old"
+    }
+  },
+  {
+    "name": "negative-cursor",
+    "definition": "Cursor",
+    "valid": false,
+    "value": -1
+  },
+  {
+    "name": "missing-error-code",
+    "definition": "ErrorEnvelope",
+    "valid": false,
+    "value": {
+      "error": {
+        "message": "invalid request",
+        "details": {}
+      }
+    }
+  },
+  {
+    "name": "failed-run-with-verified-report",
+    "definition": "SnapshotEnvelope",
+    "valid": false,
+    "value": {
+      "data": {
+        "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+        "attempt_number": 1,
+        "parent_run_id": null,
+        "state": "failed",
+        "cancel_requested": false,
+        "cursor_seq": 8,
+        "min_retained_seq": 1,
+        "decision": null,
+        "outcome": {
+          "state": "failed",
+          "reason": "check_failed",
+          "checks": [
+            {
+              "code": "citation_resolves",
+              "status": "passed",
+              "evidence": [
+                {
+                  "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+                  "sha256": "abababababababababababababababababababababababababababababababab",
+                  "kind": "source_snapshot"
+                }
+              ]
+            }
+          ],
+          "report": {
+            "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "kind": "report"
+          },
+          "evidence": [
+            {
+              "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+              "sha256": "abababababababababababababababababababababababababababababababab",
+              "kind": "source_snapshot"
+            }
+          ],
+          "reconciliation_required": false
+        }
+      }
+    }
+  }
+]
