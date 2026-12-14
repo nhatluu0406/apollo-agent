@@ -1,0 +1,8 @@
+# LeanLoop records byte-level hashes for installed files and synced skills.
+/.agents/skills/** text=auto eol=lf
+/.claude/agents/** text=auto eol=lf
+/.claude/skills/** text=auto eol=lf
+/.cursor/rules/leanloop.mdc text eol=lf
+/.cursor/skills/** text=auto eol=lf
+/.leanloop/** text=auto eol=lf
+/scripts/leanloop/** text=auto eol=lf

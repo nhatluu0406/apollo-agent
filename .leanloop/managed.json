@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "targets": {
+    ".claude/skills": {
+      "mode": "copy",
+      "skills": {
+        "codebase-map": "75f864b33cdac8f7dcc0667ebc6d97b8088d4a29588e3f1a4b91e9be8c9d3d68",
+        "concise-output": "ccbad9e7f6fa5432f3c68679c2fdfbfb6739c5cd9c7e41e72ea0dac11395f05b",
+        "context-lifecycle": "cd7003e037843eb11d23ec022abbf7cdc8de3d26ea738bbb8aba7aea0ef6576f",
+        "delegation-protocol": "4f3e9af0dce4ed6ff677e1653244f096a1411e3b820274704389a87dc529bb06",
+        "loop-discipline": "c77750cf79ccbbd5d3889de3ebbbf3db31e799d7d3ce782d70f51f924a494859",
+        "read-budget": "7822ad84e9ccefc299a2ec1602a48fbee8ecea2f55ff96e30ab821eef87c679c",
+        "report-contract": "92df234b3aeea51815e65ae1d91f04b1eac2aa3903ea10b24bd7799868948cee",
+        "spec-and-plan": "c2ddc12a039824f71b275187fb3db7cb61b405a8d29284454d1e576819ab01a0",
+        "tool-economics": "fc8d7f2879c335f874446b908935d5d1c57931047fb5bd889466bb1409eb674e",
+        "verification-gate": "5c634ac65880e504e7dbd64bccb7e9b59feb1bdc4f805b83f62606699ce355e1"
+      }
+    },
+    ".cursor/skills": {
+      "mode": "copy",
+      "skills": {
+        "codebase-map": "75f864b33cdac8f7dcc0667ebc6d97b8088d4a29588e3f1a4b91e9be8c9d3d68",
+        "concise-output": "ccbad9e7f6fa5432f3c68679c2fdfbfb6739c5cd9c7e41e72ea0dac11395f05b",
+        "context-lifecycle": "cd7003e037843eb11d23ec022abbf7cdc8de3d26ea738bbb8aba7aea0ef6576f",
+        "delegation-protocol": "4f3e9af0dce4ed6ff677e1653244f096a1411e3b820274704389a87dc529bb06",
+        "loop-discipline": "c77750cf79ccbbd5d3889de3ebbbf3db31e799d7d3ce782d70f51f924a494859",
+        "read-budget": "7822ad84e9ccefc299a2ec1602a48fbee8ecea2f55ff96e30ab821eef87c679c",
+        "report-contract": "92df234b3aeea51815e65ae1d91f04b1eac2aa3903ea10b24bd7799868948cee",
+        "spec-and-plan": "c2ddc12a039824f71b275187fb3db7cb61b405a8d29284454d1e576819ab01a0",
+        "tool-economics": "fc8d7f2879c335f874446b908935d5d1c57931047fb5bd889466bb1409eb674e",
+        "verification-gate": "5c634ac65880e504e7dbd64bccb7e9b59feb1bdc4f805b83f62606699ce355e1"
+      }
+    }
+  }
+}

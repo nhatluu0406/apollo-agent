@@ -1,0 +1,29 @@
+# Apollo v1 stack
+
+- Runtime: independent, Windows-first Rust modular monolith. SQLite holds durable runtime state. Exact artifacts and evidence have stable revision references.
+- Clients: CLI and the Tauri 2 Rust bridge use the same authenticated, versioned loopback API. WebView2 presents runtime state through the bridge.
+- Design: the [Claude handoff](artifacts/apollo-v0/README.md) is the offline UX reference. Put accepted behavior and screen contracts in `docs/` and production UI in `apps/desktop/` when its gate passes.
+- Development workflow: LeanLoop tier 0 and 1, installed from upstream commit `8442e9e9e3f567c980aceb244294c786d6f376b8` (`1.0.0-rc.1` with later installer, skill sync, and doctor fixes). Verify with `python scripts/leanloop/doctor.py --strict`.
+
+## Project layout
+
+| Path | Responsibility |
+| --- | --- |
+| `contracts/v1/` | Accepted wire schemas and golden examples, starting at C0 |
+| `crates/core/` | Domain use cases, run transitions and workflow verification, starting at C1 |
+| `crates/service/` | Runtime ownership, local API, persistence and Windows integration, starting at C1 |
+| `apps/cli/` | CLI entry point and local API client, starting at C1 |
+| `apps/desktop/` | Tauri shell, typed bridge and production interface, starting at D1 |
+| `tests/fixtures/` | Synthetic fixtures used across packages or clients. Package-specific tests and fixtures live with their package. |
+| `docs/` | Product decisions, architecture, accepted screen behavior and review evidence |
+| `artifacts/apollo-v0/` | Preserved Claude handoff, including the clickable HTML and supporting documentation |
+| `scripts/`, `state/` | Developer tools and LeanLoop workflow state. Generate the local repository map as needed. |
+
+## Implementation boundaries
+
+- Use role names for repository directories, feature modules, skills, and documentation. Keep `apollo` for the executable and `apollo-core`, `apollo-service`, and `apollo-cli` as explicit Cargo package identities. Place one-off review inputs in local `state/reports/` and keep decisions and review results in `docs/`.
+- The service depends on Core. Core keeps its domain types and decisions independent of HTTP, SQLite, Tauri and providers. Use a named boundary for a dependency the workflow actually needs, then introduce shared abstractions when real callers establish a common contract.
+- CLI and desktop call the service API. Keep protocol DTOs at the transport boundary. Each operation has one authoritative implementation for grants, run transitions, and effect settlement. `PLAN.md` owns delivery progress. The accepted schemas own wire behavior.
+- Implement one vertical slice at a time. Add modules when the slice gives them a callable operation and a verifier. Keep transport handlers and desktop IPC thin. Keep provider payloads inside adapters. In the desktop, compose routes under `src/app/`, keep feature UI under `src/features/`, and share UI primitives through `src/ui/` where there are real consumers.
+- Keep fixtures and verifiers on the normal entry points. Define a retirement checkpoint when replacing a route, data path or verifier. Preserve existing callers and historical results until a replacement has parity evidence, then remove the retired path in the same workstream.
+- Store build output, local profiles and reports outside the tracked source. Preserve the delivered Claude package as reference. The prototype's runtime data and historical code remain in `C:/Workspace/apollo`.
