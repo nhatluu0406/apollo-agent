@@ -8,7 +8,7 @@ Prove one complete workflow on Windows without a GUI process. A person submits o
 
 ## Tracking
 
-The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The next checkpoint is **C1 candidate re-verification**. The test commands named below are planned entry points until their owning subtasks land.
+The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The next checkpoint is **C1.2 Windows acceptance matrix**. The test commands named below are planned entry points until their owning subtasks land.
 
 ## Preparation and contract review
 
@@ -36,9 +36,9 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 
 After C0. Owns the Cargo workspace, `crates/core/`, `crates/service/`, `apps/cli/` and synthetic profiles.
 
-Candidate `135f26c` is blocked. On Windows, `tls_handshake_completes` and `clean_start_status_shutdown_reopen` both timed out at shutdown. A temporary diagnostic run closed the live clients before shutdown and both tests passed, isolating the drain wait to open connections. Keep the live-client regression cases and verify bounded shutdown, discovery removal and profile reopening. The Windows acceptance matrix and independent review of the corrected candidate remain open. The existing preview is still the `4056fcd` review candidate. Keep C2 gated on C1 acceptance.
+Shutdown fix `3c0f331` passed independent Windows review. `cargo test --workspace -- --test-threads=1` passed all nine integration tests, including shutdown with live clients, discovery removal and profile reopen. A separate Windows smoke with two foreground CLI processes on a new synthetic profile produced one owner and one `profile_locked` exit (3). After forced termination, restart preserved the profile ID, rotated the instance and bearer, and returned CLI status from another working directory. Old-bearer rejection and the remaining [Windows matrix checks](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) are still open. The existing preview is the `4056fcd` review candidate. C2 starts after C1 acceptance.
 
-- [ ] **C1.1** Create the workspace and add Rust round-trips for frozen payloads. Verify `cargo test -p apollo-core --test contract_examples`.
+- [x] **C1.1** Create the workspace and add Rust round-trips for frozen payloads. The `contract_examples` suite passed at `3c0f331`.
 - [ ] **C1.2** Implement `serve`, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. Test first-start races, data-root isolation, cross-user access, stale and pooled rebound connections, invalid Host/Origin and protocol mismatch.
 - [ ] **C1.3** Implement service status and capabilities plus the CLI status command. Verify clean shutdown and reopen with `cargo test -p apollo-service --test runtime_lifecycle` and `cargo test -p apollo-cli --test status_cli`. Publish the first verified Windows build to the shared preview path `artifacts/apollo-v1.0.0/` with a smoke guide. From a different working directory, verify that Apollo-managed data stays under its sibling `data/` root. Later verified builds refresh the same preview and preserve its data.
 
