@@ -16,7 +16,8 @@ flowchart LR
 ```
 
 - The per-user service owns tasks, policy decisions, state transitions, output publication and cancellation. It has one writer per profile and a foreground `apollo serve` entry. CLI and desktop use the same service state. `apollo-core` owns use cases and types. `apollo-service` owns transport, storage and OS integration. Keep one workspace and add supervised sidecars only when a qualified integration needs them.
-- Use an OS-enforced profile lock with a process-owned handle. Keep the proposed loopback HTTP transport for C0 review. Qualify user-protected discovery, per-service-instance credentials, endpoint identity, strict Host and Origin handling, and stale endpoint rejection. A reused endpoint must receive no task data or credentials valid for the replacement service. Keep authentication and transport details open until the design and fixture threat cases have been reviewed. The WebView uses only the typed Rust bridge.
+- Resolve one protected local NTFS data root per profile, shared by the service, CLI and desktop. See the [Windows data location rules](../STACK.md#windows-data-location). An OS-enforced profile lock protects startup, SQLite and discovery updates. Validate the effective path and permissions on both discovery reads and service startup.
+- The C0.1 review selected HTTPS on IPv4 loopback. Use a fresh TLS identity and separate bearer credential per service instance. Keep private keys in memory and publish discovery inside the protected profile only after the listener is ready. Native clients authenticate TLS on every new connection before sending HTTP bytes. Reject unapproved Host and browser-origin traffic. The WebView uses only the typed Rust bridge. Binding rules live in the [runtime bootstrap contract](../contracts/v1/runtime-bootstrap.md); qualify them on Windows in C1.
 - Candidate API surface includes `/v1/status`, `/v1/capabilities`, `/v1/tasks`, `/v1/runs/{run_id}`, `/v1/runs/{run_id}/events?after=…`, scoped project/grant resolution, typed stop/retry and decision responses, and exact report and source snapshot reads. The initial registered projects and grants may come from a fixture-backed profile with a controlled revocation hook. CLI exposes distinct submit and wait, show/watch/stop/retry, decision response, report and evidence reads, with machine output and typed exits. Names and payload examples become binding at C0.
 
 ## Identity, workflow and decision
@@ -41,7 +42,7 @@ flowchart LR
 
 ## Questions for contract freeze
 
-1. Which Windows profile discovery and credential mechanism is simplest to qualify across service restart and multiple CLI invocations?
+1. ~~Which exact Windows path, ACL, discovery and reconnect rules meet the selected C0.1 design?~~ Recorded in the [runtime bootstrap contract](../contracts/v1/runtime-bootstrap.md) with C1 verifiers; remain subject to C0.5 freeze review.
 2. Which exact normalization, validity window and conflict semantics do CLI and HTTP share for idempotency and decision responses?
 3. Which atomic publication and recovery primitives give enough evidence to distinguish a settled report, a staging file and an unrelated file after interruption?
 4. Which source selection and CLI exit fixtures make the zero-decision, one-decision, denied, cancelled and interrupted outcomes unambiguous?

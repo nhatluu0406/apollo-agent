@@ -8,7 +8,7 @@ Prove one complete workflow on Windows without a GUI process. A person submits o
 
 ## Tracking
 
-The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The next unblocked item is **C0.1**. The test commands named below are planned entry points until their owning subtasks land.
+The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The next unblocked item is **C0.2**. The test commands named below are planned entry points until their owning subtasks land.
 
 ## Preparation and contract review
 
@@ -26,7 +26,7 @@ Core stages are high risk and sequential. `apollo-service` and `apollo-cli` are 
 
 After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 
-- [ ] **C0.1** Record the Windows profile lock, endpoint discovery, service identity, authentication and stale endpoint decisions. Define status and capability negotiation.
+- [x] **C0.1** Record the shared data-root rules, Windows profile lock, protected discovery, instance-bound loopback TLS and authentication. Define status, capability negotiation and bounded reconnect behavior. See the [accepted runtime bootstrap contract](contracts/v1/runtime-bootstrap.md).
 - [ ] **C0.2** Define Task and Run identity, normalized idempotency keys and replay after revocation, run transitions, event/snapshot cursor, watch transport, Stop, interruption and explicit retry.
 - [ ] **C0.3** Define project/grant inputs, typed Decision and denial/expiry behavior, Check, Outcome, ArtifactRef and EvidenceRef. Record verification, publication and Stop ordering, reconciliation and retained evidence rules.
 - [ ] **C0.4** Pin API and CLI commands, envelopes, exit codes and positive/negative golden JSON examples. Validate examples and malformed requests against the draft schemas.
@@ -37,8 +37,8 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 After C0. Owns the Cargo workspace, `crates/core/`, `crates/service/`, `apps/cli/` and synthetic profiles.
 
 - [ ] **C1.1** Create the workspace and add Rust round-trips for frozen payloads. Verify `cargo test -p apollo-core --test contract_examples`.
-- [ ] **C1.2** Implement `serve`, profile locking, SQLite migrations, service discovery and authenticated loopback. Test second-owner rejection, stale/rebound discovery, invalid Host/Origin and protocol mismatch.
-- [ ] **C1.3** Implement service status and capabilities plus the CLI status command. Verify clean shutdown and reopen with `cargo test -p apollo-service --test runtime_lifecycle` and `cargo test -p apollo-cli --test status_cli`.
+- [ ] **C1.2** Implement `serve`, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. Test first-start races, data-root isolation, cross-user access, stale and pooled rebound connections, invalid Host/Origin and protocol mismatch.
+- [ ] **C1.3** Implement service status and capabilities plus the CLI status command. Verify clean shutdown and reopen with `cargo test -p apollo-service --test runtime_lifecycle` and `cargo test -p apollo-cli --test status_cli`. Publish the first verified Windows build to the shared preview path `artifacts/apollo-v1.0.0/` with a smoke guide. From a different working directory, verify that Apollo-managed data stays under its sibling `data/` root. Later verified builds refresh the same preview and preserve its data.
 
 ### C2. Durable runs
 
