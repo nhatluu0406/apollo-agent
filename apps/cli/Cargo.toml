@@ -19,6 +19,12 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 apollo-service = { path = "../../crates/service" }
+rcgen = { workspace = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+rustls = { workspace = true }
+rustls-pemfile = "2.2"
+tokio-rustls = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3.14"
 tokio = { workspace = true }
+uuid = { workspace = true }

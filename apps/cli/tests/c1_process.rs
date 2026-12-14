@@ -1,0 +1,279 @@
+#![cfg(windows)]
+
+//! Repeatable C1 process-level checks (matrix rows 1 and 8b).
+
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Barrier};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use apollo_client::connect::ApiClient;
+use apollo_client::profile;
+use apollo_service::bootstrap::start_service;
+use tempfile::tempdir;
+
+fn apollo_exe() -> &'static str {
+    env!("CARGO_BIN_EXE_apollo")
+}
+
+fn wait_for_discovery(root: &std::path::Path, timeout: Duration) {
+    let path = root.join("runtime").join("endpoint.json");
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if path.exists() && profile::read_discovery(root).is_ok() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    panic!("discovery not published within {:?}", timeout);
+}
+
+#[test]
+fn matrix_1_concurrent_first_start_two_cli_processes() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("fresh-two-start");
+    let apollo = apollo_exe().to_string();
+    let root_a = root.clone();
+    let root_b = root.clone();
+    let barrier = Arc::new(Barrier::new(3));
+
+    let b0 = barrier.clone();
+    let h1 = thread::spawn(move || {
+        b0.wait();
+        Command::new(&apollo)
+            .args(["serve", "--data-dir"])
+            .arg(&root_a)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn winner candidate")
+    });
+
+    let b1 = barrier.clone();
+    let apollo2 = apollo_exe().to_string();
+    let h2 = thread::spawn(move || {
+        b1.wait();
+        Command::new(&apollo2)
+            .args(["serve", "--data-dir"])
+            .arg(&root_b)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .expect("spawn loser candidate")
+    });
+
+    barrier.wait();
+    let mut child = h1.join().expect("thread1");
+    let out2 = h2.join().expect("thread2");
+
+    let locked = !out2.status.success()
+        && (out2.status.code() == Some(3)
+            || String::from_utf8_lossy(&out2.stderr).contains("profile_locked"));
+    assert!(
+        locked,
+        "second serve should fail locked: stderr={}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+
+    wait_for_discovery(&root, Duration::from_secs(5));
+    assert!(root.join("profile.json").exists());
+    assert!(root.join("state.sqlite").exists());
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn matrix_8b_crash_restart_rejects_old_bearer() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("crash-bearer");
+    let apollo = apollo_exe();
+
+    let mut child = std::process::Command::new(apollo)
+        .args(["serve", "--data-dir"])
+        .arg(&root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn serve");
+
+    wait_for_discovery(&root, Duration::from_secs(10));
+    let old_disc = profile::read_discovery(&root).expect("discovery");
+    let old_bearer = old_disc.bearer_token.clone();
+    let profile_id = old_disc.profile_id;
+
+    let _ = child.kill();
+    let _ = child.wait();
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let service = start_service(&root).await.expect("restart after crash");
+    assert_eq!(service.profile_id, profile_id);
+    assert_ne!(service.bearer_token, old_bearer);
+
+    let new_disc = profile::read_discovery(&root).expect("new discovery");
+    let err = raw_status_with_bearer(&new_disc, &old_bearer)
+        .await
+        .expect_err("old bearer must fail");
+    assert_eq!(err.code(), "invalid_credential");
+
+    let client = ApiClient::connect(&root).await.expect("new client");
+    client.status().await.expect("status with new bearer");
+
+    service.shutdown().await.expect("shutdown");
+}
+
+async fn raw_status_with_bearer(
+    disc: &apollo_core::wire::Discovery,
+    bearer: &str,
+) -> Result<(), apollo_client::ClientError> {
+    use reqwest::header::{AUTHORIZATION, HOST};
+
+    profile::validate_discovery_tuple(disc)?;
+    let tls = build_test_tls(&disc.tls_ca_cert_pem)?;
+    let client = reqwest::Client::builder()
+        .use_preconfigured_tls(tls)
+        .https_only(true)
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .map_err(apollo_client::ClientError::from)?;
+
+    let url = format!("https://{}:{}/v1/status", disc.host, disc.port);
+    let host = format!("{}:{}", disc.host, disc.port);
+    let resp = client
+        .get(url)
+        .header(HOST, host)
+        .header(AUTHORIZATION, format!("Bearer {bearer}"))
+        .header("X-Apollo-Instance-Id", disc.instance_id.to_string())
+        .header("X-Apollo-Protocol-Version", "1.0")
+        .send()
+        .await
+        .map_err(apollo_client::ClientError::from)?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if status.is_success() {
+        return Ok(());
+    }
+    Err(apollo_client::ClientError::parse_api_body(&text))
+}
+
+fn build_test_tls(ca_pem: &str) -> Result<rustls::ClientConfig, apollo_client::ClientError> {
+    use rustls::client::Resumption;
+    apollo_client::crypto::ensure_rustls_provider();
+    let mut roots = rustls::RootCertStore::empty();
+    let mut reader = std::io::Cursor::new(ca_pem.as_bytes());
+    for cert in rustls_pemfile::certs(&mut reader) {
+        roots
+            .add(cert.map_err(|e| {
+                apollo_client::ClientError::api("invalid_credential", e.to_string())
+            })?)
+            .map_err(|e| apollo_client::ClientError::api("invalid_credential", e.to_string()))?;
+    }
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let mut config = rustls::ClientConfig::builder_with_provider(provider.into())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| apollo_client::ClientError::api("transport_interrupted", e.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.enable_early_data = false;
+    config.resumption = Resumption::disabled();
+    Ok(config)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn matrix_5_stale_port_rogue_tls_rejects_client() {
+    use std::net::Ipv4Addr;
+    use std::sync::Arc;
+    use tokio::net::TcpListener;
+    use tokio_rustls::TlsAcceptor;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("stale");
+    let apollo = apollo_exe();
+    let mut child = Command::new(apollo)
+        .args(["serve", "--data-dir"])
+        .arg(&root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("serve");
+    wait_for_discovery(&root, Duration::from_secs(10));
+    let stale = profile::read_discovery(&root).expect("disc");
+    let port = stale.port;
+    let _ = child.kill();
+    let _ = child.wait();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .await
+        .expect("rogue bind");
+    let mut params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "rogue");
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = params.self_signed(&key).unwrap();
+    let key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
+    let cert_der = rustls::pki_types::CertificateDer::from(cert.der().to_vec());
+    apollo_client::crypto::ensure_rustls_provider();
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let cfg = rustls::ServerConfig::builder_with_provider(provider.into())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert_der], key_der)
+        .unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(cfg));
+    let rogue = tokio::spawn(async move {
+        if let Ok((tcp, _)) = listener.accept().await {
+            let _ = acceptor.accept(tcp).await;
+        }
+    });
+
+    let err = ApiClient::connect(&root)
+        .await
+        .err()
+        .expect("tls to rogue must fail");
+    assert!(
+        err.code() == "transport_interrupted" || err.code() == "invalid_credential",
+        "code={}",
+        err.code()
+    );
+    rogue.abort();
+}
+
+#[tokio::test]
+async fn portable_smoke_other_cwd_serve_status() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("portable-data");
+    let apollo = apollo_exe();
+
+    let mut child = Command::new(apollo)
+        .current_dir(std::env::temp_dir())
+        .args(["serve", "--data-dir"])
+        .arg(&root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("serve from other cwd");
+
+    wait_for_discovery(&root, Duration::from_secs(10));
+
+    let out = Command::new(apollo)
+        .current_dir(std::env::temp_dir())
+        .args(["status", "--data-dir"])
+        .arg(&root)
+        .output()
+        .expect("status from other cwd");
+    assert!(
+        out.status.success(),
+        "status stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+}

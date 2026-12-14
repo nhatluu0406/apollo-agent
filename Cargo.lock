@@ -99,10 +99,16 @@ dependencies = [
  "apollo-core",
  "apollo-service",
  "clap",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "rustls-pemfile",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
+ "uuid",
 ]
 
 [[package]]
@@ -158,6 +164,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "rcgen",
+ "reqwest",
  "rusqlite",
  "rustls",
  "rustls-pemfile",

@@ -44,7 +44,9 @@ windows-sys = { workspace = true }
 
 [dev-dependencies]
 apollo-client = { path = "../client" }
+apollo-core = { path = "../core" }
 rcgen = { workspace = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rustls = { workspace = true }
 rustls-pemfile = "2.2"
 tempfile = "3.14"
