@@ -1,0 +1,5 @@
+pub mod protocol;
+pub mod wire;
+
+pub const SERVICE_VERSION: &str = "1.0.0";
+pub const DB_SCHEMA_VERSION: i64 = 1;

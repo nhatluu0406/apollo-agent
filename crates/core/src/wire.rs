@@ -1,0 +1,336 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::protocol::{Range, Version};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DataEnvelope<T> {
+    pub data: T,
+}
+
+pub type StatusEnvelope = DataEnvelope<Status>;
+pub type CapabilitiesEnvelope = DataEnvelope<Capabilities>;
+pub type AdmissionEnvelope = DataEnvelope<Admission>;
+pub type SnapshotEnvelope = DataEnvelope<Snapshot>;
+pub type DecisionReceiptEnvelope = DataEnvelope<DecisionReceipt>;
+pub type ContentEnvelope = DataEnvelope<Content>;
+pub type ErrorEnvelope = DataEnvelope<ErrorBody>;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ErrorEnvelopeOuter {
+    pub error: ErrorBody,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Status {
+    pub profile_id: Uuid,
+    pub instance_id: Uuid,
+    pub service_version: String,
+    pub protocol_range: Range,
+    #[serde(rename = "schema_version")]
+    pub schema_version: i64,
+    pub started_at: String,
+    pub state: ServiceState,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceState {
+    Ready,
+    Draining,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Capabilities {
+    pub protocol_version: Version,
+    pub features: std::collections::BTreeMap<String, bool>,
+    pub limits: Limits,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Limits {
+    pub max_request_bytes: i64,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Discovery {
+    pub discovery_version: i64,
+    pub scheme: String,
+    pub host: String,
+    pub port: u16,
+    pub profile_id: Uuid,
+    pub instance_id: Uuid,
+    pub tls_ca_cert_pem: String,
+    pub bearer_token: String,
+    pub protocol_version: Version,
+    pub started_at: String,
+    pub pid: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Submit {
+    pub project_id: String,
+    pub goal: String,
+    pub source_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Admission {
+    pub task_id: Uuid,
+    pub run_id: Uuid,
+    pub replayed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum DecisionResponse {
+    Select { action: String, option_id: String },
+    Deny { action: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DecisionReceipt {
+    pub decision_id: Uuid,
+    pub run_id: Uuid,
+    pub action: String,
+    pub replayed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Snapshot {
+    pub task_id: Uuid,
+    pub run_id: Uuid,
+    pub attempt_number: i64,
+    pub parent_run_id: Option<Uuid>,
+    pub state: RunState,
+    pub cancel_requested: bool,
+    pub cursor_seq: i64,
+    pub min_retained_seq: i64,
+    pub decision: Option<DecisionPrompt>,
+    pub outcome: Option<Outcome>,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Queued,
+    Running,
+    WaitingForInput,
+    Verifying,
+    Succeeded,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DecisionPrompt {
+    pub decision_id: Uuid,
+    pub run_id: Uuid,
+    pub kind: String,
+    pub option_ids: Vec<String>,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Outcome {
+    pub state: TerminalOutcomeState,
+    pub reason: Option<String>,
+    pub checks: Vec<Check>,
+    pub report: Option<ArtifactRef>,
+    pub evidence: Vec<EvidenceRef>,
+    #[serde(default)]
+    pub reconciliation_required: bool,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalOutcomeState {
+    Succeeded,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Check {
+    pub code: String,
+    pub status: String,
+    pub evidence: Vec<EvidenceRef>,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArtifactRef {
+    pub ref_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EvidenceRef {
+    pub ref_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Event {
+    pub run_id: Uuid,
+    pub seq: i64,
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub state: RunState,
+    pub occurred_at: String,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Content {
+    pub run_id: Uuid,
+    pub ref_id: Uuid,
+    pub sha256: String,
+    pub media_type: String,
+    pub encoding: String,
+    pub bytes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ErrorBody {
+    pub code: String,
+    pub message: String,
+    pub details: Value,
+}
+
+pub fn round_trip_definition(definition: &str, value: &Value) -> Result<Value, serde_json::Error> {
+    let round = |t: Value| -> Result<Value, serde_json::Error> {
+        let serialized = serde_json::to_value(t)?;
+        Ok(serialized)
+    };
+    match definition {
+        "StatusEnvelope" => {
+            let t: StatusEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "CapabilitiesEnvelope" => {
+            let t: CapabilitiesEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "Discovery" => {
+            let t: Discovery = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "Submit" => {
+            let t: Submit = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "IdempotencyKey" => {
+            let t: String = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "AdmissionEnvelope" => {
+            let t: AdmissionEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "SnapshotEnvelope" => {
+            let t: SnapshotEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "Event" => {
+            let t: Event = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "Cursor" => {
+            let t: i64 = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "DecisionResponse" => {
+            let t: DecisionResponse = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "DecisionReceiptEnvelope" => {
+            let t: DecisionReceiptEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "ContentEnvelope" => {
+            let t: ContentEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "ErrorEnvelope" => {
+            let t: ErrorEnvelopeOuter = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        other => Err(serde_json::Error::io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("unknown definition {other}"),
+        ))),
+    }
+}
+
+pub fn try_parse_definition(definition: &str, value: &Value) -> Result<(), serde_json::Error> {
+    match definition {
+        "StatusEnvelope" => {
+            let _: StatusEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "CapabilitiesEnvelope" => {
+            let _: CapabilitiesEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "Discovery" => {
+            let _: Discovery = serde_json::from_value(value.clone())?;
+        }
+        "Submit" => {
+            let _: Submit = serde_json::from_value(value.clone())?;
+        }
+        "IdempotencyKey" => {
+            let _: String = serde_json::from_value(value.clone())?;
+        }
+        "AdmissionEnvelope" => {
+            let _: AdmissionEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "SnapshotEnvelope" => {
+            let _: SnapshotEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "Event" => {
+            let _: Event = serde_json::from_value(value.clone())?;
+        }
+        "Cursor" => {
+            let _: i64 = serde_json::from_value(value.clone())?;
+        }
+        "DecisionResponse" => {
+            let _: DecisionResponse = serde_json::from_value(value.clone())?;
+        }
+        "DecisionReceiptEnvelope" => {
+            let _: DecisionReceiptEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "ContentEnvelope" => {
+            let _: ContentEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "ErrorEnvelope" => {
+            let _: ErrorEnvelopeOuter = serde_json::from_value(value.clone())?;
+        }
+        other => {
+            return Err(serde_json::Error::io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("unknown definition {other}"),
+            )));
+        }
+    }
+    Ok(())
+}
