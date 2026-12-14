@@ -1,17 +1,20 @@
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto::Builder as ServerBuilder;
+use hyper::server::conn::http1::Builder as Http1Builder;
+use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
 use socket2::{Domain, Socket, Type};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinSet;
 use uuid::Uuid;
+
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const DRAIN_GRACE_PERIOD: Duration = Duration::from_secs(2);
 
 use crate::api::{router, ApiContext};
 use crate::discovery;
@@ -20,9 +23,10 @@ use crate::runtime::RuntimeState;
 use crate::tls;
 
 pub struct RunningService {
-    _session: ProfileSession,
     shutdown_tx: Option<oneshot::Sender<()>>,
     join: tokio::task::JoinHandle<Result<()>>,
+    // Dropped after the serve task finishes so SQLite closes and the profile lock releases last.
+    _session: ProfileSession,
     pub data_root: std::path::PathBuf,
     pub profile_id: Uuid,
     pub instance_id: Uuid,
@@ -39,7 +43,9 @@ impl RunningService {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
-        self.join.await.context("join serve task")?
+        let result = self.join.await.context("join serve task")?;
+        drop(self._session);
+        result
     }
 }
 
@@ -68,38 +74,57 @@ pub async fn start_service(data_root: &Path) -> Result<RunningService> {
 
     let acceptor = tls_bundle.acceptor.clone();
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
+    let (drain_tx, drain_rx) = watch::channel(false);
     let data_root_for_task = session.data_root.clone();
-    let inflight = Arc::new(AtomicUsize::new(0));
-    let inflight_for_loop = inflight.clone();
     let join = tokio::spawn(async move {
+        let mut connections = JoinSet::new();
         loop {
             tokio::select! {
                 _ = &mut shutdown_rx => {
                     runtime.begin_draining();
                     break;
                 }
+                Some(_) = connections.join_next(), if !connections.is_empty() => {}
                 accepted = listener.accept() => {
                     let (stream, _) = accepted?;
                     let acceptor = acceptor.clone();
                     let app = app.clone();
-                    let inflight = inflight_for_loop.clone();
-                    inflight.fetch_add(1, Ordering::SeqCst);
-                    tokio::spawn(async move {
+                    let mut conn_shutdown_rx = drain_rx.clone();
+                    connections.spawn(async move {
                         let result: anyhow::Result<()> = async {
-                            let tls = acceptor.accept(stream).await?;
+                            let tls = tokio::select! {
+                                biased;
+                                _ = wait_for_shutdown(&mut conn_shutdown_rx) => return Ok(()),
+                                accepted = tokio::time::timeout(
+                                    TLS_HANDSHAKE_TIMEOUT,
+                                    acceptor.accept(stream),
+                                ) => {
+                                    accepted.context("tls handshake timed out")??
+                                }
+                            };
+                            if *conn_shutdown_rx.borrow() {
+                                return Ok(());
+                            }
                             let io = TokioIo::new(tls);
                             let svc = TowerToHyperService::new(app);
-                            if let Err(err) = ServerBuilder::new(TokioExecutor::new())
-                                .http1_only()
-                                .serve_connection(io, svc)
-                                .await
-                            {
-                                tracing::debug!("connection error: {err}");
+                            let conn = Http1Builder::new().serve_connection(io, svc);
+                            tokio::pin!(conn);
+                            tokio::select! {
+                                res = &mut conn => {
+                                    if let Err(err) = res {
+                                        tracing::debug!("connection error: {err}");
+                                    }
+                                }
+                                _ = wait_for_shutdown(&mut conn_shutdown_rx) => {
+                                    conn.as_mut().graceful_shutdown();
+                                    if let Err(err) = conn.await {
+                                        tracing::debug!("connection error during drain: {err}");
+                                    }
+                                }
                             }
                             Ok(())
                         }
                         .await;
-                        inflight.fetch_sub(1, Ordering::SeqCst);
                         if let Err(err) = result {
                             tracing::debug!(error = %err, "connection closed");
                         }
@@ -107,10 +132,27 @@ pub async fn start_service(data_root: &Path) -> Result<RunningService> {
                 }
             }
         }
-        while inflight.load(Ordering::SeqCst) > 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        // Stop accepting, drain in-flight connections with a bounded grace period,
+        // then remove discovery and close the listener before ProfileSession drops.
+        let _ = drain_tx.send(true);
+        let drain_deadline = tokio::time::Instant::now() + DRAIN_GRACE_PERIOD;
+        while !connections.is_empty() {
+            match tokio::time::timeout_at(drain_deadline, connections.join_next()).await {
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(_) => {
+                    tracing::warn!(
+                        remaining = connections.len(),
+                        "drain grace period elapsed; aborting remaining connections"
+                    );
+                    connections.abort_all();
+                    while connections.join_next().await.is_some() {}
+                    break;
+                }
+            }
         }
         let _ = discovery::remove(&data_root_for_task);
+        drop(listener);
         Ok(())
     });
 
@@ -127,15 +169,26 @@ pub async fn start_service(data_root: &Path) -> Result<RunningService> {
     let profile_id = session.profile_id;
     let stored_root = session.data_root.clone();
     Ok(RunningService {
-        _session: session,
         shutdown_tx: Some(shutdown_tx),
         join,
+        _session: session,
         data_root: stored_root,
         profile_id,
         instance_id,
         port,
         bearer_token,
     })
+}
+
+async fn wait_for_shutdown(rx: &mut watch::Receiver<bool>) {
+    if *rx.borrow_and_update() {
+        return;
+    }
+    while rx.changed().await.is_ok() {
+        if *rx.borrow() {
+            return;
+        }
+    }
 }
 
 async fn wait_for_listener(port: u16) -> Result<()> {

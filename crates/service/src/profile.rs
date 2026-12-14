@@ -22,8 +22,9 @@ pub struct ProfileSession {
     pub data_root: PathBuf,
     pub profile_id: Uuid,
     pub owner_sid: String,
-    _lock: File,
+    // Drop order matters: SQLite must close before the exclusive owner lock is released.
     pub db: Connection,
+    _lock: File,
 }
 
 pub fn prepare_data_root(path: &Path) -> Result<PathBuf> {
@@ -81,8 +82,8 @@ pub fn acquire_session(data_root: PathBuf) -> Result<ProfileSession> {
         data_root,
         profile_id,
         owner_sid,
-        _lock: lock,
         db,
+        _lock: lock,
     })
 }
 
