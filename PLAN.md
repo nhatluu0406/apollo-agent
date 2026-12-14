@@ -8,7 +8,7 @@ Prove one complete workflow on Windows without a GUI process. A person submits o
 
 ## Tracking
 
-The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The next subtask is **C1.1**. The test commands named below are planned entry points until their owning subtasks land.
+The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The next checkpoint is **C1 candidate re-verification**. The test commands named below are planned entry points until their owning subtasks land.
 
 ## Preparation and contract review
 
@@ -35,6 +35,8 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 ### C1. Runtime boot
 
 After C0. Owns the Cargo workspace, `crates/core/`, `crates/service/`, `apps/cli/` and synthetic profiles.
+
+Candidate `4056fcd` is blocked. The existing contract, lifecycle and CLI suites passed in the maintainer's Windows run. Gemini observed lifecycle and CLI failures, and code review confirmed a dangling Windows SID pointer and missing profile and discovery checks. C1 also requires strict TLS, startup and shutdown ordering, working rediscovery and version negotiation, CLI error parity and evidence for the full Windows matrix. The current executable is a review candidate. Keep C2 gated on C1 acceptance.
 
 - [ ] **C1.1** Create the workspace and add Rust round-trips for frozen payloads. Verify `cargo test -p apollo-core --test contract_examples`.
 - [ ] **C1.2** Implement `serve`, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. Test first-start races, data-root isolation, cross-user access, stale and pooled rebound connections, invalid Host/Origin and protocol mismatch.

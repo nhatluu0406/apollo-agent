@@ -1,6 +1,6 @@
 # Gemini review record
 
-Received on 2026-12-14 from Gemini 4 Neon (High) via Antigravity. The successful request supplied the plan, architecture, stack, implementation skills and selected source proposal excerpts inline. It omitted both earlier Codex review reports. Gemini reviewed the draft before the edits recorded below. The original review follows and uses the document paths and skill names from that snapshot.
+Received on 2026-12-14 from Gemini 4 Neon (High) via Antigravity. This P0.4 request supplied the draft plan, architecture, stack, implementation skills and selected proposal excerpts inline. The separate [Claude architecture review](v0-architecture-review.md) and [design review](v0-design-review.md) were P0.2 inputs outside Gemini's snapshot. The findings below retain the paths and skill names from that draft. An **[open]** label records a question or an evidence gap at the time of review.
 
 ## Disposition
 
@@ -9,7 +9,7 @@ Received on 2026-12-14 from Gemini 4 Neon (High) via Antigravity. The successful
 - **B4, M1:** Added project/grant fixtures and remaining CLI paths. C0 validates schemas/examples, C1 adds Rust round-trips, D1 checks the native bridge. Clarified queued/waiting recovery and left decision termination reasons and exits for C0.
 - **B5, M6:** Scoped C5 to tool-off structured output. X1 now owns spend/admission before delegation or fallback. W1 and S1 serialize shared migrations. Actual provider choice and qualification remain open.
 - **M4–M5, m1–m2:** Added Wiki drift and retention pins, stable schedule dispatch keys and unattended behavior, and tightened the affected skills for native rendering, Manager phasing and Lab isolation. Design references remain UX inputs.
-- **Status:** P0.4 complete. C0 and runtime implementation pending. This review supplies design input and does not qualify runtime behavior.
+- **Status:** P0.4 complete. C0 decisions and runtime acceptance are tracked in [PLAN.md](../PLAN.md).
 
 ---
 
@@ -20,8 +20,6 @@ Received on 2026-12-14 from Gemini 4 Neon (High) via Antigravity. The successful
 **Hold C0 contract freeze — approve with targeted pre-C0 revisions.**
 
 The Windows-first headless Core architecture can reach verified completion (C1–C4) without Tauri, Bun sidecars, multiple providers, Wiki, or schedules. However, five blocking gaps—crash-after-publish reconciliation, Stop-vs-publication precedence, Windows loopback auth/locking safety, missing Core CLI/grant contract surface, and C5 provider native-tool containment—must be settled before freezing `contracts/v1/`.
-
-*(Note: `docs/apollo-v0-architecture-review.md` and `docs/apollo-v0-design-review.md` were not included in the inline snapshot; findings below are grounded strictly in the supplied files. Items needing owner input or runtime evidence are labeled **[open]**.)*
 
 ---
 
