@@ -28,19 +28,34 @@ pub struct ProfileSession {
 
 pub fn prepare_data_root(path: &Path) -> Result<PathBuf> {
     let root = path.to_path_buf();
-    if !root.exists() {
-        std::fs::create_dir_all(&root).with_context(|| format!("create {}", root.display()))?;
-    }
     #[cfg(windows)]
-    protect_tree(&root)?;
-    profile::validate_profile_root(&root).map_err(|e| anyhow!(e.to_string()))?;
-    let runtime = root.join("runtime");
-    if !runtime.exists() {
-        std::fs::create_dir_all(&runtime)?;
+    {
+        if root.exists() {
+            profile::validate_profile_root(&root).map_err(|e| anyhow!(e.to_string()))?;
+        } else {
+            apollo_client::profile::win::create_protected_directory(&root)
+                .map_err(|e| anyhow!(e.to_string()))?;
+            profile::validate_profile_root(&root).map_err(|e| anyhow!(e.to_string()))?;
+        }
+        let runtime = root.join("runtime");
+        if runtime.exists() {
+            profile::validate_profile_root(&runtime).map_err(|e| anyhow!(e.to_string()))?;
+        } else {
+            apollo_client::profile::win::create_protected_directory(&runtime)
+                .map_err(|e| anyhow!(e.to_string()))?;
+            profile::validate_profile_root(&runtime).map_err(|e| anyhow!(e.to_string()))?;
+        }
     }
-    #[cfg(windows)]
-    protect_tree(&runtime)?;
-    profile::validate_profile_root(&runtime).map_err(|e| anyhow!(e.to_string()))?;
+    #[cfg(not(windows))]
+    {
+        if !root.exists() {
+            std::fs::create_dir_all(&root)?;
+        }
+        let runtime = root.join("runtime");
+        if !runtime.exists() {
+            std::fs::create_dir_all(&runtime)?;
+        }
+    }
     Ok(root)
 }
 
@@ -74,7 +89,14 @@ pub fn acquire_session(data_root: PathBuf) -> Result<ProfileSession> {
 fn acquire_owner_lock(path: &Path) -> Result<File> {
     #[cfg(windows)]
     {
+        use apollo_client::profile::win::{
+            create_protected_file, verify_owner_and_dacl, verify_regular_file,
+        };
         use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+
+        create_protected_file(path).map_err(|e| anyhow!(e.to_string()))?;
+
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -82,11 +104,15 @@ fn acquire_owner_lock(path: &Path) -> Result<File> {
             .truncate(false)
             .share_mode(0)
             .open(path);
-        match file {
-            Ok(f) => Ok(f),
+        let file = match file {
+            Ok(f) => f,
             Err(e) if e.raw_os_error() == Some(32) => bail!("profile_locked"),
-            Err(e) => Err(e.into()),
-        }
+            Err(e) => return Err(e.into()),
+        };
+        let handle = HANDLE(file.as_raw_handle());
+        verify_regular_file(handle).map_err(|e| anyhow!(e.to_string()))?;
+        verify_owner_and_dacl(handle).map_err(|e| anyhow!(e.to_string()))?;
+        Ok(file)
     }
     #[cfg(not(windows))]
     {
@@ -94,6 +120,9 @@ fn acquire_owner_lock(path: &Path) -> Result<File> {
         bail!("unsupported platform")
     }
 }
+
+#[cfg(windows)]
+use windows::Win32::Foundation::HANDLE;
 
 fn init_profile(path: &Path) -> Result<(Uuid, String)> {
     #[cfg(windows)]
@@ -161,21 +190,6 @@ fn write_json_atomic(tmp: &Path, dest: &Path, doc: &ProfileDocument) -> Result<(
     let bytes = serde_json::to_vec_pretty(doc)?;
     std::fs::write(tmp, &bytes)?;
     std::fs::rename(tmp, dest)?;
-    Ok(())
-}
-
-#[cfg(windows)]
-fn protect_tree(path: &Path) -> Result<()> {
-    let user = std::env::var("USERNAME").context("USERNAME")?;
-    let grant = format!("{user}:(OI)(CI)F");
-    let status = std::process::Command::new("icacls")
-        .arg(path)
-        .args(["/inheritance:r", "/grant:r", &grant])
-        .status()
-        .context("icacls")?;
-    if !status.success() {
-        bail!("icacls failed");
-    }
     Ok(())
 }
 

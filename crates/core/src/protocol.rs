@@ -38,6 +38,21 @@ pub fn negotiate(client: Version, supported: Range) -> Result<Version, Negotiati
     })
 }
 
+pub fn negotiate_range(client: Range, server: Range) -> Result<Version, NegotiationError> {
+    if client.major != server.major {
+        return Err(NegotiationError::MajorIncompatible);
+    }
+    let min_minor = client.min_minor.max(server.min_minor);
+    let max_minor = client.max_minor.min(server.max_minor);
+    if min_minor > max_minor {
+        return Err(NegotiationError::MinorUnsupported);
+    }
+    Ok(Version {
+        major: client.major,
+        minor: max_minor,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NegotiationError {
     MajorIncompatible,

@@ -1,4 +1,7 @@
-use std::fs::{self, File};
+use std::fs;
+#[cfg(not(windows))]
+use std::fs::File;
+#[cfg(not(windows))]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -17,7 +20,6 @@ pub fn publish(
     bearer_token: &str,
 ) -> Result<PathBuf> {
     let runtime = data_root.join("runtime");
-    fs::create_dir_all(&runtime)?;
     let dest = runtime.join("endpoint.json");
     let tmp = runtime.join(format!("endpoint.{instance_id}.tmp"));
     let doc = Discovery {
@@ -34,6 +36,12 @@ pub fn publish(
         pid: std::process::id(),
     };
     let bytes = serde_json::to_vec_pretty(&doc)?;
+    #[cfg(windows)]
+    {
+        apollo_client::profile::win::write_protected_file(&tmp, &bytes)
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    }
+    #[cfg(not(windows))]
     {
         let mut file = File::create(&tmp).with_context(|| format!("write {}", tmp.display()))?;
         file.write_all(&bytes)?;

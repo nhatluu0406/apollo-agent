@@ -1,11 +1,14 @@
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as ServerBuilder;
 use hyper_util::service::TowerToHyperService;
 use socket2::{Domain, Socket, Type};
-use std::net::SocketAddr;
-use std::path::Path;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -63,30 +66,24 @@ pub async fn start_service(data_root: &Path) -> Result<RunningService> {
     let port = listener.local_addr()?.port();
     runtime.set_port(port);
 
-    discovery::publish(
-        &session.data_root,
-        session.profile_id,
-        instance_id,
-        port,
-        &tls_bundle.ca_cert_pem,
-        &bearer_token,
-    )?;
-
     let acceptor = tls_bundle.acceptor.clone();
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
     let data_root_for_task = session.data_root.clone();
+    let inflight = Arc::new(AtomicUsize::new(0));
+    let inflight_for_loop = inflight.clone();
     let join = tokio::spawn(async move {
         loop {
             tokio::select! {
                 _ = &mut shutdown_rx => {
                     runtime.begin_draining();
-                    let _ = discovery::remove(&data_root_for_task);
                     break;
                 }
                 accepted = listener.accept() => {
                     let (stream, _) = accepted?;
                     let acceptor = acceptor.clone();
                     let app = app.clone();
+                    let inflight = inflight_for_loop.clone();
+                    inflight.fetch_add(1, Ordering::SeqCst);
                     tokio::spawn(async move {
                         let result: anyhow::Result<()> = async {
                             let tls = acceptor.accept(stream).await?;
@@ -102,6 +99,7 @@ pub async fn start_service(data_root: &Path) -> Result<RunningService> {
                             Ok(())
                         }
                         .await;
+                        inflight.fetch_sub(1, Ordering::SeqCst);
                         if let Err(err) = result {
                             tracing::debug!(error = %err, "connection closed");
                         }
@@ -109,8 +107,22 @@ pub async fn start_service(data_root: &Path) -> Result<RunningService> {
                 }
             }
         }
+        while inflight.load(Ordering::SeqCst) > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let _ = discovery::remove(&data_root_for_task);
         Ok(())
     });
+
+    wait_for_listener(port).await?;
+    discovery::publish(
+        &session.data_root,
+        session.profile_id,
+        instance_id,
+        port,
+        &tls_bundle.ca_cert_pem,
+        &bearer_token,
+    )?;
 
     let profile_id = session.profile_id;
     let stored_root = session.data_root.clone();
@@ -124,6 +136,23 @@ pub async fn start_service(data_root: &Path) -> Result<RunningService> {
         port,
         bearer_token,
     })
+}
+
+async fn wait_for_listener(port: u16) -> Result<()> {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .context("listener accept probe timed out")?;
+    Ok(())
 }
 
 pub async fn serve_foreground(data_root: &Path) -> Result<()> {

@@ -1,138 +1,260 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use apollo_core::protocol::Version;
+use apollo_core::protocol::{negotiate_range, Version, PROTOCOL_RANGE};
 use apollo_core::wire::{CapabilitiesEnvelope, Discovery, StatusEnvelope};
 use reqwest::header::{AUTHORIZATION, HOST};
 
 use crate::error::ClientError;
 use crate::profile;
 
+const CLIENT_RANGE: apollo_core::protocol::Range = PROTOCOL_RANGE;
+
 #[derive(Clone)]
 pub struct ApiClient {
+    state: Arc<Mutex<ClientState>>,
+}
+
+struct ClientState {
     inner: reqwest::Client,
     discovery: Discovery,
     data_root: std::path::PathBuf,
-    rediscovery_used: Arc<AtomicBool>,
+    negotiated: Version,
+    rediscovery_used: bool,
 }
 
 impl ApiClient {
     pub async fn connect(data_root: &std::path::Path) -> Result<Self, ClientError> {
         let discovery = profile::read_discovery(data_root)?;
-        Self::from_discovery(data_root, discovery).await
+        Self::bootstrap(data_root, discovery).await
     }
 
     pub async fn from_discovery(
         data_root: &std::path::Path,
         discovery: Discovery,
     ) -> Result<Self, ClientError> {
-        let inner = build_client(&discovery)?;
-        Ok(Self {
+        profile::validate_discovery_tuple(&discovery)?;
+        Self::bootstrap(data_root, discovery).await
+    }
+
+    async fn bootstrap(
+        data_root: &std::path::Path,
+        discovery: Discovery,
+    ) -> Result<Self, ClientError> {
+        let inner = build_reqwest_client(&discovery)?;
+        let mut state = ClientState {
             inner,
-            discovery,
+            discovery: discovery.clone(),
             data_root: data_root.to_path_buf(),
-            rediscovery_used: Arc::new(AtomicBool::new(false)),
+            negotiated: apollo_core::protocol::PROTOCOL_VERSION,
+            rediscovery_used: false,
+        };
+        let status: StatusEnvelope = send_with_state(&state, "/v1/status", None).await?;
+        Self::verify_status_ids(&discovery, &status)?;
+        state.negotiated =
+            negotiate_range(CLIENT_RANGE, status.data.protocol_range).map_err(|e| match e {
+                apollo_core::protocol::NegotiationError::MajorIncompatible => {
+                    ClientError::api("protocol_major_incompatible", "protocol major incompatible")
+                }
+                apollo_core::protocol::NegotiationError::MinorUnsupported => {
+                    ClientError::api("protocol_minor_unsupported", "protocol minor unsupported")
+                }
+            })?;
+        Ok(Self {
+            state: Arc::new(Mutex::new(state)),
         })
     }
 
     pub async fn status(&self) -> Result<StatusEnvelope, ClientError> {
-        self.get_json("/v1/status").await
+        let status: StatusEnvelope = self.get_json("/v1/status").await?;
+        let discovery = self.state.lock().unwrap().discovery.clone();
+        Self::verify_status_ids(&discovery, &status)?;
+        Ok(status)
     }
 
     pub async fn capabilities(
         &self,
-        _version: Version,
+        version: Version,
     ) -> Result<CapabilitiesEnvelope, ClientError> {
-        self.get_json("/v1/capabilities").await
+        self.get_json_with_version("/v1/capabilities", version)
+            .await
     }
 
     async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
-        self.request(false, path).await
+        self.request(false, path, None).await
+    }
+
+    async fn get_json_with_version<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        version: Version,
+    ) -> Result<T, ClientError> {
+        self.request(false, path, Some(version)).await
     }
 
     async fn request<T: serde::de::DeserializeOwned>(
         &self,
         is_mutation: bool,
         path: &str,
+        version_override: Option<Version>,
     ) -> Result<T, ClientError> {
         if is_mutation {
-            return Err(ClientError::Message(
-                "transport does not auto-replay mutations".into(),
+            return Err(ClientError::api(
+                "invalid_request",
+                "transport does not auto-replay mutations",
             ));
         }
-        match self.send_once(path).await {
+        match self.send_once(path, version_override).await {
             Ok(value) => Ok(value),
-            Err(err) => {
-                if self.rediscovery_used.swap(true, Ordering::SeqCst) {
-                    return Err(err);
-                }
-                let discovery = profile::read_discovery(&self.data_root)?;
-                if discovery.profile_id != self.discovery.profile_id {
-                    return Err(ClientError::Message(
-                        "profile mismatch on rediscovery".into(),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                let (data_root, old_profile) = {
+                    let mut guard = self.state.lock().unwrap();
+                    if guard.rediscovery_used {
+                        return Err(err);
+                    }
+                    guard.rediscovery_used = true;
+                    (guard.data_root.clone(), guard.discovery.profile_id)
+                };
+                let new_disc = profile::read_discovery(&data_root)?;
+                if new_disc.profile_id != old_profile {
+                    return Err(ClientError::api(
+                        "profile_mismatch",
+                        "profile mismatch on rediscovery",
                     ));
                 }
-                Err(err)
+                let rebuilt = Self::bootstrap(&data_root, new_disc).await?;
+                let replacement = rebuilt.state.lock().unwrap().clone_state();
+                {
+                    let mut guard = self.state.lock().unwrap();
+                    guard.rediscovery_used = true;
+                    *guard = replacement;
+                }
+                self.send_once(path, version_override).await
             }
+            Err(err) => Err(err),
         }
+    }
+
+    fn rediscovery_eligible(err: &ClientError) -> bool {
+        matches!(
+            err.code(),
+            "transport_interrupted" | "service_draining" | "instance_mismatch"
+        )
     }
 
     async fn send_once<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,
+        version_override: Option<Version>,
     ) -> Result<T, ClientError> {
-        let url = format!(
-            "https://{}:{}{}",
-            self.discovery.host, self.discovery.port, path
-        );
-        let host = format!("{}:{}", self.discovery.host, self.discovery.port);
-        let resp = self
-            .inner
-            .get(url)
-            .header(HOST, host)
-            .header(
-                AUTHORIZATION,
-                format!("Bearer {}", self.discovery.bearer_token),
-            )
-            .header(
-                "X-Apollo-Instance-Id",
-                self.discovery.instance_id.to_string(),
-            )
-            .header(
-                "X-Apollo-Protocol-Version",
-                format!(
-                    "{}.{}",
-                    self.discovery.protocol_version.major, self.discovery.protocol_version.minor
-                ),
-            )
-            .send()
-            .await
-            .map_err(ClientError::from)?;
-        if !resp.status().is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            return Err(ClientError::Message(text));
-        }
-        resp.json().await.map_err(ClientError::from)
+        let state = self.state.lock().unwrap().clone_state();
+        send_with_state(&state, path, version_override).await
     }
 
-    pub fn discovery(&self) -> &Discovery {
-        &self.discovery
+    fn verify_status_ids(
+        discovery: &Discovery,
+        status: &StatusEnvelope,
+    ) -> Result<(), ClientError> {
+        if status.data.profile_id != discovery.profile_id {
+            return Err(ClientError::api("profile_mismatch", "profile id mismatch"));
+        }
+        if status.data.instance_id != discovery.instance_id {
+            return Err(ClientError::api(
+                "instance_mismatch",
+                "instance id mismatch",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn discovery(&self) -> Discovery {
+        self.state.lock().unwrap().discovery.clone()
+    }
+
+    pub fn negotiated_version(&self) -> Version {
+        self.state.lock().unwrap().negotiated
     }
 }
 
-fn build_client(discovery: &Discovery) -> Result<reqwest::Client, ClientError> {
-    crate::crypto::ensure_rustls_provider();
-    let cert = reqwest::Certificate::from_pem(discovery.tls_ca_cert_pem.as_bytes())
-        .map_err(|e| ClientError::Message(e.to_string()))?;
-    let client = reqwest::Client::builder()
-        .use_rustls_tls()
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(cert)
+async fn send_with_state<T: serde::de::DeserializeOwned>(
+    state: &ClientState,
+    path: &str,
+    version_override: Option<Version>,
+) -> Result<T, ClientError> {
+    let version = version_override.unwrap_or(state.negotiated);
+    let url = format!(
+        "https://{}:{}{}",
+        state.discovery.host, state.discovery.port, path
+    );
+    let host = format!("{}:{}", state.discovery.host, state.discovery.port);
+    let resp = state
+        .inner
+        .get(url)
+        .header(HOST, host)
+        .header(
+            AUTHORIZATION,
+            format!("Bearer {}", state.discovery.bearer_token),
+        )
+        .header(
+            "X-Apollo-Instance-Id",
+            state.discovery.instance_id.to_string(),
+        )
+        .header(
+            "X-Apollo-Protocol-Version",
+            format!("{}.{}", version.major, version.minor),
+        )
+        .send()
+        .await
+        .map_err(ClientError::from)?;
+    if !resp.status().is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(ClientError::parse_api_body(&text));
+    }
+    resp.json().await.map_err(ClientError::from)
+}
+
+impl ClientState {
+    fn clone_state(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            discovery: self.discovery.clone(),
+            data_root: self.data_root.clone(),
+            negotiated: self.negotiated,
+            rediscovery_used: self.rediscovery_used,
+        }
+    }
+}
+
+fn build_reqwest_client(discovery: &Discovery) -> Result<reqwest::Client, ClientError> {
+    profile::validate_discovery_tuple(discovery)?;
+    let tls = build_tls_config(&discovery.tls_ca_cert_pem)?;
+    reqwest::Client::builder()
+        .use_preconfigured_tls(tls)
         .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(15))
         .build()
-        .map_err(ClientError::from)?;
-    Ok(client)
+        .map_err(ClientError::from)
+}
+
+fn build_tls_config(ca_pem: &str) -> Result<rustls::ClientConfig, ClientError> {
+    use rustls::client::Resumption;
+    crate::crypto::ensure_rustls_provider();
+    let mut roots = rustls::RootCertStore::empty();
+    let mut reader = std::io::Cursor::new(ca_pem.as_bytes());
+    for cert in rustls_pemfile::certs(&mut reader) {
+        roots
+            .add(cert.map_err(|e| ClientError::api("invalid_credential", e.to_string()))?)
+            .map_err(|e| ClientError::api("invalid_credential", e.to_string()))?;
+    }
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let mut config = rustls::ClientConfig::builder_with_provider(provider.into())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| ClientError::api("transport_interrupted", e.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.enable_early_data = false;
+    config.resumption = Resumption::disabled();
+    Ok(config)
 }

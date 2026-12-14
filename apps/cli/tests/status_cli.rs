@@ -10,7 +10,6 @@ use tokio::process::Command;
 async fn status_cli_round_trip() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("cli-profile");
-    std::fs::create_dir_all(&root).unwrap();
     let service = start_service(&root).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     let apollo = env!("CARGO_BIN_EXE_apollo");
@@ -36,14 +35,13 @@ async fn status_cli_round_trip() {
 async fn status_cli_from_other_working_directory() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("cwd-profile");
-    std::fs::create_dir_all(&root).unwrap();
     let service = start_service(&root).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     let apollo = env!("CARGO_BIN_EXE_apollo");
     let out = Command::new(apollo)
         .current_dir(std::env::temp_dir())
         .args(["status", "--data-dir"])
-        .arg(root.canonicalize().unwrap())
+        .arg(&root)
         .output()
         .await
         .unwrap();

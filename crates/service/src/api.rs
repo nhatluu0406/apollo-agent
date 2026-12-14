@@ -29,7 +29,7 @@ pub fn router(ctx: ApiContext) -> Router {
 }
 
 async fn status(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) -> impl IntoResponse {
-    match auth_and_version(&ctx, &headers) {
+    match auth_and_version(&ctx, &headers, true) {
         Ok(_version) => {
             let data = Status {
                 profile_id: ctx.runtime.profile_id,
@@ -55,7 +55,7 @@ async fn status(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) -> impl 
 }
 
 async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) -> impl IntoResponse {
-    match auth_and_version(&ctx, &headers) {
+    match auth_and_version(&ctx, &headers, true) {
         Ok(version) => {
             let mut features = std::collections::BTreeMap::new();
             features.insert("status".into(), true);
@@ -75,34 +75,38 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
     }
 }
 
-fn auth_and_version(ctx: &ApiContext, headers: &HeaderMap) -> Result<Version, Response> {
+fn auth_and_version(
+    ctx: &ApiContext,
+    headers: &HeaderMap,
+    require_version: bool,
+) -> Result<Version, Response> {
     if deny_browser_headers(headers) {
         return Err(error_response(
             StatusCode::FORBIDDEN,
             "origin_not_allowed",
             "origin not allowed",
             json!({}),
+            false,
         ));
     }
     let expected_host = format!("127.0.0.1:{}", ctx.runtime.port());
-    match headers.get("host").and_then(|v| v.to_str().ok()) {
-        Some(host) if host == expected_host => {}
-        _ => {
-            return Err(error_response(
-                StatusCode::FORBIDDEN,
-                "invalid_host",
-                "invalid host",
-                json!({}),
-            ))
-        }
-    }
-
-    if ctx.runtime.is_draining() {
+    let hosts: Vec<_> = headers.get_all("host").iter().collect();
+    if hosts.len() != 1 {
         return Err(error_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_draining",
-            "service draining",
+            StatusCode::FORBIDDEN,
+            "invalid_host",
+            "invalid host",
             json!({}),
+            false,
+        ));
+    }
+    if hosts[0].to_str().ok() != Some(expected_host.as_str()) {
+        return Err(error_response(
+            StatusCode::FORBIDDEN,
+            "invalid_host",
+            "invalid host",
+            json!({}),
+            false,
         ));
     }
 
@@ -112,6 +116,15 @@ fn auth_and_version(ctx: &ApiContext, headers: &HeaderMap) -> Result<Version, Re
         .unwrap_or("");
     let bearer = auth.strip_prefix("Bearer ").unwrap_or("");
     let token_ok = constant_time_eq(bearer.as_bytes(), ctx.runtime.bearer_token.as_bytes());
+    if !token_ok {
+        return Err(error_response(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credential",
+            "invalid credential",
+            json!({}),
+            true,
+        ));
+    }
     let instance = headers
         .get("x-apollo-instance-id")
         .and_then(|v| v.to_str().ok())
@@ -120,31 +133,40 @@ fn auth_and_version(ctx: &ApiContext, headers: &HeaderMap) -> Result<Version, Re
         instance.as_bytes(),
         ctx.runtime.instance_id.to_string().as_bytes(),
     );
-    if !token_ok || !instance_ok {
+    if !instance_ok {
         return Err(error_response(
             StatusCode::UNAUTHORIZED,
-            if !instance_ok {
-                "instance_mismatch"
-            } else {
-                "invalid_credential"
-            },
-            "invalid credential",
+            "instance_mismatch",
+            "instance mismatch",
             json!({}),
+            true,
         ));
     }
 
     let version_header = headers
         .get("x-apollo-protocol-version")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("1.0");
-    let client_version = parse_version(version_header).ok_or_else(|| {
-        error_response(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "invalid protocol version",
-            json!({}),
-        )
-    })?;
+        .and_then(|v| v.to_str().ok());
+    let client_version = match version_header {
+        Some(raw) => parse_version(raw).ok_or_else(|| {
+            error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "invalid protocol version",
+                json!({}),
+                false,
+            )
+        })?,
+        None if require_version => {
+            return Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "missing protocol version",
+                json!({}),
+                false,
+            ))
+        }
+        None => apollo_core::protocol::PROTOCOL_VERSION,
+    };
     match negotiate(client_version, PROTOCOL_RANGE) {
         Ok(v) => Ok(v),
         Err(NegotiationError::MajorIncompatible) => Err(error_response(
@@ -152,12 +174,14 @@ fn auth_and_version(ctx: &ApiContext, headers: &HeaderMap) -> Result<Version, Re
             "protocol_major_incompatible",
             "protocol major incompatible",
             json!({"protocol_range": PROTOCOL_RANGE}),
+            false,
         )),
         Err(NegotiationError::MinorUnsupported) => Err(error_response(
             StatusCode::BAD_REQUEST,
             "protocol_minor_unsupported",
             "protocol minor unsupported",
             json!({"protocol_range": PROTOCOL_RANGE}),
+            false,
         )),
     }
 }
@@ -167,11 +191,13 @@ fn deny_browser_headers(headers: &HeaderMap) -> bool {
         "origin",
         "access-control-request-method",
         "access-control-request-headers",
-        "sec-fetch-site",
-        "sec-fetch-mode",
-        "sec-fetch-dest",
     ];
-    DENY.iter().any(|name| headers.contains_key(*name))
+    if DENY.iter().any(|name| headers.contains_key(*name)) {
+        return true;
+    }
+    headers
+        .iter()
+        .any(|(name, _)| name.as_str().to_ascii_lowercase().starts_with("sec-fetch-"))
 }
 
 fn parse_version(raw: &str) -> Option<Version> {
@@ -187,6 +213,7 @@ fn error_response(
     code: &str,
     message: &str,
     details: serde_json::Value,
+    challenge: bool,
 ) -> Response {
     let body = ErrorEnvelopeOuter {
         error: ErrorBody {
@@ -195,5 +222,14 @@ fn error_response(
             details,
         },
     };
-    (status, Json(body)).into_response()
+    let mut builder = Response::builder().status(status);
+    if challenge {
+        builder = builder.header("www-authenticate", "Bearer");
+    }
+    builder
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            serde_json::to_string(&body).unwrap(),
+        ))
+        .unwrap()
 }

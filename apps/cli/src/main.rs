@@ -3,8 +3,8 @@ use std::process::ExitCode;
 
 use apollo_client::connect::ApiClient;
 use apollo_client::profile;
-use apollo_core::protocol::PROTOCOL_VERSION;
 use clap::{Parser, Subcommand};
+
 #[derive(Parser)]
 #[command(name = "apollo", version, about = "Apollo v1 CLI")]
 struct Cli {
@@ -17,10 +17,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    Serve {
-        #[arg(long)]
-        data_dir: PathBuf,
-    },
+    Serve,
     Status,
     Capabilities,
 }
@@ -29,7 +26,7 @@ enum Commands {
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
-        Commands::Serve { data_dir } => run_serve(&data_dir).await,
+        Commands::Serve => run_serve(cli.data_dir.as_deref()).await,
         Commands::Status => run_status(cli.data_dir.as_deref()).await,
         Commands::Capabilities => run_capabilities(cli.data_dir.as_deref()).await,
     };
@@ -42,13 +39,22 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run_serve(data_dir: &std::path::Path) -> anyhow::Result<ExitCode> {
-    apollo_service::serve_foreground(data_dir).await?;
+async fn run_serve(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCode> {
+    let root = match profile::resolve_data_root(data_dir) {
+        Ok(root) => root,
+        Err(err) => return Ok(map_client_error(&err)),
+    };
+    if let Err(err) = apollo_service::serve_foreground(&root).await {
+        return Ok(map_service_error(&err));
+    }
     Ok(ExitCode::SUCCESS)
 }
 
 async fn run_status(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCode> {
-    let root = profile::resolve_data_root(data_dir)?;
+    let root = match profile::resolve_data_root(data_dir) {
+        Ok(root) => root,
+        Err(err) => return Ok(map_client_error(&err)),
+    };
     let client = match ApiClient::connect(&root).await {
         Ok(client) => client,
         Err(err) => return Ok(map_client_error(&err)),
@@ -62,12 +68,16 @@ async fn run_status(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCo
 }
 
 async fn run_capabilities(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCode> {
-    let root = profile::resolve_data_root(data_dir)?;
+    let root = match profile::resolve_data_root(data_dir) {
+        Ok(root) => root,
+        Err(err) => return Ok(map_client_error(&err)),
+    };
     let client = match ApiClient::connect(&root).await {
         Ok(client) => client,
         Err(err) => return Ok(map_client_error(&err)),
     };
-    let caps = match client.capabilities(PROTOCOL_VERSION).await {
+    let version = client.negotiated_version();
+    let caps = match client.capabilities(version).await {
         Ok(caps) => caps,
         Err(err) => return Ok(map_client_error(&err)),
     };
@@ -76,16 +86,47 @@ async fn run_capabilities(data_dir: Option<&std::path::Path>) -> anyhow::Result<
 }
 
 fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
-    let text = err.to_string();
-    if text.contains("protocol_")
-        || text.contains("invalid_credential")
-        || text.contains("instance_mismatch")
-    {
-        ExitCode::from(4)
-    } else if text.contains("profile_") || text.contains("discovery") || text.contains("transport")
-    {
-        ExitCode::from(3)
-    } else {
-        ExitCode::from(2)
+    eprintln!("{}: {}", err.code(), redact(&err.message()));
+    match err.code() {
+        "invalid_request" => ExitCode::from(2),
+        "profile_locked"
+        | "profile_acl_unsafe"
+        | "profile_path_reparse_point"
+        | "profile_owner_mismatch"
+        | "profile_identity_missing"
+        | "profile_path_missing"
+        | "discovery_unreadable"
+        | "transport_interrupted"
+        | "service_unavailable" => ExitCode::from(3),
+        "invalid_credential"
+        | "instance_mismatch"
+        | "invalid_host"
+        | "origin_not_allowed"
+        | "protocol_major_incompatible"
+        | "protocol_minor_unsupported" => ExitCode::from(4),
+        _ => ExitCode::from(3),
     }
+}
+
+fn map_service_error(err: &anyhow::Error) -> ExitCode {
+    let text = err.to_string();
+    eprintln!("{}", redact(&text));
+    if text.contains("invalid_request") {
+        ExitCode::from(2)
+    } else {
+        ExitCode::from(3)
+    }
+}
+
+fn redact(message: &str) -> String {
+    message
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c.is_whitespace() {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }

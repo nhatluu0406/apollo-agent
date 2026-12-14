@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use rcgen::{CertificateParams, DnType, IsCa, Issuer, KeyPair, SanType};
+use rcgen::{CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, SanType};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{RootCertStore, ServerConfig};
 use tokio_rustls::TlsAcceptor;
@@ -32,6 +32,9 @@ pub fn generate_instance_tls() -> Result<(InstanceTls, String)> {
         .push(SanType::IpAddress(std::net::IpAddr::V4(
             std::net::Ipv4Addr::LOCALHOST,
         )));
+    leaf_params
+        .extended_key_usages
+        .push(ExtendedKeyUsagePurpose::ServerAuth);
     let leaf_key = KeyPair::generate()?;
     let leaf_cert = leaf_params.signed_by(&leaf_key, &issuer)?;
 
@@ -45,7 +48,7 @@ pub fn generate_instance_tls() -> Result<(InstanceTls, String)> {
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     let mut server_config = ServerConfig::builder_with_provider(provider.into())
-        .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
+        .with_protocol_versions(&[&rustls::version::TLS13])
         .context("tls protocol versions")?
         .with_no_client_auth()
         .with_single_cert(vec![leaf_der, ca_der], key_der)
