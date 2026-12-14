@@ -22,7 +22,7 @@ flowchart LR
 
 ## Identity, workflow and decision
 
-- `task_id` identifies the user goal. `run_id` identifies one execution attempt. Reconnecting a client preserves both. On restart, recover queued and waiting-for-input runs as they were and check decision expiry. Reconcile publication intents for active attempts before classifying an interrupted attempt. A fully evidenced publication can settle the original attempt. An unsettled active attempt is interrupted. Core requires explicit retry to create a new attempt after reconciliation permits it.
+- `task_id` identifies the user goal. `run_id` identifies one execution attempt. Reconnecting preserves both. The [run contract](../contracts/v1/runs.md#lifecycle-and-stop) defines recovery and eligibility for explicit retry. Apply the [effect recovery rules](../contracts/v1/outcomes.md#publication-and-recovery) before settling an active attempt after restart.
 - Submit one goal against a registered project and source references. Resolve the two Markdown inputs against its active read grant and pin their bytes by revision and digest before execution. The report destination is the internal profile artifact store for the first slice. Workspace publication and external delivery are future capabilities.
 - For routine authorized submissions, resolve both inputs and compare with zero decisions. Allow one selection for a missing second source. A valid answer resumes the same attempt. The [decision contract](../contracts/v1/outcomes.md#decision-and-checks) defines expiry, denial and settlement.
 - The [run contract](../contracts/v1/runs.md#identity-and-admission) defines atomic admission, stable receipts and replay authorization after revocation.
@@ -31,7 +31,7 @@ flowchart LR
 
 - The [run lifecycle](../contracts/v1/runs.md#lifecycle-and-stop) defines transitions and the Stop cutoff. Serialize Stop, recovery and receipt settlement through the state owner. Retain established partial evidence.
 - Commit durable events with state changes and expose them through the [SSE watch contract](../contracts/v1/runs.md#snapshot-watch-and-reconnect). A client resumes from a consistent snapshot cursor or refreshes on expiry.
-- Verify staged report bytes first. On failure, store the check records and a failed outcome, with no verified report reference. Before writing the verified internal blob, persist publication intent with digest, verified check records and owned target identity. The blob remains inaccessible as a report through the API until the final receipt commits. Recovery settles the original attempt only when intent, verification, owned publication and Stop state agree. A digest match on unrelated content is insufficient. When identity is ambiguous, preserve evidence and set `reconciliation_required` to reject retry. Prove crash boundaries on Windows.
+- Verify staged report bytes first and publish through the [effect contract](../contracts/v1/outcomes.md#publication-and-recovery). The final receipt is the visibility boundary. Prove crash boundaries on Windows.
 - The fixture adapter returns structured comparison material. The runtime independently checks source revisions, resolves the cited excerpts and verifies report bytes and workflow requirements through deterministic code. Outcomes carry exact check, report and evidence refs. A new attempt or later file edit cannot change historical evidence.
 
 ## Authority and verification boundaries

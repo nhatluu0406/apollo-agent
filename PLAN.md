@@ -30,7 +30,7 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 - [x] **C0.2** Define identity, admission, revocation replay, state transitions, event cursors, Stop and retry in the [run contract](contracts/v1/runs.md).
 - [x] **C0.3** Define grants, decisions, verified reports and crash recovery in the [outcome contract](contracts/v1/outcomes.md).
 - [x] **C0.4** Define the [API and CLI](contracts/v1/api-cli.md), schemas and examples. Verifier `python scripts/verify_core_contracts.py`.
-- [ ] **C0.5** Review and freeze the contract at the Core milestone. The owner reviews the completed stage. Rust and native round-trips occur in C1 and D1.
+- [ ] **C0.5** Review and freeze the contract at the Core milestone. Technical review is complete. Gemini checked replay and effect recovery, and the review aligned restart settlement with Stop, grant revocation and proven publication ownership. The owner checks the milestone before C1. Rust and native round-trips occur in C1 and D1.
 
 ### C1. Runtime boot
 
