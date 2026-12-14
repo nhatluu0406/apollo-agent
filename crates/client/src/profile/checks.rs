@@ -80,10 +80,15 @@ pub mod win {
     use std::path::Path;
 
     use crate::error::ClientError;
-    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::{
+        ffi::OsStrExt,
+        io::{AsRawHandle, FromRawHandle},
+    };
 
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
+    use windows::Win32::Foundation::{
+        CloseHandle, LocalFree, ERROR_ALREADY_EXISTS, ERROR_SHARING_VIOLATION, HANDLE, HLOCAL,
+    };
     use windows::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
         GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT,
@@ -565,9 +570,15 @@ pub mod win {
                 lpSecurityDescriptor: sd.0,
                 bInheritHandle: false.into(),
             };
-            CreateDirectoryW(PCWSTR(wide_path.as_ptr()), Some(&attrs)).map_err(|e| {
-                ClientError::api("profile_acl_unsafe", format!("create dir failed: {e}"))
-            })?;
+            // A concurrent starter may create the directory first. The caller still verifies it.
+            if let Err(error) = CreateDirectoryW(PCWSTR(wide_path.as_ptr()), Some(&attrs)) {
+                if error.code() != ERROR_ALREADY_EXISTS.to_hresult() {
+                    return Err(ClientError::api(
+                        "profile_acl_unsafe",
+                        format!("create dir failed: {error}"),
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -591,7 +602,7 @@ pub mod win {
         Ok(())
     }
 
-    pub fn create_protected_file(path: &Path) -> Result<(), ClientError> {
+    fn create_protected_file(path: &Path) -> Result<(), ClientError> {
         if path.exists() {
             return Ok(());
         }
@@ -600,6 +611,22 @@ pub mod win {
                 create_protected_directory(parent)?;
             }
         }
+        create_protected_file_handle(path, CREATE_NEW).map(drop)
+    }
+
+    pub fn open_protected_owner_lock(path: &Path) -> Result<std::fs::File, ClientError> {
+        let file =
+            create_protected_file_handle(path, windows::Win32::Storage::FileSystem::OPEN_ALWAYS)?;
+        let handle = HANDLE(file.as_raw_handle());
+        verify_regular_file(handle)?;
+        verify_owner_and_dacl(handle)?;
+        Ok(file)
+    }
+
+    fn create_protected_file_handle(
+        path: &Path,
+        disposition: windows::Win32::Storage::FileSystem::FILE_CREATION_DISPOSITION,
+    ) -> Result<std::fs::File, ClientError> {
         let sid = current_user_sid_string()?;
         let sddl = format!("O:{sid}D:P(A;;FA;;;{sid})");
         let wide_sddl: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
@@ -624,16 +651,21 @@ pub mod win {
                 (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0,
                 FILE_SHARE_MODE(0),
                 Some(&attrs),
-                CREATE_NEW,
+                disposition,
                 FILE_FLAG_OPEN_REPARSE_POINT,
                 None,
             )
             .map_err(|e| {
-                ClientError::api("profile_acl_unsafe", format!("create file failed: {e}"))
+                if disposition == windows::Win32::Storage::FileSystem::OPEN_ALWAYS
+                    && e.code() == ERROR_SHARING_VIOLATION.to_hresult()
+                {
+                    ClientError::api("profile_locked", "profile already has an owner")
+                } else {
+                    ClientError::api("profile_acl_unsafe", format!("create file failed: {e}"))
+                }
             })?;
-            let _g = HandleGuard(handle);
+            Ok(std::fs::File::from_raw_handle(handle.0))
         }
-        Ok(())
     }
 
     unsafe fn security_descriptor_control(sd: PSECURITY_DESCRIPTOR) -> Result<u16, ClientError> {

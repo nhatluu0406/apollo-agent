@@ -1,4 +1,4 @@
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -90,30 +90,11 @@ pub fn acquire_session(data_root: PathBuf) -> Result<ProfileSession> {
 fn acquire_owner_lock(path: &Path) -> Result<File> {
     #[cfg(windows)]
     {
-        use apollo_client::profile::win::{
-            create_protected_file, verify_owner_and_dacl, verify_regular_file,
-        };
-        use std::os::windows::fs::OpenOptionsExt;
-        use std::os::windows::io::AsRawHandle;
-
-        create_protected_file(path).map_err(|e| anyhow!(e.to_string()))?;
-
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .share_mode(0)
-            .open(path);
-        let file = match file {
-            Ok(f) => f,
-            Err(e) if e.raw_os_error() == Some(32) => bail!("profile_locked"),
-            Err(e) => return Err(e.into()),
-        };
-        let handle = HANDLE(file.as_raw_handle());
-        verify_regular_file(handle).map_err(|e| anyhow!(e.to_string()))?;
-        verify_owner_and_dacl(handle).map_err(|e| anyhow!(e.to_string()))?;
-        Ok(file)
+        match apollo_client::profile::win::open_protected_owner_lock(path) {
+            Ok(file) => Ok(file),
+            Err(error) if error.code() == "profile_locked" => bail!("profile_locked"),
+            Err(error) => Err(error.into()),
+        }
     }
     #[cfg(not(windows))]
     {
@@ -121,9 +102,6 @@ fn acquire_owner_lock(path: &Path) -> Result<File> {
         bail!("unsupported platform")
     }
 }
-
-#[cfg(windows)]
-use windows::Win32::Foundation::HANDLE;
 
 fn init_profile(path: &Path) -> Result<(Uuid, String)> {
     #[cfg(windows)]

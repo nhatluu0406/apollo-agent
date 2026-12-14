@@ -2,7 +2,8 @@
 
 //! Repeatable C1 process-level checks (matrix rows 1 and 8b).
 
-use std::process::{Command, Stdio};
+use std::io::Read;
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -28,59 +29,63 @@ fn wait_for_discovery(root: &std::path::Path, timeout: Duration) {
     panic!("discovery not published within {:?}", timeout);
 }
 
+struct ServeChild(Child);
+
+impl Drop for ServeChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
 fn matrix_1_concurrent_first_start_two_cli_processes() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("fresh-two-start");
-    let apollo = apollo_exe().to_string();
-    let root_a = root.clone();
-    let root_b = root.clone();
     let barrier = Arc::new(Barrier::new(3));
-
-    let b0 = barrier.clone();
-    let h1 = thread::spawn(move || {
-        b0.wait();
-        Command::new(&apollo)
-            .args(["serve", "--data-dir"])
-            .arg(&root_a)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn winner candidate")
-    });
-
-    let b1 = barrier.clone();
-    let apollo2 = apollo_exe().to_string();
-    let h2 = thread::spawn(move || {
-        b1.wait();
-        Command::new(&apollo2)
-            .args(["serve", "--data-dir"])
-            .arg(&root_b)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .expect("spawn loser candidate")
+    let starters = [(); 2].map(|()| {
+        let root = root.clone();
+        let barrier = Arc::clone(&barrier);
+        thread::spawn(move || {
+            barrier.wait();
+            ServeChild(
+                Command::new(apollo_exe())
+                    .args(["serve", "--data-dir"])
+                    .arg(root)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("spawn serve candidate"),
+            )
+        })
     });
 
     barrier.wait();
-    let mut child = h1.join().expect("thread1");
-    let out2 = h2.join().expect("thread2");
-
-    let locked = !out2.status.success()
-        && (out2.status.code() == Some(3)
-            || String::from_utf8_lossy(&out2.stderr).contains("profile_locked"));
-    assert!(
-        locked,
-        "second serve should fail locked: stderr={}",
-        String::from_utf8_lossy(&out2.stderr)
-    );
-
+    let mut children = starters.map(|starter| starter.join().expect("start serve"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let loser = 'poll: loop {
+        for (index, child) in children.iter_mut().enumerate() {
+            if let Some(status) = child.0.try_wait().expect("serve process status") {
+                let mut stderr = String::new();
+                child
+                    .0
+                    .stderr
+                    .take()
+                    .unwrap()
+                    .read_to_string(&mut stderr)
+                    .unwrap();
+                assert_eq!(status.code(), Some(3), "serve stderr: {stderr}");
+                assert_eq!(stderr.trim(), "profile_locked");
+                break 'poll index;
+            }
+        }
+        assert!(Instant::now() < deadline, "neither serve process exited");
+        thread::sleep(Duration::from_millis(20));
+    };
     wait_for_discovery(&root, Duration::from_secs(5));
+    assert!(children[1 - loser].0.try_wait().unwrap().is_none());
     assert!(root.join("profile.json").exists());
     assert!(root.join("state.sqlite").exists());
-
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
