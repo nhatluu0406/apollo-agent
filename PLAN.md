@@ -36,7 +36,7 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 
 After C0. Owns the Cargo workspace, `crates/core/`, `crates/service/`, `apps/cli/` and synthetic profiles.
 
-Candidate `4056fcd` is blocked. The existing contract, lifecycle and CLI suites passed in the maintainer's Windows run. Gemini observed lifecycle and CLI failures, and code review confirmed a dangling Windows SID pointer and missing profile and discovery checks. C1 also requires strict TLS, startup and shutdown ordering, working rediscovery and version negotiation, CLI error parity and evidence for the full Windows matrix. The current executable is a review candidate. Keep C2 gated on C1 acceptance.
+Candidate `135f26c` is blocked. On Windows, `tls_handshake_completes` and `clean_start_status_shutdown_reopen` both timed out at shutdown. A temporary diagnostic run closed the live clients before shutdown and both tests passed, isolating the drain wait to open connections. Keep the live-client regression cases and verify bounded shutdown, discovery removal and profile reopening. The Windows acceptance matrix and independent review of the corrected candidate remain open. The existing preview is still the `4056fcd` review candidate. Keep C2 gated on C1 acceptance.
 
 - [ ] **C1.1** Create the workspace and add Rust round-trips for frozen payloads. Verify `cargo test -p apollo-core --test contract_examples`.
 - [ ] **C1.2** Implement `serve`, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. Test first-start races, data-root isolation, cross-user access, stale and pooled rebound connections, invalid Host/Origin and protocol mismatch.
