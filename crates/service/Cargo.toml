@@ -1,0 +1,52 @@
+[package]
+name = "apollo-service"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "apollo_service"
+path = "src/lib.rs"
+
+[[bin]]
+name = "apollo-service-bin"
+path = "src/bin/serve.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+apollo-client = { path = "../client" }
+apollo-core = { path = "../core" }
+axum = { workspace = true }
+base64 = { workspace = true }
+chrono = { workspace = true }
+constant_time_eq = { workspace = true }
+hyper = { workspace = true }
+hyper-rustls = { workspace = true }
+hyper-util = { workspace = true }
+rcgen = { workspace = true }
+rusqlite = { workspace = true }
+rustls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+socket2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-rustls = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true }
+getrandom = { workspace = true }
+clap = { workspace = true }
+rustls-pemfile = "2.2"
+windows = { workspace = true }
+windows-sys = { workspace = true }
+
+[dev-dependencies]
+apollo-client = { path = "../client" }
+rcgen = { workspace = true }
+rustls = { workspace = true }
+rustls-pemfile = "2.2"
+tempfile = "3.14"
+tokio = { workspace = true }
+tokio-rustls = { workspace = true }

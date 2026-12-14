@@ -1,0 +1,116 @@
+#![cfg(windows)]
+
+use std::time::Duration;
+
+use apollo_client::connect::ApiClient;
+use apollo_core::wire::ServiceState;
+use apollo_service::bootstrap::start_service;
+use tempfile::tempdir;
+
+#[tokio::test]
+async fn listener_accepts_tcp() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("tcp");
+    std::fs::create_dir_all(&root).unwrap();
+    let service = start_service(&root).await.unwrap();
+    let connected = tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::net::TcpStream::connect(("127.0.0.1", service.port)),
+    )
+    .await
+    .expect("timeout")
+    .expect("connect");
+    drop(connected);
+    service.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn tls_handshake_completes() {
+    use std::net::Ipv4Addr;
+    use std::sync::Arc;
+
+    use rustls::pki_types::ServerName;
+    use rustls::RootCertStore;
+    use tokio_rustls::rustls::ClientConfig;
+    use tokio_rustls::TlsConnector;
+
+    apollo_client::crypto::ensure_rustls_provider();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("tls");
+    std::fs::create_dir_all(&root).unwrap();
+    let service = start_service(&root).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        service.is_serve_alive(),
+        "serve task exited before TLS test"
+    );
+    let disc = read_disc(&root);
+    let mut roots = RootCertStore::empty();
+    let mut reader = std::io::Cursor::new(disc.tls_ca_cert_pem.as_bytes());
+    for cert in rustls_pemfile::certs(&mut reader) {
+        roots.add(cert.unwrap()).unwrap();
+    }
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let config = ClientConfig::builder_with_provider(provider.into())
+        .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let connector = TlsConnector::from(Arc::new(config));
+    let tcp = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::net::TcpStream::connect(("127.0.0.1", service.port)),
+    )
+    .await
+    .expect("tcp timeout")
+    .unwrap();
+    let name = ServerName::IpAddress(rustls::pki_types::IpAddr::from(Ipv4Addr::LOCALHOST));
+    let _tls = tokio::time::timeout(Duration::from_secs(3), connector.connect(name, tcp))
+        .await
+        .expect("tls timeout")
+        .unwrap();
+    service.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn clean_start_status_shutdown_reopen() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("profile-a");
+    std::fs::create_dir_all(&root).unwrap();
+    let service = start_service(&root).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let profile_id = service.profile_id;
+    let first_instance = service.instance_id;
+    let client = ApiClient::from_discovery(&root, read_disc(&root))
+        .await
+        .unwrap();
+    let status = tokio::time::timeout(Duration::from_secs(5), client.status())
+        .await
+        .expect("status timeout")
+        .expect("status request");
+    assert_eq!(status.data.profile_id, profile_id);
+    assert_eq!(status.data.state, ServiceState::Ready);
+    service.shutdown().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let service2 = start_service(&root).await.unwrap();
+    assert_eq!(service2.profile_id, profile_id);
+    assert_ne!(service2.instance_id, first_instance);
+    service2.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_second_owner_profile_locked() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("race");
+    std::fs::create_dir_all(&root).unwrap();
+    let service = start_service(&root).await.unwrap();
+    let second = start_service(&root).await;
+    let err = second.err().expect("expected profile_locked");
+    assert!(err.to_string().contains("profile_locked"));
+    service.shutdown().await.unwrap();
+}
+
+fn read_disc(root: &std::path::Path) -> apollo_core::wire::Discovery {
+    apollo_client::profile::read_discovery(root).unwrap()
+}
