@@ -34,19 +34,9 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 
 ### C1. Runtime boot
 
-After C0. Owns the Cargo workspace, `crates/core/`, `crates/client/`, `crates/service/`, `apps/cli/` and synthetic profiles.
-
-At `189485b`, Cursor and Gemini reported 38 passing Windows tests under default parallel execution, release test compilation and the contract verifier. The coordinator verified the Gemini terminal result for that SHA and reran the focused read-only row 10 test. Its counter quiet window reduces the readiness probe race. Gemini replaced row 9's process-wide fault injection with a real Windows replacement refusal and added CLI status after crash restart in `adb40ed`. The coordinator followed up with exclusive staging creation and a collision regression test to ensure failed creation preserves an existing staging file. The C1 matrix passed 12 tests in debug and 12 in release. All 38 workspace tests passed in parallel.
-
-At `aafd948`, Gemini and the coordinator verified the [Windows acceptance matrix](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) with 13 tests in debug, 13 in release and 39 workspace tests. Row 4a uses Windows Authz on the published descriptor with owner, modeled non-owner and positive control decisions. Row 4b checks live authenticated HTTPS behavior and error responses. The [optional two-account check](docs/c1-windows-verification.md) was not run. The in-flight mutation case in row 10 gates C2.1, when the first executable mutation is available.
-
-Commit `86c1aaa` writes and syncs the full staged file through the original protected handle. Discovery and profile metadata return write or sync failures before publication. The fresh release build, all 37 Windows tests, formatting, Clippy, and the contract verifier passed. An OS-reported sync error was not injected.
-
-- [x] **C1.1** Create the workspace and add Rust round-trips for frozen payloads. The `contract_examples` suite passed at `3c0f331`.
-- [x] **C1.2** Implement `serve`, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. The Windows matrix passed at `aafd948`, including the single-account Authz and live HTTPS checks.
-- [x] **C1.3** Implement service status and capabilities plus the CLI status command. Lifecycle and CLI suites passed at `189485b`. Cursor refreshed the single Windows preview at `artifacts/apollo-v1.0.0/` and reported preserving `data/`. The coordinator matched the release and preview executable hashes and ran the preview from an empty external working directory with a disposable sibling data root. Status, capabilities, clean shutdown, reopening the same profile with a new instance, and typed failures for inaccessible explicit roots passed. The caller directory remained empty.
-
-At C1 closeout the shared preview was refreshed to the `aafd948` release executable after a disposable smoke from a separate working directory. The existing preview data root was preserved. The coordinator refreshed the repository map, checked the engineering document links and module ownership, and removed superseded local logs and scripts. The preview, profile data, binaries, discovery records and temporary reports are excluded from Git.
+- [x] **C1.1** Create the Rust workspace and verify frozen payload round-trips with `contract_examples`.
+- [x] **C1.2** Implement runtime startup, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. The [Windows acceptance matrix](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) passed 13 tests in each build profile and 39 across the workspace at `aafd948`. The [two-account runbook](docs/c1-windows-verification.md) remains optional.
+- [x] **C1.3** Verify CLI status, capabilities, shutdown and restart. Publish the `aafd948` Windows preview at `artifacts/apollo-v1.0.0/` after smoke testing from a separate working directory. Preserve the existing `data/` root and complete the C1 workspace cleanup.
 
 ### C2. Durable runs
 
