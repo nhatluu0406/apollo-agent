@@ -610,11 +610,15 @@ pub mod win {
                 create_protected_directory(parent)?;
             }
         }
-        let mut file = create_protected_file_handle(path, CREATE_NEW)?;
+        let mut file = create_new_protected_file(path)?;
         file.write_all(bytes)
             .map_err(|e| ClientError::api("profile_acl_unsafe", format!("write file: {e}")))?;
         file.sync_all()
             .map_err(|e| ClientError::api("profile_acl_unsafe", format!("flush file: {e}")))
+    }
+
+    pub fn create_new_protected_file(path: &Path) -> Result<std::fs::File, ClientError> {
+        create_protected_file_handle(path, CREATE_NEW)
     }
 
     pub fn open_protected_owner_lock(path: &Path) -> Result<std::fs::File, ClientError> {

@@ -656,10 +656,30 @@ async fn matrix_9_discovery_replace_failure_keeps_prior_record() {
     let before = profile::read_discovery(&root).unwrap();
     let endpoint_path = root.join("runtime").join("endpoint.json");
 
+    let existing_instance = Uuid::new_v4();
+    let existing_tmp = root
+        .join("runtime")
+        .join(format!("endpoint.{existing_instance}.tmp"));
+    std::fs::write(&existing_tmp, b"existing staging file").unwrap();
+    assert!(discovery::publish(
+        &root,
+        before.profile_id,
+        existing_instance,
+        before.port,
+        &before.tls_ca_cert_pem,
+        "collision-bearer",
+    )
+    .is_err());
+    assert_eq!(
+        std::fs::read(&existing_tmp).unwrap(),
+        b"existing staging file"
+    );
+
     let failed_instance = Uuid::new_v4();
     let later_instance = Uuid::new_v4();
     let stop = Arc::new(AtomicBool::new(false));
     let reads = Arc::new(AtomicUsize::new(0));
+    let blocker = open_replace_blocker(&endpoint_path);
     let mut reader_handles = Vec::new();
     for _ in 0..4 {
         let root_clone = root.clone();
@@ -668,7 +688,8 @@ async fn matrix_9_discovery_replace_failure_keeps_prior_record() {
         let expected_profile = before.profile_id;
         let prior_instance = before.instance_id;
         reader_handles.push(std::thread::spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while !stop.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
                 if let Ok(disc) = profile::read_discovery(&root_clone) {
                     assert_eq!(disc.profile_id, expected_profile);
                     assert_ne!(
@@ -686,7 +707,6 @@ async fn matrix_9_discovery_replace_failure_keeps_prior_record() {
         }));
     }
 
-    let blocker = open_replace_blocker(&endpoint_path);
     let ready = std::time::Instant::now();
     while reads.load(Ordering::Relaxed) == 0 {
         assert!(

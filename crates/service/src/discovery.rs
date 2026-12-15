@@ -1,7 +1,6 @@
 use std::fs;
 #[cfg(not(windows))]
-use std::fs::File;
-#[cfg(not(windows))]
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -10,29 +9,6 @@ use apollo_core::protocol::PROTOCOL_VERSION;
 use apollo_core::wire::Discovery;
 use chrono::Utc;
 use uuid::Uuid;
-
-struct TempFileCleanup<'a> {
-    path: &'a Path,
-    armed: bool,
-}
-
-impl<'a> TempFileCleanup<'a> {
-    fn new(path: &'a Path) -> Self {
-        Self { path, armed: true }
-    }
-
-    fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for TempFileCleanup<'_> {
-    fn drop(&mut self) {
-        if self.armed {
-            let _ = fs::remove_file(self.path);
-        }
-    }
-}
 
 pub fn publish(
     data_root: &Path,
@@ -59,20 +35,25 @@ pub fn publish(
         pid: std::process::id(),
     };
     let bytes = serde_json::to_vec_pretty(&doc)?;
-    let mut cleanup = TempFileCleanup::new(&tmp);
     #[cfg(windows)]
-    {
-        apollo_client::profile::win::write_protected_file(&tmp, &bytes)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    }
+    let mut file = apollo_client::profile::win::create_new_protected_file(&tmp)
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     #[cfg(not(windows))]
-    {
-        let mut file = File::create(&tmp).with_context(|| format!("write {}", tmp.display()))?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .with_context(|| format!("create {}", tmp.display()))?;
+    let published = (|| {
         file.write_all(&bytes)?;
         file.sync_all()?;
+        drop(file);
+        replace_file(&tmp, &dest)
+    })();
+    if published.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    replace_file(&tmp, &dest)?;
-    cleanup.disarm();
+    published?;
     Ok(dest)
 }
 
