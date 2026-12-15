@@ -36,9 +36,11 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 
 After C0. Owns the Cargo workspace, `crates/core/`, `crates/service/`, `apps/cli/` and synthetic profiles.
 
-Cursor and Gemini reviewed candidate `e7079e8`. The coordinator reran the Windows gates and passed 32 tests at `8f27260`, including the release smoke from another working directory. That revision adds shared typed diagnostics for a file used as an explicit root or blocking its ancestor path. Both `serve` and `status` return exit 3 with `profile_acl_unsafe` and leave the fixture unchanged.
+The coordinator reran the Windows gates at `4034470`. All 37 tests passed, and a fresh release build passed the smoke from another working directory. The suite covers disjoint client bootstrap minors (7), clean restart and old-bearer rejection (8), and discovery overwrite under concurrent readers (9). The invalid explicit-root diagnosis from `8f27260` remains covered. The Gemini wrapper returned BLOCKED at `4034470` because headless command permission was denied.
 
-[Windows acceptance](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) remains open for a second standard Windows user (4a/4b), client bootstrap with disjoint minors (7), old-bearer rejection after clean restart and CLI status after restart (8), direct atomic overwrite under concurrent readers (9), and a live wrong-profile listener plus in-flight mutation replay evidence (10). The mutation case needs an executable mutation path. Resolve the gate order explicitly before starting C2. The shared preview still contains the `4056fcd` review candidate.
+[Windows acceptance](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) still needs a second standard Windows user (4a/4b). Row 10 covers wrong-profile rejection before bootstrap in code and exercises the typed error against a live other profile. The fixture does not directly count connections or requests during rediscovery. In-flight mutation replay needs an executable mutation path. Resolve the gate order explicitly before starting C2. The shared preview still contains the `4056fcd` review candidate.
+
+Review follow-up: the protected-file writer discards the Windows flush result. Discovery and the new profile metadata writer must propagate write and flush failures before publishing the staged file.
 
 - [x] **C1.1** Create the workspace and add Rust round-trips for frozen payloads. The `contract_examples` suite passed at `3c0f331`.
 - [ ] **C1.2** Implement `serve`, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. Test first-start races, data-root isolation, cross-user access, stale and pooled rebound connections, invalid Host/Origin and protocol mismatch.
