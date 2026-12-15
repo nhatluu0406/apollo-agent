@@ -38,17 +38,23 @@ impl ValidatedDecisionResponse {
     }
 }
 
-/// Strictly parses a `DecisionResponse` JSON payload, rejecting duplicate keys,
-/// unknown fields, and invalid action/option combinations.
-pub fn parse_decision_response_json_strict(
-    bytes: &[u8],
-) -> Result<ValidatedDecisionResponse, RunError> {
+/// Strictly parses a JSON payload, rejecting duplicate object keys and trailing data.
+pub fn parse_json_strict_no_duplicate_keys(bytes: &[u8]) -> Result<Value, RunError> {
     let mut de = serde_json::Deserializer::from_slice(bytes);
     let value = NoDuplicateKeysValue
         .deserialize(&mut de)
         .map_err(|e| RunError::InvalidRequest(format!("invalid JSON: {e}")))?;
     de.end()
         .map_err(|e| RunError::InvalidRequest(format!("trailing JSON data: {e}")))?;
+    Ok(value)
+}
+
+/// Strictly parses a `DecisionResponse` JSON payload, rejecting duplicate keys,
+/// unknown fields, and invalid action/option combinations.
+pub fn parse_decision_response_json_strict(
+    bytes: &[u8],
+) -> Result<ValidatedDecisionResponse, RunError> {
+    let value = parse_json_strict_no_duplicate_keys(bytes)?;
 
     let obj = value.as_object().ok_or_else(|| {
         RunError::InvalidRequest("decision response must be a JSON object".into())
@@ -197,6 +203,77 @@ pub struct ComparisonSummary {
     pub shared_lines: usize,
     pub removed_lines: usize,
     pub added_lines: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComparisonDiffLine {
+    pub line_number: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComparisonDraft {
+    pub summary: ComparisonSummary,
+    pub removed: Vec<ComparisonDiffLine>,
+    pub added: Vec<ComparisonDiffLine>,
+    pub citations: Vec<Citation>,
+}
+
+/// Renders a canonical `# Comparison Report` `StagedComparison` from the runtime's
+/// authoritative `goal` and pinned sources plus structured comparison findings.
+/// Both the deterministic Core comparison adapter and structured-output provider adapters
+/// share this single rendering implementation.
+pub fn render_comparison_report(
+    goal: &str,
+    left: &PinnedSource,
+    right: &PinnedSource,
+    draft: ComparisonDraft,
+) -> StagedComparison {
+    let mut md = String::new();
+    md.push_str("# Comparison Report\n\n");
+    md.push_str("## Goal\n\n");
+    md.push_str(goal);
+    md.push_str("\n\n## Sources\n\n");
+    md.push_str(&format!(
+        "1. `{}` (ref: `{}`, sha256: `{}`)\n",
+        left.source_id, left.ref_id, left.sha256
+    ));
+    md.push_str(&format!(
+        "2. `{}` (ref: `{}`, sha256: `{}`)\n",
+        right.source_id, right.ref_id, right.sha256
+    ));
+    md.push_str("\n## Summary\n\n");
+    md.push_str(&format!(
+        "- Shared lines: {}\n- Removed from first revision: {}\n- Added in second revision: {}\n",
+        draft.summary.shared_lines, draft.summary.removed_lines, draft.summary.added_lines
+    ));
+    md.push_str("\n## Differences\n\n");
+    if draft.removed.is_empty() && draft.added.is_empty() {
+        md.push_str("No textual differences between the two pinned revisions.\n");
+    } else {
+        for line in &draft.removed {
+            md.push_str(&format!("- [L{}] {}\n", line.line_number, line.text));
+        }
+        for line in &draft.added {
+            md.push_str(&format!("+ [L{}] {}\n", line.line_number, line.text));
+        }
+    }
+    md.push_str("\n## Citations\n\n");
+    for c in &draft.citations {
+        md.push_str(&format!(
+            "- [{}:L{}] {}\n",
+            c.ref_id, c.line_number, c.excerpt
+        ));
+    }
+
+    let report_bytes = md.into_bytes();
+    let report_sha256 = sha256_hex(&report_bytes);
+    StagedComparison {
+        report_bytes,
+        report_sha256,
+        summary: draft.summary,
+        citations: draft.citations,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -371,51 +448,25 @@ pub fn compare_pinned_sources(
         }
     }
 
-    let mut md = String::new();
-    md.push_str("# Comparison Report\n\n");
-    md.push_str("## Goal\n\n");
-    md.push_str(goal);
-    md.push_str("\n\n## Sources\n\n");
-    md.push_str(&format!(
-        "1. `{}` (ref: `{}`, sha256: `{}`)\n",
-        left.source_id, left.ref_id, left.sha256
-    ));
-    md.push_str(&format!(
-        "2. `{}` (ref: `{}`, sha256: `{}`)\n",
-        right.source_id, right.ref_id, right.sha256
-    ));
-    md.push_str("\n## Summary\n\n");
-    md.push_str(&format!(
-        "- Shared lines: {}\n- Removed from first revision: {}\n- Added in second revision: {}\n",
-        summary.shared_lines, summary.removed_lines, summary.added_lines
-    ));
-    md.push_str("\n## Differences\n\n");
-    if removed.is_empty() && added.is_empty() {
-        md.push_str("No textual differences between the two pinned revisions.\n");
-    } else {
-        for (line_no, line) in &removed {
-            md.push_str(&format!("- [L{line_no}] {line}\n"));
-        }
-        for (line_no, line) in &added {
-            md.push_str(&format!("+ [L{line_no}] {line}\n"));
-        }
-    }
-    md.push_str("\n## Citations\n\n");
-    for c in &citations {
-        md.push_str(&format!(
-            "- [{}:L{}] {}\n",
-            c.ref_id, c.line_number, c.excerpt
-        ));
-    }
-
-    let report_bytes = md.into_bytes();
-    let report_sha256 = sha256_hex(&report_bytes);
-    Ok(StagedComparison {
-        report_bytes,
-        report_sha256,
+    let draft = ComparisonDraft {
         summary,
+        removed: removed
+            .into_iter()
+            .map(|(line_number, text)| ComparisonDiffLine {
+                line_number,
+                text: text.to_string(),
+            })
+            .collect(),
+        added: added
+            .into_iter()
+            .map(|(line_number, text)| ComparisonDiffLine {
+                line_number,
+                text: text.to_string(),
+            })
+            .collect(),
         citations,
-    })
+    };
+    Ok(render_comparison_report(goal, left, right, draft))
 }
 
 fn first_citation_line<'a>(lines: &[&'a str]) -> (usize, &'a str) {

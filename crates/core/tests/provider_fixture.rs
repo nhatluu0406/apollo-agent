@@ -2,7 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use apollo_core::comparison::{
-    verify_staged_comparison, Citation, ComparisonSummary, StagedComparison,
+    render_comparison_report, verify_staged_comparison, Citation, ComparisonDiffLine,
+    ComparisonDraft, ComparisonSummary, StagedComparison,
 };
 use apollo_core::sources::{sha256_hex, PinnedSource, MEDIA_TYPE_MARKDOWN};
 use serde::Deserialize;
@@ -154,51 +155,27 @@ fn render_staged_comparison(
         });
     }
 
-    let mut md = String::new();
-    md.push_str("# Comparison Report\n\n");
-    md.push_str("## Goal\n\n");
-    md.push_str(goal);
-    md.push_str("\n\n## Sources\n\n");
-    md.push_str(&format!(
-        "1. `{}` (ref: `{}`, sha256: `{}`)\n",
-        left.source_id, left.ref_id, left.sha256
-    ));
-    md.push_str(&format!(
-        "2. `{}` (ref: `{}`, sha256: `{}`)\n",
-        right.source_id, right.ref_id, right.sha256
-    ));
-    md.push_str("\n## Summary\n\n");
-    md.push_str(&format!(
-        "- Shared lines: {}\n- Removed from first revision: {}\n- Added in second revision: {}\n",
-        parsed.summary.shared_lines, parsed.summary.removed_lines, parsed.summary.added_lines
-    ));
-    md.push_str("\n## Differences\n\n");
-    if parsed.removed.is_empty() && parsed.added.is_empty() {
-        md.push_str("No textual differences between the two pinned revisions.\n");
-    } else {
-        for line in &parsed.removed {
-            md.push_str(&format!("- [L{}] {}\n", line.line_number, line.text));
-        }
-        for line in &parsed.added {
-            md.push_str(&format!("+ [L{}] {}\n", line.line_number, line.text));
-        }
-    }
-    md.push_str("\n## Citations\n\n");
-    for c in &citations {
-        md.push_str(&format!(
-            "- [{}:L{}] {}\n",
-            c.ref_id, c.line_number, c.excerpt
-        ));
-    }
-
-    let report_bytes = md.into_bytes();
-    let report_sha256 = sha256_hex(&report_bytes);
-    Ok(StagedComparison {
-        report_bytes,
-        report_sha256,
+    let draft = ComparisonDraft {
         summary: parsed.summary,
+        removed: parsed
+            .removed
+            .iter()
+            .map(|l| ComparisonDiffLine {
+                line_number: l.line_number,
+                text: l.text.clone(),
+            })
+            .collect(),
+        added: parsed
+            .added
+            .iter()
+            .map(|l| ComparisonDiffLine {
+                line_number: l.line_number,
+                text: l.text.clone(),
+            })
+            .collect(),
         citations,
-    })
+    };
+    Ok(render_comparison_report(goal, left, right, draft))
 }
 
 fn load_pinned_sources(fixture: &Value) -> (String, Vec<PinnedSource>) {

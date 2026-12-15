@@ -174,6 +174,28 @@ impl StateStore {
         self.inner.clock.now()
     }
 
+    /// Returns `true` if `stop` has been persisted for `run_id` or the store is closed.
+    pub fn is_run_cancel_requested(&self, run_id: Uuid) -> bool {
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return true;
+        }
+        let guard = match self.inner.conn.lock() {
+            Ok(g) => g,
+            Err(_) => return true,
+        };
+        let Some(conn) = guard.as_ref() else {
+            return true;
+        };
+        let flag: Option<i64> = conn
+            .query_row(
+                "SELECT cancel_requested FROM runs WHERE run_id = ?1",
+                params![run_id.to_string()],
+                |row| row.get(0),
+            )
+            .ok();
+        flag.unwrap_or(0) != 0
+    }
+
     pub fn profile_id(&self) -> Uuid {
         self.inner.profile_id
     }

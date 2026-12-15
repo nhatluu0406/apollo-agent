@@ -436,6 +436,7 @@ async fn decision_expiry_stop_and_waiting_restart_with_controlled_clock() {
         executor_config: ExecutorConfig {
             decision_ttl: ChronoDuration::seconds(60),
             hooks: None,
+            ..Default::default()
         },
         ..Default::default()
     };

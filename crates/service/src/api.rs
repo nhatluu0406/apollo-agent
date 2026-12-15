@@ -381,6 +381,7 @@ async fn stop_run(
             );
         }
     };
+    ctx.work_notify.notify_waiters();
 
     if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
         if fault.take_if_kind(MutationFaultKind::DropAfterCommit) {

@@ -13,6 +13,7 @@ use chrono::Duration as ChronoDuration;
 use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
+use crate::provider::{OpenAiResponsesAdapter, ProviderError};
 use crate::sources::{read_retained_blob, resolve_and_pin_source};
 use crate::store::{PinnedEvidenceRecord, StateStore};
 
@@ -40,6 +41,9 @@ pub trait ExecutionHooks: Send + Sync {
 pub struct ExecutorConfig {
     pub decision_ttl: ChronoDuration,
     pub hooks: Option<Arc<dyn ExecutionHooks>>,
+    /// Optional service-owned structured-output provider adapter (C5.2).
+    /// `None` preserves the deterministic Core comparison workflow as the default.
+    pub provider: Option<OpenAiResponsesAdapter>,
 }
 
 impl Default for ExecutorConfig {
@@ -47,6 +51,7 @@ impl Default for ExecutorConfig {
         Self {
             decision_ttl: ChronoDuration::seconds(DEFAULT_DECISION_TTL_SECS),
             hooks: None,
+            provider: None,
         }
     }
 }
@@ -69,8 +74,16 @@ pub fn spawn_executor(
             let store_clone = store.clone();
             let root_clone = data_root.clone();
             let cfg_clone = config.clone();
+            let notify_clone = Arc::clone(&work_notify);
+            let shutdown_clone = shutdown_rx.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                process_pending_work(&store_clone, &root_clone, &cfg_clone);
+                process_pending_work(
+                    &store_clone,
+                    &root_clone,
+                    &cfg_clone,
+                    &notify_clone,
+                    &shutdown_clone,
+                );
             })
             .await;
 
@@ -101,7 +114,13 @@ async fn wait_shutdown(rx: &mut watch::Receiver<bool>) {
     }
 }
 
-fn process_pending_work(store: &StateStore, data_root: &Path, config: &ExecutorConfig) {
+fn process_pending_work(
+    store: &StateStore,
+    data_root: &Path,
+    config: &ExecutorConfig,
+    work_notify: &Arc<Notify>,
+    shutdown_rx: &watch::Receiver<bool>,
+) {
     if store.is_closed() {
         return;
     }
@@ -113,14 +132,21 @@ fn process_pending_work(store: &StateStore, data_root: &Path, config: &ExecutorC
     };
 
     for run_id in runnable {
-        if store.is_closed() {
+        if store.is_closed() || *shutdown_rx.borrow() {
             break;
         }
-        execute_one_run(store, data_root, run_id, config);
+        execute_one_run(store, data_root, run_id, config, work_notify, shutdown_rx);
     }
 }
 
-fn execute_one_run(store: &StateStore, data_root: &Path, run_id: Uuid, config: &ExecutorConfig) {
+fn execute_one_run(
+    store: &StateStore,
+    data_root: &Path,
+    run_id: Uuid,
+    config: &ExecutorConfig,
+    work_notify: &Arc<Notify>,
+    shutdown_rx: &watch::Receiver<bool>,
+) {
     let ctx = match store.load_run_execution_context(run_id) {
         Ok(c) => c,
         Err(_) => return,
@@ -276,13 +302,90 @@ fn execute_one_run(store: &StateStore, data_root: &Path, run_id: Uuid, config: &
         },
     };
 
-    // 5. Run deterministic Core comparison adapter (outside SQLite write lock).
-    let mut staged = match compare_pinned_sources(&ctx.goal, &pin0, &pin1) {
-        Ok(s) => s,
-        Err(_) => {
-            let _ =
-                store.settle_run_terminal(run_id, RunState::Failed, "internal_error", Vec::new());
-            return;
+    // 5. Run comparison adapter (outside SQLite write lock).
+    //    Deterministic Core comparison remains the default when `config.provider` is `None`.
+    let mut staged = match &config.provider {
+        None => match compare_pinned_sources(&ctx.goal, &pin0, &pin1) {
+            Ok(s) => s,
+            Err(_) => {
+                let _ = store.settle_run_terminal(
+                    run_id,
+                    RunState::Failed,
+                    "internal_error",
+                    Vec::new(),
+                );
+                return;
+            }
+        },
+        Some(adapter) => {
+            if store.is_run_cancel_requested(run_id) || *shutdown_rx.borrow() {
+                if store.is_run_cancel_requested(run_id) {
+                    let _ = store.settle_run_terminal(
+                        run_id,
+                        RunState::Cancelled,
+                        "stop_requested",
+                        Vec::new(),
+                    );
+                }
+                return;
+            }
+            let store_for_cancel = store.clone();
+            let notify_for_cancel = Arc::clone(work_notify);
+            let mut shutdown_for_cancel = shutdown_rx.clone();
+            let cancel_fut = async move {
+                loop {
+                    if store_for_cancel.is_run_cancel_requested(run_id)
+                        || *shutdown_for_cancel.borrow()
+                    {
+                        return;
+                    }
+                    let notified = notify_for_cancel.notified();
+                    tokio::pin!(notified);
+                    tokio::select! {
+                        biased;
+                        _ = wait_shutdown(&mut shutdown_for_cancel) => return,
+                        _ = &mut notified => {}
+                        _ = tokio::time::sleep(Duration::from_millis(15)) => {}
+                    }
+                }
+            };
+            let result = tokio::runtime::Handle::current().block_on(
+                adapter.compare_pinned_sources(run_id, &ctx.goal, &pin0, &pin1, cancel_fut),
+            );
+            // Re-check Stop after the provider returns so any late output is discarded.
+            if store.is_run_cancel_requested(run_id) {
+                let _ = store.settle_run_terminal(
+                    run_id,
+                    RunState::Cancelled,
+                    "stop_requested",
+                    Vec::new(),
+                );
+                return;
+            }
+            if *shutdown_rx.borrow() || store.is_closed() {
+                return;
+            }
+            match result {
+                Ok(s) => s,
+                Err(ProviderError::Cancelled) => {
+                    let _ = store.settle_run_terminal(
+                        run_id,
+                        RunState::Cancelled,
+                        "stop_requested",
+                        Vec::new(),
+                    );
+                    return;
+                }
+                Err(err) => {
+                    let _ = store.settle_run_terminal(
+                        run_id,
+                        RunState::Failed,
+                        err.outcome_reason(),
+                        Vec::new(),
+                    );
+                    return;
+                }
+            }
         }
     };
 
