@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C5.2 accepted offline. C5.3 is next in Core on `dev/v1.0.0` and requires destination approval before live traffic. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference.
+Status: C5.2 accepted offline on `dev/v1.0.0`. X1.1 is the next agent integration subtask. C5.3 awaits approval for a separate live OpenAI smoke. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference.
 
 ## Scope and non-goals
 
@@ -70,13 +70,13 @@ After C4. High risk, sequential. Owns one scoped structured-output adapter. The 
 
 - [x] **C5.1** Select OpenAI Responses with pinned `gpt-5.4-mini-2026-03-17` for offline qualification. The [provider decision](docs/c5-provider-decision.md) and four `provider_fixture` tests were accepted at `44ce93f`. Destination approval and live qualification remain in C5.3. Host-tool adapters wait for X1.
 - [x] **C5.2** Qualify the service-owned OpenAI Responses adapter through loopback replay. Accepted at `2162dd1` with seven `provider_adapter` tests and 26 comparison and recovery tests. Covers scoped input, exact evidence, failure without publication, redaction, CLI Stop and request teardown. The deterministic workflow remains the default.
-- [ ] **C5.3** Run one opt-in Windows smoke with synthetic inputs after the destination is approved. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline.
+- [ ] **C5.3** Run one opt-in Windows smoke with synthetic inputs after the OpenAI destination is approved. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline. X1 can proceed from the offline C5.2 baseline.
 
 ## Later slices
 
 ### D1. Desktop Core
 
-After C4. The deterministic Core flow can qualify while C5 is in progress. Exposing a live provider requires C5 acceptance. Desktop owns `apps/desktop/` and its screen contract. Shared read API changes must be sequenced with other Core changes.
+After C4. The deterministic Core flow can qualify independently of C5. Exposing the live C5 provider requires C5.3 acceptance. The Agents screen depends on the X1 service and CLI gates. Desktop owns `apps/desktop/` and its screen contract. Shared read API changes must be sequenced with other Core changes.
 
 - [ ] **D1.0** Map Home/submit, run details, decision, History, report/evidence and runner status to the [Core API](contracts/v1/api-cli.md) in a desktop screen contract. Record route inputs, durable IDs, errors, acceptance journeys and local theme/language preferences. The current API opens runs by ID and accepts registered source IDs. A shared History list or source picker needs dedicated read operations. If the approved journeys require either, review the smallest contract addition and qualify it through CLI and service tests before connecting the screen. Use [Claude's design](docs/v0-design-review.md) as the UX reference.
 - [ ] **D1.1** Build the Tauri 2 shell and typed Rust bridge over the shared client. Verify Rust/renderer payloads against golden examples, profile and ID parity with CLI, attach and version mismatch, cursor resume and snapshot fallback, and window close/reopen while the independent service continues. Keep credentials in Rust, constrain IPC to Core commands and place WebView2 data beneath the selected profile root.
@@ -100,16 +100,19 @@ After C4. High risk, sequential wire/migration ownership.
 - [ ] **S1.3** Prove two exact occurrence reports with GUI closed and runner active before enabling native schedules.
 - [ ] **S1.4** If native schedules are selected, integrate them after S1.3 and the Desktop Core gate. Verify runner status, Pause/Resume versus Stop of an occurrence, missed-run behavior and exact occurrence links in WebView2.
 
-### X1. Optional execution
+### X1. CLI agents
 
-After a qualified Core adapter and cancellation. High risk. Select capabilities according to release scope.
+After C5.2 and Core cancellation qualification. High risk, sequential. Codex CLI, Antigravity (`agy`) and Claude Code are v1.0.0 release requirements, as described by the [v0 architecture](artifacts/apollo-v0/docs/apollo-v0/ARCHITECTURE.md) and [agent decisions](artifacts/apollo-v0/docs/apollo-v0/DECISIONS.md). The service owns execution and policy. The CLI and Desktop share the agent and run contracts. Full Manager routing, provider fallback, Labs, skill installation and MCP have separate scope and acceptance decisions.
 
-- [ ] **X1.1** Qualify local spend admission, reservation, reconciliation and cancellation before fallback or workers.
-- [ ] **X1.2** Freeze and qualify separate contracts for selected workers, Skills registry, MCP and Labs. Test effective grants, restart, exact evidence and Windows containment and cleanup where tools execute.
+- [ ] **X1.1** Freeze the worker and agent contract before live execution. Record supported protocol and capability evidence per CLI, installed/sign-in status, approved destinations, project grants, per-run native tool and skill controls, usage/admission, normalized events, receipts and Windows process supervision. Verify schema examples and offline transcripts for access denial, missing login, unknown capability, Stop and restart. Record any tool boundary that blocks a live adapter.
+- [ ] **X1.2** Qualify Codex CLI as Coder. Run a synthetic scoped goal through the Apollo service and CLI on Windows. Verify detected version and sign-in, approved data scope, process-tree Stop, independent result checks and exact evidence after reconnect or restart.
+- [ ] **X1.3** Qualify Antigravity (`agy`) as Researcher against the same Windows service and CLI gate with its own protocol, sign-in and usage evidence. Verify a scoped research goal and exact source citations. A Gemini CLI run cannot substitute for `agy` evidence.
+- [ ] **X1.4** Qualify Claude Code as Reviewer against the same Windows service and CLI gate with its own protocol, sign-in and usage evidence. Verify scoped review and checked findings with exact evidence.
+- [ ] **X1.5** Connect the native Agents screen after D1 and X1.2–X1.4. Verify in WebView2 that each of the three profiles shows service-reported availability, submits to the selected adapter and reopens the same attempt and evidence as the CLI.
 
 ### R1. Release
 
-After agreement on stable scope and all selected feature/native gates. High risk. Deliver one portable ZIP for the selected Windows target. The bundle contains runnable binaries and an explicit launch entry point. It creates local profile data on first launch and ships without a populated profile.
+After agreement on stable scope, X1 acceptance and all other selected feature/native gates. High risk. Deliver one portable ZIP for the selected Windows target. The bundle contains runnable binaries and an explicit launch entry point. It creates local profile data on first launch and ships without a populated profile. Document supported external CLI versions and sign-in prerequisites.
 
 - [ ] **R1.1** Extract to a supported local NTFS folder and launch as a standard user from another working directory. Resolve the sibling `data/` root for CLI, runner and Desktop, including WebView2 data. Verify the portable launcher uses an explicit root and creates no Installed Apps registration, Windows service, startup entries or separate Apollo profile. For Desktop, test the documented WebView2 prerequisite and missing-runtime behavior. Verify binary replacement preserves `data/`, and verify backup/restore and rollback across schema changes, diagnostics and exact evidence. Keep schedules paused during restore if included.
 - [ ] **R1.2** Record release evidence and confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
