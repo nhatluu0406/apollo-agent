@@ -22,6 +22,7 @@ if ([string]::IsNullOrWhiteSpace($brief)) {
 $agy = Get-Command agy -CommandType Application -ErrorAction Stop | Select-Object -First 1
 
 Push-Location (Join-Path $PSScriptRoot '..')
+$reviewLock = $null
 try {
     $sha = git rev-parse --verify "$Candidate^{commit}"
     if ($LASTEXITCODE -ne 0) { throw "Unknown candidate commit $Candidate." }
@@ -34,8 +35,12 @@ try {
 
     $reports = Join-Path (Get-Location) 'state/reports'
     New-Item -ItemType Directory -Path $reports -Force | Out-Null
-    $stdout = Join-Path $reports 'agy-events.jsonl'
-    $stderr = Join-Path $reports 'agy-stderr.log'
+    try {
+        $reviewLock = [System.IO.File]::Open(
+            (Join-Path $reports 'gemini-review.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    } catch [System.IO.IOException] {
+        throw 'Could not acquire the Gemini report lock. Confirm no review is already running.'
+    }
     $report = Join-Path $reports 'gemini.md'
 
     $prompt = @"
@@ -55,7 +60,10 @@ $brief
     $request = @{ event = 'user'; message = @{ content = $prompt } } | ConvertTo-Json -Compress
 
     # Explicit UTF-8 without BOM keeps Windows PowerShell from altering the JSON input stream.
-    $inputPath = Join-Path $reports ('agy-input-' + [guid]::NewGuid() + '.jsonl')
+    $capture = Join-Path $reports ('agy-' + [guid]::NewGuid())
+    $inputPath = "$capture-input.jsonl"
+    $stdout = "$capture-events.jsonl"
+    $stderr = "$capture-stderr.log"
     $blocker = $null
     try {
         [System.IO.File]::WriteAllText($inputPath, $request + "`n", [System.Text.UTF8Encoding]::new($false))
@@ -87,32 +95,38 @@ $brief
         $blocker = "Antigravity exited with code $runExit. See agy-stderr.log."
     } elseif (-not $blocker) {
         try {
-            $result = Get-Content -LiteralPath $stdout -Encoding UTF8 | ForEach-Object {
+            $results = @(Get-Content -LiteralPath $stdout -Encoding UTF8 | ForEach-Object {
                 $event = ConvertFrom-Json -InputObject $_
                 if ($event.event -eq 'result') { $event.result }
-            } | Select-Object -Last 1
+            })
         } catch {
-            $blocker = 'Antigravity did not return valid JSON events. See agy-events.jsonl and agy-stderr.log.'
+            $blocker = 'Antigravity returned a malformed event stream. See agy-events.jsonl and agy-stderr.log.'
         }
         if (-not $blocker) {
             $pattern = "\AVERDICT: (PASS|FAIL|BLOCKED)\r?\nSHA: $sha\r?\n\s*\S"
-            if ($result.status -ne 'SUCCESS' -or ([string]$result.response).Trim() -cnotmatch $pattern) {
+            if ($results.Count -gt 1) {
+                $blocker = 'Antigravity returned multiple terminal results for one review. See agy-events.jsonl.'
+            } elseif ($results.Count -eq 0 -or $results[0].status -ne 'SUCCESS' -or
+                ([string]$results[0].response).Trim() -cnotmatch $pattern) {
                 $blocker = 'Gemini did not return a complete review for this SHA. See agy-events.jsonl and agy-stderr.log.'
             } else {
                 $verdict = $Matches[1]
-                $result.response.Trim() | Set-Content -LiteralPath $report -Encoding UTF8
+                $results[0].response.Trim() | Set-Content -LiteralPath $report -Encoding UTF8
             }
         }
     }
 
     if ($blocker) {
-        @("VERDICT: BLOCKED", "SHA: $sha", '', $blocker) |
+        @("VERDICT: BLOCKED", "SHA: $sha", '', "Runner diagnostic: $blocker") |
             Set-Content -LiteralPath $report -Encoding UTF8
         $verdict = 'BLOCKED'
     }
+    Move-Item -LiteralPath $stdout -Destination (Join-Path $reports 'agy-events.jsonl') -Force
+    Move-Item -LiteralPath $stderr -Destination (Join-Path $reports 'agy-stderr.log') -Force
     Write-Output "$verdict $sha state/reports/gemini.md"
     if ($verdict -ne 'PASS') { exit 1 }
     exit 0
 } finally {
+    if ($null -ne $reviewLock) { $reviewLock.Dispose() }
     Pop-Location
 }
