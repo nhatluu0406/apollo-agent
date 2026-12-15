@@ -219,11 +219,31 @@ async fn acl_drift_rejected() {
         .status()
         .expect("icacls");
     assert!(status.success());
+    let drifted = std::process::Command::new("icacls")
+        .arg(&root)
+        .output()
+        .expect("icacls read");
+    assert!(drifted.status.success());
+    let drift_mark = String::from_utf8_lossy(&drifted.stdout);
+    assert!(
+        drift_mark.contains("Users") && drift_mark.contains("(M)"),
+        "drift marker missing before retry: {drift_mark}"
+    );
     let err = start_service(&root)
         .await
         .err()
         .expect("expected acl failure");
     assert!(err.to_string().contains("profile_acl_unsafe"));
+    let after = std::process::Command::new("icacls")
+        .arg(&root)
+        .output()
+        .expect("icacls read after");
+    assert!(after.status.success());
+    let after_mark = String::from_utf8_lossy(&after.stdout);
+    assert!(
+        after_mark.contains("Users") && after_mark.contains("(M)"),
+        "ACL was rewritten after rejection: {after_mark}"
+    );
 }
 
 fn read_disc(root: &std::path::Path) -> apollo_core::wire::Discovery {

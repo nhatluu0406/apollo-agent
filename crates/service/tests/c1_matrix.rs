@@ -3,14 +3,36 @@
 //! C1 Windows acceptance matrix checks (in-process / synthetic where noted).
 
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use apollo_client::connect::ApiClient;
 use apollo_client::profile;
-use apollo_core::wire::Discovery;
+use apollo_core::protocol::{Range, Version};
+use apollo_core::wire::{Discovery, ServiceState, Status};
 use apollo_service::bootstrap::{start_service, RunningService};
 use reqwest::header::{AUTHORIZATION, HOST};
 use tempfile::tempdir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use uuid::Uuid;
+
+async fn prepare_mock_discovery_root(name: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join(name);
+    let service = start_service(&root).await.unwrap();
+    shutdown_with_deadline(service).await;
+    (dir, root)
+}
+
+fn write_discovery_file(root: &std::path::Path, disc: &Discovery) {
+    let bytes = serde_json::to_vec_pretty(disc).expect("serialize discovery");
+    apollo_client::profile::win::write_protected_file(
+        &root.join("runtime").join("endpoint.json"),
+        &bytes,
+    )
+    .expect("protected discovery write");
+}
 
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -79,7 +101,19 @@ async fn matrix_4b_api_rejections_same_user() {
     assert_eq!(code, reqwest::StatusCode::UNAUTHORIZED);
     assert!(body.contains("invalid_credential"));
 
-    let (code, _) = raw_get(&disc, &ca, |r| {
+    let (code, body) = raw_get(&disc, &ca, |r| {
+        r.header("X-Apollo-Instance-Id", instance.to_string())
+            .header("X-Apollo-Protocol-Version", "1.0")
+    })
+    .await;
+    assert_eq!(code, reqwest::StatusCode::UNAUTHORIZED);
+    assert!(body.contains("invalid_credential"));
+    assert!(
+        !body.contains(&bearer),
+        "response must not disclose bearer token"
+    );
+
+    let (code, body) = raw_get(&disc, &ca, |r| {
         r.header(AUTHORIZATION, format!("Bearer {bearer}"))
             .header("X-Apollo-Instance-Id", instance.to_string())
             .header("X-Apollo-Protocol-Version", "1.0")
@@ -87,6 +121,8 @@ async fn matrix_4b_api_rejections_same_user() {
     })
     .await;
     assert_eq!(code, reqwest::StatusCode::FORBIDDEN);
+    assert!(body.contains("invalid_host"));
+    assert!(!body.contains(&bearer));
 
     let (code, body) = raw_get(&disc, &ca, |r| {
         r.header(AUTHORIZATION, format!("Bearer {bearer}"))
@@ -233,6 +269,16 @@ async fn matrix_3_acl_drift_runtime_and_endpoint() {
         Err(e) => assert!(e.to_string().contains("profile_acl_unsafe")),
         Ok(_) => panic!("runtime drift must fail"),
     }
+    let after = Command::new("icacls")
+        .arg(&runtime)
+        .output()
+        .expect("icacls after rejection");
+    assert!(after.status.success());
+    let mark = String::from_utf8_lossy(&after.stdout);
+    assert!(
+        mark.contains("Users") && mark.contains("(M)"),
+        "runtime ACL was rewritten: {mark}"
+    );
 
     let dir2 = tempdir().unwrap();
     let root2 = dir2.path().join("acl-ep");
@@ -277,8 +323,27 @@ async fn matrix_6b_pooled_client_rediscovery_after_restart() {
 /// Matrix 11 — HTTP_PROXY set; ApiClient still reaches loopback (no_proxy).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn matrix_11_proxy_env_ignored_by_client() {
-    std::env::set_var("HTTP_PROXY", "http://127.0.0.1:9");
-    std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:9");
+    use std::net::Ipv4Addr;
+    use tokio::net::TcpListener;
+
+    let proxy_hits = Arc::new(AtomicUsize::new(0));
+    let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("proxy trap");
+    let proxy_port = proxy.local_addr().unwrap().port();
+    let hits = Arc::clone(&proxy_hits);
+    let proxy_task = tokio::spawn(async move {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Ok((_, _)) = proxy.accept().await {
+                hits.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+        .await
+        .ok();
+    });
+
+    std::env::set_var("HTTP_PROXY", format!("http://127.0.0.1:{proxy_port}"));
+    std::env::set_var("HTTPS_PROXY", format!("http://127.0.0.1:{proxy_port}"));
     let dir = tempdir().unwrap();
     let root = dir.path().join("no-proxy");
     let service = start_service(&root).await.unwrap();
@@ -290,4 +355,263 @@ async fn matrix_11_proxy_env_ignored_by_client() {
     shutdown_with_deadline(service).await;
     std::env::remove_var("HTTP_PROXY");
     std::env::remove_var("HTTPS_PROXY");
+    proxy_task.abort();
+    assert_eq!(
+        proxy_hits.load(Ordering::SeqCst),
+        0,
+        "client must not open proxy connections"
+    );
+}
+
+/// Matrix 11 — authenticated fixture redirect; zero connections to redirect target.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn matrix_11_redirect_target_not_contacted() {
+    use std::net::Ipv4Addr;
+    use std::sync::Arc;
+    use tokio::net::TcpListener;
+    use tokio_rustls::TlsAcceptor;
+
+    let redirect_hits = Arc::new(AtomicUsize::new(0));
+    let trap = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("redirect trap");
+    let trap_port = trap.local_addr().unwrap().port();
+    let hits = Arc::clone(&redirect_hits);
+    let trap_task = tokio::spawn(async move {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Ok((_, _)) = trap.accept().await {
+                hits.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+        .await
+        .ok();
+    });
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("mock bind");
+    let mock_port = listener.local_addr().unwrap().port();
+    let mut params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "redirect-fixture");
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = params.self_signed(&key).unwrap();
+    let key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
+    let cert_der = rustls::pki_types::CertificateDer::from(cert.der().to_vec());
+    let ca_pem = cert.pem();
+    apollo_client::crypto::ensure_rustls_provider();
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let cfg = rustls::ServerConfig::builder_with_provider(provider.into())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert_der], key_der)
+        .unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(cfg));
+    let redirect_to = format!("http://127.0.0.1:{trap_port}/trap");
+    let server = tokio::spawn(async move {
+        if let Ok((tcp, _)) = listener.accept().await {
+            if let Ok(mut tls) = acceptor.accept(tcp).await {
+                let mut buf = [0u8; 2048];
+                let n = tls.read(&mut buf).await.unwrap_or(0);
+                assert!(
+                    std::str::from_utf8(&buf[..n])
+                        .unwrap_or("")
+                        .contains("GET /v1/status"),
+                    "expected single status request, got {n} bytes"
+                );
+                let body = r#"{"data":{"profile_id":"00000000-0000-0000-0000-000000000000","instance_id":"00000000-0000-0000-0000-000000000000"}}"#;
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {redirect_to}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = tls.write_all(response.as_bytes()).await;
+            }
+        }
+    });
+
+    let (_dir, root) = prepare_mock_discovery_root("redirect").await;
+    let bearer = "fixture-bearer";
+    let disc = Discovery {
+        discovery_version: 1,
+        scheme: "https".into(),
+        host: "127.0.0.1".into(),
+        port: mock_port,
+        profile_id: Uuid::nil(),
+        instance_id: Uuid::nil(),
+        tls_ca_cert_pem: ca_pem,
+        bearer_token: bearer.into(),
+        protocol_version: Version { major: 1, minor: 0 },
+        started_at: chrono::Utc::now().to_rfc3339(),
+        pid: std::process::id(),
+    };
+    write_discovery_file(&root, &disc);
+    let err = match ApiClient::connect(&root).await {
+        Err(e) => e,
+        Ok(_) => panic!("redirect must not be followed"),
+    };
+    assert!(
+        err.code() == "transport_interrupted"
+            || err.code() == "invalid_request"
+            || err.code().contains("redirect"),
+        "code={}",
+        err.code()
+    );
+    server.await.expect("mock server");
+    trap_task.abort();
+    assert_eq!(
+        redirect_hits.load(Ordering::SeqCst),
+        0,
+        "redirect target must see zero connections"
+    );
+}
+
+/// Matrix 7 — client bootstrap rejects disjoint server protocol range (mock fixture).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn matrix_7_client_bootstrap_disjoint_range_rejected() {
+    use std::net::Ipv4Addr;
+    use std::sync::Arc;
+    use tokio::net::TcpListener;
+    use tokio_rustls::TlsAcceptor;
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("mock bind");
+    let mock_port = listener.local_addr().unwrap().port();
+    let profile_id = Uuid::new_v4();
+    let instance_id = Uuid::new_v4();
+    let params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = params.self_signed(&key).unwrap();
+    let key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
+    let cert_der = rustls::pki_types::CertificateDer::from(cert.der().to_vec());
+    let ca_pem = cert.pem();
+    apollo_client::crypto::ensure_rustls_provider();
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let cfg = rustls::ServerConfig::builder_with_provider(provider.into())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert_der], key_der)
+        .unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(cfg));
+    let status = Status {
+        profile_id,
+        instance_id,
+        service_version: "test".into(),
+        protocol_range: Range {
+            major: 2,
+            min_minor: 0,
+            max_minor: 0,
+        },
+        schema_version: 1,
+        started_at: chrono::Utc::now().to_rfc3339(),
+        state: ServiceState::Ready,
+        extra: Default::default(),
+    };
+    let status_json =
+        serde_json::to_string(&apollo_core::wire::DataEnvelope { data: status }).unwrap();
+    let server = tokio::spawn(async move {
+        if let Ok((tcp, _)) = listener.accept().await {
+            if let Ok(mut tls) = acceptor.accept(tcp).await {
+                let mut buf = [0u8; 2048];
+                let _ = tls.read(&mut buf).await;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    status_json.len(),
+                    status_json
+                );
+                let _ = tls.write_all(response.as_bytes()).await;
+            }
+        }
+    });
+
+    let (_dir, root) = prepare_mock_discovery_root("proto-client").await;
+    let disc = Discovery {
+        discovery_version: 1,
+        scheme: "https".into(),
+        host: "127.0.0.1".into(),
+        port: mock_port,
+        profile_id,
+        instance_id,
+        tls_ca_cert_pem: ca_pem,
+        bearer_token: "fixture-bearer".into(),
+        protocol_version: Version { major: 1, minor: 0 },
+        started_at: chrono::Utc::now().to_rfc3339(),
+        pid: std::process::id(),
+    };
+    write_discovery_file(&root, &disc);
+    let connect = ApiClient::connect(&root).await;
+    let err = match connect {
+        Err(e) => e,
+        Ok(_) => panic!("disjoint protocol range"),
+    };
+    assert_eq!(err.code(), "protocol_major_incompatible");
+    server.await.expect("mock server");
+}
+
+/// Matrix 9 — concurrent readers see only complete discovery JSON across replace.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn matrix_9_discovery_concurrent_reads_complete_records() {
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("disc-read");
+    let service = start_service(&root).await.unwrap();
+    let path = root.join("runtime").join("endpoint.json");
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let path = path.clone();
+        let stop = Arc::clone(&stop);
+        handles.push(std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    serde_json::from_slice::<Discovery>(&bytes)
+                        .expect("discovery JSON must always be complete");
+                }
+            }
+        }));
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    shutdown_with_deadline(service).await;
+    let service2 = start_service(&root).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    stop.store(true, Ordering::Relaxed);
+    for handle in handles {
+        handle.join().expect("reader thread");
+    }
+    shutdown_with_deadline(service2).await;
+}
+
+/// Matrix 9 — injected replace failure keeps the prior published discovery record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn matrix_9_discovery_replace_failure_keeps_prior_record() {
+    use apollo_service::discovery;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("disc-fail");
+    let service = start_service(&root).await.unwrap();
+    let before = profile::read_discovery(&root).unwrap();
+    std::env::set_var("APOLLO_TEST_DISCOVERY_REPLACE_FAIL", "1");
+    let publish_err = discovery::publish(
+        &root,
+        before.profile_id,
+        Uuid::new_v4(),
+        before.port,
+        &before.tls_ca_cert_pem,
+        "replacement-bearer",
+    );
+    std::env::remove_var("APOLLO_TEST_DISCOVERY_REPLACE_FAIL");
+    assert!(
+        publish_err.is_err(),
+        "publish replace failure must fail closed"
+    );
+    let after = profile::read_discovery(&root).expect("prior discovery remains readable");
+    assert_eq!(after.instance_id, before.instance_id);
+    assert_eq!(after.profile_id, before.profile_id);
+    shutdown_with_deadline(service).await;
 }

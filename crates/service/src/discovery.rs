@@ -60,6 +60,13 @@ pub fn remove(data_root: &Path) -> Result<()> {
 }
 
 fn replace_file(tmp: &Path, dest: &Path) -> Result<()> {
+    if std::env::var("APOLLO_TEST_DISCOVERY_REPLACE_FAIL")
+        .ok()
+        .as_deref()
+        == Some("1")
+    {
+        anyhow::bail!("injected discovery replace failure");
+    }
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;

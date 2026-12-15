@@ -4,6 +4,7 @@
 
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -187,13 +188,62 @@ fn build_test_tls(ca_pem: &str) -> Result<rustls::ClientConfig, apollo_client::C
     Ok(config)
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn matrix_5_stale_port_rogue_tls_rejects_client() {
+struct RoguePeer {
+    tcp_accepted: Arc<AtomicUsize>,
+    http_bytes: Arc<AtomicUsize>,
+}
+
+fn spawn_rogue_tls_listener(port: u16) -> (RoguePeer, tokio::task::JoinHandle<()>) {
     use std::net::Ipv4Addr;
     use std::sync::Arc;
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
 
+    let tcp_accepted = Arc::new(AtomicUsize::new(0));
+    let http_bytes = Arc::new(AtomicUsize::new(0));
+    let tcp_count = Arc::clone(&tcp_accepted);
+    let http_total = Arc::clone(&http_bytes);
+    use tokio::io::AsyncReadExt;
+    let handle = tokio::spawn(async move {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .await
+            .expect("rogue bind");
+        if let Ok((tcp, _)) = listener.accept().await {
+            tcp_count.fetch_add(1, Ordering::SeqCst);
+            let params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
+            let key = rcgen::KeyPair::generate().unwrap();
+            let cert = params.self_signed(&key).unwrap();
+            let key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
+            let cert_der = rustls::pki_types::CertificateDer::from(cert.der().to_vec());
+            apollo_client::crypto::ensure_rustls_provider();
+            #[allow(deprecated)]
+            let provider = rustls::crypto::ring::default_provider();
+            let cfg = rustls::ServerConfig::builder_with_provider(provider.into())
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![cert_der], key_der)
+                .unwrap();
+            let acceptor = TlsAcceptor::from(Arc::new(cfg));
+            if let Ok(mut tls) = acceptor.accept(tcp).await {
+                let mut buf = [0u8; 512];
+                if let Ok(n) = tls.read(&mut buf).await {
+                    http_total.fetch_add(n, Ordering::SeqCst);
+                }
+            }
+        }
+    });
+    (
+        RoguePeer {
+            tcp_accepted,
+            http_bytes,
+        },
+        handle,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn matrix_5_stale_port_rogue_tls_rejects_client() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("stale");
     let apollo = apollo_exe();
@@ -211,32 +261,7 @@ async fn matrix_5_stale_port_rogue_tls_rejects_client() {
     let _ = child.wait();
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-        .await
-        .expect("rogue bind");
-    let mut params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
-    params
-        .distinguished_name
-        .push(rcgen::DnType::CommonName, "rogue");
-    let key = rcgen::KeyPair::generate().unwrap();
-    let cert = params.self_signed(&key).unwrap();
-    let key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
-    let cert_der = rustls::pki_types::CertificateDer::from(cert.der().to_vec());
-    apollo_client::crypto::ensure_rustls_provider();
-    #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
-    let cfg = rustls::ServerConfig::builder_with_provider(provider.into())
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![cert_der], key_der)
-        .unwrap();
-    let acceptor = TlsAcceptor::from(Arc::new(cfg));
-    let rogue = tokio::spawn(async move {
-        if let Ok((tcp, _)) = listener.accept().await {
-            let _ = acceptor.accept(tcp).await;
-        }
-    });
+    let (peer, rogue) = spawn_rogue_tls_listener(port);
 
     let err = ApiClient::connect(&root)
         .await
@@ -247,7 +272,168 @@ async fn matrix_5_stale_port_rogue_tls_rejects_client() {
         "code={}",
         err.code()
     );
-    rogue.abort();
+    let _ = rogue.await;
+    assert_eq!(peer.tcp_accepted.load(Ordering::SeqCst), 1);
+    assert_eq!(peer.http_bytes.load(Ordering::SeqCst), 0, "zero HTTP bytes");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn matrix_6a_warm_pool_rebound_rogue_tls_zero_http() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("warm-pool");
+    let apollo = apollo_exe();
+    let mut child = Command::new(apollo)
+        .args(["serve", "--data-dir"])
+        .arg(&root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn serve");
+    wait_for_discovery(&root, Duration::from_secs(10));
+    let client = ApiClient::connect(&root).await.expect("connect");
+    client.status().await.expect("warm status");
+    client.status().await.expect("warm pooled status");
+    let port = profile::read_discovery(&root).expect("disc").port;
+    let _ = child.kill();
+    let _ = child.wait();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let (peer, rogue) = spawn_rogue_tls_listener(port);
+    let err = client.status().await.expect_err("rogue rebound must fail");
+    assert!(
+        err.code() == "transport_interrupted"
+            || err.code() == "invalid_credential"
+            || err.code() == "instance_mismatch",
+        "code={}",
+        err.code()
+    );
+    let _ = rogue.await;
+    assert_eq!(peer.tcp_accepted.load(Ordering::SeqCst), 1);
+    assert_eq!(peer.http_bytes.load(Ordering::SeqCst), 0, "zero HTTP bytes");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn matrix_10_rediscovery_profile_mismatch_and_single_attempt() {
+    use uuid::Uuid;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("redisc-limits");
+    let apollo = apollo_exe();
+    let mut child = Command::new(apollo)
+        .args(["serve", "--data-dir"])
+        .arg(&root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn serve");
+    wait_for_discovery(&root, Duration::from_secs(10));
+    let client = ApiClient::connect(&root).await.expect("connect");
+    client.status().await.expect("warm status");
+    let expected_profile = client.discovery().profile_id;
+
+    let mut tampered = profile::read_discovery(&root).expect("discovery");
+    tampered.profile_id = Uuid::new_v4();
+    assert_ne!(tampered.profile_id, expected_profile);
+    let bytes = serde_json::to_vec_pretty(&tampered).expect("serialize");
+    apollo_client::profile::win::write_protected_file(
+        &root.join("runtime").join("endpoint.json"),
+        &bytes,
+    )
+    .expect("rewrite tampered discovery under protected acl");
+    assert_eq!(
+        profile::read_discovery(&root)
+            .expect("reread tampered")
+            .profile_id,
+        tampered.profile_id
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let err = client
+        .status()
+        .await
+        .expect_err("profile mismatch on rediscovery");
+    assert_eq!(err.code(), "profile_mismatch");
+    let err2 = client.status().await.expect_err("second failure");
+    assert_eq!(
+        err2.code(),
+        "transport_interrupted",
+        "second call must not rediscover again"
+    );
+}
+
+#[test]
+fn inaccessible_explicit_root_typed_failure_no_partial_writes() {
+    let dir = tempdir().unwrap();
+    let blocker = dir.path().join("not-a-dir");
+    std::fs::write(&blocker, b"x").unwrap();
+    let bad = blocker.join("child-data");
+    let apollo = apollo_exe();
+    for subcommand in ["serve", "status"] {
+        let out = Command::new(apollo)
+            .arg(subcommand)
+            .args(["--data-dir"])
+            .arg(&bad)
+            .output()
+            .expect("cli");
+        assert!(!out.status.success(), "cmd {subcommand}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!err.is_empty(), "typed stderr required for {subcommand}");
+    }
+    assert!(
+        !bad.exists(),
+        "inaccessible root must not create partial profile tree"
+    );
+}
+
+#[test]
+fn portable_release_bundle_other_cwd_smoke() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let release = manifest
+        .join("..")
+        .join("..")
+        .join("target")
+        .join("release")
+        .join("apollo.exe");
+    assert!(
+        release.is_file(),
+        "release binary missing; run cargo build --release -p apollo-cli"
+    );
+
+    let bundle = tempfile::tempdir().unwrap();
+    let data = bundle.path().join("data");
+    std::fs::copy(&release, bundle.path().join("apollo.exe")).unwrap();
+    let exe = std::fs::canonicalize(bundle.path().join("apollo.exe")).unwrap();
+
+    let mut child = Command::new(&exe)
+        .current_dir(std::env::temp_dir())
+        .args(["serve", "--data-dir"])
+        .arg(&data)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("serve release from other cwd");
+    wait_for_discovery(&data, Duration::from_secs(30));
+    let data = std::fs::canonicalize(&data).unwrap();
+
+    let out = Command::new(&exe)
+        .current_dir(std::env::temp_dir())
+        .args(["status", "--data-dir"])
+        .arg(&data)
+        .output()
+        .expect("status release from other cwd");
+    assert!(
+        out.status.success(),
+        "status stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(data.join("profile.json").exists());
+    assert!(data.join("runtime").join("endpoint.json").exists());
+
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[tokio::test]

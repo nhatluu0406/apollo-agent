@@ -52,3 +52,6 @@ rustls-pemfile = "2.2"
 tempfile = "3.14"
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
+chrono = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }

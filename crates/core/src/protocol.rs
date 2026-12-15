@@ -58,3 +58,56 @@ pub enum NegotiationError {
     MajorIncompatible,
     MinorUnsupported,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negotiate_range_selects_highest_common_minor() {
+        let client = Range {
+            major: 1,
+            min_minor: 0,
+            max_minor: 2,
+        };
+        let server = Range {
+            major: 1,
+            min_minor: 1,
+            max_minor: 3,
+        };
+        let v = negotiate_range(client, server).unwrap();
+        assert_eq!(v, Version { major: 1, minor: 2 });
+    }
+
+    #[test]
+    fn negotiate_range_disjoint_minor_ranges_rejected() {
+        let client = Range {
+            major: 1,
+            min_minor: 0,
+            max_minor: 1,
+        };
+        let server = Range {
+            major: 1,
+            min_minor: 3,
+            max_minor: 4,
+        };
+        assert_eq!(
+            negotiate_range(client, server),
+            Err(NegotiationError::MinorUnsupported)
+        );
+    }
+
+    #[test]
+    fn negotiate_range_major_mismatch_rejected() {
+        let client = Range {
+            major: 2,
+            min_minor: 0,
+            max_minor: 0,
+        };
+        let server = PROTOCOL_RANGE;
+        assert_eq!(
+            negotiate_range(client, server),
+            Err(NegotiationError::MajorIncompatible)
+        );
+    }
+}
