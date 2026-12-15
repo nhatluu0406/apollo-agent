@@ -3,6 +3,7 @@ pub mod bootstrap;
 pub mod discovery;
 pub mod profile;
 pub mod runtime;
+pub mod sources;
 pub mod store;
 pub mod tls;
 

@@ -37,6 +37,7 @@ impl Drop for ProfileSession {
 
 pub fn prepare_data_root(path: &Path) -> Result<PathBuf> {
     let root = path.to_path_buf();
+    let subdirs = ["runtime", "evidence", "artifacts", "staging"];
     #[cfg(windows)]
     {
         if !profile::validate_existing_profile_root(&root)? {
@@ -44,11 +45,13 @@ pub fn prepare_data_root(path: &Path) -> Result<PathBuf> {
                 .map_err(|e| anyhow!(e.to_string()))?;
             profile::validate_profile_root(&root).map_err(|e| anyhow!(e.to_string()))?;
         }
-        let runtime = root.join("runtime");
-        if !profile::validate_existing_profile_root(&runtime)? {
-            apollo_client::profile::win::create_protected_directory(&runtime)
-                .map_err(|e| anyhow!(e.to_string()))?;
-            profile::validate_profile_root(&runtime).map_err(|e| anyhow!(e.to_string()))?;
+        for sub in subdirs {
+            let dir = root.join(sub);
+            if !profile::validate_existing_profile_root(&dir)? {
+                apollo_client::profile::win::create_protected_directory(&dir)
+                    .map_err(|e| anyhow!(e.to_string()))?;
+                profile::validate_profile_root(&dir).map_err(|e| anyhow!(e.to_string()))?;
+            }
         }
     }
     #[cfg(not(windows))]
@@ -56,9 +59,11 @@ pub fn prepare_data_root(path: &Path) -> Result<PathBuf> {
         if !root.exists() {
             std::fs::create_dir_all(&root)?;
         }
-        let runtime = root.join("runtime");
-        if !runtime.exists() {
-            std::fs::create_dir_all(&runtime)?;
+        for sub in subdirs {
+            let dir = root.join(sub);
+            if !dir.exists() {
+                std::fs::create_dir_all(&dir)?;
+            }
         }
     }
     Ok(root)

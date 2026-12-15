@@ -12,14 +12,70 @@ use apollo_core::runs::{
     validate_cursor, validate_retry_target, validate_state_transition, EventKind, JournalPhase,
     JournalRecord, RecoveryAction, RunError, SemanticRetryPayload, StopAction,
 };
+use apollo_core::sources::{SourceResolutionError, WindowsFileIdentity};
 use apollo_core::wire::{
     Admission, ArtifactRef, Check, DecisionPrompt, Event, EvidenceRef, Outcome, RunState, Snapshot,
 };
 use apollo_core::DB_SCHEMA_VERSION;
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{params, Connection, InterruptHandle, OptionalExtension, TransactionBehavior};
+use std::path::Path;
 use tokio::sync::Notify;
 use uuid::Uuid;
+
+#[derive(Debug, Clone)]
+pub struct AuthorizedSourceRecord {
+    pub profile_id: Uuid,
+    pub project_id: String,
+    pub scope_root: String,
+    pub source_id: String,
+    pub source_path: String,
+    pub registration_rev: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct PinnedEvidenceRecord {
+    pub run_id: Uuid,
+    pub ref_id: Uuid,
+    pub profile_id: Uuid,
+    pub project_id: String,
+    pub source_id: Option<String>,
+    pub source_order: Option<i64>,
+    pub kind: String,
+    pub sha256: String,
+    pub media_type: String,
+    pub byte_len: i64,
+    pub storage_rel_path: String,
+    pub file_identity: Option<WindowsFileIdentity>,
+    pub created_at: String,
+}
+
+impl PinnedEvidenceRecord {
+    pub fn to_evidence_ref(&self) -> EvidenceRef {
+        EvidenceRef {
+            ref_id: self.ref_id,
+            sha256: Some(self.sha256.clone()),
+            kind: Some(self.kind.clone()),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PinSourceCommit {
+    pub run_id: Uuid,
+    pub ref_id: Uuid,
+    pub project_id: String,
+    pub expected_scope_root: String,
+    pub source_id: String,
+    pub expected_source_path: String,
+    pub expected_registration_rev: i64,
+    pub source_order: i64,
+    pub sha256: String,
+    pub media_type: String,
+    pub byte_len: i64,
+    pub storage_rel_path: String,
+    pub file_identity: Option<WindowsFileIdentity>,
+}
 
 #[derive(Debug, Clone)]
 pub struct EventBatch {
@@ -971,6 +1027,27 @@ impl StateStore {
     /// Synthetic profile fixture helper: registers (or re-activates) a project grant.
     /// Not exposed over HTTP.
     pub fn register_fixture_project(&self, project_id: &str) -> Result<()> {
+        self.register_fixture_project_inner(project_id, None)
+    }
+
+    /// Synthetic profile fixture helper: registers (or re-activates) a project grant with a
+    /// trusted local filesystem scope root. Not exposed over HTTP.
+    pub fn register_fixture_project_with_scope(
+        &self,
+        project_id: &str,
+        scope_root: &Path,
+    ) -> Result<()> {
+        let scope_str = scope_root
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("non-UTF-8 scope_root path"))?;
+        self.register_fixture_project_inner(project_id, Some(scope_str))
+    }
+
+    fn register_fixture_project_inner(
+        &self,
+        project_id: &str,
+        scope_root: Option<&str>,
+    ) -> Result<()> {
         let mut guard = self
             .inner
             .conn
@@ -982,10 +1059,13 @@ impl StateStore {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
         tx.execute(
-            "INSERT INTO fixture_projects (profile_id, project_id, grant_active, created_at, updated_at)
-             VALUES (?1, ?2, 1, ?3, ?3)
-             ON CONFLICT(profile_id, project_id) DO UPDATE SET grant_active = 1, updated_at = excluded.updated_at",
-            params![self.inner.profile_id.to_string(), project_id, &now],
+            "INSERT INTO fixture_projects (profile_id, project_id, scope_root, grant_active, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 1, ?4, ?4)
+             ON CONFLICT(profile_id, project_id) DO UPDATE SET
+                 scope_root = COALESCE(excluded.scope_root, fixture_projects.scope_root),
+                 grant_active = 1,
+                 updated_at = excluded.updated_at",
+            params![self.inner.profile_id.to_string(), project_id, scope_root, &now],
         )?;
         tx.commit()?;
         Ok(())
@@ -1010,11 +1090,12 @@ impl StateStore {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
         tx.execute(
-            "INSERT INTO fixture_sources (profile_id, project_id, source_id, source_path, grant_active, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)
+            "INSERT INTO fixture_sources (profile_id, project_id, source_id, source_path, grant_active, registration_rev, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, ?5)
              ON CONFLICT(profile_id, project_id, source_id) DO UPDATE SET
                  source_path = excluded.source_path,
                  grant_active = 1,
+                 registration_rev = fixture_sources.registration_rev + 1,
                  updated_at = excluded.updated_at",
             params![
                 self.inner.profile_id.to_string(),
@@ -1067,7 +1148,8 @@ impl StateStore {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
         let updated = tx.execute(
-            "UPDATE fixture_sources SET grant_active = 0, updated_at = ?4
+            "UPDATE fixture_sources
+             SET grant_active = 0, registration_rev = registration_rev + 1, updated_at = ?4
              WHERE profile_id = ?1 AND project_id = ?2 AND source_id = ?3",
             params![
                 self.inner.profile_id.to_string(),
@@ -1082,6 +1164,418 @@ impl StateStore {
         tx.commit()?;
         Ok(())
     }
+
+    /// Looks up a registered source under the profile and project, verifying active project and
+    /// source grants and non-null trusted scope/path bindings.
+    pub fn lookup_authorized_source(
+        &self,
+        project_id: &str,
+        source_id: &str,
+    ) -> Result<AuthorizedSourceRecord, SourceResolutionError> {
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(SourceResolutionError::ServiceDraining);
+        }
+        let mut guard =
+            self.inner.conn.lock().map_err(|_| {
+                SourceResolutionError::Internal("state store mutex poisoned".into())
+            })?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(SourceResolutionError::ServiceDraining);
+        }
+        let conn = guard
+            .as_mut()
+            .ok_or(SourceResolutionError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(|e| SourceResolutionError::Internal(format!("begin read tx: {e}")))?;
+
+        let project_row: Option<(i64, Option<String>)> = tx
+            .query_row(
+                "SELECT grant_active, scope_root FROM fixture_projects
+                 WHERE profile_id = ?1 AND project_id = ?2",
+                params![&profile_str, project_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| SourceResolutionError::Internal(format!("query fixture_projects: {e}")))?;
+
+        let Some((proj_active, scope_root)) = project_row else {
+            return Err(SourceResolutionError::GrantRevoked(format!(
+                "project not registered: {project_id}"
+            )));
+        };
+        if proj_active == 0 {
+            return Err(SourceResolutionError::GrantRevoked(format!(
+                "project grant revoked: {project_id}"
+            )));
+        }
+        let Some(scope_root) = scope_root.filter(|s| !s.is_empty()) else {
+            return Err(SourceResolutionError::ScopeEscape(format!(
+                "project has no trusted scope root: {project_id}"
+            )));
+        };
+
+        let source_row: Option<(Option<String>, i64, i64)> = tx
+            .query_row(
+                "SELECT source_path, grant_active, registration_rev FROM fixture_sources
+                 WHERE profile_id = ?1 AND project_id = ?2 AND source_id = ?3",
+                params![&profile_str, project_id, source_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| SourceResolutionError::Internal(format!("query fixture_sources: {e}")))?;
+
+        let Some((source_path, src_active, registration_rev)) = source_row else {
+            // Distinguish cross-project source reference from completely unknown source ID.
+            let exists_elsewhere: Option<String> = tx
+                .query_row(
+                    "SELECT project_id FROM fixture_sources
+                     WHERE profile_id = ?1 AND source_id = ?2 LIMIT 1",
+                    params![&profile_str, source_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| {
+                    SourceResolutionError::Internal(format!("query cross-project source: {e}"))
+                })?;
+            if exists_elsewhere.is_some() {
+                return Err(SourceResolutionError::CrossProjectDenied(format!(
+                    "source '{source_id}' is not registered under project '{project_id}'"
+                )));
+            }
+            return Err(SourceResolutionError::NotFound(format!(
+                "source not registered: {project_id}/{source_id}"
+            )));
+        };
+
+        if src_active == 0 {
+            return Err(SourceResolutionError::GrantRevoked(format!(
+                "source grant revoked: {project_id}/{source_id}"
+            )));
+        }
+        let Some(source_path) = source_path.filter(|s| !s.is_empty()) else {
+            return Err(SourceResolutionError::InvalidInput(format!(
+                "source has no registered path: {project_id}/{source_id}"
+            )));
+        };
+
+        Ok(AuthorizedSourceRecord {
+            profile_id: self.inner.profile_id,
+            project_id: project_id.to_string(),
+            scope_root,
+            source_id: source_id.to_string(),
+            source_path,
+            registration_rev,
+        })
+    }
+
+    /// Serializes final grant/registration consistency check with run state and commits
+    /// an immutable pinned source record into `run_evidence`.
+    pub fn commit_pinned_source(
+        &self,
+        pin: PinSourceCommit,
+    ) -> Result<PinnedEvidenceRecord, SourceResolutionError> {
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(SourceResolutionError::ServiceDraining);
+        }
+        let mut guard =
+            self.inner.conn.lock().map_err(|_| {
+                SourceResolutionError::Internal("state store mutex poisoned".into())
+            })?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(SourceResolutionError::ServiceDraining);
+        }
+        let conn = guard
+            .as_mut()
+            .ok_or(SourceResolutionError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = pin.run_id.to_string();
+        let ref_id_str = pin.ref_id.to_string();
+
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| SourceResolutionError::Internal(format!("begin pin tx: {e}")))?;
+
+        // 1. Verify run is still active/nonterminal and not cancel_requested.
+        let run_row: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT state, cancel_requested FROM runs
+                 WHERE run_id = ?1 AND profile_id = ?2",
+                params![&run_id_str, &profile_str],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| SourceResolutionError::Internal(format!("query run for pin: {e}")))?;
+
+        let Some((state_str, cancel_requested)) = run_row else {
+            return Err(SourceResolutionError::RunNotActive(format!(
+                "run not found: {}",
+                pin.run_id
+            )));
+        };
+        let state = RunState::parse(&state_str).ok_or_else(|| {
+            SourceResolutionError::Internal(format!("corrupt state: {state_str}"))
+        })?;
+        if state.is_terminal() || cancel_requested != 0 {
+            return Err(SourceResolutionError::RunNotActive(format!(
+                "run {} is no longer active (state={state_str}, cancel_requested={cancel_requested})",
+                pin.run_id
+            )));
+        }
+
+        // 2. Recheck project grant and trusted scope_root consistency.
+        let proj_row: Option<(i64, Option<String>)> = tx
+            .query_row(
+                "SELECT grant_active, scope_root FROM fixture_projects
+                 WHERE profile_id = ?1 AND project_id = ?2",
+                params![&profile_str, &pin.project_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| SourceResolutionError::Internal(format!("recheck project grant: {e}")))?;
+        let Some((proj_active, scope_root)) = proj_row else {
+            return Err(SourceResolutionError::GrantRevoked(format!(
+                "project removed: {}",
+                pin.project_id
+            )));
+        };
+        if proj_active == 0 {
+            return Err(SourceResolutionError::GrantRevoked(format!(
+                "project grant revoked before pin commit: {}",
+                pin.project_id
+            )));
+        }
+        if scope_root.as_deref() != Some(pin.expected_scope_root.as_str()) {
+            return Err(SourceResolutionError::SourceReplaced(
+                "project scope_root changed during source resolution".into(),
+            ));
+        }
+
+        // 3. Recheck source grant, path, and registration_rev consistency.
+        let src_row: Option<(Option<String>, i64, i64)> = tx
+            .query_row(
+                "SELECT source_path, grant_active, registration_rev FROM fixture_sources
+                 WHERE profile_id = ?1 AND project_id = ?2 AND source_id = ?3",
+                params![&profile_str, &pin.project_id, &pin.source_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| SourceResolutionError::Internal(format!("recheck source grant: {e}")))?;
+        let Some((src_path, src_active, reg_rev)) = src_row else {
+            return Err(SourceResolutionError::GrantRevoked(format!(
+                "source removed before pin commit: {}/{}",
+                pin.project_id, pin.source_id
+            )));
+        };
+        if src_active == 0 {
+            return Err(SourceResolutionError::GrantRevoked(format!(
+                "source grant revoked before pin commit: {}/{}",
+                pin.project_id, pin.source_id
+            )));
+        }
+        if src_path.as_deref() != Some(pin.expected_source_path.as_str())
+            || reg_rev != pin.expected_registration_rev
+        {
+            return Err(SourceResolutionError::SourceReplaced(format!(
+                "source registration changed during resolution: {}/{}",
+                pin.project_id, pin.source_id
+            )));
+        }
+
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let (vol, idx_hi, idx_lo) = match pin.file_identity {
+            Some(id) => (
+                Some(id.volume_serial as i64),
+                Some(id.file_index_high as i64),
+                Some(id.file_index_low as i64),
+            ),
+            None => (None, None, None),
+        };
+
+        tx.execute(
+            "INSERT INTO run_evidence (
+                 run_id, ref_id, profile_id, project_id, source_id, source_order,
+                 kind, sha256, media_type, byte_len, storage_rel_path,
+                 volume_serial, file_index_high, file_index_low, created_at
+             )
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'source_snapshot', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![
+                &run_id_str,
+                &ref_id_str,
+                &profile_str,
+                &pin.project_id,
+                &pin.source_id,
+                pin.source_order,
+                &pin.sha256,
+                &pin.media_type,
+                pin.byte_len,
+                &pin.storage_rel_path,
+                vol,
+                idx_hi,
+                idx_lo,
+                &now,
+            ],
+        )
+        .map_err(|e| SourceResolutionError::Internal(format!("insert run_evidence: {e}")))?;
+
+        tx.commit()
+            .map_err(|e| SourceResolutionError::Internal(format!("commit pin tx: {e}")))?;
+
+        Ok(PinnedEvidenceRecord {
+            run_id: pin.run_id,
+            ref_id: pin.ref_id,
+            profile_id: self.inner.profile_id,
+            project_id: pin.project_id,
+            source_id: Some(pin.source_id),
+            source_order: Some(pin.source_order),
+            kind: "source_snapshot".into(),
+            sha256: pin.sha256,
+            media_type: pin.media_type,
+            byte_len: pin.byte_len,
+            storage_rel_path: pin.storage_rel_path,
+            file_identity: pin.file_identity,
+            created_at: now,
+        })
+    }
+
+    /// Lists all pinned evidence records for a run, ordered by `source_order` then `created_at`.
+    pub fn list_run_evidence(&self, run_id: Uuid) -> Result<Vec<PinnedEvidenceRecord>, RunError> {
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+
+        run_read_tx(conn, &self.inner.closed, |tx| {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT run_id, ref_id, profile_id, project_id, source_id, source_order,
+                            kind, sha256, media_type, byte_len, storage_rel_path,
+                            volume_serial, file_index_high, file_index_low, created_at
+                     FROM run_evidence
+                     WHERE run_id = ?1 AND profile_id = ?2
+                     ORDER BY COALESCE(source_order, 9999) ASC, created_at ASC, ref_id ASC",
+                )
+                .map_err(|e| RunError::Internal(format!("prepare list_run_evidence: {e}")))?;
+            let rows = stmt
+                .query_map(params![&run_id_str, &profile_str], map_evidence_row)
+                .map_err(|e| RunError::Internal(format!("query list_run_evidence: {e}")))?;
+            let mut out = Vec::new();
+            for item in rows {
+                out.push(item.map_err(|e| RunError::Internal(format!("read evidence row: {e}")))??);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Looks up one pinned evidence record by `(run_id, ref_id)`.
+    pub fn get_run_evidence_record(
+        &self,
+        run_id: Uuid,
+        ref_id: Uuid,
+    ) -> Result<PinnedEvidenceRecord, RunError> {
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+        let ref_id_str = ref_id.to_string();
+
+        run_read_tx(conn, &self.inner.closed, |tx| {
+            let row = tx
+                .query_row(
+                    "SELECT run_id, ref_id, profile_id, project_id, source_id, source_order,
+                            kind, sha256, media_type, byte_len, storage_rel_path,
+                            volume_serial, file_index_high, file_index_low, created_at
+                     FROM run_evidence
+                     WHERE run_id = ?1 AND ref_id = ?2 AND profile_id = ?3",
+                    params![&run_id_str, &ref_id_str, &profile_str],
+                    map_evidence_row,
+                )
+                .optional()
+                .map_err(|e| RunError::Internal(format!("query get_run_evidence_record: {e}")))?;
+            match row {
+                Some(Ok(rec)) => Ok(rec),
+                Some(Err(err)) => Err(err),
+                None => Err(RunError::NotFound(format!(
+                    "evidence not found: {run_id}/{ref_id}"
+                ))),
+            }
+        })
+    }
+}
+
+fn map_evidence_row(
+    r: &rusqlite::Row<'_>,
+) -> rusqlite::Result<Result<PinnedEvidenceRecord, RunError>> {
+    let run_id_str: String = r.get(0)?;
+    let ref_id_str: String = r.get(1)?;
+    let profile_id_str: String = r.get(2)?;
+    let project_id: String = r.get(3)?;
+    let source_id: Option<String> = r.get(4)?;
+    let source_order: Option<i64> = r.get(5)?;
+    let kind: String = r.get(6)?;
+    let sha256: String = r.get(7)?;
+    let media_type: String = r.get(8)?;
+    let byte_len: i64 = r.get(9)?;
+    let storage_rel_path: String = r.get(10)?;
+    let vol: Option<i64> = r.get(11)?;
+    let idx_hi: Option<i64> = r.get(12)?;
+    let idx_lo: Option<i64> = r.get(13)?;
+    let created_at: String = r.get(14)?;
+
+    let parse = || -> Result<PinnedEvidenceRecord, RunError> {
+        let run_id = Uuid::parse_str(&run_id_str)
+            .map_err(|e| RunError::Internal(format!("corrupt evidence run_id: {e}")))?;
+        let ref_id = Uuid::parse_str(&ref_id_str)
+            .map_err(|e| RunError::Internal(format!("corrupt evidence ref_id: {e}")))?;
+        let profile_id = Uuid::parse_str(&profile_id_str)
+            .map_err(|e| RunError::Internal(format!("corrupt evidence profile_id: {e}")))?;
+        let file_identity = match (vol, idx_hi, idx_lo) {
+            (Some(v), Some(h), Some(l)) => Some(WindowsFileIdentity {
+                volume_serial: v as u32,
+                file_index_high: h as u32,
+                file_index_low: l as u32,
+            }),
+            _ => None,
+        };
+        Ok(PinnedEvidenceRecord {
+            run_id,
+            ref_id,
+            profile_id,
+            project_id,
+            source_id,
+            source_order,
+            kind,
+            sha256,
+            media_type,
+            byte_len,
+            storage_rel_path,
+            file_identity,
+            created_at,
+        })
+    };
+    Ok(parse())
 }
 
 fn read_journal_in_tx(
@@ -1495,6 +1989,10 @@ pub fn migrate(db: &mut Connection, profile_id: Uuid) -> Result<()> {
         apply_v4_migration(db)?;
     }
 
+    if current_version < 5 {
+        apply_v5_migration(db)?;
+    }
+
     Ok(())
 }
 
@@ -1628,5 +2126,78 @@ fn apply_v4_migration(db: &mut Connection) -> Result<()> {
     )
     .context("apply v4 sqlite migration")?;
     tx.commit().context("commit v4 sqlite migration")?;
+    Ok(())
+}
+
+fn apply_v5_migration(db: &mut Connection) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "ALTER TABLE fixture_projects ADD COLUMN scope_root TEXT;
+         ALTER TABLE fixture_sources ADD COLUMN registration_rev INTEGER NOT NULL DEFAULT 1;
+
+         ALTER TABLE run_journal ADD COLUMN target_rel_path TEXT;
+         ALTER TABLE run_journal ADD COLUMN target_volume_serial INTEGER;
+         ALTER TABLE run_journal ADD COLUMN target_file_index_high INTEGER;
+         ALTER TABLE run_journal ADD COLUMN target_file_index_low INTEGER;
+         ALTER TABLE run_journal ADD COLUMN selected_source_id TEXT;
+
+         CREATE TABLE IF NOT EXISTS run_evidence (
+             run_id TEXT NOT NULL,
+             ref_id TEXT NOT NULL,
+             profile_id TEXT NOT NULL,
+             project_id TEXT NOT NULL,
+             source_id TEXT,
+             source_order INTEGER,
+             kind TEXT NOT NULL CHECK (kind IN ('source_snapshot', 'check_input')),
+             sha256 TEXT NOT NULL,
+             media_type TEXT NOT NULL,
+             byte_len INTEGER NOT NULL CHECK (byte_len >= 0),
+             storage_rel_path TEXT NOT NULL,
+             volume_serial INTEGER,
+             file_index_high INTEGER,
+             file_index_low INTEGER,
+             created_at TEXT NOT NULL,
+             PRIMARY KEY (run_id, ref_id),
+             FOREIGN KEY (run_id) REFERENCES runs(run_id)
+         );
+
+         CREATE TABLE IF NOT EXISTS run_decisions (
+             decision_id TEXT PRIMARY KEY,
+             run_id TEXT NOT NULL,
+             profile_id TEXT NOT NULL,
+             kind TEXT NOT NULL CHECK (kind IN ('select_source')),
+             option_ids_json TEXT NOT NULL,
+             expires_at TEXT NOT NULL,
+             status TEXT NOT NULL CHECK (status IN ('open', 'selected', 'denied', 'expired', 'closed')),
+             selected_option_id TEXT,
+             response_action TEXT CHECK (response_action IN ('select', 'deny')),
+             resolved_at TEXT,
+             created_at TEXT NOT NULL,
+             FOREIGN KEY (run_id) REFERENCES runs(run_id)
+         );
+
+         CREATE TABLE IF NOT EXISTS run_artifacts (
+             run_id TEXT NOT NULL,
+             ref_id TEXT NOT NULL,
+             profile_id TEXT NOT NULL,
+             project_id TEXT NOT NULL,
+             kind TEXT NOT NULL CHECK (kind IN ('report')),
+             sha256 TEXT NOT NULL,
+             media_type TEXT NOT NULL,
+             byte_len INTEGER NOT NULL CHECK (byte_len >= 0),
+             storage_rel_path TEXT NOT NULL,
+             volume_serial INTEGER,
+             file_index_high INTEGER,
+             file_index_low INTEGER,
+             created_at TEXT NOT NULL,
+             PRIMARY KEY (run_id, ref_id),
+             FOREIGN KEY (run_id) REFERENCES runs(run_id)
+         );
+
+         INSERT INTO meta (key, value) VALUES ('db_schema_version', '5')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+    )
+    .context("apply v5 sqlite migration")?;
+    tx.commit().context("commit v5 sqlite migration")?;
     Ok(())
 }
