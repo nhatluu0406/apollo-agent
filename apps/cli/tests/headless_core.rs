@@ -6,7 +6,6 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use apollo_client::connect::ApiClient;
 use apollo_client::profile;
 use apollo_core::sources::sha256_hex;
 use apollo_service::bootstrap::{start_service, RunningService};
@@ -41,11 +40,12 @@ impl ForegroundServe {
             .args(["serve", "--data-dir"])
             .arg(root)
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::null())
             .spawn()
             .expect("spawn apollo serve");
+        let serve = Self { child };
         wait_for_discovery(root, Duration::from_secs(30));
-        Self { child }
+        serve
     }
 }
 
@@ -390,13 +390,18 @@ async fn c42_headless_core_qualification_gate() {
     // --- Service restart via foreground serve respawn ---
     serve.stop();
     tokio::time::sleep(Duration::from_millis(500)).await;
+    let endpoint = root.join("runtime").join("endpoint.json");
+    if endpoint.exists() {
+        std::fs::remove_file(&endpoint).expect("clear stale discovery before respawn");
+    }
     let _serve2 = ForegroundServe::spawn(&root);
     wait_status_ready(&root, profile_id).await;
 
-    let client = ApiClient::connect(&root).await.expect("api after restart");
-    let recovered = client.get_run(run_one).await.expect("get_run").data;
-    assert_eq!(recovered.state, apollo_core::wire::RunState::Succeeded);
-    assert_eq!(recovered.attempt_number, 1);
+    let show = apollo_cli(&root, &["show", &run_one.to_string()]).await;
+    assert_eq!(show.status.code(), Some(0));
+    let show_json: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
+    assert_eq!(show_json["data"]["state"], "succeeded");
+    assert_eq!(show_json["data"]["attempt_number"], 1);
 
     // Tamper live sources; retained evidence and report must remain exact.
     std::fs::write(scope.join("old.md"), b"# TAMPERED\n").unwrap();
