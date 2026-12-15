@@ -3,6 +3,8 @@ mod checks;
 use std::path::{Path, PathBuf};
 
 use apollo_core::wire::Discovery;
+use serde::Deserialize;
+use uuid::Uuid;
 
 use crate::error::ClientError;
 
@@ -43,7 +45,40 @@ pub fn read_discovery(data_root: &Path) -> Result<Discovery, ClientError> {
         .map_err(|e| ClientError::api("discovery_unreadable", e.to_string()))?;
     let discovery: Discovery = serde_json::from_slice(&bytes)?;
     validate_discovery_tuple(&discovery)?;
+    validate_discovery_profile_identity(data_root, &discovery)?;
     Ok(discovery)
+}
+
+#[derive(Debug, Deserialize)]
+struct StoredProfile {
+    profile_id: Uuid,
+}
+
+fn validate_discovery_profile_identity(
+    data_root: &Path,
+    discovery: &Discovery,
+) -> Result<(), ClientError> {
+    let profile_path = data_root.join("profile.json");
+    if !profile_path.exists() {
+        return Err(ClientError::api(
+            "profile_identity_missing",
+            "profile.json missing for discovery",
+        ));
+    }
+    #[cfg(windows)]
+    let bytes = read_file_on_opened_handle(&profile_path)?;
+    #[cfg(not(windows))]
+    let bytes = std::fs::read(&profile_path)
+        .map_err(|e| ClientError::api("profile_identity_missing", e.to_string()))?;
+    let stored: StoredProfile = serde_json::from_slice(&bytes)
+        .map_err(|e| ClientError::api("profile_identity_missing", e.to_string()))?;
+    if stored.profile_id != discovery.profile_id {
+        return Err(ClientError::api(
+            "profile_mismatch",
+            "discovery profile_id does not match profile.json",
+        ));
+    }
+    Ok(())
 }
 
 pub fn validate_discovery_tuple(discovery: &Discovery) -> Result<(), ClientError> {

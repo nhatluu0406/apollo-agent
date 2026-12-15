@@ -51,6 +51,10 @@ pub fn publish(
     Ok(dest)
 }
 
+pub(crate) fn commit_atomic_file(tmp: &Path, dest: &Path) -> Result<()> {
+    replace_file(tmp, dest)
+}
+
 pub fn remove(data_root: &Path) -> Result<()> {
     let dest = data_root.join("runtime").join("endpoint.json");
     if dest.exists() {
@@ -71,22 +75,38 @@ fn replace_file(tmp: &Path, dest: &Path) -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
+        use std::thread;
+        use std::time::Duration;
         use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
         use windows::Win32::Storage::FileSystem::{
             MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
         };
+
+        const MAX_REPLACE_ATTEMPTS: u32 = 256;
         let tmp_w: Vec<u16> = tmp.as_os_str().encode_wide().chain([0]).collect();
         let dest_w: Vec<u16> = dest.as_os_str().encode_wide().chain([0]).collect();
-        unsafe {
-            MoveFileExW(
-                PCWSTR(tmp_w.as_ptr()),
-                PCWSTR(dest_w.as_ptr()),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
+        let flags = if dest.exists() {
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+        } else {
+            MOVEFILE_WRITE_THROUGH
+        };
+        for attempt in 0..MAX_REPLACE_ATTEMPTS {
+            let result =
+                unsafe { MoveFileExW(PCWSTR(tmp_w.as_ptr()), PCWSTR(dest_w.as_ptr()), flags) };
+            if result.is_ok() {
+                return Ok(());
+            }
+            let err = result.unwrap_err();
+            let retryable = err.code() == ERROR_SHARING_VIOLATION.to_hresult()
+                || err.code() == ERROR_ACCESS_DENIED.to_hresult();
+            if retryable && attempt + 1 < MAX_REPLACE_ATTEMPTS {
+                thread::sleep(Duration::from_millis(2));
+                continue;
+            }
+            return Err(err).context("atomic discovery replace");
         }
-        .ok()
-        .context("atomic discovery replace")?;
-        Ok(())
+        unreachable!("replace attempts exhausted");
     }
     #[cfg(not(windows))]
     {

@@ -340,12 +340,9 @@ async fn matrix_10_rediscovery_profile_mismatch_and_single_attempt() {
         &bytes,
     )
     .expect("rewrite tampered discovery under protected acl");
-    assert_eq!(
-        profile::read_discovery(&root)
-            .expect("reread tampered")
-            .profile_id,
-        tampered.profile_id
-    );
+    let tamper_read =
+        profile::read_discovery(&root).expect_err("tampered discovery must fail closed");
+    assert_eq!(tamper_read.code(), "profile_mismatch");
 
     let _ = child.kill();
     let _ = child.wait();

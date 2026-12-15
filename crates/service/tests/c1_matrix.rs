@@ -25,6 +25,17 @@ async fn prepare_mock_discovery_root(name: &str) -> (tempfile::TempDir, std::pat
     (dir, root)
 }
 
+fn profile_id_from_root(root: &std::path::Path) -> Uuid {
+    #[derive(serde::Deserialize)]
+    struct StoredProfile {
+        profile_id: Uuid,
+    }
+    let bytes = std::fs::read(root.join("profile.json")).expect("profile.json");
+    serde_json::from_slice::<StoredProfile>(&bytes)
+        .expect("parse profile.json")
+        .profile_id
+}
+
 fn write_discovery_file(root: &std::path::Path, disc: &Discovery) {
     let bytes = serde_json::to_vec_pretty(disc).expect("serialize discovery");
     apollo_client::profile::win::write_protected_file(
@@ -433,14 +444,15 @@ async fn matrix_11_redirect_target_not_contacted() {
     });
 
     let (_dir, root) = prepare_mock_discovery_root("redirect").await;
+    let profile_id = profile_id_from_root(&root);
     let bearer = "fixture-bearer";
     let disc = Discovery {
         discovery_version: 1,
         scheme: "https".into(),
         host: "127.0.0.1".into(),
         port: mock_port,
-        profile_id: Uuid::nil(),
-        instance_id: Uuid::nil(),
+        profile_id,
+        instance_id: Uuid::new_v4(),
         tls_ca_cert_pem: ca_pem,
         bearer_token: bearer.into(),
         protocol_version: Version { major: 1, minor: 0 },
@@ -480,7 +492,8 @@ async fn matrix_7_client_bootstrap_disjoint_range_rejected() {
         .await
         .expect("mock bind");
     let mock_port = listener.local_addr().unwrap().port();
-    let profile_id = Uuid::new_v4();
+    let (_dir, root) = prepare_mock_discovery_root("proto-client").await;
+    let profile_id = profile_id_from_root(&root);
     let instance_id = Uuid::new_v4();
     let params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
     let key = rcgen::KeyPair::generate().unwrap();
@@ -529,7 +542,6 @@ async fn matrix_7_client_bootstrap_disjoint_range_rejected() {
         }
     });
 
-    let (_dir, root) = prepare_mock_discovery_root("proto-client").await;
     let disc = Discovery {
         discovery_version: 1,
         scheme: "https".into(),

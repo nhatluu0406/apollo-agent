@@ -163,9 +163,18 @@ fn migrate(db: &Connection, profile_id: Uuid) -> Result<()> {
 
 fn write_json_atomic(tmp: &Path, dest: &Path, doc: &ProfileDocument) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(doc)?;
-    std::fs::write(tmp, &bytes)?;
-    std::fs::rename(tmp, dest)?;
-    Ok(())
+    #[cfg(windows)]
+    {
+        apollo_client::profile::win::write_protected_file(tmp, &bytes)
+            .map_err(|e| anyhow!(e.to_string()))?;
+        crate::discovery::commit_atomic_file(tmp, dest)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::write(tmp, &bytes)?;
+        std::fs::rename(tmp, dest)?;
+        Ok(())
+    }
 }
 
 pub fn service_version() -> &'static str {
