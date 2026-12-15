@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C2.1 through C2.3 accepted. C2.4 is next on `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference. Core proceeds through a headless slice before native integration.
+Status: C2 accepted. C3.1 is next on `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference. Core proceeds through a headless slice before native integration.
 
 ## Scope and non-goals
 
@@ -30,7 +30,7 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 - [x] **C0.2** Define identity, admission, revocation replay, state transitions, event cursors, Stop and retry in the [run contract](contracts/v1/runs.md).
 - [x] **C0.3** Define grants, decisions, verified reports and crash recovery in the [outcome contract](contracts/v1/outcomes.md).
 - [x] **C0.4** Define the [API and CLI](contracts/v1/api-cli.md), schemas and examples. Verifier `python scripts/verify_core_contracts.py`.
-- [x] **C0.5** Freeze the [v1 contracts](contracts/v1/) for C1 implementation. Gemini reviewed replay and effect recovery. Commit `1182870` aligned restart settlement with Stop, grant revocation and proven publication ownership. The contract verifier passed 23 valid and 9 rejected examples. Rust and native round-trips occur in C1 and D1.
+- [x] **C0.5** Freeze the [v1 contracts](contracts/v1/) at `1182870`. The contract verifier passed 23 valid and 9 rejected examples.
 
 ### C1. Runtime boot
 
@@ -42,13 +42,10 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 
 After C1. Owns admission, run state, events, journal and the corresponding CLI commands.
 
-- [x] **C2.1** Qualify durable submission for synthetic profiles through `POST /v1/tasks` and the shared Rust client. Accepted at `e620c00` with 54 workspace tests and a portable release smoke.
-  - [x] **C2.1a** Upgrade C1 SQLite profiles and commit the task, first run, initial event and receipt atomically. Verify rollback, restart and SQLite closure before the profile lock is released.
-  - [x] **C2.1b** Verify authenticated admission, bounded body reads, concurrent deduplication, payload conflicts and [explicit replay after lost responses or revocation](contracts/v1/runs.md#identity-and-admission). The `task_admission` suite passed 9 tests.
-  - [x] **C2.1c** Pass [bootstrap matrix row 10](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) through the production client. The `mutation_rediscovery` suite passed 3 tests, including zero automatic resends and zero requests to a foreign profile.
-- [x] **C2.2** Qualify atomic run snapshots and ordered event replay, typed cursor recovery, clean terminal watch, UTF-8 framing and wait. Accepted at `56a54ce` with `run_events` 8/8.
-- [x] **C2.3** Qualify the journal, Stop, restart classification and explicit retry with exact historical attempts. Accepted at `56a54ce` with `run_recovery` 5/5, 73 workspace tests and a portable upgrade from SQLite v2 to v4.
-- [ ] **C2.4** Connect CLI submit, wait, show, watch, Stop and retry. Close the stage with `cargo test -p apollo-service --test run_lifecycle`.
+- [x] **C2.1** Qualify atomic submission, receipt replay and zero automatic mutation resends.
+- [x] **C2.2** Qualify consistent snapshots, ordered watch and cursor recovery.
+- [x] **C2.3** Qualify Stop, restart recovery and explicit retry with exact historical attempts.
+- [x] **C2.4** Qualify all six CLI run commands with `cargo test -p apollo-service --test run_lifecycle`. Accepted at $short with 80 Windows workspace tests and a portable preview smoke.
 
 ### C3. Scoped comparison and one decision
 
