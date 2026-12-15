@@ -126,6 +126,24 @@ async fn matrix_8b_crash_restart_rejects_old_bearer() {
     let client = ApiClient::connect(&root).await.expect("new client");
     client.status().await.expect("status with new bearer");
 
+    let cli_out = Command::new(apollo)
+        .args(["status", "--data-dir"])
+        .arg(&root)
+        .output()
+        .expect("cli status after crash restart");
+    assert!(
+        cli_out.status.success(),
+        "cli status stderr={}",
+        String::from_utf8_lossy(&cli_out.stderr)
+    );
+    let cli_json: serde_json::Value =
+        serde_json::from_slice(&cli_out.stdout).expect("cli status json");
+    assert_eq!(cli_json["data"]["profile_id"], profile_id.to_string());
+    assert_eq!(
+        cli_json["data"]["instance_id"],
+        service.instance_id.to_string()
+    );
+
     service.shutdown().await.expect("shutdown");
 }
 

@@ -103,6 +103,22 @@ async fn matrix_4b_api_rejections_same_user() {
     let bearer = disc.bearer_token.clone();
     let instance = disc.instance_id;
 
+    let profile_id_str = disc.profile_id.to_string();
+    let assert_no_disclosure = |body: &str| {
+        assert!(
+            !body.contains(&bearer),
+            "response must not disclose bearer token"
+        );
+        assert!(
+            !body.contains(&profile_id_str),
+            "response must not disclose profile_id"
+        );
+        assert!(
+            !body.contains("\"state\""),
+            "response must not disclose status payload"
+        );
+    };
+
     let (code, body) = raw_get(&disc, &ca, |r| {
         r.header(AUTHORIZATION, "Bearer wrong-token")
             .header("X-Apollo-Instance-Id", instance.to_string())
@@ -111,6 +127,7 @@ async fn matrix_4b_api_rejections_same_user() {
     .await;
     assert_eq!(code, reqwest::StatusCode::UNAUTHORIZED);
     assert!(body.contains("invalid_credential"));
+    assert_no_disclosure(&body);
 
     let (code, body) = raw_get(&disc, &ca, |r| {
         r.header("X-Apollo-Instance-Id", instance.to_string())
@@ -119,10 +136,7 @@ async fn matrix_4b_api_rejections_same_user() {
     .await;
     assert_eq!(code, reqwest::StatusCode::UNAUTHORIZED);
     assert!(body.contains("invalid_credential"));
-    assert!(
-        !body.contains(&bearer),
-        "response must not disclose bearer token"
-    );
+    assert_no_disclosure(&body);
 
     let (code, body) = raw_get(&disc, &ca, |r| {
         r.header(AUTHORIZATION, format!("Bearer {bearer}"))
@@ -133,7 +147,7 @@ async fn matrix_4b_api_rejections_same_user() {
     .await;
     assert_eq!(code, reqwest::StatusCode::FORBIDDEN);
     assert!(body.contains("invalid_host"));
-    assert!(!body.contains(&bearer));
+    assert_no_disclosure(&body);
 
     let (code, body) = raw_get(&disc, &ca, |r| {
         r.header(AUTHORIZATION, format!("Bearer {bearer}"))
@@ -144,6 +158,7 @@ async fn matrix_4b_api_rejections_same_user() {
     .await;
     assert_eq!(code, reqwest::StatusCode::FORBIDDEN);
     assert!(body.contains("origin_not_allowed"));
+    assert_no_disclosure(&body);
 
     let (code, body) = raw_get(&disc, &ca, |r| {
         r.header(AUTHORIZATION, format!("Bearer {bearer}"))
@@ -154,6 +169,7 @@ async fn matrix_4b_api_rejections_same_user() {
     .await;
     assert_eq!(code, reqwest::StatusCode::FORBIDDEN);
     assert!(body.contains("origin_not_allowed"));
+    assert_no_disclosure(&body);
 
     shutdown_with_deadline(service).await;
 }
@@ -599,31 +615,149 @@ async fn matrix_9_discovery_concurrent_reads_complete_records() {
     shutdown_with_deadline(service2).await;
 }
 
-/// Matrix 9 — injected replace failure keeps the prior published discovery record.
+/// Holds `endpoint.json` open without `FILE_SHARE_DELETE` so real Windows
+/// `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`
+/// fails with `ERROR_SHARING_VIOLATION` while concurrent readers can still read.
+fn open_replace_blocker(path: &std::path::Path) -> apollo_client::profile::win::HandleGuard {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            FILE_GENERIC_READ.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    }
+    .expect("open discovery replace blocker");
+    apollo_client::profile::win::HandleGuard(handle)
+}
+
+/// Matrix 9 — real Windows replace refusal keeps the prior published discovery record,
+/// cleans up the failed staging temp file, keeps concurrent reads complete, and allows
+/// a later publication to succeed once the blocker clears.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn matrix_9_discovery_replace_failure_keeps_prior_record() {
     use apollo_service::discovery;
+    use std::sync::atomic::AtomicBool;
 
     let dir = tempdir().unwrap();
     let root = dir.path().join("disc-fail");
     let service = start_service(&root).await.unwrap();
     let before = profile::read_discovery(&root).unwrap();
-    std::env::set_var("APOLLO_TEST_DISCOVERY_REPLACE_FAIL", "1");
+    let endpoint_path = root.join("runtime").join("endpoint.json");
+
+    let failed_instance = Uuid::new_v4();
+    let later_instance = Uuid::new_v4();
+    let stop = Arc::new(AtomicBool::new(false));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let mut reader_handles = Vec::new();
+    for _ in 0..4 {
+        let root_clone = root.clone();
+        let stop = Arc::clone(&stop);
+        let reads = Arc::clone(&reads);
+        let expected_profile = before.profile_id;
+        let prior_instance = before.instance_id;
+        reader_handles.push(std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                if let Ok(disc) = profile::read_discovery(&root_clone) {
+                    assert_eq!(disc.profile_id, expected_profile);
+                    assert_ne!(
+                        disc.instance_id, failed_instance,
+                        "failed publication must never be exposed to readers"
+                    );
+                    assert!(
+                        disc.instance_id == prior_instance || disc.instance_id == later_instance,
+                        "unexpected instance_id observed: {}",
+                        disc.instance_id
+                    );
+                    reads.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }));
+    }
+
+    let blocker = open_replace_blocker(&endpoint_path);
+    let ready = std::time::Instant::now();
+    while reads.load(Ordering::Relaxed) == 0 {
+        assert!(
+            ready.elapsed() < Duration::from_secs(2),
+            "concurrent readers must continue reading while replace blocker is held"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
     let publish_err = discovery::publish(
         &root,
         before.profile_id,
-        Uuid::new_v4(),
+        failed_instance,
         before.port,
         &before.tls_ca_cert_pem,
-        "replacement-bearer",
-    );
-    std::env::remove_var("APOLLO_TEST_DISCOVERY_REPLACE_FAIL");
+        "failed-replacement-bearer",
+    )
+    .expect_err("real Windows replace refusal must fail closed");
     assert!(
-        publish_err.is_err(),
-        "publish replace failure must fail closed"
+        format!("{publish_err:#}").contains("atomic discovery replace"),
+        "original replace error must be preserved: {publish_err:#}"
     );
-    let after = profile::read_discovery(&root).expect("prior discovery remains readable");
-    assert_eq!(after.instance_id, before.instance_id);
-    assert_eq!(after.profile_id, before.profile_id);
+
+    let failed_tmp = root
+        .join("runtime")
+        .join(format!("endpoint.{failed_instance}.tmp"));
+    assert!(
+        !failed_tmp.exists(),
+        "failed staging temp file must be cleaned up: {}",
+        failed_tmp.display()
+    );
+
+    let after_fail = profile::read_discovery(&root).expect("prior discovery remains readable");
+    assert_eq!(after_fail.instance_id, before.instance_id);
+    assert_eq!(after_fail.profile_id, before.profile_id);
+    assert_eq!(after_fail.bearer_token, before.bearer_token);
+    assert_eq!(after_fail.port, before.port);
+
+    drop(blocker);
+
+    discovery::publish(
+        &root,
+        before.profile_id,
+        later_instance,
+        before.port,
+        &before.tls_ca_cert_pem,
+        "later-replacement-bearer",
+    )
+    .expect("subsequent discovery publication must succeed once blocker clears");
+
+    let later_tmp = root
+        .join("runtime")
+        .join(format!("endpoint.{later_instance}.tmp"));
+    assert!(
+        !later_tmp.exists(),
+        "successful publication must leave no staging temp file"
+    );
+
+    let after_later = profile::read_discovery(&root).expect("updated discovery readable");
+    assert_eq!(after_later.instance_id, later_instance);
+    assert_eq!(after_later.profile_id, before.profile_id);
+    assert_eq!(after_later.bearer_token, "later-replacement-bearer");
+
+    stop.store(true, Ordering::Relaxed);
+    for handle in reader_handles {
+        handle.join().expect("reader thread");
+    }
+    assert!(
+        reads.load(Ordering::Relaxed) > 0,
+        "concurrent readers must observe complete discovery records"
+    );
+
     shutdown_with_deadline(service).await;
 }

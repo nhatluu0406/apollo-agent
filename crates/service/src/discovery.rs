@@ -11,6 +11,29 @@ use apollo_core::wire::Discovery;
 use chrono::Utc;
 use uuid::Uuid;
 
+struct TempFileCleanup<'a> {
+    path: &'a Path,
+    armed: bool,
+}
+
+impl<'a> TempFileCleanup<'a> {
+    fn new(path: &'a Path) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TempFileCleanup<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(self.path);
+        }
+    }
+}
+
 pub fn publish(
     data_root: &Path,
     profile_id: Uuid,
@@ -36,6 +59,7 @@ pub fn publish(
         pid: std::process::id(),
     };
     let bytes = serde_json::to_vec_pretty(&doc)?;
+    let mut cleanup = TempFileCleanup::new(&tmp);
     #[cfg(windows)]
     {
         apollo_client::profile::win::write_protected_file(&tmp, &bytes)
@@ -48,6 +72,7 @@ pub fn publish(
         file.sync_all()?;
     }
     replace_file(&tmp, &dest)?;
+    cleanup.disarm();
     Ok(dest)
 }
 
@@ -64,14 +89,6 @@ pub fn remove(data_root: &Path) -> Result<()> {
 }
 
 fn replace_file(tmp: &Path, dest: &Path) -> Result<()> {
-    #[cfg(debug_assertions)]
-    if std::env::var("APOLLO_TEST_DISCOVERY_REPLACE_FAIL")
-        .ok()
-        .as_deref()
-        == Some("1")
-    {
-        anyhow::bail!("injected discovery replace failure");
-    }
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
