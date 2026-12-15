@@ -371,17 +371,24 @@ fn inaccessible_explicit_root_typed_failure_no_partial_writes() {
     std::fs::write(&blocker, b"x").unwrap();
     let bad = blocker.join("child-data");
     let apollo = apollo_exe();
-    for subcommand in ["serve", "status"] {
-        let out = Command::new(apollo)
-            .arg(subcommand)
-            .args(["--data-dir"])
-            .arg(&bad)
-            .output()
-            .expect("cli");
-        assert!(!out.status.success(), "cmd {subcommand}");
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(!err.is_empty(), "typed stderr required for {subcommand}");
+    for path in [&blocker, &bad] {
+        for subcommand in ["serve", "status"] {
+            let out = Command::new(apollo)
+                .args([subcommand, "--data-dir"])
+                .arg(path)
+                .output()
+                .expect("cli");
+            assert_eq!(out.status.code(), Some(3), "cmd {subcommand}: {out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                err.starts_with("profile_acl_unsafe:"),
+                "cmd {subcommand}: {err}"
+            );
+            assert!(out.stdout.is_empty(), "cmd {subcommand}: {out:?}");
+        }
     }
+    assert_eq!(std::fs::read(&blocker).unwrap(), b"x");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     assert!(
         !bad.exists(),
         "inaccessible root must not create partial profile tree"

@@ -3,15 +3,49 @@ use std::path::Path;
 use crate::error::ClientError;
 
 pub fn validate_profile_root(path: &Path) -> Result<(), ClientError> {
-    if !path.exists() {
+    if !validate_existing_profile_root(path)? {
         return Err(ClientError::api(
             "profile_path_missing",
             format!("profile path missing: {}", path.display()),
         ));
     }
-    #[cfg(windows)]
-    windows_check(path)?;
     Ok(())
+}
+
+pub fn validate_existing_profile_root(path: &Path) -> Result<bool, ClientError> {
+    use std::io::ErrorKind;
+
+    for component in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        match std::fs::symlink_metadata(component) {
+            Ok(metadata) => {
+                #[cfg(windows)]
+                if component == path {
+                    windows_check(path)?;
+                }
+                if !metadata.is_dir() {
+                    return Err(ClientError::api(
+                        "profile_acl_unsafe",
+                        format!(
+                            "profile path component is not a directory: {}",
+                            component.display()
+                        ),
+                    ));
+                }
+                return Ok(component == path);
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(ClientError::api(
+                    "profile_acl_unsafe",
+                    format!(
+                        "cannot inspect profile path {}: {error}",
+                        component.display()
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(windows)]

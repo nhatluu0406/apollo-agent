@@ -6,7 +6,7 @@ use apollo_core::wire::Discovery;
 
 use crate::error::ClientError;
 
-pub use checks::validate_profile_root;
+pub use checks::{validate_existing_profile_root, validate_profile_root};
 
 #[cfg(windows)]
 pub use checks::win;
@@ -21,11 +21,7 @@ pub fn resolve_data_root(explicit: Option<&Path>) -> Result<PathBuf, ClientError
                 ));
             }
             #[cfg(windows)]
-            {
-                if path.exists() {
-                    validate_profile_root(path)?;
-                }
-            }
+            validate_existing_profile_root(path)?;
             Ok(path.to_path_buf())
         }
         None => {

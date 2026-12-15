@@ -31,17 +31,13 @@ pub fn prepare_data_root(path: &Path) -> Result<PathBuf> {
     let root = path.to_path_buf();
     #[cfg(windows)]
     {
-        if root.exists() {
-            profile::validate_profile_root(&root).map_err(|e| anyhow!(e.to_string()))?;
-        } else {
+        if !profile::validate_existing_profile_root(&root)? {
             apollo_client::profile::win::create_protected_directory(&root)
                 .map_err(|e| anyhow!(e.to_string()))?;
             profile::validate_profile_root(&root).map_err(|e| anyhow!(e.to_string()))?;
         }
         let runtime = root.join("runtime");
-        if runtime.exists() {
-            profile::validate_profile_root(&runtime).map_err(|e| anyhow!(e.to_string()))?;
-        } else {
+        if !profile::validate_existing_profile_root(&runtime)? {
             apollo_client::profile::win::create_protected_directory(&runtime)
                 .map_err(|e| anyhow!(e.to_string()))?;
             profile::validate_profile_root(&runtime).map_err(|e| anyhow!(e.to_string()))?;
