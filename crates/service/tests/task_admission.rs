@@ -807,3 +807,186 @@ async fn grant_revocation_allows_authenticated_equivalent_replay_but_denies_new_
 
     shutdown_with_deadline(service).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn contended_admission_cannot_commit_after_shutdown_and_successor_replay_resolves_outcome() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("shutdown-ownership");
+
+    let post_counter = Arc::new(AtomicUsize::new(0));
+    let service = start_service_with_metrics(
+        &root,
+        ListenerMetrics {
+            fixture_hooks: FixtureHooks {
+                post_tasks_counter: Some(Arc::clone(&post_counter)),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("start service");
+
+    service.store.register_fixture_project("policies").unwrap();
+    service
+        .store
+        .register_fixture_source("policies", "policy-old", None)
+        .unwrap();
+
+    let client = ApiClient::connect(&root).await.expect("connect");
+    let submit = Submit {
+        project_id: "policies".into(),
+        goal: "Contended shutdown ownership check".into(),
+        source_ids: vec!["policy-old".into()],
+    };
+
+    // Hold SQLite's write lock through a separate connection so the service's
+    // admission transaction blocks in BEGIN IMMEDIATE.
+    let blocker = Connection::open(root.join("state.sqlite")).expect("open blocker sqlite");
+    blocker
+        .execute_batch("BEGIN IMMEDIATE;")
+        .expect("acquire external write lock");
+
+    let submit_client = client.clone();
+    let submit_payload = submit.clone();
+    let inflight = tokio::spawn(async move {
+        submit_client
+            .submit_task("core.shutdown:001", &submit_payload)
+            .await
+    });
+
+    // Wait until POST /v1/tasks has entered the handler and reached the blocking write.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while post_counter.load(Ordering::SeqCst) == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "POST /v1/tasks did not enter handler in time"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Shut down while SQLite is still contended: shutdown must wait for the
+    // blocking DB work to unwind and close SQLite before releasing owner.lock.
+    shutdown_with_deadline(service).await;
+
+    let inflight_err = inflight
+        .await
+        .expect("join inflight task")
+        .expect_err("contended submission interrupted by shutdown must not succeed");
+    assert!(
+        matches!(
+            inflight_err.code(),
+            "transport_interrupted" | "service_draining"
+        ),
+        "unexpected error code: {}",
+        inflight_err.code()
+    );
+
+    // Release the SQLite blocker and confirm the stopped service cannot commit late.
+    blocker
+        .execute_batch("ROLLBACK;")
+        .expect("release external write lock");
+    drop(blocker);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        db_counts(&root),
+        (0, 0, 0, 0),
+        "original service must never commit after shutdown released profile ownership"
+    );
+
+    // A successor cleanly acquires the same profile and explicit replay resolves the outcome.
+    let successor = start_service(&root).await.expect("start successor service");
+    let client2 = ApiClient::connect(&root).await.expect("connect successor");
+    let resolved = client2
+        .submit_task("core.shutdown:001", &submit)
+        .await
+        .expect("explicit replay on successor must resolve outcome");
+    assert!(!resolved.data.replayed);
+    assert_eq!(db_counts(&root), (1, 1, 1, 1));
+
+    let replayed = client2
+        .submit_task("core.shutdown:001", &submit)
+        .await
+        .expect("second replay must return original receipt");
+    assert!(replayed.data.replayed);
+    assert_eq!(replayed.data.task_id, resolved.data.task_id);
+    assert_eq!(replayed.data.run_id, resolved.data.run_id);
+
+    shutdown_with_deadline(successor).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn oversized_request_enforces_auth_before_body_and_returns_typed_envelope() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("oversized-auth-order");
+
+    let service = start_service(&root).await.expect("start service");
+    service.store.register_fixture_project("policies").unwrap();
+    service
+        .store
+        .register_fixture_source("policies", "policy-old", None)
+        .unwrap();
+
+    let disc = profile::read_discovery(&root).unwrap();
+    let raw = raw_https_client(&disc);
+
+    // 24 KiB JSON body (exceeds MAX_REQUEST_BYTES = 16 KiB).
+    let pad = " ".repeat(24 * 1024);
+    let oversized_body =
+        format!(r#"{{"project_id":"policies","goal":"Compare","source_ids":["policy-old"]{pad}}}"#)
+            .into_bytes();
+    assert!(oversized_body.len() > apollo_core::admission::MAX_REQUEST_BYTES);
+
+    // 1. Validly authenticated oversized request -> 400 invalid_request JSON envelope, zero rows.
+    let (status, text) = post_raw_tasks(
+        &raw,
+        &disc,
+        Some(&disc.bearer_token),
+        None,
+        None,
+        Some("core.oversize:001"),
+        oversized_body.clone(),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::BAD_REQUEST, "body: {text}");
+    let err: ErrorEnvelopeOuter = serde_json::from_str(&text)
+        .expect("oversized rejection must use Apollo JSON error envelope");
+    assert_eq!(err.error.code, "invalid_request");
+    assert_eq!(db_counts(&root), (0, 0, 0, 0));
+
+    // 2. Unauthenticated oversized request (wrong bearer) -> 401 invalid_credential BEFORE body read.
+    let (status, text) = post_raw_tasks(
+        &raw,
+        &disc,
+        Some("wrong-bearer-token"),
+        None,
+        None,
+        Some("core.oversize:002"),
+        oversized_body.clone(),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED, "body: {text}");
+    let err: ErrorEnvelopeOuter = serde_json::from_str(&text)
+        .expect("unauthenticated oversized rejection must use Apollo JSON error envelope");
+    assert_eq!(err.error.code, "invalid_credential");
+
+    // 3. Missing bearer on oversized request -> 401 invalid_credential BEFORE body read.
+    let (status, text) = post_raw_tasks(
+        &raw,
+        &disc,
+        None,
+        None,
+        None,
+        Some("core.oversize:003"),
+        oversized_body,
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED, "body: {text}");
+    let err: ErrorEnvelopeOuter = serde_json::from_str(&text)
+        .expect("missing-bearer oversized rejection must use Apollo JSON error envelope");
+    assert_eq!(err.error.code, "invalid_credential");
+
+    assert_eq!(db_counts(&root), (0, 0, 0, 0));
+    shutdown_with_deadline(service).await;
+}

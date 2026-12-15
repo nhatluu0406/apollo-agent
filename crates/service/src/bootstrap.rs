@@ -48,6 +48,12 @@ impl RunningService {
             let _ = tx.send(());
         }
         let result = self.join.await.context("join serve task")?;
+        // Close SQLite and wait for any in-flight blocking DB work to finish
+        // BEFORE releasing the exclusive profile owner lock.
+        let store_to_close = self.store.clone();
+        tokio::task::spawn_blocking(move || store_to_close.close())
+            .await
+            .context("join sqlite close task")?;
         drop(self.store);
         drop(self._session);
         result

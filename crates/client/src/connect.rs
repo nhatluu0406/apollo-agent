@@ -356,6 +356,7 @@ fn build_reqwest_client(discovery: &Discovery) -> Result<reqwest::Client, Client
         .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(ClientError::from)

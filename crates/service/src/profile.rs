@@ -29,6 +29,12 @@ pub struct ProfileSession {
     _lock: File,
 }
 
+impl Drop for ProfileSession {
+    fn drop(&mut self) {
+        self.store.close();
+    }
+}
+
 pub fn prepare_data_root(path: &Path) -> Result<PathBuf> {
     let root = path.to_path_buf();
     #[cfg(windows)]

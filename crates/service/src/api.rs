@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use apollo_core::admission::{
     parse_strict_submit_json, AdmissionError, CallerContext, IdempotencyKey, SemanticSubmitPayload,
+    MAX_REQUEST_BYTES,
 };
 use apollo_core::protocol::{negotiate, NegotiationError, Version, PROTOCOL_RANGE};
 use apollo_core::wire::{
@@ -10,7 +11,7 @@ use apollo_core::wire::{
     ServiceState, Status, StatusEnvelope,
 };
 use apollo_core::SERVICE_VERSION;
-use axum::body::Bytes;
+use axum::body::{to_bytes, Body};
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -73,7 +74,7 @@ pub fn router(ctx: ApiContext) -> Router {
         .route("/v1/capabilities", get(capabilities))
         .route(
             "/v1/tasks",
-            post(submit_task).layer(DefaultBodyLimit::max(1024 * 1024)),
+            post(submit_task).layer(DefaultBodyLimit::disable()),
         )
         .with_state(Arc::new(ctx))
 }
@@ -132,12 +133,12 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
 async fn submit_task(
     State(ctx): State<Arc<ApiContext>>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     if let Err(resp) = auth_and_version(&ctx, &headers, true) {
         return resp;
     }
-    if ctx.runtime.is_draining() {
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
         return error_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "service_draining",
@@ -161,7 +162,20 @@ async fn submit_task(
         Err(resp) => return resp,
     };
 
-    let submit = match parse_strict_submit_json(&body) {
+    let body_bytes = match to_bytes(body, MAX_REQUEST_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "request body exceeds max_request_bytes",
+                json!({}),
+                false,
+            );
+        }
+    };
+
+    let submit = match parse_strict_submit_json(&body_bytes) {
         Ok(submit) => submit,
         Err(err) => return admission_error_response(err),
     };
@@ -233,6 +247,7 @@ fn admission_error_response(err: AdmissionError) -> Response {
         AdmissionError::GrantRevoked(_) => StatusCode::FORBIDDEN,
         AdmissionError::NotFound(_) => StatusCode::NOT_FOUND,
         AdmissionError::IdempotencyConflict => StatusCode::CONFLICT,
+        AdmissionError::ServiceDraining => StatusCode::SERVICE_UNAVAILABLE,
         AdmissionError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     error_response(status, err.code(), &err.to_string(), json!({}), false)

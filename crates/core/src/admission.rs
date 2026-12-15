@@ -27,6 +27,8 @@ pub enum AdmissionError {
     NotFound(String),
     #[error("idempotency conflict")]
     IdempotencyConflict,
+    #[error("service draining")]
+    ServiceDraining,
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -38,6 +40,7 @@ impl AdmissionError {
             Self::GrantRevoked(_) => "grant_revoked",
             Self::NotFound(_) => "not_found",
             Self::IdempotencyConflict => "idempotency_conflict",
+            Self::ServiceDraining => "service_draining",
             Self::Internal(_) => "internal_error",
         }
     }
