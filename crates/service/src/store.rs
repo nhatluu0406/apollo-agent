@@ -26,7 +26,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::runtime::{Clock, SystemClock};
-use crate::sources::{attest_owned_artifact, AttestedArtifact};
+use crate::sources::{attest_owned_artifact, target_artifact_is_proven_absent, AttestedArtifact};
 
 #[derive(Debug, Clone)]
 pub struct StoredBlobRecord {
@@ -728,71 +728,109 @@ impl StateStore {
                     .and_then(|d| DateTime::parse_from_rfc3339(&d.expires_at).ok())
                     .is_some_and(|exp| exp.with_timezone(&Utc) <= now_dt);
 
-                // Audit PublishedOwned: a stored PublishedOwned phase alone MUST NOT
-                // create a success receipt unless the current destination still proves
-                // ownership identity and exact expected digest.
+                // Step 1 of recovery: classify ownership BEFORE Stop / grant / receipt decisions.
+                // - IntentRecorded: prove the target path is absent on disk; if a file already
+                //   exists (e.g. crash between MoveFileExW and record_published_ownership) or
+                //   absence cannot be proved, downgrade to Ambiguous (digest match alone does
+                //   not establish ownership).
+                // - PublishedOwned: re-attest live destination Windows file identity and digest
+                //   under a read-only handle; if proof is lost, downgrade to Ambiguous even when
+                //   Stop was requested or grants were revoked.
                 let mut attested_for_run: Option<(String, String, String, AttestedArtifact)> = None;
-                let mut downgraded_ambiguous = false;
-                if snap.state == RunState::Verifying
-                    && journal.effective_phase() == JournalPhase::PublishedOwned
-                    && !snap.cancel_requested
-                    && grants_active
-                {
-                    #[allow(clippy::type_complexity)]
-                    let art_meta: Option<(
-                        Option<String>,
-                        Option<String>,
-                        Option<String>,
-                        Option<i64>,
-                        Option<i64>,
-                        Option<i64>,
-                    )> = tx
-                        .query_row(
-                            "SELECT target_id, expected_sha256, target_rel_path,
-                                    target_volume_serial, target_file_index_high, target_file_index_low
-                             FROM run_journal WHERE run_id = ?1",
-                            params![&run_id_str],
-                            |r| {
-                                Ok((
-                                    r.get(0)?,
-                                    r.get(1)?,
-                                    r.get(2)?,
-                                    r.get(3)?,
-                                    r.get(4)?,
-                                    r.get(5)?,
-                                ))
-                            },
-                        )
-                        .optional()
-                        .map_err(|e| RunError::Internal(format!("query journal artifact meta: {e}")))?;
-
-                    let attested_ok = match (self.inner.data_root.as_deref(), art_meta) {
-                        (
-                            Some(root),
-                            Some((Some(ref_id), Some(sha256), Some(rel_path), vol, hi, lo)),
-                        ) => {
-                            let stored_id = match (vol, hi, lo) {
-                                (Some(v), Some(h), Some(l)) => Some(WindowsFileIdentity {
-                                    volume_serial: v as u32,
-                                    file_index_high: h as u32,
-                                    file_index_low: l as u32,
-                                }),
-                                _ => None,
-                            };
-                            match attest_owned_artifact(root, &rel_path, stored_id, &sha256) {
-                                Ok(attested) => {
-                                    attested_for_run = Some((ref_id, sha256, rel_path, attested));
-                                    true
-                                }
-                                Err(_) => false,
+                let mut updated_journal_phase: Option<JournalPhase> = None;
+                if matches!(snap.state, RunState::Running | RunState::Verifying) {
+                    match journal.effective_phase() {
+                        JournalPhase::IntentRecorded => {
+                            let target_rel_path: Option<String> = tx
+                                .query_row(
+                                    "SELECT target_rel_path FROM run_journal WHERE run_id = ?1",
+                                    params![&run_id_str],
+                                    |r| r.get(0),
+                                )
+                                .optional()
+                                .map_err(|e| {
+                                    RunError::Internal(format!("query intent target path: {e}"))
+                                })?
+                                .flatten();
+                            let proven_absent =
+                                match (self.inner.data_root.as_deref(), target_rel_path.as_deref())
+                                {
+                                    (Some(root), Some(rel_path)) => {
+                                        target_artifact_is_proven_absent(root, rel_path)
+                                    }
+                                    _ => false,
+                                };
+                            if proven_absent {
+                                journal.phase = Some(JournalPhase::EffectAbsent);
+                                updated_journal_phase = Some(JournalPhase::EffectAbsent);
+                            } else {
+                                journal.phase = Some(JournalPhase::Ambiguous);
+                                updated_journal_phase = Some(JournalPhase::Ambiguous);
                             }
                         }
-                        _ => false,
-                    };
+                        JournalPhase::PublishedOwned => {
+                            #[allow(clippy::type_complexity)]
+                            let art_meta: Option<(
+                                Option<String>,
+                                Option<String>,
+                                Option<String>,
+                                Option<i64>,
+                                Option<i64>,
+                                Option<i64>,
+                            )> = tx
+                                .query_row(
+                                    "SELECT target_id, expected_sha256, target_rel_path,
+                                            target_volume_serial, target_file_index_high, target_file_index_low
+                                     FROM run_journal WHERE run_id = ?1",
+                                    params![&run_id_str],
+                                    |r| {
+                                        Ok((
+                                            r.get(0)?,
+                                            r.get(1)?,
+                                            r.get(2)?,
+                                            r.get(3)?,
+                                            r.get(4)?,
+                                            r.get(5)?,
+                                        ))
+                                    },
+                                )
+                                .optional()
+                                .map_err(|e| {
+                                    RunError::Internal(format!("query journal artifact meta: {e}"))
+                                })?;
 
-                    if !attested_ok {
-                        journal.phase = Some(JournalPhase::Ambiguous);
-                        downgraded_ambiguous = true;
+                            let attested_ok = match (self.inner.data_root.as_deref(), art_meta) {
+                                (
+                                    Some(root),
+                                    Some((Some(ref_id), Some(sha256), Some(rel_path), vol, hi, lo)),
+                                ) => {
+                                    let stored_id = match (vol, hi, lo) {
+                                        (Some(v), Some(h), Some(l)) => Some(WindowsFileIdentity {
+                                            volume_serial: v as u32,
+                                            file_index_high: h as u32,
+                                            file_index_low: l as u32,
+                                        }),
+                                        _ => None,
+                                    };
+                                    match attest_owned_artifact(root, &rel_path, stored_id, &sha256)
+                                    {
+                                        Ok(attested) => {
+                                            attested_for_run =
+                                                Some((ref_id, sha256, rel_path, attested));
+                                            true
+                                        }
+                                        Err(_) => false,
+                                    }
+                                }
+                                _ => false,
+                            };
+
+                            if !attested_ok {
+                                journal.phase = Some(JournalPhase::Ambiguous);
+                                updated_journal_phase = Some(JournalPhase::Ambiguous);
+                            }
+                        }
+                        _ => {}
                     }
                 }
 
@@ -856,13 +894,15 @@ impl StateStore {
                         .map_err(|e| RunError::Internal(format!("close recovered decision: {e}")))?;
                     }
 
-                    if downgraded_ambiguous {
+                    if let Some(new_phase) = updated_journal_phase {
                         tx.execute(
-                            "UPDATE run_journal SET phase = 'ambiguous', updated_at = ?1
-                             WHERE run_id = ?2",
-                            params![&now_str, &run_id_str],
+                            "UPDATE run_journal SET phase = ?1, updated_at = ?2
+                             WHERE run_id = ?3",
+                            params![new_phase.as_str(), &now_str, &run_id_str],
                         )
-                        .map_err(|e| RunError::Internal(format!("downgrade journal ambiguous: {e}")))?;
+                        .map_err(|e| {
+                            RunError::Internal(format!("update classified journal phase: {e}"))
+                        })?;
                     } else if mark_receipt_committed {
                         tx.execute(
                             "UPDATE run_journal SET phase = 'receipt_committed', updated_at = ?1
@@ -2887,99 +2927,8 @@ impl StateStore {
                 read_run_evidence_refs_in_tx(tx, &profile_str, &run_id_str)?
             };
 
-            // Cutoff check 1: Stop won before receipt commit.
-            if current.cancel_requested {
-                let outcome = Outcome {
-                    state: TerminalOutcomeState::Cancelled,
-                    reason: Some("stop_requested".into()),
-                    checks: journal.checks,
-                    report: None,
-                    evidence,
-                    reconciliation_required: false,
-                    extra: Default::default(),
-                };
-                let outcome_json = serde_json::to_string(&outcome)
-                    .map_err(|e| RunError::Internal(format!("encode stop-cutoff outcome: {e}")))?;
-                let next_seq = current.cursor_seq + 1;
-                let event = build_event(
-                    run_id,
-                    next_seq,
-                    EventKind::Settled,
-                    RunState::Cancelled,
-                    now.clone(),
-                );
-                tx.execute(
-                    "UPDATE runs
-                     SET state = 'cancelled', cursor_seq = ?1, decision_json = NULL,
-                         outcome_json = ?2, updated_at = ?3
-                     WHERE run_id = ?4 AND profile_id = ?5",
-                    params![next_seq, &outcome_json, &now, &run_id_str, &profile_str],
-                )
-                .map_err(|e| RunError::Internal(format!("settle stop-cutoff run: {e}")))?;
-                tx.execute(
-                    "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, '{}')",
-                    params![
-                        &run_id_str,
-                        event.seq,
-                        &event.event_type,
-                        event.state.as_str(),
-                        &event.occurred_at,
-                    ],
-                )
-                .map_err(|e| RunError::Internal(format!("insert stop-cutoff event: {e}")))?;
-                return Ok((read_snapshot_in_tx(tx, &profile_str, &run_id_str)?, None));
-            }
-
-            // Cutoff check 2: Current authority (project + all task sources + decision-selected source).
-            let grants_active =
-                check_run_grants_active_in_tx(tx, &profile_str, &current.task_id, &run_id_str)?;
-            if !grants_active {
-                let outcome = Outcome {
-                    state: TerminalOutcomeState::Failed,
-                    reason: Some("grant_revoked".into()),
-                    checks: journal.checks,
-                    report: None,
-                    evidence,
-                    reconciliation_required: false,
-                    extra: Default::default(),
-                };
-                let outcome_json = serde_json::to_string(&outcome)
-                    .map_err(|e| RunError::Internal(format!("encode grant-cutoff outcome: {e}")))?;
-                let next_seq = current.cursor_seq + 1;
-                let event = build_event(
-                    run_id,
-                    next_seq,
-                    EventKind::Settled,
-                    RunState::Failed,
-                    now.clone(),
-                );
-                tx.execute(
-                    "UPDATE runs
-                     SET state = 'failed', cursor_seq = ?1, decision_json = NULL,
-                         outcome_json = ?2, updated_at = ?3
-                     WHERE run_id = ?4 AND profile_id = ?5",
-                    params![next_seq, &outcome_json, &now, &run_id_str, &profile_str],
-                )
-                .map_err(|e| RunError::Internal(format!("settle grant-cutoff run: {e}")))?;
-                tx.execute(
-                    "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, '{}')",
-                    params![
-                        &run_id_str,
-                        event.seq,
-                        &event.event_type,
-                        event.state.as_str(),
-                        &event.occurred_at,
-                    ],
-                )
-                .map_err(|e| RunError::Internal(format!("insert grant-cutoff event: {e}")))?;
-                return Ok((read_snapshot_in_tx(tx, &profile_str, &run_id_str)?, None));
-            }
-
-            // Cutoff check 3: Verified intent, stored journal ownership, AND live destination
-            // attestation (holding read-only handle across commit so bytes/identity cannot
-            // change before receipt commits).
+            // Cutoff check 1: Verified intent, stored journal ownership, AND live destination
+            // attestation FIRST (an ambiguous effect requires reconciliation even if Stop was requested).
             let journal_matches = journal.effective_phase() == JournalPhase::PublishedOwned
                 && journal.expected_sha256.as_deref() == Some(expected_sha256)
                 && journal.target_id.as_deref() == Some(&target_ref_id.to_string());
@@ -3047,6 +2996,96 @@ impl StateStore {
                 .map_err(|e| RunError::Internal(format!("insert ambiguous cutoff event: {e}")))?;
                 return Ok((read_snapshot_in_tx(tx, &profile_str, &run_id_str)?, None));
             };
+
+            // Cutoff check 2: Stop won before receipt commit (ownership proven, blob stays quarantined).
+            if current.cancel_requested {
+                let outcome = Outcome {
+                    state: TerminalOutcomeState::Cancelled,
+                    reason: Some("stop_requested".into()),
+                    checks: journal.checks,
+                    report: None,
+                    evidence,
+                    reconciliation_required: false,
+                    extra: Default::default(),
+                };
+                let outcome_json = serde_json::to_string(&outcome)
+                    .map_err(|e| RunError::Internal(format!("encode stop-cutoff outcome: {e}")))?;
+                let next_seq = current.cursor_seq + 1;
+                let event = build_event(
+                    run_id,
+                    next_seq,
+                    EventKind::Settled,
+                    RunState::Cancelled,
+                    now.clone(),
+                );
+                tx.execute(
+                    "UPDATE runs
+                     SET state = 'cancelled', cursor_seq = ?1, decision_json = NULL,
+                         outcome_json = ?2, updated_at = ?3
+                     WHERE run_id = ?4 AND profile_id = ?5",
+                    params![next_seq, &outcome_json, &now, &run_id_str, &profile_str],
+                )
+                .map_err(|e| RunError::Internal(format!("settle stop-cutoff run: {e}")))?;
+                tx.execute(
+                    "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, '{}')",
+                    params![
+                        &run_id_str,
+                        event.seq,
+                        &event.event_type,
+                        event.state.as_str(),
+                        &event.occurred_at,
+                    ],
+                )
+                .map_err(|e| RunError::Internal(format!("insert stop-cutoff event: {e}")))?;
+                return Ok((read_snapshot_in_tx(tx, &profile_str, &run_id_str)?, None));
+            }
+
+            // Cutoff check 3: Current authority (project + all task sources + decision-selected source).
+            let grants_active =
+                check_run_grants_active_in_tx(tx, &profile_str, &current.task_id, &run_id_str)?;
+            if !grants_active {
+                let outcome = Outcome {
+                    state: TerminalOutcomeState::Failed,
+                    reason: Some("grant_revoked".into()),
+                    checks: journal.checks,
+                    report: None,
+                    evidence,
+                    reconciliation_required: false,
+                    extra: Default::default(),
+                };
+                let outcome_json = serde_json::to_string(&outcome)
+                    .map_err(|e| RunError::Internal(format!("encode grant-cutoff outcome: {e}")))?;
+                let next_seq = current.cursor_seq + 1;
+                let event = build_event(
+                    run_id,
+                    next_seq,
+                    EventKind::Settled,
+                    RunState::Failed,
+                    now.clone(),
+                );
+                tx.execute(
+                    "UPDATE runs
+                     SET state = 'failed', cursor_seq = ?1, decision_json = NULL,
+                         outcome_json = ?2, updated_at = ?3
+                     WHERE run_id = ?4 AND profile_id = ?5",
+                    params![next_seq, &outcome_json, &now, &run_id_str, &profile_str],
+                )
+                .map_err(|e| RunError::Internal(format!("settle grant-cutoff run: {e}")))?;
+                tx.execute(
+                    "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, '{}')",
+                    params![
+                        &run_id_str,
+                        event.seq,
+                        &event.event_type,
+                        event.state.as_str(),
+                        &event.occurred_at,
+                    ],
+                )
+                .map_err(|e| RunError::Internal(format!("insert grant-cutoff event: {e}")))?;
+                return Ok((read_snapshot_in_tx(tx, &profile_str, &run_id_str)?, None));
+            }
 
             let report_ref = ArtifactRef {
                 ref_id: target_ref_id,

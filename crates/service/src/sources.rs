@@ -131,6 +131,34 @@ pub struct AttestedArtifact {
     _held_handle: std::fs::File,
 }
 
+/// Verifies that a journaled `artifacts/...` destination path is proven absent on disk
+/// (without following symlinks/reparse points). Returns `false` if the path exists,
+/// is invalid/outside `artifacts/`, or cannot be conclusively proved absent (fail closed -> ambiguous).
+pub fn target_artifact_is_proven_absent(data_root: &Path, storage_rel_path: &str) -> bool {
+    let rel = Path::new(storage_rel_path);
+    let mut comps = rel.components();
+    match comps.next() {
+        Some(Component::Normal(first)) if first == "artifacts" => {}
+        _ => return false,
+    }
+    let mut has_tail = false;
+    for comp in comps {
+        match comp {
+            Component::Normal(_) => has_tail = true,
+            _ => return false,
+        }
+    }
+    if !has_tail {
+        return false;
+    }
+
+    let full = data_root.join(rel);
+    match std::fs::symlink_metadata(&full) {
+        Ok(_) => false,
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// Re-attests a published destination artifact under `<data_root>/artifacts/`:
 /// - Rejects path escapes and reparse points.
 /// - On Windows, opens with `FILE_SHARE_READ` only (no write/delete share), verifies the

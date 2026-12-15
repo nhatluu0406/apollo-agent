@@ -19,13 +19,17 @@ use crate::store::{PinnedEvidenceRecord, StateStore};
 /// Default TTL for a missing-source decision prompt.
 pub const DEFAULT_DECISION_TTL_SECS: i64 = 1800;
 
-/// Optional internal execution hooks for deterministic integration tests (C3.2/C3.3).
+/// Optional internal execution hooks for deterministic integration tests (C3.2/C3.3/C4.1).
 /// Never exposed over HTTP or CLI.
 pub trait ExecutionHooks: Send + Sync {
     /// Optional hook to mutate staged comparison output before independent verification.
     fn before_verify(&self, _run_id: Uuid, _staged: &mut StagedComparison) {}
+    /// Optional hook invoked after independent verification passes, right before recording publication intent.
+    fn before_intent(&self, _run_id: Uuid) {}
     /// Optional hook invoked after publication intent is recorded, right before no-replace move.
     fn before_publish(&self, _run_id: Uuid, _target_path: &Path) {}
+    /// Optional hook invoked immediately after no-replace move succeeds, before recording ownership in SQLite.
+    fn after_publish_before_ownership(&self, _run_id: Uuid, _target_path: &Path) {}
     /// Optional hook invoked after owned publication is recorded, right before final receipt cutoff.
     fn before_final_receipt(&self, _run_id: Uuid) {}
     /// Optional hook invoked immediately after final receipt commits.
@@ -318,6 +322,10 @@ fn execute_one_run(store: &StateStore, data_root: &Path, run_id: Uuid, config: &
         return;
     }
 
+    if let Some(hooks) = &config.hooks {
+        hooks.before_intent(run_id);
+    }
+
     // 8. Record publication intent BEFORE moving bytes.
     let target_ref_id = Uuid::new_v4();
     let target_rel_path = format!("artifacts/{run_id}/{target_ref_id}.md");
@@ -365,6 +373,10 @@ fn execute_one_run(store: &StateStore, data_root: &Path, run_id: Uuid, config: &
             return;
         }
     };
+
+    if let Some(hooks) = &config.hooks {
+        hooks.after_publish_before_ownership(run_id, &target_full_path);
+    }
 
     if store
         .record_published_ownership(run_id, published_identity)

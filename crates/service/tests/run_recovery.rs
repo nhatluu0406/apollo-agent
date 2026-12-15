@@ -417,19 +417,29 @@ async fn startup_recovery_classifies_queued_waiting_and_active_journal_states_wi
         )
         .unwrap();
     let ev6 = sample_evidence();
-    let rep6 = sample_report();
+    let rep6_bytes = b"# Stopped Report\n\nOwned bytes quarantined on Stop.\n";
+    let rep6_sha = sha256_hex(rep6_bytes);
+    let rep6_ref_id = Uuid::new_v4();
+    let rep6_rel = format!("artifacts/{r_ver_stop}/{rep6_ref_id}.md");
+    let rep6_full = root
+        .join("artifacts")
+        .join(r_ver_stop.to_string())
+        .join(format!("{rep6_ref_id}.md"));
     svc1.store
-        .record_journal_entry(
+        .record_publication_intent(
             r_ver_stop,
-            &JournalRecord {
-                phase: Some(JournalPhase::PublishedOwned),
-                target_id: Some(rep6.ref_id.to_string()),
-                expected_sha256: rep6.sha256.clone(),
-                checks: sample_passed_checks(&ev6),
-                evidence: vec![ev6],
-                report: Some(rep6),
-            },
+            rep6_ref_id,
+            &rep6_rel,
+            &rep6_sha,
+            &sample_passed_checks(&ev6),
+            &[ev6],
+            None,
         )
+        .unwrap();
+    let rep6_identity =
+        publish_report_no_replace(&root, r_ver_stop, rep6_ref_id, &rep6_full, rep6_bytes).unwrap();
+    svc1.store
+        .record_published_ownership(r_ver_stop, rep6_identity)
         .unwrap();
     client1.stop_run(r_ver_stop).await.unwrap();
 
@@ -466,19 +476,30 @@ async fn startup_recovery_classifies_queued_waiting_and_active_journal_states_wi
         )
         .unwrap();
     let ev7 = sample_evidence();
-    let rep7 = sample_report();
+    let rep7_bytes = b"# Revoked Report\n\nOwned bytes quarantined on grant revocation.\n";
+    let rep7_sha = sha256_hex(rep7_bytes);
+    let rep7_ref_id = Uuid::new_v4();
+    let rep7_rel = format!("artifacts/{r_ver_revoked}/{rep7_ref_id}.md");
+    let rep7_full = root
+        .join("artifacts")
+        .join(r_ver_revoked.to_string())
+        .join(format!("{rep7_ref_id}.md"));
     svc1.store
-        .record_journal_entry(
+        .record_publication_intent(
             r_ver_revoked,
-            &JournalRecord {
-                phase: Some(JournalPhase::PublishedOwned),
-                target_id: Some(rep7.ref_id.to_string()),
-                expected_sha256: rep7.sha256.clone(),
-                checks: sample_passed_checks(&ev7),
-                evidence: vec![ev7],
-                report: Some(rep7),
-            },
+            rep7_ref_id,
+            &rep7_rel,
+            &rep7_sha,
+            &sample_passed_checks(&ev7),
+            &[ev7],
+            None,
         )
+        .unwrap();
+    let rep7_identity =
+        publish_report_no_replace(&root, r_ver_revoked, rep7_ref_id, &rep7_full, rep7_bytes)
+            .unwrap();
+    svc1.store
+        .record_published_ownership(r_ver_revoked, rep7_identity)
         .unwrap();
     svc1.store
         .revoke_fixture_source("revoked_proj", "src-a")
