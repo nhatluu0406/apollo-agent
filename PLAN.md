@@ -40,7 +40,7 @@ The coordinator reran the Windows gates at `4034470`. All 37 tests passed, and a
 
 [Windows acceptance](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) still needs a second standard Windows user (4a/4b). Row 10 covers wrong-profile rejection before bootstrap in code and exercises the typed error against a live other profile. The fixture does not directly count connections or requests during rediscovery. In-flight mutation replay needs an executable mutation path. Resolve the gate order explicitly before starting C2. The shared preview still contains the `4056fcd` review candidate.
 
-Review follow-up: the protected-file writer discards the Windows flush result. Discovery and the new profile metadata writer must propagate write and flush failures before publishing the staged file.
+Commit `86c1aaa` writes and syncs the full staged file through the original protected handle. Discovery and profile metadata return write or sync failures before publication. The fresh release build, all 37 Windows tests, formatting, Clippy, and the contract verifier passed. An OS-reported sync error was not injected.
 
 - [x] **C1.1** Create the workspace and add Rust round-trips for frozen payloads. The `contract_examples` suite passed at `3c0f331`.
 - [ ] **C1.2** Implement `serve`, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. Test first-start races, data-root isolation, cross-user access, stale and pooled rebound connections, invalid Host/Origin and protocol mismatch.
