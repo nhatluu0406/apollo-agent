@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use apollo_client::ApiClient;
-use apollo_core::sources::sha256_hex;
+use apollo_core::sources::{sha256_hex, PinnedSource, MEDIA_TYPE_MARKDOWN};
 use apollo_core::wire::{RunState, Submit};
 use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics, RunningService};
 use apollo_service::executor::ExecutorConfig;
@@ -26,6 +26,7 @@ use axum::Router;
 use base64::Engine as _;
 use serde_json::{json, Value};
 use tempfile::tempdir;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio::sync::Notify;
@@ -1058,6 +1059,7 @@ async fn c5_2_fail_closed_on_invalid_outputs_and_incorrect_claims() {
 
 #[tokio::test]
 async fn c5_2_stop_during_provider_call_discards_late_output_and_retains_evidence() {
+    let exe = build_apollo_cli();
     let dir = tempdir().unwrap();
     let root = dir.path().join("data");
     let scope = dir.path().join("scope");
@@ -1119,8 +1121,9 @@ async fn c5_2_stop_during_provider_call_discards_late_output_and_retains_evidenc
         .await
         .expect("provider request must reach replay server");
 
-    // Issue Stop while provider is blocked.
-    client.stop_run(adm.run_id).await.unwrap();
+    // Issue Stop through the CLI while the provider is blocked.
+    let stop = run_apollo_cli(&exe, &root, &["stop", &adm.run_id.to_string()]).await;
+    assert!(stop.status.success(), "{:?}", stop);
 
     let snap = client.wait_for_run(adm.run_id).await.unwrap();
     assert_eq!(snap.state, RunState::Cancelled);
@@ -1156,6 +1159,75 @@ async fn c5_2_stop_during_provider_call_discards_late_output_and_retains_evidenc
     assert_eq!(run_count, 1, "no duplicate attempt may be created");
 
     svc.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn c5_2_timeout_closes_socket_with_incomplete_response_body() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let adapter = OpenAiResponsesAdapter::new_local_replay(
+        listener.local_addr().unwrap(),
+        SYNTH_API_KEY,
+        PINNED_OPENAI_RESPONSES_ENDPOINT,
+        PINNED_OPENAI_MODEL_SNAPSHOT,
+        Duration::from_secs(1),
+        DEFAULT_MAX_RESPONSE_BYTES,
+    )
+    .unwrap();
+    let peer = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = BufReader::new(socket);
+        let mut content_length = None;
+        loop {
+            let mut header = String::new();
+            assert_ne!(socket.read_line(&mut header).await.unwrap(), 0);
+            if header == "\r\n" {
+                break;
+            }
+            if let Some(value) = header.strip_prefix("content-length:") {
+                content_length = Some(value.trim().parse::<usize>().unwrap());
+            }
+        }
+        socket
+            .read_exact(&mut vec![0; content_length.unwrap()])
+            .await
+            .unwrap();
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{")
+            .await
+            .unwrap();
+        assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+    });
+
+    let bytes = b"# Synthetic input\n".to_vec();
+    let left = PinnedSource {
+        ref_id: Uuid::new_v4(),
+        source_id: "src_v1".into(),
+        source_order: 0,
+        sha256: sha256_hex(&bytes),
+        media_type: MEDIA_TYPE_MARKDOWN.into(),
+        bytes,
+        file_identity: None,
+    };
+    let right = PinnedSource {
+        ref_id: Uuid::new_v4(),
+        source_id: "src_v2".into(),
+        source_order: 1,
+        ..left.clone()
+    };
+    let result = adapter
+        .compare_pinned_sources(
+            Uuid::new_v4(),
+            "Compare",
+            &left,
+            &right,
+            std::future::pending(),
+        )
+        .await;
+    assert_eq!(result, Err(ProviderError::Timeout));
+    tokio::time::timeout(Duration::from_secs(2), peer)
+        .await
+        .expect("timed-out provider socket must close promptly")
+        .unwrap();
 }
 
 #[tokio::test]

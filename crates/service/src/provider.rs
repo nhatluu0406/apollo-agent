@@ -15,6 +15,7 @@ use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 pub const ADAPTER_ID: &str = "api:openai-responses";
@@ -221,7 +222,10 @@ impl OpenAiResponsesAdapter {
             .await
             .map_err(|_| ProviderError::Unavailable("handshake_failed"))?;
 
-        let conn_task = tokio::spawn(async move {
+        // Keep the driver owned by the request so dropping this future on Stop
+        // or timeout also aborts the connection task.
+        let mut connection = JoinSet::new();
+        connection.spawn(async move {
             let _ = conn.await;
         });
 
@@ -243,7 +247,6 @@ impl OpenAiResponsesAdapter {
 
         let status = resp.status();
         if status != StatusCode::OK {
-            conn_task.abort();
             let category = if status.is_redirection() {
                 "redirect_disallowed"
             } else if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
@@ -261,7 +264,6 @@ impl OpenAiResponsesAdapter {
         let collected = to_bytes(Body::new(resp.into_body()), self.max_response_bytes)
             .await
             .map_err(|_| ProviderError::InvalidOutput("response_body_read_or_limit_exceeded"))?;
-        conn_task.abort();
         Ok(collected.to_vec())
     }
 }
