@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C4 accepted on Windows. C5.1 is next in Core on `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference.
+Status: C5.1 accepted offline. C5.2 is next in Core on `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference.
 
 ## Scope and non-goals
 
@@ -68,7 +68,7 @@ After C3. Owns fault injection, the actual CLI/service fixture harness and Windo
 
 After C4. High risk, sequential. Owns one scoped structured-output adapter. The service owns provider calls and the existing runtime owns verification and publication.
 
-- [ ] **C5.1** Record the selected transport, endpoint, model and supported version, authentication, request shape and tool-off proof in a provider decision. Prefer a structured-output API. Verify eligibility with documented behavior and an offline request/capability fixture. Fail closed when tool or skill activation cannot be disabled. Adapters requiring host tools wait for X1.
+- [x] **C5.1** Select OpenAI Responses with pinned `gpt-5.4-mini-2026-03-17` for offline qualification. The [provider decision](docs/c5-provider-decision.md) and four `provider_fixture` tests were accepted at `44ce93f`. Destination approval and live qualification remain in C5.3. Host-tool adapters wait for X1.
 - [ ] **C5.2** Qualify a single adapter through the existing workflow with replayable local responses. Check that only authorized pinned input enters the request, and cover unavailability, timeouts, malformed or tool-call output, redaction and Stop during the call. Verify through service and CLI fixtures that cancellation or invalid output cannot publish a report and that successful output passes the existing independent checks.
 - [ ] **C5.3** Run one opt-in Windows smoke with synthetic inputs after the destination is approved. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline.
 
@@ -114,4 +114,4 @@ After agreement on stable scope and all selected feature/native gates. High risk
 - [ ] **R1.1** Extract to a supported local NTFS folder and launch as a standard user from another working directory. Resolve the sibling `data/` root for CLI, runner and Desktop, including WebView2 data. Verify the portable launcher uses an explicit root and creates no Installed Apps registration, Windows service, startup entries or separate Apollo profile. For Desktop, test the documented WebView2 prerequisite and missing-runtime behavior. Verify binary replacement preserves `data/`, and verify backup/restore and rollback across schema changes, diagnostics and exact evidence. Keep schedules paused during restore if included.
 - [ ] **R1.2** Record release evidence and confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
 
-Run the current implementation handoffs sequentially, starting with C5.1. Serialize changes to shared wire types, migrations and journal semantics.
+Run the current implementation handoffs sequentially. Serialize changes to shared wire types, migrations and journal semantics.
