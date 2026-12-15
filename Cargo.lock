@@ -152,7 +152,6 @@ name = "apollo-service"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "apollo-cli",
  "apollo-client",
  "apollo-core",
  "axum",

@@ -1,5 +1,6 @@
 #![cfg(windows)]
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use apollo_core::runs::EventKind;
@@ -45,54 +46,60 @@ fn register_default_grants(svc: &RunningService) {
         .unwrap();
 }
 
-fn ensure_apollo_cli_built() {
-    let status = std::process::Command::new("cargo")
-        .args(["build", "-p", "apollo-cli", "--bin", "apollo"])
-        .status()
+fn build_apollo_cli() -> PathBuf {
+    let build = std::process::Command::new(env!("CARGO"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .args([
+            "build",
+            "--locked",
+            "-p",
+            "apollo-cli",
+            "--bin",
+            "apollo",
+            "--message-format=json",
+        ])
+        .output()
         .expect("spawn cargo build for apollo CLI");
     assert!(
-        status.success(),
-        "cargo build -p apollo-cli --bin apollo failed"
+        build.status.success(),
+        "build apollo CLI failed: {}\n{}",
+        String::from_utf8_lossy(&build.stderr),
+        String::from_utf8_lossy(&build.stdout)
     );
+    build
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
+        .filter(|message| {
+            message["reason"] == "compiler-artifact" && message["target"]["name"] == "apollo"
+        })
+        .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+        .expect("Cargo did not report the apollo executable")
 }
 
-fn apollo_bin() -> std::path::PathBuf {
-    if let Ok(path) = std::env::var("CARGO_BIN_EXE_apollo") {
-        return path.into();
-    }
-    let profile = std::env::var("PROFILE").unwrap_or_else(|_| "debug".into());
-    let target_dir = std::env::var("CARGO_TARGET_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| {
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target")
-        });
-    target_dir.join(profile).join(if cfg!(windows) {
-        "apollo.exe"
-    } else {
-        "apollo"
-    })
-}
-
-async fn apollo(root: &std::path::Path, args: &[&str]) -> std::process::Output {
-    Command::new(apollo_bin())
+async fn apollo(exe: &Path, root: &Path, args: &[&str]) -> std::process::Output {
+    let mut command = Command::new(exe);
+    command
         .arg("--data-dir")
         .arg(root)
         .args(args)
-        .output()
+        .kill_on_drop(true);
+    tokio::time::timeout(Duration::from_secs(15), command.output())
         .await
+        .expect("apollo command timed out")
         .expect("apollo")
 }
 
 #[tokio::test]
 async fn c24_cli_run_lifecycle_gate() {
-    ensure_apollo_cli_built();
+    let exe = build_apollo_cli();
     let dir = tempdir().unwrap();
     let root = dir.path().join("c24-gate");
     let service = start_service(&root).await.unwrap();
     register_default_grants(&service);
-    tokio::time::sleep(Duration::from_millis(250)).await;
 
     let submit = apollo(
+        &exe,
         &root,
         &[
             "submit",
@@ -121,19 +128,19 @@ async fn c24_cli_run_lifecycle_gate() {
         .parse()
         .unwrap();
 
-    let show = apollo(&root, &["show", &run1.to_string()]).await;
+    let show = apollo(&exe, &root, &["show", &run1.to_string()]).await;
     assert!(show.status.success());
     let snap1: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
     assert_eq!(snap1["data"]["run_id"], run1.to_string());
 
-    let stop = apollo(&root, &["stop", &run1.to_string()]).await;
+    let stop = apollo(&exe, &root, &["stop", &run1.to_string()]).await;
     assert!(stop.status.success());
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&stop.stdout).unwrap()["data"]["state"],
         "cancelled"
     );
 
-    let watch = apollo(&root, &["watch", &run1.to_string(), "--after", "0"]).await;
+    let watch = apollo(&exe, &root, &["watch", &run1.to_string(), "--after", "0"]).await;
     assert!(watch.status.success());
     let mut saw_cancel = false;
     for line in watch
@@ -149,6 +156,7 @@ async fn c24_cli_run_lifecycle_gate() {
     assert!(saw_cancel);
 
     let retry = apollo(
+        &exe,
         &root,
         &["retry", &run1.to_string(), "--key", "c24.gate.retry:001"],
     )
@@ -163,6 +171,7 @@ async fn c24_cli_run_lifecycle_gate() {
     assert_ne!(run1, run2);
 
     let replay = apollo(
+        &exe,
         &root,
         &["retry", &run1.to_string(), "--key", "c24.gate.retry:001"],
     )
@@ -198,13 +207,13 @@ async fn c24_cli_run_lifecycle_gate() {
             .unwrap();
     });
 
-    let wait = apollo(&root, &["wait", &run2.to_string()]).await;
+    let wait = apollo(&exe, &root, &["wait", &run2.to_string()]).await;
     assert_eq!(wait.status.code(), Some(0));
     let final_snap: serde_json::Value = serde_json::from_slice(&wait.stdout).unwrap();
     assert_eq!(final_snap["data"]["state"], "succeeded");
     assert_eq!(final_snap["data"]["attempt_number"], 2);
 
-    let old = apollo(&root, &["show", &run1.to_string()]).await;
+    let old = apollo(&exe, &root, &["show", &run1.to_string()]).await;
     assert!(old.status.success());
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&old.stdout).unwrap()["data"]["attempt_number"],

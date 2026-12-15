@@ -3,10 +3,6 @@ name = "apollo-cli"
 version.workspace = true
 edition.workspace = true
 
-[lib]
-name = "apollo_cli"
-path = "src/lib.rs"
-
 [[bin]]
 name = "apollo"
 path = "src/main.rs"
