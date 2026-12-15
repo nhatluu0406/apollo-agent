@@ -128,12 +128,12 @@ async fn apollo_cli(root: &Path, args: &[&str]) -> std::process::Output {
         .expect("apollo CLI")
 }
 
-fn sqlite_scalar(root: &Path, sql: &str, run_id: Uuid) -> i64 {
+fn sqlite_scalar(root: &Path, sql: &str, id: Uuid) -> i64 {
     let path = root.join("state.sqlite");
     let conn =
         rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .expect("open sqlite read-only");
-    conn.query_row(sql, rusqlite::params![run_id.to_string()], |row| row.get(0))
+    conn.query_row(sql, rusqlite::params![id.to_string()], |row| row.get(0))
         .expect("scalar query")
 }
 
@@ -207,19 +207,29 @@ async fn c42_headless_core_qualification_gate() {
     assert_eq!(
         sqlite_scalar(
             &root,
-            "SELECT COUNT(*) FROM runs WHERE run_id = ?1",
-            run_two
+            "SELECT COUNT(*) FROM runs WHERE profile_id = ?1",
+            profile_id
         ),
-        1
+        1,
+        "idempotent replay must not create another attempt"
     );
     assert_eq!(
         sqlite_scalar(
             &root,
-            "SELECT COUNT(*) FROM run_artifacts WHERE run_id = ?1",
-            run_two
+            "SELECT COUNT(*) FROM run_artifacts WHERE profile_id = ?1",
+            profile_id
         ),
         1,
-        "idempotent replay must not publish another report"
+        "idempotent replay must not create another report receipt"
+    );
+    assert_eq!(
+        sqlite_scalar(
+            &root,
+            "SELECT COUNT(*) FROM run_decisions WHERE profile_id = ?1",
+            profile_id
+        ),
+        0,
+        "two authorized sources must complete without creating a decision"
     );
     assert_eq!(
         sqlite_scalar(
