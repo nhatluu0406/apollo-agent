@@ -52,7 +52,10 @@ At C1 closeout the shared preview was refreshed to the `aafd948` release executa
 
 After C1. Owns admission, run state, events, journal and the corresponding CLI commands.
 
-- [ ] **C2.1** Persist Task/Run admission and idempotent submission. Verify concurrent identical requests and conflict on changed payload. Before accepting the first mutation, run [bootstrap matrix row 10](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) through production submission dispatch. Interrupt an in-flight request and prove a typed transport failure, at most one rediscovery, zero automatic resends and zero requests to a different profile.
+- [ ] **C2.1** Qualify durable submission through `POST /v1/tasks` and the shared Rust client. Follow [admission semantics](contracts/v1/runs.md#identity-and-admission) and the [wire contract](contracts/v1/api-cli.md#operations). Keep this work sequential across Core, service and client. Use only projects and grants supplied by the synthetic profile. C2.4 owns the CLI command, and C3.1 owns opening and pinning source files.
+  - [ ] **C2.1a** Implement the SQLite migration and atomic admission. Validate project and ordered source references against current fixture grants inside the serialization boundary. Commit the task, first run, initial event and receipt together. Verify a C1 profile upgrades, failed admission writes none of those records, and a successful receipt survives restart.
+  - [ ] **C2.1b** Connect authenticated HTTPS and the shared Rust client. Verify equivalent concurrent submissions admit exactly once, changed semantic payloads conflict, and explicit replay after a lost response returns the original receipt. After grant revocation, verify an authenticated equivalent replay returns only the original admission while new work is denied. Verifier for C2.1a–b `cargo test -p apollo-service --test task_admission`.
+  - [ ] **C2.1c** Pass [bootstrap matrix row 10](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) through the shared client's real submission path. Interrupt an in-flight request and verify `transport_interrupted`, at most one rediscovery, zero automatic resends and zero requests to a different profile. Verifier `cargo test -p apollo-service --test mutation_rediscovery`.
 - [ ] **C2.2** Persist run state and events together. Implement consistent snapshot/cursor, replay and expired-cursor recovery.
 - [ ] **C2.3** Implement journal state, Stop, restart classification for queued/waiting/active attempts, and explicit retry that preserves the original attempt.
 - [ ] **C2.4** Connect CLI submit, wait, show, watch, Stop and retry. Close the stage with `cargo test -p apollo-service --test run_lifecycle`.
@@ -61,7 +64,7 @@ After C1. Owns admission, run state, events, journal and the corresponding CLI c
 
 After C2. Owns the scoped Markdown workflow from source resolution to verified internal report.
 
-- [ ] **C3.1** Register projects/grants through the fixture profile, resolve authorized sources, pin immutable bytes and add Windows path escape, replacement and live-revocation tests.
+- [ ] **C3.1** Use the fixture projects and grants from C2.1 to resolve authorized sources and pin immutable bytes. Add Windows path escape, replacement and live-revocation tests.
 - [ ] **C3.2** Implement the deterministic comparison adapter and one missing-source decision. Verify zero decisions for two authorized inputs and same-run continuation when a needed option is supplied. Cover denied, stale and expired responses.
 - [ ] **C3.3** Independently verify cited source revisions and staged Markdown, then publish the internal report. Test failed checks and the absence of verified output on failure.
 - [ ] **C3.4** Expose CLI decision response, report and evidence reads. Verify exact reopening after source changes with `cargo test -p apollo-service --test comparison_workflow`.
