@@ -1,15 +1,20 @@
 #![cfg(windows)]
 
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use apollo_client::ApiClient;
+use apollo_core::admission::CallerContext;
+use apollo_core::comparison::StagedComparison;
 use apollo_core::sources::sha256_hex;
 use apollo_core::wire::{DecisionResponse, RunState, Submit, TerminalOutcomeState};
 use apollo_service::bootstrap::{
     start_service, start_service_with_metrics, ListenerMetrics, RunningService,
 };
-use apollo_service::executor::ExecutorConfig;
+use apollo_service::executor::{ExecutionHooks, ExecutorConfig};
 use apollo_service::runtime::ManualClock;
+use apollo_service::sources::read_retained_blob;
+use apollo_service::store::StateStore;
 use chrono::{Duration as ChronoDuration, TimeZone, Utc};
 use tempfile::tempdir;
 use uuid::Uuid;
@@ -600,4 +605,536 @@ async fn decision_expiry_stop_and_waiting_restart_with_controlled_clock() {
     assert_eq!(err_late.code(), "decision_closed");
 
     svc3.shutdown().await.unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// C3.3 — Independent verification and internal publication (`publication` gate)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn publication_verified_report_persists_checks_ownership_identity_and_receipt() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("data");
+    let scope = dir.path().join("scope");
+    let (_old_bytes, _new_bytes) = setup_two_policy_docs(&scope);
+
+    let svc = start_service(&root).await.unwrap();
+    register_scoped_sources(
+        &svc,
+        "policies",
+        &scope,
+        &[("policy-old", "old.md"), ("policy-new", "new.md")],
+    );
+
+    let client = ApiClient::connect(&root).await.unwrap();
+    let adm = client
+        .submit_task(
+            "c33.pub.ok:001",
+            &Submit {
+                project_id: "policies".into(),
+                goal: "Verify publication receipt and ownership".into(),
+                source_ids: vec!["policy-old".into(), "policy-new".into()],
+            },
+        )
+        .await
+        .unwrap()
+        .data;
+
+    let snap = client.wait_for_run(adm.run_id).await.unwrap();
+    assert_eq!(snap.state, RunState::Succeeded);
+    let outcome = snap.outcome.as_ref().unwrap();
+    let report_ref = outcome.report.as_ref().expect("verified report ref");
+    assert_eq!(report_ref.kind.as_deref(), Some("report"));
+    assert_eq!(outcome.checks.len(), 4);
+    assert!(outcome.checks.iter().all(|c| c.status == "passed"));
+
+    // Verify journal recorded receipt_committed + Windows ownership identity beyond digest.
+    #[allow(clippy::type_complexity)]
+    let (phase, target_id, expected_sha, vol, idx_hi, idx_lo): (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+    ) = svc
+        .store
+        .with_connection(|c| {
+            Ok(c.query_row(
+                "SELECT phase, target_id, expected_sha256,
+                        target_volume_serial, target_file_index_high, target_file_index_low
+                 FROM run_journal WHERE run_id = ?1",
+                [adm.run_id.to_string()],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )?)
+        })
+        .unwrap();
+    assert_eq!(phase, "receipt_committed");
+    assert_eq!(
+        target_id.as_deref(),
+        Some(report_ref.ref_id.to_string().as_str())
+    );
+    assert_eq!(expected_sha, report_ref.sha256);
+    assert!(vol.is_some() && idx_hi.is_some() && idx_lo.is_some());
+
+    // Verify run_artifacts row matches published bytes and digest.
+    let (art_rel, art_sha): (String, String) = svc
+        .store
+        .with_connection(|c| {
+            Ok(c.query_row(
+                "SELECT storage_rel_path, sha256 FROM run_artifacts
+                 WHERE run_id = ?1 AND ref_id = ?2",
+                [adm.run_id.to_string(), report_ref.ref_id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    let published_bytes = read_retained_blob(&root, &art_rel).unwrap();
+    assert_eq!(sha256_hex(&published_bytes), art_sha);
+    let md = std::str::from_utf8(&published_bytes).unwrap();
+    assert!(md.contains("# Comparison Report"));
+    assert!(md.contains("Verify publication receipt and ownership"));
+    assert!(md.contains("## Citations"));
+
+    svc.shutdown().await.unwrap();
+}
+
+struct TamperVerifyHook {
+    tamper_digest: bool,
+}
+
+impl ExecutionHooks for TamperVerifyHook {
+    fn before_verify(&self, _run_id: Uuid, staged: &mut StagedComparison) {
+        if self.tamper_digest {
+            staged.report_sha256 = "0".repeat(64);
+        } else if let Some(first) = staged.citations.first_mut() {
+            first.excerpt = "Fabricated non-existent excerpt".into();
+        }
+    }
+}
+
+#[tokio::test]
+async fn publication_failed_verification_exposes_no_report_and_writes_no_artifact() {
+    for tamper_digest in [false, true] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("data");
+        let scope = dir.path().join("scope");
+        let (_old_bytes, _new_bytes) = setup_two_policy_docs(&scope);
+
+        let metrics = ListenerMetrics {
+            executor_config: ExecutorConfig {
+                hooks: Some(Arc::new(TamperVerifyHook { tamper_digest })),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let svc = start_service_with_metrics(&root, metrics).await.unwrap();
+        register_scoped_sources(
+            &svc,
+            "policies",
+            &scope,
+            &[("policy-old", "old.md"), ("policy-new", "new.md")],
+        );
+
+        let client = ApiClient::connect(&root).await.unwrap();
+        let adm = client
+            .submit_task(
+                "c33.failverify:001",
+                &Submit {
+                    project_id: "policies".into(),
+                    goal: "Tampered verification check".into(),
+                    source_ids: vec!["policy-old".into(), "policy-new".into()],
+                },
+            )
+            .await
+            .unwrap()
+            .data;
+
+        let snap = client.wait_for_run(adm.run_id).await.unwrap();
+        assert_eq!(snap.state, RunState::Failed);
+        let outcome = snap.outcome.as_ref().unwrap();
+        assert_eq!(outcome.reason.as_deref(), Some("check_failed"));
+        assert!(outcome.report.is_none());
+        let expected_failed = if tamper_digest {
+            "staged_digest_matches"
+        } else {
+            "citation_resolves"
+        };
+        assert_eq!(
+            outcome
+                .checks
+                .iter()
+                .find(|c| c.code == expected_failed)
+                .unwrap()
+                .status,
+            "failed"
+        );
+        assert_eq!(outcome.evidence.len(), 2);
+
+        let art_count: i64 = svc
+            .store
+            .with_connection(|c| {
+                Ok(c.query_row("SELECT COUNT(*) FROM run_artifacts", [], |r| r.get(0))?)
+            })
+            .unwrap();
+        assert_eq!(art_count, 0);
+        let run_art_dir = root.join("artifacts").join(adm.run_id.to_string());
+        if run_art_dir.exists() {
+            assert_eq!(std::fs::read_dir(&run_art_dir).unwrap().count(), 0);
+        }
+
+        svc.shutdown().await.unwrap();
+    }
+}
+
+struct PreExistingTargetHook {
+    sentinel: Vec<u8>,
+    captured_target: Mutex<Option<std::path::PathBuf>>,
+}
+
+impl ExecutionHooks for PreExistingTargetHook {
+    fn before_publish(&self, _run_id: Uuid, target_path: &Path) {
+        if let Some(parent) = target_path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(target_path, &self.sentinel).unwrap();
+        *self.captured_target.lock().unwrap() = Some(target_path.to_path_buf());
+    }
+}
+
+#[tokio::test]
+async fn publication_no_replace_rejects_preexisting_target_and_blocks_retry() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("data");
+    let scope = dir.path().join("scope");
+    let (_old_bytes, _new_bytes) = setup_two_policy_docs(&scope);
+
+    let sentinel = b"# Pre-existing unowned file\n".to_vec();
+    let hook = Arc::new(PreExistingTargetHook {
+        sentinel: sentinel.clone(),
+        captured_target: Mutex::new(None),
+    });
+    let metrics = ListenerMetrics {
+        executor_config: ExecutorConfig {
+            hooks: Some(hook.clone()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let svc = start_service_with_metrics(&root, metrics).await.unwrap();
+    register_scoped_sources(
+        &svc,
+        "policies",
+        &scope,
+        &[("policy-old", "old.md"), ("policy-new", "new.md")],
+    );
+
+    let client = ApiClient::connect(&root).await.unwrap();
+    let adm = client
+        .submit_task(
+            "c33.noreplace:001",
+            &Submit {
+                project_id: "policies".into(),
+                goal: "No-replace collision check".into(),
+                source_ids: vec!["policy-old".into(), "policy-new".into()],
+            },
+        )
+        .await
+        .unwrap()
+        .data;
+
+    let snap = client.wait_for_run(adm.run_id).await.unwrap();
+    assert_eq!(snap.state, RunState::Interrupted);
+    let outcome = snap.outcome.as_ref().unwrap();
+    assert!(outcome.reconciliation_required);
+    assert_eq!(outcome.reason.as_deref(), Some("reconciliation_required"));
+    assert!(outcome.report.is_none());
+
+    // Pre-existing sentinel file was NOT overwritten.
+    let target_path = hook.captured_target.lock().unwrap().clone().unwrap();
+    assert_eq!(std::fs::read(&target_path).unwrap(), sentinel);
+
+    // Zero artifacts exposed and retry is blocked with reconciliation_required.
+    let art_count: i64 = svc
+        .store
+        .with_connection(|c| {
+            Ok(c.query_row("SELECT COUNT(*) FROM run_artifacts", [], |r| r.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(art_count, 0);
+
+    let retry_err = client
+        .retry_run(adm.run_id, "c33.noreplace.retry:001")
+        .await
+        .expect_err("retry must be blocked when reconciliation_required");
+    assert_eq!(retry_err.code(), "reconciliation_required");
+
+    svc.shutdown().await.unwrap();
+}
+
+enum CutoffAction {
+    StopBeforeReceipt,
+    RevokeSourceBeforeReceipt(String, String),
+    None,
+}
+
+struct CutoffHook {
+    store: Mutex<Option<StateStore>>,
+    profile_id: Mutex<Option<Uuid>>,
+    action: CutoffAction,
+    after_receipt_saw_succeeded: Mutex<bool>,
+}
+
+impl ExecutionHooks for CutoffHook {
+    fn before_final_receipt(&self, run_id: Uuid) {
+        let store = self.store.lock().unwrap().clone().unwrap();
+        let profile_id = self.profile_id.lock().unwrap().unwrap();
+        match &self.action {
+            CutoffAction::StopBeforeReceipt => {
+                let caller = CallerContext {
+                    profile_id,
+                    can_read_history: true,
+                };
+                store.stop_run(caller, run_id).unwrap();
+            }
+            CutoffAction::RevokeSourceBeforeReceipt(proj, src) => {
+                store.revoke_fixture_source(proj, src).unwrap();
+            }
+            CutoffAction::None => {}
+        }
+    }
+
+    fn after_final_receipt(&self, run_id: Uuid) {
+        let store = self.store.lock().unwrap().clone().unwrap();
+        let profile_id = self.profile_id.lock().unwrap().unwrap();
+        let caller = CallerContext {
+            profile_id,
+            can_read_history: true,
+        };
+        if let Ok(snap) = store.get_run_snapshot(caller, run_id) {
+            if snap.state == RunState::Succeeded {
+                *self.after_receipt_saw_succeeded.lock().unwrap() = true;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn publication_live_stop_and_grant_revocation_on_both_sides_of_final_cutoff() {
+    // 1. Stop BEFORE final receipt cutoff -> cancelled, no report exposed.
+    {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("data");
+        let scope = dir.path().join("scope");
+        let (_old_bytes, _new_bytes) = setup_two_policy_docs(&scope);
+
+        let hook = Arc::new(CutoffHook {
+            store: Mutex::new(None),
+            profile_id: Mutex::new(None),
+            action: CutoffAction::StopBeforeReceipt,
+            after_receipt_saw_succeeded: Mutex::new(false),
+        });
+        let svc = start_service_with_metrics(
+            &root,
+            ListenerMetrics {
+                executor_config: ExecutorConfig {
+                    hooks: Some(hook.clone()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        *hook.store.lock().unwrap() = Some(svc.store.clone());
+        *hook.profile_id.lock().unwrap() = Some(svc.profile_id);
+        register_scoped_sources(
+            &svc,
+            "policies",
+            &scope,
+            &[("policy-old", "old.md"), ("policy-new", "new.md")],
+        );
+
+        let client = ApiClient::connect(&root).await.unwrap();
+        let adm = client
+            .submit_task(
+                "c33.stopcut:001",
+                &Submit {
+                    project_id: "policies".into(),
+                    goal: "Stop before receipt cutoff".into(),
+                    source_ids: vec!["policy-old".into(), "policy-new".into()],
+                },
+            )
+            .await
+            .unwrap()
+            .data;
+        let snap = client.wait_for_run(adm.run_id).await.unwrap();
+        assert_eq!(snap.state, RunState::Cancelled);
+        assert!(snap.cancel_requested);
+        let outcome = snap.outcome.as_ref().unwrap();
+        assert_eq!(outcome.reason.as_deref(), Some("stop_requested"));
+        assert!(outcome.report.is_none());
+        let art_count: i64 = svc
+            .store
+            .with_connection(|c| {
+                Ok(c.query_row("SELECT COUNT(*) FROM run_artifacts", [], |r| r.get(0))?)
+            })
+            .unwrap();
+        assert_eq!(art_count, 0);
+        svc.shutdown().await.unwrap();
+    }
+
+    // 2. Grant revoked BEFORE final receipt cutoff on decision-selected source -> failed(grant_revoked), no report.
+    {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("data");
+        let scope = dir.path().join("scope");
+        let (_old_bytes, _new_bytes) = setup_two_policy_docs(&scope);
+
+        let hook = Arc::new(CutoffHook {
+            store: Mutex::new(None),
+            profile_id: Mutex::new(None),
+            action: CutoffAction::RevokeSourceBeforeReceipt("policies".into(), "policy-new".into()),
+            after_receipt_saw_succeeded: Mutex::new(false),
+        });
+        let svc = start_service_with_metrics(
+            &root,
+            ListenerMetrics {
+                executor_config: ExecutorConfig {
+                    hooks: Some(hook.clone()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        *hook.store.lock().unwrap() = Some(svc.store.clone());
+        *hook.profile_id.lock().unwrap() = Some(svc.profile_id);
+        register_scoped_sources(
+            &svc,
+            "policies",
+            &scope,
+            &[("policy-old", "old.md"), ("policy-new", "new.md")],
+        );
+
+        let client = ApiClient::connect(&root).await.unwrap();
+        let adm = client
+            .submit_task(
+                "c33.grantcut:001",
+                &Submit {
+                    project_id: "policies".into(),
+                    goal: "Revoke decision-selected source before receipt cutoff".into(),
+                    source_ids: vec!["policy-old".into()],
+                },
+            )
+            .await
+            .unwrap()
+            .data;
+        let waiting = client.wait_for_run(adm.run_id).await.unwrap();
+        let dec_id = waiting.decision.as_ref().unwrap().decision_id;
+        client
+            .decide(
+                adm.run_id,
+                dec_id,
+                &DecisionResponse::Select {
+                    action: "select".into(),
+                    option_id: "policy-new".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let snap = client.wait_for_run(adm.run_id).await.unwrap();
+        assert_eq!(snap.state, RunState::Failed);
+        let outcome = snap.outcome.as_ref().unwrap();
+        assert_eq!(outcome.reason.as_deref(), Some("grant_revoked"));
+        assert!(outcome.report.is_none());
+        let art_count: i64 = svc
+            .store
+            .with_connection(|c| {
+                Ok(c.query_row("SELECT COUNT(*) FROM run_artifacts", [], |r| r.get(0))?)
+            })
+            .unwrap();
+        assert_eq!(art_count, 0);
+        svc.shutdown().await.unwrap();
+    }
+
+    // 3. Stop and grant revocation AFTER final receipt cutoff -> succeeded stands, Stop returns already_terminal.
+    {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("data");
+        let scope = dir.path().join("scope");
+        let (_old_bytes, _new_bytes) = setup_two_policy_docs(&scope);
+
+        let hook = Arc::new(CutoffHook {
+            store: Mutex::new(None),
+            profile_id: Mutex::new(None),
+            action: CutoffAction::None,
+            after_receipt_saw_succeeded: Mutex::new(false),
+        });
+        let svc = start_service_with_metrics(
+            &root,
+            ListenerMetrics {
+                executor_config: ExecutorConfig {
+                    hooks: Some(hook.clone()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        *hook.store.lock().unwrap() = Some(svc.store.clone());
+        *hook.profile_id.lock().unwrap() = Some(svc.profile_id);
+        register_scoped_sources(
+            &svc,
+            "policies",
+            &scope,
+            &[("policy-old", "old.md"), ("policy-new", "new.md")],
+        );
+
+        let client = ApiClient::connect(&root).await.unwrap();
+        let adm = client
+            .submit_task(
+                "c33.aftercut:001",
+                &Submit {
+                    project_id: "policies".into(),
+                    goal: "After receipt cutoff".into(),
+                    source_ids: vec!["policy-old".into(), "policy-new".into()],
+                },
+            )
+            .await
+            .unwrap()
+            .data;
+        let snap = client.wait_for_run(adm.run_id).await.unwrap();
+        assert_eq!(snap.state, RunState::Succeeded);
+        assert!(snap.outcome.as_ref().unwrap().report.is_some());
+
+        // Stop after receipt wins -> already_terminal with succeeded snapshot.
+        let stop_err = client
+            .stop_run(adm.run_id)
+            .await
+            .expect_err("stop after succeeded must return already_terminal");
+        assert_eq!(stop_err.code(), "already_terminal");
+
+        // Revoking grant after receipt does not alter committed succeeded outcome.
+        svc.store
+            .revoke_fixture_source("policies", "policy-old")
+            .unwrap();
+        let snap_after = client.get_run(adm.run_id).await.unwrap().data;
+        assert_eq!(snap_after.state, RunState::Succeeded);
+        assert!(snap_after.outcome.as_ref().unwrap().report.is_some());
+
+        svc.shutdown().await.unwrap();
+    }
 }

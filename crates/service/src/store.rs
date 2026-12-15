@@ -763,6 +763,58 @@ impl StateStore {
                             params![&now_str, &run_id_str],
                         )
                         .map_err(|e| RunError::Internal(format!("update recovered journal: {e}")))?;
+
+                        // If the journal recorded an owned artifact path, expose it atomically
+                        // with the recovered receipt.
+                        #[allow(clippy::type_complexity)]
+                        let art_meta: Option<(
+                            Option<String>,
+                            Option<String>,
+                            Option<String>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                        )> = tx
+                            .query_row(
+                                "SELECT target_id, expected_sha256, target_rel_path,
+                                        target_volume_serial, target_file_index_high, target_file_index_low
+                                 FROM run_journal WHERE run_id = ?1",
+                                params![&run_id_str],
+                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                            )
+                            .optional()
+                            .map_err(|e| RunError::Internal(format!("query journal artifact meta: {e}")))?;
+
+                        if let Some((Some(ref_id), Some(sha256), Some(rel_path), vol, hi, lo)) = art_meta {
+                            let project_id: String = tx
+                                .query_row(
+                                    "SELECT project_id FROM tasks WHERE task_id = ?1",
+                                    params![snap.task_id.to_string()],
+                                    |r| r.get(0),
+                                )
+                                .map_err(|e| RunError::Internal(format!("query task project: {e}")))?;
+                            tx.execute(
+                                "INSERT OR IGNORE INTO run_artifacts (
+                                     run_id, ref_id, profile_id, project_id, kind, sha256,
+                                     media_type, byte_len, storage_rel_path,
+                                     volume_serial, file_index_high, file_index_low, created_at
+                                 )
+                                 VALUES (?1, ?2, ?3, ?4, 'report', ?5, 'text/markdown; charset=utf-8', 0, ?6, ?7, ?8, ?9, ?10)",
+                                params![
+                                    &run_id_str,
+                                    &ref_id,
+                                    &profile_str,
+                                    &project_id,
+                                    &sha256,
+                                    &rel_path,
+                                    vol,
+                                    hi,
+                                    lo,
+                                    &now_str,
+                                ],
+                            )
+                            .map_err(|e| RunError::Internal(format!("insert recovered artifact: {e}")))?;
+                        }
                     }
                     count += 1;
                 }
