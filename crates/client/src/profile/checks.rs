@@ -208,39 +208,20 @@ pub mod win {
     }
 
     pub fn open_directory_reparse_aware(path: &Path) -> Result<HANDLE, ClientError> {
-        open_path(path, true, FILE_GENERIC_READ.0, true)
-    }
-
-    pub fn open_file_reparse_aware(path: &Path) -> Result<HANDLE, ClientError> {
-        open_path(
-            path,
-            false,
-            (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0,
-            false,
-        )
+        open_path(path, true)
     }
 
     pub fn open_file_read_validate(path: &Path) -> Result<HANDLE, ClientError> {
-        open_path(path, false, FILE_GENERIC_READ.0, true)
+        open_path(path, false)
     }
 
-    fn open_path(
-        path: &Path,
-        directory: bool,
-        access: u32,
-        shared_file: bool,
-    ) -> Result<HANDLE, ClientError> {
+    fn open_path(path: &Path, directory: bool) -> Result<HANDLE, ClientError> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        let share = if directory || shared_file {
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
-        } else {
-            FILE_SHARE_MODE(0)
-        };
         unsafe {
             CreateFileW(
                 PCWSTR(wide.as_ptr()),
-                access,
-                share,
+                FILE_GENERIC_READ.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 None,
                 OPEN_EXISTING,
                 if directory {
@@ -618,34 +599,22 @@ pub mod win {
     }
 
     pub fn write_protected_file(path: &Path, bytes: &[u8]) -> Result<(), ClientError> {
+        use std::io::Write;
+
         if path.exists() {
             std::fs::remove_file(path)
                 .map_err(|e| ClientError::api("profile_acl_unsafe", format!("remove file: {e}")))?;
-        }
-        create_protected_file(path)?;
-        let handle = open_file_reparse_aware(path)?;
-        let _g = HandleGuard(handle);
-        unsafe {
-            use windows::Win32::Storage::FileSystem::WriteFile;
-            let mut written = 0u32;
-            WriteFile(handle, Some(bytes), Some(&mut written), None)
-                .map_err(|e| ClientError::api("profile_acl_unsafe", format!("write file: {e}")))?;
-            use windows::Win32::Storage::FileSystem::FlushFileBuffers;
-            FlushFileBuffers(handle).ok();
-        }
-        Ok(())
-    }
-
-    fn create_protected_file(path: &Path) -> Result<(), ClientError> {
-        if path.exists() {
-            return Ok(());
         }
         if let Some(parent) = path.parent() {
             if !parent.exists() {
                 create_protected_directory(parent)?;
             }
         }
-        create_protected_file_handle(path, CREATE_NEW).map(drop)
+        let mut file = create_protected_file_handle(path, CREATE_NEW)?;
+        file.write_all(bytes)
+            .map_err(|e| ClientError::api("profile_acl_unsafe", format!("write file: {e}")))?;
+        file.sync_all()
+            .map_err(|e| ClientError::api("profile_acl_unsafe", format!("flush file: {e}")))
     }
 
     pub fn open_protected_owner_lock(path: &Path) -> Result<std::fs::File, ClientError> {
