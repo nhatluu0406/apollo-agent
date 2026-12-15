@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C4.2 and C4.3 local gates green; Gemini re-review pending on `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference. Core proceeds through a headless slice before native integration.
+Status: C4 accepted on Windows. C5.1 is next in Core on `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference.
 
 ## Scope and non-goals
 
@@ -60,9 +60,9 @@ After C2. Owns source pins, comparison, decisions, verified publication and exac
 
 After C3. Owns fault injection, the actual CLI/service fixture harness and Windows CI.
 
-- [x] **C4.1** Qualify abrupt process termination around intent, publication and receipt. Verify Stop ordering, retained evidence and blocked retry on ambiguous ownership. Accepted at `cbd35b5` with eight `effect_recovery` tests and 115 Windows workspace tests.
-- [ ] **C4.2** Exercise real CLI/service with the GUI closed, including typed exits, one necessary decision, Stop, restart and exact reopening. Verify the repeat submission creates no duplicate attempt or effect with `cargo test -p apollo-cli --test headless_core`.
-- [ ] **C4.3** Run Windows acceptance from a clean synthetic profile and configure Windows CI for the same gate. Run `cargo fmt --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo build --locked --release -p apollo-cli`, `cargo test --locked --workspace`, `python scripts/leanloop/doctor.py --strict`, `python scripts/sync_project_skills.py --check` and `git diff --check`. Review changed module boundaries and confirm every new entry point has a caller and verifier. Record the exact revision, commands, local results and hosted CI status.
+- [x] **C4.1** Qualify abrupt termination, Stop ordering, retained evidence and blocked retry on ambiguous ownership with `effect_recovery`.
+- [x] **C4.2** Qualify headless CLI submission, one necessary decision, Stop, restart, exact reopening and replay without duplicate attempts or reports with `headless_core`.
+- [x] **C4.3** Qualify `0d923f3` with 116 Windows workspace tests and a portable release smoke. The [Windows CI workflow](.github/workflows/core-windows.yml) is configured. Its first hosted run is pending.
 
 ### C5. Provider qualification
 
