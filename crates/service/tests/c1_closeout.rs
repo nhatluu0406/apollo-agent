@@ -10,7 +10,9 @@ use apollo_client::connect::ApiClient;
 use apollo_client::profile;
 use apollo_core::protocol::{Range, Version};
 use apollo_core::wire::{Discovery, ServiceState, Status};
-use apollo_service::bootstrap::{set_test_tcp_accept_counter, start_service, RunningService};
+use apollo_service::bootstrap::{
+    start_service, start_service_with_metrics, ListenerMetrics, RunningService,
+};
 use apollo_service::discovery;
 use tempfile::tempdir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -259,17 +261,28 @@ async fn matrix_10_warm_rediscovery_other_profile_zero_accepts_to_b() {
     let root_b = dir.path().join("profile-b-redisc");
 
     let b_accepts = Arc::new(AtomicUsize::new(0));
-    set_test_tcp_accept_counter(Some(Arc::clone(&b_accepts)));
-    let svc_b = start_service(&root_b).await.expect("profile b serve");
-    set_test_tcp_accept_counter(None);
+    let svc_b = start_service_with_metrics(
+        &root_b,
+        ListenerMetrics {
+            tcp_accept_counter: Some(Arc::clone(&b_accepts)),
+        },
+    )
+    .await
+    .expect("profile b serve");
     let disc_b = profile::read_discovery(&root_b).expect("disc b");
     let profile_b = disc_b.profile_id;
+    let b_after_b_start = b_accepts.load(Ordering::SeqCst);
 
     let svc_a = start_service(&root_a).await.expect("profile a serve");
     let client = ApiClient::connect(&root_a).await.expect("warm connect a");
     let profile_a = client.discovery().profile_id;
     assert_ne!(profile_a, profile_b);
     client.status().await.expect("warm status a");
+    assert_eq!(
+        b_accepts.load(Ordering::SeqCst),
+        b_after_b_start,
+        "warming profile A must not accept TCP on profile B"
+    );
 
     shutdown_with_deadline(svc_a).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -284,7 +297,7 @@ async fn matrix_10_warm_rediscovery_other_profile_zero_accepts_to_b() {
         "profile_mismatch"
     );
 
-    let before_b = b_accepts.load(Ordering::SeqCst);
+    let before_rediscovery = b_accepts.load(Ordering::SeqCst);
     let err = client
         .status()
         .await
@@ -292,8 +305,8 @@ async fn matrix_10_warm_rediscovery_other_profile_zero_accepts_to_b() {
     assert_eq!(err.code(), "profile_mismatch");
     assert_eq!(
         b_accepts.load(Ordering::SeqCst),
-        before_b,
-        "profile-b listener must see zero new TCP accepts during rediscovery"
+        before_rediscovery,
+        "first rediscovery status must not connect to profile B"
     );
 
     let err2 = client.status().await.expect_err("single rediscovery only");
@@ -302,7 +315,23 @@ async fn matrix_10_warm_rediscovery_other_profile_zero_accepts_to_b() {
         "transport_interrupted",
         "second call must not rediscover again"
     );
+    assert_eq!(
+        b_accepts.load(Ordering::SeqCst),
+        before_rediscovery,
+        "second status must not connect to profile B"
+    );
 
-    set_test_tcp_accept_counter(None);
+    let before_direct_b = b_accepts.load(Ordering::SeqCst);
+    ApiClient::connect(&root_b)
+        .await
+        .expect("direct connect b")
+        .status()
+        .await
+        .expect("direct status b");
+    assert!(
+        b_accepts.load(Ordering::SeqCst) > before_direct_b,
+        "fixture counter must observe accepts when client connects to B"
+    );
+
     shutdown_with_deadline(svc_b).await;
 }
