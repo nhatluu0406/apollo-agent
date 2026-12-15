@@ -66,27 +66,30 @@ After C3. Owns fault injection, the actual CLI/service fixture harness and Windo
 
 ### C5. Provider qualification
 
-After C4. Owns one approved, scoped structured-output adapter with verifiably disabled host tools.
+After C4. High risk, sequential. Owns one scoped structured-output adapter. The service owns provider calls and the existing runtime owns verification and publication.
 
-- [ ] **C5.1** Choose and pin a supported adapter version and approved destination. Verify the capability and fail closed if tool-off behavior is unavailable. Adapters requiring host tools wait for X1.
-- [ ] **C5.2** Qualify supervisor behavior, cancellation, capability checks and contract replay with local fixtures.
-- [ ] **C5.3** Run an opt-in Windows synthetic smoke and record the provider version, same report contract, independent checks and redacted diagnostics.
+- [ ] **C5.1** Record the selected transport, endpoint, model and supported version, authentication, request shape and tool-off proof in a provider decision. Prefer a structured-output API. Verify eligibility with documented behavior and an offline request/capability fixture. Fail closed when tool or skill activation cannot be disabled. Adapters requiring host tools wait for X1.
+- [ ] **C5.2** Qualify a single adapter through the existing workflow with replayable local responses. Check that only authorized pinned input enters the request, and cover unavailability, timeouts, malformed or tool-call output, redaction and Stop during the call. Verify through service and CLI fixtures that cancellation or invalid output cannot publish a report and that successful output passes the existing independent checks.
+- [ ] **C5.3** Run one opt-in Windows smoke with synthetic inputs after the destination is approved. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline.
 
 ## Later slices
 
 ### D1. Desktop Core
 
-After C4 and qualification of any provider exposed. Medium risk, separate UI footprint after contract lock.
+After C4. The deterministic Core flow can qualify while C5 is in progress. Exposing a live provider requires C5 acceptance. Desktop owns `apps/desktop/` and its screen contract. Shared read API changes must be sequenced with other Core changes.
 
-- [ ] **D1.1** Implement the narrow typed Tauri bridge for Core only. Round-trip payloads and verify service attach, version mismatch, matching CLI/native IDs and close/reopen.
-- [ ] **D1.2** Connect Core screens with safe Markdown and scoped links. Record WebView2 acceptance for exact links, focus, themes, compact layout and EN/VI IME.
+- [ ] **D1.0** Map Home/submit, run details, decision, History, report/evidence and runner status to the [Core API](contracts/v1/api-cli.md) in a desktop screen contract. Record route inputs, durable IDs, errors, acceptance journeys and local theme/language preferences. The current API opens runs by ID and accepts registered source IDs. A shared History list or source picker needs dedicated read operations. If the approved journeys require either, review the smallest contract addition and qualify it through CLI and service tests before connecting the screen. Use [Claude's design](docs/v0-design-review.md) as the UX reference.
+- [ ] **D1.1** Build the Tauri 2 shell and typed Rust bridge over the shared client. Verify Rust/renderer payloads against golden examples, profile and ID parity with CLI, attach and version mismatch, cursor resume and snapshot fallback, and window close/reopen while the independent service continues. Keep credentials in Rust, constrain IPC to Core commands and place WebView2 data beneath the selected profile root.
+- [ ] **D1.2** Connect the Desktop Core journeys to real service state. Verify zero decisions for two inputs, one same-run decision when required, Stop and eligible retry, explicit runner-unavailable and recovery states, and exact report/evidence links through direct entry, reload and Back. Verify sanitized Markdown and scoped link handling with renderer tests.
+- [ ] **D1.3** Qualify the native Windows WebView2 app on a disposable profile. Run the same journeys against the real service and compare exact CLI and Desktop IDs after disconnect, restart and reattach. Record automated results and human checks for keyboard/focus return, Light/Dark at 720/1024/1180/1280 CSS px and EN/VI input, including native Telex/VNI. Installer and upgrade checks follow in R1.
 
 ### W1. Wiki
 
 After C4. High risk, sequential wire/migration ownership.
 
 - [ ] **W1.1** Define scoped Markdown ownership, source and evidence retention pins, optimistic external-edit checks and restore semantics.
-- [ ] **W1.2** Qualify CLI/service writes, cross-project denial, protection of user-authored text, restart and restore-as-new. Enable native Wiki after the gate.
+- [ ] **W1.2** Qualify CLI/service writes, cross-project denial, protection of user-authored text, restart and restore-as-new.
+- [ ] **W1.3** If native Wiki is selected, integrate it after W1.2 and the Desktop Core gate. Verify exact topic revisions and citations, conflict recovery and restore-as-new in WebView2.
 
 ### S1. Schedules
 
@@ -95,6 +98,7 @@ After C4. High risk, sequential wire/migration ownership.
 - [ ] **S1.1** Define versioned standing policies and durable occurrences with stable submit keys and unattended decision behavior.
 - [ ] **S1.2** Run fake-clock checks for overlap, DST, missed work, claim/dispatch interruption, unexpected decisions, duplicate ticks, restart, Pause, Stop occurrence and restore-paused.
 - [ ] **S1.3** Prove two exact occurrence reports with GUI closed and runner active before enabling native schedules.
+- [ ] **S1.4** If native schedules are selected, integrate them after S1.3 and the Desktop Core gate. Verify runner status, Pause/Resume versus Stop of an occurrence, missed-run behavior and exact occurrence links in WebView2.
 
 ### X1. Optional execution
 
@@ -107,7 +111,7 @@ After a qualified Core adapter and cancellation. High risk. Select capabilities 
 
 After agreement on stable scope and all selected feature/native gates. High risk.
 
-- [ ] **R1.1** Verify clean Windows install, upgrade/rollback, export/import with schedules paused, diagnostics and retained evidence.
+- [ ] **R1.1** Verify clean Windows install, upgrade/rollback, export/import with schedules paused, diagnostics and retained evidence. For a desktop release, verify the packaged Tauri app's WebView2 prerequisite, launch and attach to the correct profile, and data preservation on upgrade. Qualify any packaged runner startup mode separately before shipping it.
 - [ ] **R1.2** Record release evidence and confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
 
 Keep Core changes sequential while wire types, migrations and journal semantics are shared. Once C4 is green, Desktop and downstream feature work may overlap with fixed contracts, distinct owned files and isolated worktrees. Serialize W1 and S1 changes to shared migrations and wire outputs.
