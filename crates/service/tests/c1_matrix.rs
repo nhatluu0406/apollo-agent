@@ -78,6 +78,7 @@ async fn raw_get(
         .use_preconfigured_tls(config)
         .https_only(true)
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(5))
         .build()
         .unwrap();
@@ -89,6 +90,338 @@ async fn raw_get(
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     (status, body)
+}
+
+/// Matrix 4a — single-account Windows Authz evaluation against the live `endpoint.json`
+/// security descriptor (owner token allowed; synthetic non-owner SID + ordinary groups denied;
+/// positive control via in-memory descriptor allowed).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn matrix_4a_discovery_acl_authz_single_account() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{
+        LocalFree, ERROR_ACCESS_DENIED, ERROR_SUCCESS, HANDLE, HLOCAL, LUID,
+    };
+    use windows::Win32::Security::Authorization::{
+        AuthzAccessCheck, AuthzAddSidsToContext, AuthzFreeContext, AuthzFreeResourceManager,
+        AuthzInitializeContextFromSid, AuthzInitializeContextFromToken,
+        AuthzInitializeResourceManager, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        ConvertStringSidToSidW, GetSecurityInfo, AUTHZ_ACCESS_CHECK_FLAGS, AUTHZ_ACCESS_REPLY,
+        AUTHZ_ACCESS_REQUEST, AUTHZ_AUDIT_EVENT_HANDLE, AUTHZ_CLIENT_CONTEXT_HANDLE,
+        AUTHZ_RESOURCE_MANAGER_HANDLE, AUTHZ_RM_FLAG_NO_AUDIT, AUTHZ_SKIP_TOKEN_GROUPS,
+        SE_FILE_OBJECT,
+    };
+    use windows::Win32::Security::{
+        EqualSid, ACL, DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION,
+        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID_AND_ATTRIBUTES, TOKEN_QUERY,
+    };
+    use windows::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_READ_DATA};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    const SE_GROUP_ENABLED: u32 = 0x0000_0004;
+    const SYNTHETIC_NON_OWNER_SID: &str = "S-1-5-21-3623811015-3361044348-30300820-1001";
+    const ORDINARY_GROUP_SIDS: [&str; 3] = [
+        "S-1-1-0",      // Everyone
+        "S-1-5-11",     // Authenticated Users
+        "S-1-5-32-545", // BUILTIN\Users
+    ];
+
+    struct LocalFreeSd(PSECURITY_DESCRIPTOR);
+    impl Drop for LocalFreeSd {
+        fn drop(&mut self) {
+            if !self.0 .0.is_null() {
+                unsafe {
+                    let _ = LocalFree(HLOCAL(self.0 .0));
+                }
+            }
+        }
+    }
+
+    struct LocalFreeSid(PSID);
+    impl Drop for LocalFreeSid {
+        fn drop(&mut self) {
+            if !self.0 .0.is_null() {
+                unsafe {
+                    let _ = LocalFree(HLOCAL(self.0 .0));
+                }
+            }
+        }
+    }
+
+    struct AuthzRmGuard(AUTHZ_RESOURCE_MANAGER_HANDLE);
+    impl Drop for AuthzRmGuard {
+        fn drop(&mut self) {
+            if !self.0 .0.is_null() {
+                unsafe {
+                    let _ = AuthzFreeResourceManager(self.0);
+                }
+            }
+        }
+    }
+
+    struct AuthzCtxGuard(AUTHZ_CLIENT_CONTEXT_HANDLE);
+    impl Drop for AuthzCtxGuard {
+        fn drop(&mut self) {
+            if !self.0 .0.is_null() {
+                unsafe {
+                    let _ = AuthzFreeContext(self.0);
+                }
+            }
+        }
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum AuthzDecision {
+        Allowed(u32),
+        Denied,
+    }
+
+    fn parse_sid(sddl_sid: &str) -> LocalFreeSid {
+        let wide: Vec<u16> = std::ffi::OsStr::new(sddl_sid)
+            .encode_wide()
+            .chain([0])
+            .collect();
+        let mut sid = PSID::default();
+        unsafe {
+            ConvertStringSidToSidW(PCWSTR(wide.as_ptr()), &mut sid)
+                .unwrap_or_else(|e| panic!("ConvertStringSidToSidW({sddl_sid}) failed: {e}"));
+        }
+        assert!(!sid.0.is_null(), "parsed SID must be non-null");
+        LocalFreeSid(sid)
+    }
+
+    fn evaluate_file_access(
+        ctx: AUTHZ_CLIENT_CONTEXT_HANDLE,
+        sd: PSECURITY_DESCRIPTOR,
+        desired_access: u32,
+    ) -> Result<AuthzDecision, String> {
+        let request = AUTHZ_ACCESS_REQUEST {
+            DesiredAccess: desired_access,
+            ..Default::default()
+        };
+        let mut granted_mask = [0u32; 1];
+        let mut error_code = [u32::MAX; 1];
+        let mut reply = AUTHZ_ACCESS_REPLY {
+            ResultListLength: 1,
+            GrantedAccessMask: granted_mask.as_mut_ptr(),
+            SaclEvaluationResults: std::ptr::null_mut(),
+            Error: error_code.as_mut_ptr(),
+        };
+        unsafe {
+            AuthzAccessCheck(
+                AUTHZ_ACCESS_CHECK_FLAGS::default(),
+                ctx,
+                &request,
+                AUTHZ_AUDIT_EVENT_HANDLE::default(),
+                sd,
+                None,
+                &mut reply,
+                None,
+            )
+            .map_err(|e| format!("AuthzAccessCheck API error: {e}"))?;
+        }
+        match error_code[0] {
+            code if code == ERROR_SUCCESS.0
+                && (granted_mask[0] & desired_access) == desired_access =>
+            {
+                Ok(AuthzDecision::Allowed(granted_mask[0]))
+            }
+            code if code == ERROR_ACCESS_DENIED.0 && granted_mask[0] == 0 => {
+                Ok(AuthzDecision::Denied)
+            }
+            other => Err(format!(
+                "unexpected Authz decision: error={other}, granted=0x{:x}, desired=0x{:x}",
+                granted_mask[0], desired_access
+            )),
+        }
+    }
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("authz-4a");
+    let service = start_service(&root).await.unwrap();
+    let endpoint_path = root.join("runtime").join("endpoint.json");
+    assert!(
+        endpoint_path.is_file(),
+        "published endpoint.json must exist"
+    );
+
+    // Open the live discovery file through a handle and verify its owner-only protected DACL.
+    let file_handle = profile::win::open_file_read_validate(&endpoint_path)
+        .expect("open live endpoint.json handle");
+    let _file_guard = profile::win::HandleGuard(file_handle);
+    profile::win::verify_regular_file(file_handle).expect("endpoint.json must be a regular file");
+    profile::win::verify_owner_and_dacl(file_handle)
+        .expect("endpoint.json must have owner-only protected DACL");
+
+    // Extract the live security descriptor (owner + group + DACL) from the same handle.
+    let mut live_owner = PSID::default();
+    let mut live_dacl: *mut ACL = std::ptr::null_mut();
+    let mut live_sd = PSECURITY_DESCRIPTOR::default();
+    unsafe {
+        GetSecurityInfo(
+            file_handle,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            Some(&mut live_owner),
+            None,
+            Some(&mut live_dacl),
+            None,
+            Some(&mut live_sd),
+        )
+        .ok()
+        .expect("GetSecurityInfo on live endpoint.json");
+    }
+    let _live_sd_guard = LocalFreeSd(live_sd);
+    assert!(!live_owner.0.is_null(), "live owner SID must be present");
+    assert!(!live_dacl.is_null(), "live DACL must be present");
+
+    let current_owner = profile::win::current_user_sid_owned().expect("current user SID");
+    let current_owner_str =
+        profile::win::current_user_sid_string().expect("current user SID string");
+    unsafe {
+        EqualSid(live_owner, current_owner.as_psid())
+            .expect("live endpoint.json owner SID must match current user");
+    }
+
+    // Initialize Authz resource manager (no SeAuditPrivilege required).
+    let mut rm = AUTHZ_RESOURCE_MANAGER_HANDLE::default();
+    unsafe {
+        AuthzInitializeResourceManager(
+            AUTHZ_RM_FLAG_NO_AUDIT.0,
+            None,
+            None,
+            None,
+            PCWSTR::null(),
+            &mut rm,
+        )
+        .expect("AuthzInitializeResourceManager");
+    }
+    let _rm_guard = AuthzRmGuard(rm);
+
+    // Positive subject: current owner's real process token.
+    let mut proc_token = HANDLE::default();
+    unsafe {
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut proc_token)
+            .expect("OpenProcessToken");
+    }
+    let _token_guard = profile::win::HandleGuard(proc_token);
+    let mut owner_ctx = AUTHZ_CLIENT_CONTEXT_HANDLE::default();
+    unsafe {
+        AuthzInitializeContextFromToken(
+            0,
+            proc_token,
+            rm,
+            None,
+            LUID::default(),
+            None,
+            &mut owner_ctx,
+        )
+        .expect("AuthzInitializeContextFromToken");
+    }
+    let _owner_ctx_guard = AuthzCtxGuard(owner_ctx);
+
+    // Negative subject: distinct synthetic non-owner SID with AUTHZ_SKIP_TOKEN_GROUPS
+    // plus explicitly modeled ordinary standard-user groups (Everyone, Authenticated Users, Users).
+    let synthetic_sid = parse_sid(SYNTHETIC_NON_OWNER_SID);
+    assert!(
+        unsafe { EqualSid(synthetic_sid.0, live_owner) }.is_err(),
+        "synthetic non-owner SID must differ from live owner SID"
+    );
+    let mut bare_non_owner_ctx = AUTHZ_CLIENT_CONTEXT_HANDLE::default();
+    unsafe {
+        AuthzInitializeContextFromSid(
+            AUTHZ_SKIP_TOKEN_GROUPS,
+            synthetic_sid.0,
+            rm,
+            None,
+            LUID::default(),
+            None,
+            &mut bare_non_owner_ctx,
+        )
+        .expect("AuthzInitializeContextFromSid");
+    }
+    let _bare_non_owner_guard = AuthzCtxGuard(bare_non_owner_ctx);
+
+    let group_sids: Vec<LocalFreeSid> = ORDINARY_GROUP_SIDS.iter().map(|s| parse_sid(s)).collect();
+    let group_attrs: Vec<SID_AND_ATTRIBUTES> = group_sids
+        .iter()
+        .map(|sid| SID_AND_ATTRIBUTES {
+            Sid: sid.0,
+            Attributes: SE_GROUP_ENABLED,
+        })
+        .collect();
+    let mut modeled_non_owner_ctx = AUTHZ_CLIENT_CONTEXT_HANDLE::default();
+    unsafe {
+        AuthzAddSidsToContext(
+            bare_non_owner_ctx,
+            Some(group_attrs.as_ptr()),
+            group_attrs.len() as u32,
+            None,
+            0,
+            &mut modeled_non_owner_ctx,
+        )
+        .expect("AuthzAddSidsToContext with ordinary standard-user groups");
+    }
+    let _modeled_non_owner_guard = AuthzCtxGuard(modeled_non_owner_ctx);
+
+    // Evaluate live endpoint.json descriptor for both FILE_GENERIC_READ and FILE_READ_DATA.
+    for desired in [FILE_GENERIC_READ.0, FILE_READ_DATA.0] {
+        let owner_decision =
+            evaluate_file_access(owner_ctx, live_sd, desired).expect("owner authz check");
+        assert!(
+            matches!(owner_decision, AuthzDecision::Allowed(_)),
+            "owner must be allowed read access (mask=0x{desired:x}), got {owner_decision:?}"
+        );
+
+        let bare_decision = evaluate_file_access(bare_non_owner_ctx, live_sd, desired)
+            .expect("bare non-owner authz check");
+        assert_eq!(
+            bare_decision,
+            AuthzDecision::Denied,
+            "bare synthetic non-owner must be denied read access (mask=0x{desired:x})"
+        );
+
+        let modeled_decision = evaluate_file_access(modeled_non_owner_ctx, live_sd, desired)
+            .expect("modeled non-owner authz check");
+        assert_eq!(
+            modeled_decision,
+            AuthzDecision::Denied,
+            "modeled non-owner with ordinary groups must be denied read access (mask=0x{desired:x})"
+        );
+    }
+
+    // Positive control: in-memory security descriptor granting the synthetic non-owner FR.
+    // The live endpoint.json ACL is never modified.
+    let control_sddl = format!(
+        "O:{current_owner_str}G:{current_owner_str}D:P(A;;FA;;;{current_owner_str})(A;;FR;;;{SYNTHETIC_NON_OWNER_SID})"
+    );
+    let control_sddl_w: Vec<u16> = control_sddl.encode_utf16().chain([0]).collect();
+    let mut control_sd = PSECURITY_DESCRIPTOR::default();
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(control_sddl_w.as_ptr()),
+            1,
+            &mut control_sd,
+            None,
+        )
+        .expect("ConvertStringSecurityDescriptorToSecurityDescriptorW for positive control");
+    }
+    let _control_sd_guard = LocalFreeSd(control_sd);
+
+    for desired in [FILE_GENERIC_READ.0, FILE_READ_DATA.0] {
+        let control_decision = evaluate_file_access(modeled_non_owner_ctx, control_sd, desired)
+            .expect("positive control authz check");
+        assert!(
+            matches!(control_decision, AuthzDecision::Allowed(_)),
+            "in-memory positive control must allow synthetic non-owner read (mask=0x{desired:x}), got {control_decision:?}"
+        );
+    }
+
+    // Re-verify live endpoint.json ACL remains strictly owner-only.
+    profile::win::verify_owner_and_dacl(file_handle)
+        .expect("live endpoint.json ACL must remain untouched");
+
+    shutdown_with_deadline(service).await;
 }
 
 /// Matrix 4b — same user; API rejection (not cross-user).
@@ -170,6 +503,16 @@ async fn matrix_4b_api_rejections_same_user() {
     assert_eq!(code, reqwest::StatusCode::FORBIDDEN);
     assert!(body.contains("origin_not_allowed"));
     assert_no_disclosure(&body);
+
+    // Confirm a valid authenticated request still succeeds after all rejections.
+    let valid_status = ApiClient::connect(&root)
+        .await
+        .expect("valid client after rejections")
+        .status()
+        .await
+        .expect("valid status after rejections");
+    assert_eq!(valid_status.data.profile_id, disc.profile_id);
+    assert_eq!(valid_status.data.instance_id, instance);
 
     shutdown_with_deadline(service).await;
 }
