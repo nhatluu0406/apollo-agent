@@ -3,7 +3,10 @@ use std::process::ExitCode;
 
 use apollo_client::connect::ApiClient;
 use apollo_client::profile;
+use apollo_client::watch::WatchItem;
+use apollo_core::wire::{DataEnvelope, RunState, Submit};
 use clap::{Parser, Subcommand};
+use uuid::Uuid;
 
 #[derive(Parser)]
 #[command(name = "apollo", version, about = "Apollo v1 CLI")]
@@ -20,6 +23,35 @@ enum Commands {
     Serve,
     Status,
     Capabilities,
+    Submit {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        goal: String,
+        #[arg(long = "source")]
+        sources: Vec<String>,
+        #[arg(long)]
+        key: String,
+    },
+    Show {
+        run: Uuid,
+    },
+    Watch {
+        run: Uuid,
+        #[arg(long)]
+        after: Option<i64>,
+    },
+    Wait {
+        run: Uuid,
+    },
+    Stop {
+        run: Uuid,
+    },
+    Retry {
+        run: Uuid,
+        #[arg(long)]
+        key: String,
+    },
 }
 
 #[tokio::main]
@@ -29,14 +61,39 @@ async fn main() -> ExitCode {
         Commands::Serve => run_serve(cli.data_dir.as_deref()).await,
         Commands::Status => run_status(cli.data_dir.as_deref()).await,
         Commands::Capabilities => run_capabilities(cli.data_dir.as_deref()).await,
+        Commands::Submit {
+            project,
+            goal,
+            sources,
+            key,
+        } => run_submit(cli.data_dir.as_deref(), &project, &goal, &sources, &key).await,
+        Commands::Show { run } => run_show(cli.data_dir.as_deref(), run).await,
+        Commands::Watch { run, after } => run_watch(cli.data_dir.as_deref(), run, after).await,
+        Commands::Wait { run } => run_wait(cli.data_dir.as_deref(), run).await,
+        Commands::Stop { run } => run_stop(cli.data_dir.as_deref(), run).await,
+        Commands::Retry { run, key } => run_retry(cli.data_dir.as_deref(), run, &key).await,
     };
     match result {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("{err}");
+            eprintln!("{}", redact(&err.to_string()));
             ExitCode::from(10)
         }
     }
+}
+
+async fn connect(
+    data_dir: Option<&std::path::Path>,
+) -> Result<(std::path::PathBuf, ApiClient), ExitCode> {
+    let root = match profile::resolve_data_root(data_dir) {
+        Ok(root) => root,
+        Err(err) => return Err(map_client_error(&err)),
+    };
+    let client = match ApiClient::connect(&root).await {
+        Ok(client) => client,
+        Err(err) => return Err(map_client_error(&err)),
+    };
+    Ok((root, client))
 }
 
 async fn run_serve(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCode> {
@@ -51,13 +108,9 @@ async fn run_serve(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCod
 }
 
 async fn run_status(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCode> {
-    let root = match profile::resolve_data_root(data_dir) {
-        Ok(root) => root,
-        Err(err) => return Ok(map_client_error(&err)),
-    };
-    let client = match ApiClient::connect(&root).await {
-        Ok(client) => client,
-        Err(err) => return Ok(map_client_error(&err)),
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
     };
     let status = match client.status().await {
         Ok(status) => status,
@@ -68,13 +121,9 @@ async fn run_status(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCo
 }
 
 async fn run_capabilities(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCode> {
-    let root = match profile::resolve_data_root(data_dir) {
-        Ok(root) => root,
-        Err(err) => return Ok(map_client_error(&err)),
-    };
-    let client = match ApiClient::connect(&root).await {
-        Ok(client) => client,
-        Err(err) => return Ok(map_client_error(&err)),
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
     };
     let version = client.negotiated_version();
     let caps = match client.capabilities(version).await {
@@ -85,10 +134,141 @@ async fn run_capabilities(data_dir: Option<&std::path::Path>) -> anyhow::Result<
     Ok(ExitCode::SUCCESS)
 }
 
+async fn run_submit(
+    data_dir: Option<&std::path::Path>,
+    project: &str,
+    goal: &str,
+    sources: &[String],
+    key: &str,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    let submit = Submit {
+        project_id: project.to_string(),
+        goal: goal.to_string(),
+        source_ids: sources.to_vec(),
+    };
+    match client.submit_task(key, &submit).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_show(data_dir: Option<&std::path::Path>, run_id: Uuid) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.get_run(run_id).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_watch(
+    data_dir: Option<&std::path::Path>,
+    run_id: Uuid,
+    after: Option<i64>,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    let start_after = match after {
+        Some(cursor) => cursor,
+        None => client.get_run(run_id).await?.data.cursor_seq,
+    };
+    let mut watcher = client.watch_run(run_id, Some(start_after));
+    while let Some(item) = watcher.next_item().await? {
+        if let WatchItem::Event(ev) = item {
+            println!("{}", serde_json::to_string(&DataEnvelope { data: ev })?);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+async fn run_wait(data_dir: Option<&std::path::Path>, run_id: Uuid) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.wait_for_run(run_id).await {
+        Ok(snap) => {
+            let state = snap.state;
+            println!("{}", serde_json::to_string(&DataEnvelope { data: snap })?);
+            Ok(wait_exit_code(&state))
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_stop(data_dir: Option<&std::path::Path>, run_id: Uuid) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.stop_run(run_id).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) if err.code() == "already_terminal" => {
+            if let Some(snap) = err.already_terminal_snapshot() {
+                println!("{}", serde_json::to_string(&DataEnvelope { data: snap })?);
+            }
+            Ok(map_client_error(&err))
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_retry(
+    data_dir: Option<&std::path::Path>,
+    run_id: Uuid,
+    key: &str,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.retry_run(run_id, key).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) if err.code() == "already_terminal" => {
+            if let Some(snap) = err.already_terminal_snapshot() {
+                println!("{}", serde_json::to_string(&DataEnvelope { data: snap })?);
+            }
+            Ok(map_client_error(&err))
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+fn wait_exit_code(state: &RunState) -> ExitCode {
+    match state {
+        RunState::Succeeded => ExitCode::SUCCESS,
+        RunState::WaitingForInput => ExitCode::from(6),
+        RunState::Failed => ExitCode::from(7),
+        RunState::Cancelled => ExitCode::from(8),
+        RunState::Interrupted => ExitCode::from(9),
+        _ => ExitCode::from(10),
+    }
+}
+
 fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
     eprintln!("{}: {}", err.code(), redact(&err.message()));
     match err.code() {
-        "invalid_request" => ExitCode::from(2),
+        "invalid_request" | "invalid_cursor" => ExitCode::from(2),
         "profile_locked"
         | "profile_acl_unsafe"
         | "profile_path_reparse_point"
@@ -97,13 +277,27 @@ fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
         | "profile_path_missing"
         | "discovery_unreadable"
         | "transport_interrupted"
-        | "service_unavailable" => ExitCode::from(3),
+        | "service_unavailable"
+        | "service_draining" => ExitCode::from(3),
         "invalid_credential"
         | "instance_mismatch"
         | "invalid_host"
         | "origin_not_allowed"
+        | "grant_revoked"
         | "protocol_major_incompatible"
         | "protocol_minor_unsupported" => ExitCode::from(4),
+        "not_found"
+        | "idempotency_conflict"
+        | "cursor_expired"
+        | "evidence_unavailable"
+        | "stale_attempt"
+        | "run_already_active"
+        | "already_terminal"
+        | "reconciliation_required"
+        | "decision_conflict"
+        | "decision_closed"
+        | "capability_unavailable" => ExitCode::from(5),
+        "internal_error" => ExitCode::from(10),
         _ => ExitCode::from(3),
     }
 }

@@ -43,6 +43,7 @@ windows = { workspace = true }
 windows-sys = { workspace = true }
 
 [dev-dependencies]
+apollo-cli = { path = "../../apps/cli" }
 apollo-client = { path = "../client" }
 apollo-core = { path = "../core" }
 rcgen = { workspace = true }
