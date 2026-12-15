@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C5.1 accepted offline. C5.2 is next in Core on `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference.
+Status: C5.2 accepted offline. C5.3 is next in Core on `dev/v1.0.0` and requires destination approval before live traffic. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference.
 
 ## Scope and non-goals
 
@@ -69,7 +69,7 @@ After C3. Owns fault injection, the actual CLI/service fixture harness and Windo
 After C4. High risk, sequential. Owns one scoped structured-output adapter. The service owns provider calls and the existing runtime owns verification and publication.
 
 - [x] **C5.1** Select OpenAI Responses with pinned `gpt-5.4-mini-2026-03-17` for offline qualification. The [provider decision](docs/c5-provider-decision.md) and four `provider_fixture` tests were accepted at `44ce93f`. Destination approval and live qualification remain in C5.3. Host-tool adapters wait for X1.
-- [ ] **C5.2** Qualify a single adapter through the existing workflow with replayable local responses. Check that only authorized pinned input enters the request, and cover unavailability, timeouts, malformed or tool-call output, redaction and Stop during the call. Verify through service and CLI fixtures that cancellation or invalid output cannot publish a report and that successful output passes the existing independent checks.
+- [x] **C5.2** Qualify the service-owned OpenAI Responses adapter through loopback replay. Accepted at `2162dd1` with seven `provider_adapter` tests and 26 comparison and recovery tests. Covers scoped input, exact evidence, failure without publication, redaction, CLI Stop and request teardown. The deterministic workflow remains the default.
 - [ ] **C5.3** Run one opt-in Windows smoke with synthetic inputs after the destination is approved. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline.
 
 ## Later slices
