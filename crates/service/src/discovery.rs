@@ -60,6 +60,7 @@ pub fn remove(data_root: &Path) -> Result<()> {
 }
 
 fn replace_file(tmp: &Path, dest: &Path) -> Result<()> {
+    #[cfg(debug_assertions)]
     if std::env::var("APOLLO_TEST_DISCOVERY_REPLACE_FAIL")
         .ok()
         .as_deref()
