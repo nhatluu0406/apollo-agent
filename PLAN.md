@@ -62,7 +62,7 @@ After C3. Owns fault injection, the actual CLI/service fixture harness and Windo
 
 - [x] **C4.1** Qualify abrupt termination, Stop ordering, retained evidence and blocked retry on ambiguous ownership with `effect_recovery`.
 - [x] **C4.2** Qualify headless CLI submission, one necessary decision, Stop, restart, exact reopening and replay without duplicate attempts or reports with `headless_core`.
-- [x] **C4.3** Qualify `0d923f3` with 116 Windows workspace tests and a portable release smoke. The [Windows CI workflow](.github/workflows/core-windows.yml) is configured. Its first hosted run is pending.
+- [x] **C4.3** Qualify `0d923f3` with 116 Windows workspace tests and a portable release smoke. The [first hosted Windows run](https://github.com/nhatluu0406/apollo-agent/actions/runs/49607877383/job/152768749768) passed release build, workspace tests and contract checks. LeanLoop doctor failed on checkout line endings. `e94c260` corrects the manifests for LF checkouts. Hosted confirmation of the fix is pending.
 
 ### C5. Provider qualification
 
@@ -81,7 +81,7 @@ After C4. The deterministic Core flow can qualify while C5 is in progress. Expos
 - [ ] **D1.0** Map Home/submit, run details, decision, History, report/evidence and runner status to the [Core API](contracts/v1/api-cli.md) in a desktop screen contract. Record route inputs, durable IDs, errors, acceptance journeys and local theme/language preferences. The current API opens runs by ID and accepts registered source IDs. A shared History list or source picker needs dedicated read operations. If the approved journeys require either, review the smallest contract addition and qualify it through CLI and service tests before connecting the screen. Use [Claude's design](docs/v0-design-review.md) as the UX reference.
 - [ ] **D1.1** Build the Tauri 2 shell and typed Rust bridge over the shared client. Verify Rust/renderer payloads against golden examples, profile and ID parity with CLI, attach and version mismatch, cursor resume and snapshot fallback, and window close/reopen while the independent service continues. Keep credentials in Rust, constrain IPC to Core commands and place WebView2 data beneath the selected profile root.
 - [ ] **D1.2** Connect the Desktop Core journeys to real service state. Verify zero decisions for two inputs, one same-run decision when required, Stop and eligible retry, explicit runner-unavailable and recovery states, and exact report/evidence links through direct entry, reload and Back. Verify sanitized Markdown and scoped link handling with renderer tests.
-- [ ] **D1.3** Qualify the native Windows WebView2 app on a disposable profile. Run the same journeys against the real service and compare exact CLI and Desktop IDs after disconnect, restart and reattach. Record automated results and human checks for keyboard/focus return, Light/Dark at 720/1024/1180/1280 CSS px and EN/VI input, including native Telex/VNI. Installer and upgrade checks follow in R1.
+- [ ] **D1.3** Qualify the native Windows WebView2 app on a disposable profile. Run the same journeys against the real service and compare exact CLI and Desktop IDs after disconnect, restart and reattach. Record automated results and human checks for keyboard/focus return, Light/Dark at 720/1024/1180/1280 CSS px and EN/VI input, including native Telex/VNI. Portable bundle acceptance follows in R1.
 
 ### W1. Wiki
 
@@ -109,9 +109,9 @@ After a qualified Core adapter and cancellation. High risk. Select capabilities 
 
 ### R1. Release
 
-After agreement on stable scope and all selected feature/native gates. High risk.
+After agreement on stable scope and all selected feature/native gates. High risk. Deliver one portable ZIP for the selected Windows target. The bundle contains runnable binaries and an explicit launch entry point. It creates local profile data on first launch and ships without a populated profile.
 
-- [ ] **R1.1** Verify clean Windows install, upgrade/rollback, export/import with schedules paused, diagnostics and retained evidence. For a desktop release, verify the packaged Tauri app's WebView2 prerequisite, launch and attach to the correct profile, and data preservation on upgrade. Qualify any packaged runner startup mode separately before shipping it.
+- [ ] **R1.1** Extract to a supported local NTFS folder and launch as a standard user from another working directory. Resolve the sibling `data/` root for CLI, runner and Desktop, including WebView2 data. Verify the portable launcher uses an explicit root and creates no Installed Apps registration, Windows service, startup entries or separate Apollo profile. For Desktop, test the documented WebView2 prerequisite and missing-runtime behavior. Verify binary replacement preserves `data/`, and verify backup/restore and rollback across schema changes, diagnostics and exact evidence. Keep schedules paused during restore if included.
 - [ ] **R1.2** Record release evidence and confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
 
-Keep Core changes sequential while wire types, migrations and journal semantics are shared. Once C4 is green, Desktop and downstream feature work may overlap with fixed contracts, distinct owned files and isolated worktrees. Serialize W1 and S1 changes to shared migrations and wire outputs.
+Run the current implementation handoffs sequentially, starting with C5.1. Serialize changes to shared wire types, migrations and journal semantics.
