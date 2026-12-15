@@ -7,7 +7,9 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use apollo_core::{DB_SCHEMA_VERSION, SERVICE_VERSION};
+use apollo_core::SERVICE_VERSION;
+
+use crate::store::{migrate, StateStore};
 
 const PROFILE_SCHEMA_VERSION: u32 = 1;
 
@@ -23,7 +25,7 @@ pub struct ProfileSession {
     pub profile_id: Uuid,
     pub owner_sid: String,
     // Drop order matters: SQLite must close before the exclusive owner lock is released.
-    pub db: Connection,
+    pub store: StateStore,
     _lock: File,
 }
 
@@ -71,14 +73,15 @@ pub fn acquire_session(data_root: PathBuf) -> Result<ProfileSession> {
         init_profile(&profile_path)?
     };
 
-    let db = Connection::open(&db_path).context("open sqlite")?;
-    migrate(&db, profile_id)?;
+    let mut db = Connection::open(&db_path).context("open sqlite")?;
+    migrate(&mut db, profile_id)?;
+    let store = StateStore::new(db, profile_id);
 
     Ok(ProfileSession {
         data_root,
         profile_id,
         owner_sid,
-        db,
+        store,
         _lock: lock,
     })
 }
@@ -128,37 +131,6 @@ fn load_profile(path: &Path) -> Result<(Uuid, String)> {
         bail!("profile_identity_missing");
     }
     Ok((doc.profile_id, doc.owner_sid))
-}
-
-fn migrate(db: &Connection, profile_id: Uuid) -> Result<()> {
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
-    )?;
-    let stored: Option<String> = db
-        .query_row(
-            "SELECT value FROM meta WHERE key = 'profile_id'",
-            [],
-            |row| row.get(0),
-        )
-        .ok();
-    match stored {
-        Some(value) => {
-            if value != profile_id.to_string() {
-                bail!("profile_identity_missing");
-            }
-        }
-        None => {
-            db.execute(
-                "INSERT INTO meta (key, value) VALUES ('profile_id', ?1)",
-                [profile_id.to_string()],
-            )?;
-        }
-    }
-    db.execute(
-        "INSERT INTO meta (key, value) VALUES ('db_schema_version', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        [DB_SCHEMA_VERSION.to_string()],
-    )?;
-    Ok(())
 }
 
 fn write_json_atomic(tmp: &Path, dest: &Path, doc: &ProfileDocument) -> Result<()> {

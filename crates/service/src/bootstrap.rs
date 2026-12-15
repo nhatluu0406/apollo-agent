@@ -18,16 +18,18 @@ use uuid::Uuid;
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const DRAIN_GRACE_PERIOD: Duration = Duration::from_secs(2);
 
-use crate::api::{router, ApiContext};
+use crate::api::{router, ApiContext, FixtureHooks};
 use crate::discovery;
 use crate::profile::{acquire_session, prepare_data_root, ProfileSession};
 use crate::runtime::RuntimeState;
+use crate::store::StateStore;
 use crate::tls;
 
 pub struct RunningService {
     shutdown_tx: Option<oneshot::Sender<()>>,
     join: tokio::task::JoinHandle<Result<()>>,
-    // Dropped after the serve task finishes so SQLite closes and the profile lock releases last.
+    pub store: StateStore,
+    // Dropped after the serve task finishes and store drops so SQLite closes and the profile lock releases last.
     _session: ProfileSession,
     pub data_root: std::path::PathBuf,
     pub profile_id: Uuid,
@@ -46,6 +48,7 @@ impl RunningService {
             let _ = tx.send(());
         }
         let result = self.join.await.context("join serve task")?;
+        drop(self.store);
         drop(self._session);
         result
     }
@@ -55,6 +58,8 @@ impl RunningService {
 pub struct ListenerMetrics {
     /// Fixture-owned accept counter for this listener instance (integration tests).
     pub tcp_accept_counter: Option<Arc<AtomicUsize>>,
+    /// Fixture-owned request counters and transport fault hooks (integration tests).
+    pub fixture_hooks: FixtureHooks,
 }
 
 pub async fn start_service(data_root: &Path) -> Result<RunningService> {
@@ -79,8 +84,16 @@ pub async fn start_service_with_metrics(
         bearer_token.clone(),
         apollo_core::DB_SCHEMA_VERSION,
     );
+    let store = session.store.clone();
+    let mutation_abort_notify = metrics
+        .fixture_hooks
+        .mutation_fault
+        .as_ref()
+        .map(|fault| Arc::clone(&fault.abort_conn));
     let app = router(ApiContext {
         runtime: runtime.clone(),
+        store: store.clone(),
+        fixture_hooks: metrics.fixture_hooks,
     });
 
     let listener = bind_loopback()?;
@@ -109,6 +122,7 @@ pub async fn start_service_with_metrics(
                     let acceptor = acceptor.clone();
                     let app = app.clone();
                     let mut conn_shutdown_rx = drain_rx.clone();
+                    let conn_abort_notify = mutation_abort_notify.clone();
                     connections.spawn(async move {
                         let result: anyhow::Result<()> = async {
                             let tls = tokio::select! {
@@ -129,6 +143,10 @@ pub async fn start_service_with_metrics(
                             let conn = Http1Builder::new().serve_connection(io, svc);
                             tokio::pin!(conn);
                             tokio::select! {
+                                biased;
+                                _ = wait_for_optional_notify(conn_abort_notify.as_deref()) => {
+                                    return Ok(());
+                                }
                                 res = &mut conn => {
                                     if let Err(err) = res {
                                         tracing::debug!("connection error: {err}");
@@ -190,6 +208,7 @@ pub async fn start_service_with_metrics(
     Ok(RunningService {
         shutdown_tx: Some(shutdown_tx),
         join,
+        store,
         _session: session,
         data_root: stored_root,
         profile_id,
@@ -197,6 +216,13 @@ pub async fn start_service_with_metrics(
         port,
         bearer_token,
     })
+}
+
+async fn wait_for_optional_notify(notify: Option<&tokio::sync::Notify>) {
+    match notify {
+        Some(n) => n.notified().await,
+        None => std::future::pending().await,
+    }
 }
 
 async fn wait_for_shutdown(rx: &mut watch::Receiver<bool>) {

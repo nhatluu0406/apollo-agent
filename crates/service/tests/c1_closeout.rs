@@ -288,6 +288,7 @@ async fn matrix_10_warm_rediscovery_other_profile_zero_accepts_to_b() {
         &root_b,
         ListenerMetrics {
             tcp_accept_counter: Some(Arc::clone(&b_accepts)),
+            ..Default::default()
         },
     )
     .await

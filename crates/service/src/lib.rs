@@ -3,6 +3,7 @@ pub mod bootstrap;
 pub mod discovery;
 pub mod profile;
 pub mod runtime;
+pub mod store;
 pub mod tls;
 
 pub use bootstrap::serve_foreground;

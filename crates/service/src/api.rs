@@ -1,36 +1,89 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use apollo_core::admission::{
+    parse_strict_submit_json, AdmissionError, CallerContext, IdempotencyKey, SemanticSubmitPayload,
+};
 use apollo_core::protocol::{negotiate, NegotiationError, Version, PROTOCOL_RANGE};
 use apollo_core::wire::{
-    Capabilities, CapabilitiesEnvelope, ErrorBody, ErrorEnvelopeOuter, Limits, ServiceState,
-    Status, StatusEnvelope,
+    AdmissionEnvelope, Capabilities, CapabilitiesEnvelope, ErrorBody, ErrorEnvelopeOuter, Limits,
+    ServiceState, Status, StatusEnvelope,
 };
 use apollo_core::SERVICE_VERSION;
-use axum::extract::State;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use constant_time_eq::constant_time_eq;
 use serde_json::json;
+use tokio::sync::Notify;
 
 use crate::runtime::RuntimeState;
+use crate::store::StateStore;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MutationFaultKind {
+    DropBeforeAdmit,
+    DropAfterCommit,
+}
+
+pub struct MutationFaultControl {
+    pub kind: MutationFaultKind,
+    armed: AtomicBool,
+    pub abort_conn: Arc<Notify>,
+}
+
+impl MutationFaultControl {
+    pub fn new(kind: MutationFaultKind) -> Self {
+        Self {
+            kind,
+            armed: AtomicBool::new(true),
+            abort_conn: Arc::new(Notify::new()),
+        }
+    }
+
+    pub fn arm(&self) {
+        self.armed.store(true, Ordering::SeqCst);
+    }
+
+    fn take_if_kind(&self, expected: MutationFaultKind) -> bool {
+        self.kind == expected && self.armed.swap(false, Ordering::SeqCst)
+    }
+}
+
+#[derive(Default, Clone)]
+pub struct FixtureHooks {
+    pub status_request_counter: Option<Arc<AtomicUsize>>,
+    pub post_tasks_counter: Option<Arc<AtomicUsize>>,
+    pub mutation_fault: Option<Arc<MutationFaultControl>>,
+}
 
 #[derive(Clone)]
 pub struct ApiContext {
     pub runtime: RuntimeState,
+    pub store: StateStore,
+    pub fixture_hooks: FixtureHooks,
 }
 
 pub fn router(ctx: ApiContext) -> Router {
     Router::new()
         .route("/v1/status", get(status))
         .route("/v1/capabilities", get(capabilities))
+        .route(
+            "/v1/tasks",
+            post(submit_task).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
         .with_state(Arc::new(ctx))
 }
 
 async fn status(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) -> impl IntoResponse {
     match auth_and_version(&ctx, &headers, true) {
         Ok(_version) => {
+            if let Some(counter) = ctx.fixture_hooks.status_request_counter.as_ref() {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
             let data = Status {
                 profile_id: ctx.runtime.profile_id,
                 instance_id: ctx.runtime.instance_id,
@@ -60,11 +113,12 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
             let mut features = std::collections::BTreeMap::new();
             features.insert("status".into(), true);
             features.insert("capabilities".into(), true);
+            features.insert("tasks".into(), true);
             let data = Capabilities {
                 protocol_version: version,
                 features,
                 limits: Limits {
-                    max_request_bytes: 16_384,
+                    max_request_bytes: apollo_core::admission::MAX_REQUEST_BYTES as i64,
                     extra: Default::default(),
                 },
                 extra: Default::default(),
@@ -73,6 +127,115 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
         }
         Err(resp) => resp,
     }
+}
+
+async fn submit_task(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    if ctx.runtime.is_draining() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    if let Some(counter) = ctx.fixture_hooks.post_tasks_counter.as_ref() {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }
+    if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
+        if fault.take_if_kind(MutationFaultKind::DropBeforeAdmit) {
+            fault.abort_conn.notify_waiters();
+            return std::future::pending::<Response>().await;
+        }
+    }
+
+    let idempotency_key = match extract_idempotency_key(&headers) {
+        Ok(key) => key,
+        Err(resp) => return resp,
+    };
+
+    let submit = match parse_strict_submit_json(&body) {
+        Ok(submit) => submit,
+        Err(err) => return admission_error_response(err),
+    };
+    let semantic_payload = match SemanticSubmitPayload::from_submit(&submit) {
+        Ok(payload) => payload,
+        Err(err) => return admission_error_response(err),
+    };
+
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        store.admit_task(caller, &idempotency_key, &semantic_payload)
+    })
+    .await;
+
+    let admission = match result {
+        Ok(Ok(admission)) => admission,
+        Ok(Err(err)) => return admission_error_response(err),
+        Err(err) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                &format!("admission task join error: {err}"),
+                json!({}),
+                false,
+            );
+        }
+    };
+
+    if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
+        if fault.take_if_kind(MutationFaultKind::DropAfterCommit) {
+            fault.abort_conn.notify_waiters();
+            return std::future::pending::<Response>().await;
+        }
+    }
+
+    (StatusCode::OK, Json(AdmissionEnvelope { data: admission })).into_response()
+}
+
+fn extract_idempotency_key(headers: &HeaderMap) -> Result<IdempotencyKey, Response> {
+    let values: Vec<_> = headers.get_all("idempotency-key").iter().collect();
+    if values.len() != 1 {
+        return Err(error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "missing or duplicate Idempotency-Key header",
+            json!({}),
+            false,
+        ));
+    }
+    let raw = values[0].to_str().map_err(|_| {
+        error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "invalid Idempotency-Key header",
+            json!({}),
+            false,
+        )
+    })?;
+    IdempotencyKey::parse(raw).map_err(admission_error_response)
+}
+
+fn admission_error_response(err: AdmissionError) -> Response {
+    let status = match &err {
+        AdmissionError::InvalidRequest(_) => StatusCode::BAD_REQUEST,
+        AdmissionError::GrantRevoked(_) => StatusCode::FORBIDDEN,
+        AdmissionError::NotFound(_) => StatusCode::NOT_FOUND,
+        AdmissionError::IdempotencyConflict => StatusCode::CONFLICT,
+        AdmissionError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    error_response(status, err.code(), &err.to_string(), json!({}), false)
 }
 
 fn auth_and_version(

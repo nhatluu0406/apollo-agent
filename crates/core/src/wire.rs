@@ -75,6 +75,7 @@ pub struct Discovery {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Submit {
     pub project_id: String,
     pub goal: String,
