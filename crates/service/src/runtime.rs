@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use apollo_core::protocol::Range;
 use chrono::{DateTime, Utc};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -15,6 +16,7 @@ pub struct RuntimeState {
     pub db_schema_version: i64,
     port: Arc<AtomicU16>,
     draining: Arc<AtomicBool>,
+    drain_notify: Arc<Notify>,
 }
 
 impl RuntimeState {
@@ -33,6 +35,7 @@ impl RuntimeState {
             db_schema_version,
             port: Arc::new(AtomicU16::new(0)),
             draining: Arc::new(AtomicBool::new(false)),
+            drain_notify: Arc::new(Notify::new()),
         }
     }
 
@@ -46,9 +49,14 @@ impl RuntimeState {
 
     pub fn begin_draining(&self) {
         self.draining.store(true, Ordering::SeqCst);
+        self.drain_notify.notify_waiters();
     }
 
     pub fn is_draining(&self) -> bool {
         self.draining.load(Ordering::SeqCst)
+    }
+
+    pub fn drain_notify(&self) -> Arc<Notify> {
+        Arc::clone(&self.drain_notify)
     }
 }

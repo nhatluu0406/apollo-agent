@@ -2,12 +2,15 @@ use std::sync::{Arc, Mutex};
 
 use apollo_core::protocol::{negotiate_range, Version, PROTOCOL_RANGE};
 use apollo_core::wire::{
-    AdmissionEnvelope, CapabilitiesEnvelope, Discovery, StatusEnvelope, Submit,
+    AdmissionEnvelope, CapabilitiesEnvelope, Discovery, RunState, Snapshot, SnapshotEnvelope,
+    StatusEnvelope, Submit,
 };
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HOST};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
+use uuid::Uuid;
 
 use crate::error::ClientError;
 use crate::profile;
+use crate::watch::{EventStream, RunWatcher, WatchItem};
 
 const CLIENT_RANGE: apollo_core::protocol::Range = PROTOCOL_RANGE;
 
@@ -158,6 +161,114 @@ impl ApiClient {
         self.state.lock().unwrap().rediscovery_attempts
     }
 
+    /// Reads a consistent run snapshot and cursor from `GET /v1/runs/{run_id}`.
+    pub async fn get_run(&self, run_id: Uuid) -> Result<SnapshotEnvelope, ClientError> {
+        self.get_json(&format!("/v1/runs/{run_id}")).await
+    }
+
+    /// Opens a single authenticated SSE watch stream for `run_id` starting strictly after `after`.
+    /// Prefer [`ApiClient::watch_run`] for automatic same-profile reconnect and `cursor_expired`
+    /// snapshot recovery.
+    pub async fn open_watch(&self, run_id: Uuid, after: i64) -> Result<EventStream, ClientError> {
+        let state = self.state.lock().unwrap().clone_state();
+        let version = state.negotiated;
+        let path = format!("/v1/runs/{run_id}/events?after={after}");
+        let url = format!(
+            "https://{}:{}{}",
+            state.discovery.host, state.discovery.port, path
+        );
+        let host = format!("{}:{}", state.discovery.host, state.discovery.port);
+        let resp = state
+            .inner
+            .get(url)
+            .header(HOST, host)
+            .header(
+                AUTHORIZATION,
+                format!("Bearer {}", state.discovery.bearer_token),
+            )
+            .header(
+                "X-Apollo-Instance-Id",
+                state.discovery.instance_id.to_string(),
+            )
+            .header(
+                "X-Apollo-Protocol-Version",
+                format!("{}.{}", version.major, version.minor),
+            )
+            .header(ACCEPT, "text/event-stream")
+            .send()
+            .await
+            .map_err(ClientError::from)?;
+        if !resp.status().is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(ClientError::parse_api_body(&text));
+        }
+        Ok(EventStream::new(run_id, resp))
+    }
+
+    /// Creates a [`RunWatcher`] bound to this client's profile and the exact `run_id`.
+    /// When `after` is `None`, streaming starts from `0` (all retained events).
+    pub fn watch_run(&self, run_id: Uuid, after: Option<i64>) -> RunWatcher {
+        RunWatcher::new(self.clone(), run_id, after.unwrap_or(0))
+    }
+
+    /// Creates a [`RunWatcher`] starting from an already-fetched [`Snapshot`]'s `cursor_seq`.
+    pub fn watch_from_snapshot(&self, snapshot: &Snapshot) -> RunWatcher {
+        RunWatcher::new(self.clone(), snapshot.run_id, snapshot.cursor_seq)
+    }
+
+    /// Implements the CLI `wait` workflow: fetches the current snapshot, returns immediately if
+    /// already `waiting_for_input` or terminal, otherwise watches from `snapshot.cursor_seq` until
+    /// the run reaches `waiting_for_input` or a terminal state and returns the fresh snapshot.
+    pub async fn wait_for_run(&self, run_id: Uuid) -> Result<Snapshot, ClientError> {
+        let initial = self.get_run(run_id).await?.data;
+        if initial.state == RunState::WaitingForInput || initial.state.is_terminal() {
+            return Ok(initial);
+        }
+        let mut watcher = self.watch_from_snapshot(&initial);
+        while let Some(item) = watcher.next_item().await? {
+            match item {
+                WatchItem::Event(ev) => {
+                    if ev.state == RunState::WaitingForInput || ev.state.is_terminal() {
+                        return Ok(self.get_run(run_id).await?.data);
+                    }
+                }
+                WatchItem::SnapshotRefreshed(snap) => {
+                    if snap.state == RunState::WaitingForInput || snap.state.is_terminal() {
+                        return Ok(*snap);
+                    }
+                }
+            }
+        }
+        Ok(self.get_run(run_id).await?.data)
+    }
+
+    pub(crate) async fn rediscover_same_profile(
+        &self,
+        expected_profile: Uuid,
+    ) -> Result<(), ClientError> {
+        let data_root = {
+            let mut guard = self.state.lock().unwrap();
+            guard.rediscovery_attempts += 1;
+            guard.data_root.clone()
+        };
+        let new_disc = profile::read_discovery(&data_root)?;
+        if new_disc.profile_id != expected_profile {
+            return Err(ClientError::api(
+                "profile_mismatch",
+                "profile mismatch on rediscovery",
+            ));
+        }
+        let rebuilt = Self::bootstrap(&data_root, new_disc).await?;
+        let replacement = rebuilt.state.lock().unwrap().clone_state();
+        {
+            let mut guard = self.state.lock().unwrap();
+            let attempts = guard.rediscovery_attempts;
+            *guard = replacement;
+            guard.rediscovery_attempts = attempts;
+        }
+        Ok(())
+    }
+
     async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         self.request(false, path, None).await
     }
@@ -270,6 +381,7 @@ async fn send_with_state<T: serde::de::DeserializeOwned>(
     let resp = state
         .inner
         .get(url)
+        .timeout(std::time::Duration::from_secs(15))
         .header(HOST, host)
         .header(
             AUTHORIZATION,
@@ -309,6 +421,7 @@ async fn post_json_with_state<B: serde::Serialize, T: serde::de::DeserializeOwne
     let resp = state
         .inner
         .post(url)
+        .timeout(std::time::Duration::from_secs(15))
         .header(HOST, host)
         .header(
             AUTHORIZATION,
@@ -357,7 +470,7 @@ fn build_reqwest_client(discovery: &Discovery) -> Result<reqwest::Client, Client
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
-        .timeout(std::time::Duration::from_secs(15))
+        .connect_timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(ClientError::from)
 }

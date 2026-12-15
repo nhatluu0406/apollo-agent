@@ -246,6 +246,7 @@ async fn in_flight_mutation_loss_valid_same_profile_rediscovery_never_resends() 
                 status_request_counter: Some(Arc::clone(&status_counter)),
                 post_tasks_counter: Some(Arc::clone(&post_counter)),
                 mutation_fault: Some(Arc::clone(&fault)),
+                ..Default::default()
             },
             ..Default::default()
         },
@@ -301,6 +302,7 @@ async fn in_flight_mutation_loss_valid_same_profile_rediscovery_never_resends() 
                 status_request_counter: Some(Arc::clone(&svc2_status)),
                 post_tasks_counter: Some(Arc::clone(&svc2_posts)),
                 mutation_fault: None,
+                ..Default::default()
             },
             ..Default::default()
         },

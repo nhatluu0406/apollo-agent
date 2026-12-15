@@ -1,9 +1,15 @@
+use apollo_core::wire::Snapshot;
+use serde_json::{json, Value};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ClientError {
     #[error("{code}: {message}")]
-    Api { code: String, message: String },
+    Api {
+        code: String,
+        message: String,
+        details: Value,
+    },
     #[error(transparent)]
     Http(#[from] reqwest::Error),
     #[error(transparent)]
@@ -17,6 +23,19 @@ impl ClientError {
         Self::Api {
             code: code.into(),
             message: message.into(),
+            details: json!({}),
+        }
+    }
+
+    pub fn api_with_details(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        details: Value,
+    ) -> Self {
+        Self::Api {
+            code: code.into(),
+            message: message.into(),
+            details,
         }
     }
 
@@ -41,8 +60,35 @@ impl ClientError {
         }
     }
 
+    pub fn details(&self) -> Option<&Value> {
+        match self {
+            Self::Api { details, .. } => Some(details),
+            _ => None,
+        }
+    }
+
+    /// Extracts `(current_cursor_seq, min_retained_seq)` when `self.code() == "cursor_expired"`.
+    pub fn cursor_expired_details(&self) -> Option<(i64, i64)> {
+        if self.code() != "cursor_expired" {
+            return None;
+        }
+        let details = self.details()?;
+        let current = details.get("current_cursor_seq")?.as_i64()?;
+        let min_retained = details.get("min_retained_seq")?.as_i64()?;
+        Some((current, min_retained))
+    }
+
+    /// Extracts the terminal `Snapshot` from `details` when `self.code() == "already_terminal"`.
+    pub fn already_terminal_snapshot(&self) -> Option<Snapshot> {
+        if self.code() != "already_terminal" {
+            return None;
+        }
+        let details = self.details()?;
+        serde_json::from_value(details.clone()).ok()
+    }
+
     pub fn parse_api_body(text: &str) -> Self {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+        if let Ok(value) = serde_json::from_str::<Value>(text) {
             if let Some(code) = value
                 .pointer("/error/code")
                 .and_then(|v| v.as_str())
@@ -53,9 +99,14 @@ impl ClientError {
                     .and_then(|v| v.as_str())
                     .unwrap_or(code)
                     .to_string();
+                let details = value
+                    .pointer("/error/details")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
                 return Self::Api {
                     code: code.to_string(),
                     message,
+                    details,
                 };
             }
         }

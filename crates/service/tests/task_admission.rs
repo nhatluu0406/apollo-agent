@@ -149,7 +149,7 @@ async fn c1_profile_upgrades_to_v2_preserving_identity_and_data() {
     let client = ApiClient::connect(&root).await.expect("connect");
     let status = client.status().await.expect("status");
     assert_eq!(status.data.profile_id, c1_profile_id);
-    assert_eq!(status.data.schema_version, 2);
+    assert_eq!(status.data.schema_version, apollo_core::DB_SCHEMA_VERSION);
 
     let caps = client
         .capabilities(client.negotiated_version())
@@ -175,7 +175,7 @@ async fn c1_profile_upgrades_to_v2_preserving_identity_and_data() {
                     r.get(0)
                 })?;
             assert_eq!(stored_pid, c1_profile_id.to_string());
-            assert_eq!(stored_ver, "2");
+            assert_eq!(stored_ver, apollo_core::DB_SCHEMA_VERSION.to_string());
             assert_eq!(marker, "preserved-c1-value");
             Ok(())
         })

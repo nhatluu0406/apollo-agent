@@ -120,7 +120,7 @@ pub struct Snapshot {
     pub extra: std::collections::BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
     Queued,
@@ -131,6 +131,65 @@ pub enum RunState {
     Failed,
     Cancelled,
     Interrupted,
+}
+
+impl RunState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::WaitingForInput => "waiting_for_input",
+            Self::Verifying => "verifying",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Interrupted => "interrupted",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "queued" => Some(Self::Queued),
+            "running" => Some(Self::Running),
+            "waiting_for_input" => Some(Self::WaitingForInput),
+            "verifying" => Some(Self::Verifying),
+            "succeeded" => Some(Self::Succeeded),
+            "failed" => Some(Self::Failed),
+            "cancelled" => Some(Self::Cancelled),
+            "interrupted" => Some(Self::Interrupted),
+            _ => None,
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::Succeeded | Self::Failed | Self::Cancelled | Self::Interrupted
+        )
+    }
+
+    pub fn can_transition_to(self, next: Self) -> bool {
+        matches!(
+            (self, next),
+            (Self::Queued, Self::Running | Self::Cancelled | Self::Failed)
+                | (
+                    Self::Running,
+                    Self::WaitingForInput
+                        | Self::Verifying
+                        | Self::Cancelled
+                        | Self::Failed
+                        | Self::Interrupted
+                )
+                | (
+                    Self::WaitingForInput,
+                    Self::Running | Self::Cancelled | Self::Failed
+                )
+                | (
+                    Self::Verifying,
+                    Self::Succeeded | Self::Cancelled | Self::Failed | Self::Interrupted
+                )
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -155,13 +214,24 @@ pub struct Outcome {
     pub extra: std::collections::BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TerminalOutcomeState {
     Succeeded,
     Failed,
     Cancelled,
     Interrupted,
+}
+
+impl TerminalOutcomeState {
+    pub fn to_run_state(self) -> RunState {
+        match self {
+            Self::Succeeded => RunState::Succeeded,
+            Self::Failed => RunState::Failed,
+            Self::Cancelled => RunState::Cancelled,
+            Self::Interrupted => RunState::Interrupted,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

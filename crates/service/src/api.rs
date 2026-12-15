@@ -1,25 +1,28 @@
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use apollo_core::admission::{
     parse_strict_submit_json, AdmissionError, CallerContext, IdempotencyKey, SemanticSubmitPayload,
     MAX_REQUEST_BYTES,
 };
 use apollo_core::protocol::{negotiate, NegotiationError, Version, PROTOCOL_RANGE};
+use apollo_core::runs::{RunError, MAX_CURSOR};
 use apollo_core::wire::{
-    AdmissionEnvelope, Capabilities, CapabilitiesEnvelope, ErrorBody, ErrorEnvelopeOuter, Limits,
-    ServiceState, Status, StatusEnvelope,
+    AdmissionEnvelope, Capabilities, CapabilitiesEnvelope, ErrorBody, ErrorEnvelopeOuter, Event,
+    Limits, ServiceState, SnapshotEnvelope, Status, StatusEnvelope,
 };
 use apollo_core::SERVICE_VERSION;
-use axum::body::{to_bytes, Body};
-use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::body::{to_bytes, Body, Bytes};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use constant_time_eq::constant_time_eq;
 use serde_json::json;
 use tokio::sync::Notify;
+use uuid::Uuid;
 
 use crate::runtime::RuntimeState;
 use crate::store::StateStore;
@@ -59,6 +62,9 @@ pub struct FixtureHooks {
     pub status_request_counter: Option<Arc<AtomicUsize>>,
     pub post_tasks_counter: Option<Arc<AtomicUsize>>,
     pub mutation_fault: Option<Arc<MutationFaultControl>>,
+    /// One-shot fixture hook: when positive, an SSE watch stream closes right after emitting
+    /// an event with `seq >= value` (resetting the hook to 0). Not exposed over HTTP.
+    pub watch_disconnect_after_seq: Option<Arc<AtomicI64>>,
 }
 
 #[derive(Clone)]
@@ -76,6 +82,8 @@ pub fn router(ctx: ApiContext) -> Router {
             "/v1/tasks",
             post(submit_task).layer(DefaultBodyLimit::disable()),
         )
+        .route("/v1/runs/{run_id}", get(get_run))
+        .route("/v1/runs/{run_id}/events", get(watch_run_events))
         .with_state(Arc::new(ctx))
 }
 
@@ -115,6 +123,8 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
             features.insert("status".into(), true);
             features.insert("capabilities".into(), true);
             features.insert("tasks".into(), true);
+            features.insert("runs".into(), true);
+            features.insert("watch".into(), true);
             let data = Capabilities {
                 protocol_version: version,
                 features,
@@ -216,6 +226,407 @@ async fn submit_task(
     }
 
     (StatusCode::OK, Json(AdmissionEnvelope { data: admission })).into_response()
+}
+
+async fn get_run(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(run_id_raw): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    let run_id = match parse_run_id_param(&run_id_raw) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    let result = tokio::task::spawn_blocking(move || store.get_run_snapshot(caller, run_id)).await;
+    match result {
+        Ok(Ok(snapshot)) => {
+            (StatusCode::OK, Json(SnapshotEnvelope { data: snapshot })).into_response()
+        }
+        Ok(Err(err)) => run_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("snapshot task join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+async fn watch_run_events(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(run_id_raw): AxumPath<String>,
+    uri: Uri,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    let run_id = match parse_run_id_param(&run_id_raw) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let after = match parse_after_query(uri.query()) {
+        Ok(cursor) => cursor,
+        Err(resp) => return resp,
+    };
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    let initial =
+        tokio::task::spawn_blocking(move || store.read_events_after(caller, run_id, after)).await;
+    let initial_batch = match initial {
+        Ok(Ok(batch)) => batch,
+        Ok(Err(err)) => return run_error_response(err),
+        Err(err) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                &format!("watch admission task join error: {err}"),
+                json!({}),
+                false,
+            );
+        }
+    };
+
+    let (tx, rx) = tokio::sync::mpsc::channel::<Bytes>(64);
+    let stream_ctx = Arc::clone(&ctx);
+    tokio::spawn(async move {
+        let mut last_emitted = after;
+        let mut batch = initial_batch;
+        let event_notify = stream_ctx.store.event_notify();
+        let drain_notify = stream_ctx.runtime.drain_notify();
+
+        loop {
+            for event in &batch.events {
+                if event.seq <= last_emitted {
+                    continue;
+                }
+                let frame = format_sse_event(event);
+                if tx.send(Bytes::from(frame)).await.is_err() {
+                    return;
+                }
+                last_emitted = event.seq;
+
+                if let Some(hook) = stream_ctx.fixture_hooks.watch_disconnect_after_seq.as_ref() {
+                    let target = hook.load(Ordering::SeqCst);
+                    if target > 0
+                        && last_emitted >= target
+                        && hook
+                            .compare_exchange(target, 0, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_ok()
+                    {
+                        return;
+                    }
+                }
+            }
+
+            if batch.state.is_terminal() && last_emitted >= batch.cursor_seq {
+                return;
+            }
+            if stream_ctx.runtime.is_draining() || stream_ctx.store.is_closed() {
+                return;
+            }
+
+            let notified = event_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            let drained = drain_notify.notified();
+            tokio::pin!(drained);
+            drained.as_mut().enable();
+
+            // Re-check durable rows after arming notifications so no commit is missed.
+            let store = stream_ctx.store.clone();
+            let poll_res = tokio::task::spawn_blocking(move || {
+                store.read_events_after(caller, run_id, last_emitted)
+            })
+            .await;
+            match poll_res {
+                Ok(Ok(next_batch)) => {
+                    if !next_batch.events.is_empty()
+                        || (next_batch.state.is_terminal() && last_emitted >= next_batch.cursor_seq)
+                    {
+                        batch = next_batch;
+                        continue;
+                    }
+                }
+                Ok(Err(_)) | Err(_) => {
+                    // Includes cursor_expired (retention invalidated open stream) and service_draining.
+                    return;
+                }
+            }
+
+            if stream_ctx.runtime.is_draining() || stream_ctx.store.is_closed() {
+                return;
+            }
+
+            tokio::select! {
+                _ = &mut drained => return,
+                _ = &mut notified => {}
+                _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+            }
+
+            if stream_ctx.runtime.is_draining() || stream_ctx.store.is_closed() {
+                return;
+            }
+
+            let store = stream_ctx.store.clone();
+            let next_res = tokio::task::spawn_blocking(move || {
+                store.read_events_after(caller, run_id, last_emitted)
+            })
+            .await;
+            match next_res {
+                Ok(Ok(next_batch)) => {
+                    batch = next_batch;
+                }
+                Ok(Err(_)) | Err(_) => {
+                    return;
+                }
+            }
+        }
+    });
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/event-stream")
+        .header("cache-control", "no-cache")
+        .body(Body::new(SseBody { rx }))
+        .unwrap()
+}
+
+struct SseBody {
+    rx: tokio::sync::mpsc::Receiver<Bytes>,
+}
+
+impl hyper::body::Body for SseBody {
+    type Data = Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        match self.rx.poll_recv(cx) {
+            std::task::Poll::Ready(Some(bytes)) => {
+                std::task::Poll::Ready(Some(Ok(hyper::body::Frame::data(bytes))))
+            }
+            std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    }
+}
+
+fn format_sse_event(event: &Event) -> String {
+    let data = serde_json::to_string(event).unwrap_or_else(|_| "{}".to_string());
+    format!(
+        "id: {}\nevent: {}\ndata: {}\n\n",
+        event.seq, event.event_type, data
+    )
+}
+
+fn parse_run_id_param(raw: &str) -> Result<Uuid, Response> {
+    Uuid::parse_str(raw).map_err(|_| {
+        error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "invalid run_id path parameter",
+            json!({}),
+            false,
+        )
+    })
+}
+
+fn parse_after_query(query: Option<&str>) -> Result<i64, Response> {
+    let Some(query) = query else {
+        return Ok(0);
+    };
+    if query.is_empty() {
+        return Ok(0);
+    }
+    let mut after: Option<i64> = None;
+    for pair in query.split('&') {
+        let Some((key, val)) = pair.split_once('=') else {
+            return Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_cursor",
+                "malformed watch query parameter",
+                json!({}),
+                false,
+            ));
+        };
+        if key != "after" {
+            return Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "unknown watch query parameter",
+                json!({}),
+                false,
+            ));
+        }
+        if after.is_some() {
+            return Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_cursor",
+                "duplicate after query parameter",
+                json!({}),
+                false,
+            ));
+        }
+        if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_cursor",
+                "after cursor must be a non-negative integer",
+                json!({}),
+                false,
+            ));
+        }
+        let parsed = val.parse::<i64>().map_err(|_| {
+            error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_cursor",
+                "after cursor out of range",
+                json!({}),
+                false,
+            )
+        })?;
+        if !(0..=MAX_CURSOR).contains(&parsed) {
+            return Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_cursor",
+                "after cursor out of range",
+                json!({}),
+                false,
+            ));
+        }
+        after = Some(parsed);
+    }
+    Ok(after.unwrap_or(0))
+}
+
+fn run_error_response(err: RunError) -> Response {
+    match err {
+        RunError::InvalidRequest(msg) => error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            &msg,
+            json!({}),
+            false,
+        ),
+        RunError::InvalidCursor(msg) => error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_cursor",
+            &msg,
+            json!({}),
+            false,
+        ),
+        RunError::CursorExpired {
+            current_cursor_seq,
+            min_retained_seq,
+        } => error_response(
+            StatusCode::GONE,
+            "cursor_expired",
+            "cursor expired",
+            json!({
+                "current_cursor_seq": current_cursor_seq,
+                "min_retained_seq": min_retained_seq,
+            }),
+            false,
+        ),
+        RunError::GrantRevoked(msg) => error_response(
+            StatusCode::FORBIDDEN,
+            "grant_revoked",
+            &msg,
+            json!({}),
+            false,
+        ),
+        RunError::NotFound(msg) => {
+            error_response(StatusCode::NOT_FOUND, "not_found", &msg, json!({}), false)
+        }
+        RunError::IdempotencyConflict => error_response(
+            StatusCode::CONFLICT,
+            "idempotency_conflict",
+            "idempotency conflict",
+            json!({}),
+            false,
+        ),
+        RunError::StaleAttempt(msg) => error_response(
+            StatusCode::CONFLICT,
+            "stale_attempt",
+            &msg,
+            json!({}),
+            false,
+        ),
+        RunError::RunAlreadyActive(msg) => error_response(
+            StatusCode::CONFLICT,
+            "run_already_active",
+            &msg,
+            json!({}),
+            false,
+        ),
+        RunError::AlreadyTerminal(snapshot) => {
+            let details = serde_json::to_value(snapshot.as_ref()).unwrap_or_else(|_| json!({}));
+            error_response(
+                StatusCode::CONFLICT,
+                "already_terminal",
+                "run is already terminal",
+                details,
+                false,
+            )
+        }
+        RunError::ReconciliationRequired(msg) => error_response(
+            StatusCode::CONFLICT,
+            "reconciliation_required",
+            &msg,
+            json!({}),
+            false,
+        ),
+        RunError::ServiceDraining => error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        ),
+        RunError::Internal(msg) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &msg,
+            json!({}),
+            false,
+        ),
+    }
 }
 
 fn extract_idempotency_key(headers: &HeaderMap) -> Result<IdempotencyKey, Response> {

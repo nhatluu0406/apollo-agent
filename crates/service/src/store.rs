@@ -7,17 +7,31 @@ use apollo_core::admission::{
     initial_admitted_event, AdmissionError, CallerContext, GrantStatus, IdempotencyKey,
     LogicalCommand, SemanticSubmitPayload,
 };
-use apollo_core::wire::Admission;
+use apollo_core::runs::{
+    build_event, validate_cursor, validate_state_transition, EventKind, RunError,
+};
+use apollo_core::wire::{Admission, DecisionPrompt, Event, Outcome, RunState, Snapshot};
 use apollo_core::DB_SCHEMA_VERSION;
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, InterruptHandle, OptionalExtension, TransactionBehavior};
+use tokio::sync::Notify;
 use uuid::Uuid;
+
+#[derive(Debug, Clone)]
+pub struct EventBatch {
+    pub run_id: Uuid,
+    pub state: RunState,
+    pub cursor_seq: i64,
+    pub min_retained_seq: i64,
+    pub events: Vec<Event>,
+}
 
 struct StoreInner {
     profile_id: Uuid,
     closed: Arc<AtomicBool>,
     conn: Mutex<Option<Connection>>,
     interrupt_handle: InterruptHandle,
+    event_notify: Arc<Notify>,
 }
 
 #[derive(Clone)]
@@ -38,6 +52,7 @@ impl StateStore {
                 closed: Arc::new(AtomicBool::new(false)),
                 conn: Mutex::new(Some(conn)),
                 interrupt_handle,
+                event_notify: Arc::new(Notify::new()),
             }),
         }
     }
@@ -50,6 +65,10 @@ impl StateStore {
         self.inner.closed.load(Ordering::SeqCst)
     }
 
+    pub fn event_notify(&self) -> Arc<Notify> {
+        Arc::clone(&self.inner.event_notify)
+    }
+
     /// Marks the store closed, interrupts any in-flight SQLite busy-wait,
     /// waits for any active DB operation holding the mutex to finish, and
     /// drops the underlying SQLite `Connection` before returning.
@@ -58,6 +77,7 @@ impl StateStore {
     /// or commit, and all SQLite file handles are closed.
     pub fn close(&self) {
         self.inner.closed.store(true, Ordering::SeqCst);
+        self.inner.event_notify.notify_waiters();
         self.inner.interrupt_handle.interrupt();
         if let Ok(mut guard) = self.inner.conn.lock() {
             let conn = guard.take();
@@ -100,7 +120,7 @@ impl StateStore {
         let profile_str = self.inner.profile_id.to_string();
         let command = LogicalCommand::Submit.as_str();
 
-        run_immediate_tx(conn, &self.inner.closed, |tx| {
+        let admission = run_immediate_tx(conn, &self.inner.closed, |tx| {
             let existing: Option<(i64, String, String, String)> = tx
                 .query_row(
                     "SELECT payload_version, semantic_payload_json, task_id, run_id
@@ -214,7 +234,262 @@ impl StateStore {
                 run_id,
                 replayed: false,
             })
+        })?;
+        self.inner.event_notify.notify_waiters();
+        Ok(admission)
+    }
+
+    /// Reads a run's snapshot and cursor together in one SQLite read transaction.
+    pub fn get_run_snapshot(
+        &self,
+        caller: CallerContext,
+        run_id: Uuid,
+    ) -> Result<Snapshot, RunError> {
+        check_caller_history_access(&caller, self.inner.profile_id)?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+
+        run_read_tx(conn, &self.inner.closed, |tx| {
+            read_snapshot_in_tx(tx, &profile_str, &run_id_str)
         })
+    }
+
+    /// Reads durable events strictly after `after` along with current run state and retention
+    /// metadata in one SQLite read transaction.
+    pub fn read_events_after(
+        &self,
+        caller: CallerContext,
+        run_id: Uuid,
+        after: i64,
+    ) -> Result<EventBatch, RunError> {
+        check_caller_history_access(&caller, self.inner.profile_id)?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+
+        run_read_tx(conn, &self.inner.closed, |tx| {
+            let row: Option<(String, i64, i64)> = tx
+                .query_row(
+                    "SELECT state, cursor_seq, min_retained_seq
+                     FROM runs
+                     WHERE run_id = ?1 AND profile_id = ?2",
+                    params![&run_id_str, &profile_str],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .map_err(|e| RunError::Internal(format!("query run cursor: {e}")))?;
+
+            let Some((state_str, cursor_seq, min_retained_seq)) = row else {
+                return Err(RunError::NotFound(format!("run not found: {run_id}")));
+            };
+            let state = RunState::parse(&state_str)
+                .ok_or_else(|| RunError::Internal(format!("corrupt run state: {state_str}")))?;
+            validate_cursor(after, cursor_seq, min_retained_seq)?;
+
+            let mut stmt = tx
+                .prepare(
+                    "SELECT seq, event_type, state, occurred_at
+                     FROM run_events
+                     WHERE run_id = ?1 AND seq > ?2
+                     ORDER BY seq ASC",
+                )
+                .map_err(|e| RunError::Internal(format!("prepare events query: {e}")))?;
+            let rows = stmt
+                .query_map(params![&run_id_str, after], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })
+                .map_err(|e| RunError::Internal(format!("query events: {e}")))?;
+
+            let mut events = Vec::new();
+            for item in rows {
+                let (seq, event_type, ev_state_str, occurred_at) =
+                    item.map_err(|e| RunError::Internal(format!("read event row: {e}")))?;
+                let ev_state = RunState::parse(&ev_state_str).ok_or_else(|| {
+                    RunError::Internal(format!("corrupt event state: {ev_state_str}"))
+                })?;
+                events.push(Event {
+                    run_id,
+                    seq,
+                    event_type,
+                    state: ev_state,
+                    occurred_at,
+                    extra: Default::default(),
+                });
+            }
+
+            Ok(EventBatch {
+                run_id,
+                state,
+                cursor_seq,
+                min_retained_seq,
+                events,
+            })
+        })
+    }
+
+    /// Atomically transitions a run's state, advances `cursor_seq`, and appends the durable event
+    /// in a single SQLite write transaction.
+    pub fn transition_run(
+        &self,
+        run_id: Uuid,
+        next_state: RunState,
+        event_kind: EventKind,
+        decision: Option<DecisionPrompt>,
+        outcome: Option<Outcome>,
+    ) -> Result<(Snapshot, Event), RunError> {
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+
+        let result = run_immediate_run_tx(conn, &self.inner.closed, |tx| {
+            let current = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+            validate_state_transition(
+                current.state,
+                next_state,
+                decision.as_ref(),
+                outcome.as_ref(),
+            )?;
+
+            let next_seq = current.cursor_seq + 1;
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            let event = build_event(run_id, next_seq, event_kind, next_state, now.clone());
+            let decision_json = decision
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|e| RunError::Internal(format!("encode decision: {e}")))?;
+            let outcome_json = outcome
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|e| RunError::Internal(format!("encode outcome: {e}")))?;
+
+            tx.execute(
+                "UPDATE runs
+                 SET state = ?1, cursor_seq = ?2, decision_json = ?3, outcome_json = ?4, updated_at = ?5
+                 WHERE run_id = ?6 AND profile_id = ?7",
+                params![
+                    next_state.as_str(),
+                    next_seq,
+                    &decision_json,
+                    &outcome_json,
+                    &now,
+                    &run_id_str,
+                    &profile_str,
+                ],
+            )
+            .map_err(|e| RunError::Internal(format!("update run state: {e}")))?;
+
+            tx.execute(
+                "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, '{}')",
+                params![
+                    &run_id_str,
+                    event.seq,
+                    &event.event_type,
+                    event.state.as_str(),
+                    &event.occurred_at,
+                ],
+            )
+            .map_err(|e| RunError::Internal(format!("insert run event: {e}")))?;
+
+            let updated = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+            Ok((updated, event))
+        })?;
+
+        self.inner.event_notify.notify_waiters();
+        Ok(result)
+    }
+
+    /// Advances `min_retained_seq` and removes durable events strictly before that floor
+    /// in a single transaction, then wakes watchers so invalidated streams close cleanly.
+    /// Fixture/retention helper; not exposed over HTTP.
+    pub fn prune_run_events_before(
+        &self,
+        run_id: Uuid,
+        new_min_retained_seq: i64,
+    ) -> Result<Snapshot, RunError> {
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+
+        let snapshot = run_immediate_run_tx(conn, &self.inner.closed, |tx| {
+            let current = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+            if new_min_retained_seq < current.min_retained_seq
+                || new_min_retained_seq > current.cursor_seq
+            {
+                return Err(RunError::InvalidRequest(format!(
+                    "new_min_retained_seq {new_min_retained_seq} out of bounds [{}..={}]",
+                    current.min_retained_seq, current.cursor_seq
+                )));
+            }
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            tx.execute(
+                "DELETE FROM run_events WHERE run_id = ?1 AND seq < ?2",
+                params![&run_id_str, new_min_retained_seq],
+            )
+            .map_err(|e| RunError::Internal(format!("prune run events: {e}")))?;
+            tx.execute(
+                "UPDATE runs SET min_retained_seq = ?1, updated_at = ?2
+                 WHERE run_id = ?3 AND profile_id = ?4",
+                params![new_min_retained_seq, &now, &run_id_str, &profile_str],
+            )
+            .map_err(|e| RunError::Internal(format!("update min_retained_seq: {e}")))?;
+            read_snapshot_in_tx(tx, &profile_str, &run_id_str)
+        })?;
+
+        self.inner.event_notify.notify_waiters();
+        Ok(snapshot)
     }
 
     /// Synthetic profile fixture helper: registers (or re-activates) a project grant.
@@ -330,6 +605,165 @@ impl StateStore {
         }
         tx.commit()?;
         Ok(())
+    }
+}
+
+fn read_snapshot_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    profile_id: &str,
+    run_id_str: &str,
+) -> Result<Snapshot, RunError> {
+    #[allow(clippy::type_complexity)]
+    let row: Option<(
+        String,
+        String,
+        i64,
+        Option<String>,
+        String,
+        i64,
+        i64,
+        i64,
+        Option<String>,
+        Option<String>,
+    )> = tx
+        .query_row(
+            "SELECT task_id, run_id, attempt_number, parent_run_id, state,
+                    cancel_requested, cursor_seq, min_retained_seq,
+                    decision_json, outcome_json
+             FROM runs
+             WHERE run_id = ?1 AND profile_id = ?2",
+            params![run_id_str, profile_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| RunError::Internal(format!("query run snapshot: {e}")))?;
+
+    let Some((
+        task_id_str,
+        run_id_val,
+        attempt_number,
+        parent_run_id_str,
+        state_str,
+        cancel_requested_int,
+        cursor_seq,
+        min_retained_seq,
+        decision_json,
+        outcome_json,
+    )) = row
+    else {
+        return Err(RunError::NotFound(format!("run not found: {run_id_str}")));
+    };
+
+    let task_id = Uuid::parse_str(&task_id_str)
+        .map_err(|e| RunError::Internal(format!("corrupt task_id: {e}")))?;
+    let run_id = Uuid::parse_str(&run_id_val)
+        .map_err(|e| RunError::Internal(format!("corrupt run_id: {e}")))?;
+    let parent_run_id = parent_run_id_str
+        .map(|s| Uuid::parse_str(&s))
+        .transpose()
+        .map_err(|e| RunError::Internal(format!("corrupt parent_run_id: {e}")))?;
+    let state = RunState::parse(&state_str)
+        .ok_or_else(|| RunError::Internal(format!("corrupt run state: {state_str}")))?;
+    let decision = decision_json
+        .map(|s| serde_json::from_str::<DecisionPrompt>(&s))
+        .transpose()
+        .map_err(|e| RunError::Internal(format!("corrupt decision_json: {e}")))?;
+    let outcome = outcome_json
+        .map(|s| serde_json::from_str::<Outcome>(&s))
+        .transpose()
+        .map_err(|e| RunError::Internal(format!("corrupt outcome_json: {e}")))?;
+
+    Ok(Snapshot {
+        task_id,
+        run_id,
+        attempt_number,
+        parent_run_id,
+        state,
+        cancel_requested: cancel_requested_int != 0,
+        cursor_seq,
+        min_retained_seq,
+        decision,
+        outcome,
+        extra: Default::default(),
+    })
+}
+
+fn run_read_tx<T>(
+    conn: &mut Connection,
+    closed: &AtomicBool,
+    mut f: impl FnMut(&rusqlite::Transaction<'_>) -> Result<T, RunError>,
+) -> Result<T, RunError> {
+    if closed.load(Ordering::SeqCst) {
+        return Err(RunError::ServiceDraining);
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Deferred)
+        .map_err(|e| {
+            if closed.load(Ordering::SeqCst) {
+                RunError::ServiceDraining
+            } else {
+                RunError::Internal(format!("begin read tx: {e}"))
+            }
+        })?;
+    if closed.load(Ordering::SeqCst) {
+        return Err(RunError::ServiceDraining);
+    }
+    f(&tx)
+}
+
+fn run_immediate_run_tx<T>(
+    conn: &mut Connection,
+    closed: &AtomicBool,
+    mut f: impl FnMut(&rusqlite::Transaction<'_>) -> Result<T, RunError>,
+) -> Result<T, RunError> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
+            Ok(tx) => {
+                if closed.load(Ordering::SeqCst) {
+                    return Err(RunError::ServiceDraining);
+                }
+                let result = f(&tx)?;
+                tx.commit().map_err(|e| {
+                    if closed.load(Ordering::SeqCst) {
+                        RunError::ServiceDraining
+                    } else {
+                        RunError::Internal(format!("commit run tx: {e}"))
+                    }
+                })?;
+                return Ok(result);
+            }
+            Err(err) => {
+                if closed.load(Ordering::SeqCst) {
+                    return Err(RunError::ServiceDraining);
+                }
+                let is_busy = matches!(
+                    err.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+                );
+                if is_busy && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    continue;
+                }
+                return Err(RunError::Internal(format!("begin run tx: {err}")));
+            }
+        }
     }
 }
 
@@ -491,6 +925,10 @@ pub fn migrate(db: &mut Connection, profile_id: Uuid) -> Result<()> {
         apply_v2_migration(db)?;
     }
 
+    if current_version < 3 {
+        apply_v3_migration(db)?;
+    }
+
     Ok(())
 }
 
@@ -587,5 +1025,18 @@ fn apply_v2_migration(db: &mut Connection) -> Result<()> {
     )
     .context("apply v2 sqlite migration")?;
     tx.commit().context("commit v2 sqlite migration")?;
+    Ok(())
+}
+
+fn apply_v3_migration(db: &mut Connection) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "ALTER TABLE runs ADD COLUMN decision_json TEXT;
+         ALTER TABLE runs ADD COLUMN outcome_json TEXT;
+         INSERT INTO meta (key, value) VALUES ('db_schema_version', '3')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+    )
+    .context("apply v3 sqlite migration")?;
+    tx.commit().context("commit v3 sqlite migration")?;
     Ok(())
 }
