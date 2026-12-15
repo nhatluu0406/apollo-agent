@@ -36,6 +36,12 @@ pub enum RunError {
     AlreadyTerminal(Box<Snapshot>),
     #[error("reconciliation required: {0}")]
     ReconciliationRequired(String),
+    #[error("decision conflict: {0}")]
+    DecisionConflict(String),
+    #[error("decision closed: {0}")]
+    DecisionClosed(String),
+    #[error("evidence unavailable: {0}")]
+    EvidenceUnavailable(String),
     #[error("service draining")]
     ServiceDraining,
     #[error("internal error: {0}")]
@@ -55,6 +61,9 @@ impl RunError {
             Self::RunAlreadyActive(_) => "run_already_active",
             Self::AlreadyTerminal(_) => "already_terminal",
             Self::ReconciliationRequired(_) => "reconciliation_required",
+            Self::DecisionConflict(_) => "decision_conflict",
+            Self::DecisionClosed(_) => "decision_closed",
+            Self::EvidenceUnavailable(_) => "evidence_unavailable",
             Self::ServiceDraining => "service_draining",
             Self::Internal(_) => "internal_error",
         }

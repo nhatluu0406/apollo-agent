@@ -1,4 +1,5 @@
 pub mod admission;
+pub mod comparison;
 pub mod protocol;
 pub mod runs;
 pub mod sources;

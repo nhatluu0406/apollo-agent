@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use apollo_client::profile;
@@ -9,6 +10,7 @@ use uuid::Uuid;
 
 use apollo_core::SERVICE_VERSION;
 
+use crate::runtime::{Clock, SystemClock};
 use crate::store::{migrate, StateStore};
 
 const PROFILE_SCHEMA_VERSION: u32 = 1;
@@ -70,6 +72,13 @@ pub fn prepare_data_root(path: &Path) -> Result<PathBuf> {
 }
 
 pub fn acquire_session(data_root: PathBuf) -> Result<ProfileSession> {
+    acquire_session_with_clock(data_root, Arc::new(SystemClock))
+}
+
+pub fn acquire_session_with_clock(
+    data_root: PathBuf,
+    clock: Arc<dyn Clock>,
+) -> Result<ProfileSession> {
     let lock_path = data_root.join("runtime").join("owner.lock");
     let lock = acquire_owner_lock(&lock_path)?;
     let profile_path = data_root.join("profile.json");
@@ -86,7 +95,7 @@ pub fn acquire_session(data_root: PathBuf) -> Result<ProfileSession> {
 
     let mut db = Connection::open(&db_path).context("open sqlite")?;
     migrate(&mut db, profile_id)?;
-    let store = StateStore::new(db, profile_id);
+    let store = StateStore::new_with_clock(db, profile_id, clock);
     store.recover_on_startup()?;
 
     Ok(ProfileSession {

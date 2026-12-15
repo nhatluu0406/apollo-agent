@@ -6,11 +6,12 @@ use apollo_core::admission::{
     parse_strict_submit_json, AdmissionError, CallerContext, IdempotencyKey, SemanticSubmitPayload,
     MAX_REQUEST_BYTES,
 };
+use apollo_core::comparison::parse_decision_response_json_strict;
 use apollo_core::protocol::{negotiate, NegotiationError, Version, PROTOCOL_RANGE};
 use apollo_core::runs::{RunError, MAX_CURSOR};
 use apollo_core::wire::{
-    AdmissionEnvelope, Capabilities, CapabilitiesEnvelope, ErrorBody, ErrorEnvelopeOuter, Event,
-    Limits, ServiceState, SnapshotEnvelope, Status, StatusEnvelope,
+    AdmissionEnvelope, Capabilities, CapabilitiesEnvelope, DecisionReceiptEnvelope, ErrorBody,
+    ErrorEnvelopeOuter, Event, Limits, ServiceState, SnapshotEnvelope, Status, StatusEnvelope,
 };
 use apollo_core::SERVICE_VERSION;
 use axum::body::{to_bytes, Body, Bytes};
@@ -64,6 +65,7 @@ pub struct FixtureHooks {
     pub post_tasks_counter: Option<Arc<AtomicUsize>>,
     pub post_stop_counter: Option<Arc<AtomicUsize>>,
     pub post_retry_counter: Option<Arc<AtomicUsize>>,
+    pub post_decision_counter: Option<Arc<AtomicUsize>>,
     pub mutation_fault: Option<Arc<MutationFaultControl>>,
     /// One-shot fixture hook: when positive, an SSE watch stream closes right after emitting
     /// an event with `seq >= value` (resetting the hook to 0). Not exposed over HTTP.
@@ -74,6 +76,8 @@ pub struct FixtureHooks {
 pub struct ApiContext {
     pub runtime: RuntimeState,
     pub store: StateStore,
+    pub data_root: std::path::PathBuf,
+    pub work_notify: Arc<Notify>,
     pub fixture_hooks: FixtureHooks,
 }
 
@@ -94,6 +98,10 @@ pub fn router(ctx: ApiContext) -> Router {
         .route(
             "/v1/runs/{run_id}/retry",
             post(retry_run).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/v1/runs/{run_id}/decisions/{decision_id}",
+            post(respond_decision).layer(DefaultBodyLimit::disable()),
         )
         .with_state(Arc::new(ctx))
 }
@@ -230,6 +238,10 @@ async fn submit_task(
             );
         }
     };
+
+    if !admission.replayed {
+        ctx.work_notify.notify_one();
+    }
 
     if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
         if fault.take_if_kind(MutationFaultKind::DropAfterCommit) {
@@ -452,6 +464,10 @@ async fn retry_run(
         }
     };
 
+    if !admission.replayed {
+        ctx.work_notify.notify_one();
+    }
+
     if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
         if fault.take_if_kind(MutationFaultKind::DropAfterCommit) {
             fault.abort_conn.notify_waiters();
@@ -460,6 +476,109 @@ async fn retry_run(
     }
 
     (StatusCode::OK, Json(AdmissionEnvelope { data: admission })).into_response()
+}
+
+async fn respond_decision(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath((run_id_raw, decision_id_raw)): AxumPath<(String, String)>,
+    body: Body,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    let run_id = match parse_run_id_param(&run_id_raw) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let decision_id = match Uuid::parse_str(&decision_id_raw) {
+        Ok(id) => id,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "invalid decision_id UUID",
+                json!({}),
+                false,
+            );
+        }
+    };
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    if let Some(counter) = ctx.fixture_hooks.post_decision_counter.as_ref() {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }
+    if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
+        if fault.take_if_kind(MutationFaultKind::DropBeforeAdmit) {
+            fault.abort_conn.notify_waiters();
+            return std::future::pending::<Response>().await;
+        }
+    }
+
+    let body_bytes = match to_bytes(body, MAX_REQUEST_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "request body exceeds max_request_bytes",
+                json!({}),
+                false,
+            );
+        }
+    };
+    let parsed = match parse_decision_response_json_strict(&body_bytes) {
+        Ok(r) => r,
+        Err(err) => return run_error_response(err),
+    };
+
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        store.respond_to_decision(caller, run_id, decision_id, &parsed)
+    })
+    .await;
+
+    let (receipt, should_resume) = match result {
+        Ok(Ok(res)) => res,
+        Ok(Err(err)) => return run_error_response(err),
+        Err(err) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                &format!("decision task join error: {err}"),
+                json!({}),
+                false,
+            );
+        }
+    };
+
+    if should_resume {
+        ctx.work_notify.notify_one();
+    }
+
+    if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
+        if fault.take_if_kind(MutationFaultKind::DropAfterCommit) {
+            fault.abort_conn.notify_waiters();
+            return std::future::pending::<Response>().await;
+        }
+    }
+
+    (
+        StatusCode::OK,
+        Json(DecisionReceiptEnvelope { data: receipt }),
+    )
+        .into_response()
 }
 
 async fn watch_run_events(
@@ -799,6 +918,27 @@ fn run_error_response(err: RunError) -> Response {
         RunError::ReconciliationRequired(msg) => error_response(
             StatusCode::CONFLICT,
             "reconciliation_required",
+            &msg,
+            json!({}),
+            false,
+        ),
+        RunError::DecisionConflict(msg) => error_response(
+            StatusCode::CONFLICT,
+            "decision_conflict",
+            &msg,
+            json!({}),
+            false,
+        ),
+        RunError::DecisionClosed(msg) => error_response(
+            StatusCode::CONFLICT,
+            "decision_closed",
+            &msg,
+            json!({}),
+            false,
+        ),
+        RunError::EvidenceUnavailable(msg) => error_response(
+            StatusCode::GONE,
+            "evidence_unavailable",
             &msg,
             json!({}),
             false,

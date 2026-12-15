@@ -1,0 +1,550 @@
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use apollo_core::comparison::{compare_pinned_sources, verify_staged_comparison, StagedComparison};
+use apollo_core::runs::EventKind;
+use apollo_core::sources::{
+    sha256_hex, PinnedSource, SourceResolutionError, WindowsFileIdentity, MEDIA_TYPE_MARKDOWN,
+};
+use apollo_core::wire::RunState;
+use chrono::Duration as ChronoDuration;
+use tokio::sync::{watch, Notify};
+use uuid::Uuid;
+
+use crate::sources::{read_retained_blob, resolve_and_pin_source};
+use crate::store::{PinnedEvidenceRecord, StateStore};
+
+/// Default TTL for a missing-source decision prompt.
+pub const DEFAULT_DECISION_TTL_SECS: i64 = 1800;
+
+/// Optional internal execution hooks for deterministic integration tests (C3.2/C3.3).
+/// Never exposed over HTTP or CLI.
+pub trait ExecutionHooks: Send + Sync {
+    /// Optional hook to mutate staged comparison output before independent verification.
+    fn before_verify(&self, _run_id: Uuid, _staged: &mut StagedComparison) {}
+    /// Optional hook invoked after publication intent is recorded, right before no-replace move.
+    fn before_publish(&self, _run_id: Uuid, _target_path: &Path) {}
+    /// Optional hook invoked after owned publication is recorded, right before final receipt cutoff.
+    fn before_final_receipt(&self, _run_id: Uuid) {}
+    /// Optional hook invoked immediately after final receipt commits.
+    fn after_final_receipt(&self, _run_id: Uuid) {}
+}
+
+#[derive(Clone)]
+pub struct ExecutorConfig {
+    pub decision_ttl: ChronoDuration,
+    pub hooks: Option<Arc<dyn ExecutionHooks>>,
+}
+
+impl Default for ExecutorConfig {
+    fn default() -> Self {
+        Self {
+            decision_ttl: ChronoDuration::seconds(DEFAULT_DECISION_TTL_SECS),
+            hooks: None,
+        }
+    }
+}
+
+/// Spawns the service-owned background execution worker that drives committed
+/// `submit`, `retry`, and resumed `decision` runs outside HTTP handlers.
+pub fn spawn_executor(
+    store: StateStore,
+    data_root: PathBuf,
+    work_notify: Arc<Notify>,
+    mut shutdown_rx: watch::Receiver<bool>,
+    config: ExecutorConfig,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            if *shutdown_rx.borrow() || store.is_closed() {
+                break;
+            }
+
+            let store_clone = store.clone();
+            let root_clone = data_root.clone();
+            let cfg_clone = config.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                process_pending_work(&store_clone, &root_clone, &cfg_clone);
+            })
+            .await;
+
+            if *shutdown_rx.borrow() || store.is_closed() {
+                break;
+            }
+
+            let notified = work_notify.notified();
+            tokio::pin!(notified);
+            tokio::select! {
+                biased;
+                _ = wait_shutdown(&mut shutdown_rx) => break,
+                _ = &mut notified => {}
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+            }
+        }
+    })
+}
+
+async fn wait_shutdown(rx: &mut watch::Receiver<bool>) {
+    if *rx.borrow_and_update() {
+        return;
+    }
+    while rx.changed().await.is_ok() {
+        if *rx.borrow() {
+            return;
+        }
+    }
+}
+
+fn process_pending_work(store: &StateStore, data_root: &Path, config: &ExecutorConfig) {
+    if store.is_closed() {
+        return;
+    }
+    let _ = store.expire_open_decisions();
+
+    let runnable = match store.list_executable_runs() {
+        Ok(ids) => ids,
+        Err(_) => return,
+    };
+
+    for run_id in runnable {
+        if store.is_closed() {
+            break;
+        }
+        execute_one_run(store, data_root, run_id, config);
+    }
+}
+
+fn execute_one_run(store: &StateStore, data_root: &Path, run_id: Uuid, config: &ExecutorConfig) {
+    let ctx = match store.load_run_execution_context(run_id) {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+
+    if ctx.state.is_terminal() {
+        return;
+    }
+    if ctx.cancel_requested {
+        let _ =
+            store.settle_run_terminal(run_id, RunState::Cancelled, "stop_requested", Vec::new());
+        return;
+    }
+
+    // 1. Transition queued -> running if needed.
+    if ctx.state == RunState::Queued {
+        match store.transition_run(
+            run_id,
+            RunState::Running,
+            EventKind::StateChanged,
+            None,
+            None,
+        ) {
+            Ok(_) => {}
+            Err(_) => return,
+        }
+    }
+
+    // 2. Ensure first source (order 0) is pinned — retaining any already-pinned revision
+    //    (e.g., when resuming from waiting_for_input or after restart).
+    let Some(first_source_id) = ctx.submitted_source_ids.first() else {
+        let _ =
+            store.settle_run_terminal(run_id, RunState::Failed, "input_unavailable", Vec::new());
+        return;
+    };
+
+    let pin0 = match find_pinned_by_order(&ctx.pinned_evidence, 0) {
+        Some(existing) => match load_pinned_source_from_record(data_root, existing) {
+            Ok(pin) => pin,
+            Err(_) => {
+                let _ = store.settle_run_terminal(
+                    run_id,
+                    RunState::Failed,
+                    "input_unavailable",
+                    Vec::new(),
+                );
+                return;
+            }
+        },
+        None => match resolve_and_pin_source(
+            store,
+            data_root,
+            run_id,
+            &ctx.project_id,
+            first_source_id,
+            0,
+        ) {
+            Ok(resolved) => resolved.pinned,
+            Err(SourceResolutionError::RunNotActive(_)) => {
+                let _ = store.settle_run_terminal(
+                    run_id,
+                    RunState::Cancelled,
+                    "stop_requested",
+                    Vec::new(),
+                );
+                return;
+            }
+            Err(err) => {
+                let _ = store.settle_run_terminal(
+                    run_id,
+                    RunState::Failed,
+                    err.outcome_reason(),
+                    Vec::new(),
+                );
+                return;
+            }
+        },
+    };
+
+    // 3. Determine second source (either submitted[1] or decision-selected option).
+    let second_source_id = if let Some(second) = ctx.submitted_source_ids.get(1) {
+        second.clone()
+    } else if let Some(selected) = ctx.selected_option_id.clone() {
+        selected
+    } else {
+        // One source submitted and no decision yet: offer one selection from currently eligible IDs.
+        let options = match store.list_eligible_decision_options(&ctx.project_id, first_source_id) {
+            Ok(opts) => opts,
+            Err(_) => {
+                let _ = store.settle_run_terminal(
+                    run_id,
+                    RunState::Failed,
+                    "internal_error",
+                    Vec::new(),
+                );
+                return;
+            }
+        };
+        if options.is_empty() {
+            let _ = store.settle_run_terminal(
+                run_id,
+                RunState::Failed,
+                "input_unavailable",
+                Vec::new(),
+            );
+            return;
+        }
+        let _ = store.open_source_decision(run_id, options, config.decision_ttl);
+        return;
+    };
+
+    // 4. Pin second source (order 1).
+    let pin1 = match find_pinned_by_order(&ctx.pinned_evidence, 1) {
+        Some(existing) => match load_pinned_source_from_record(data_root, existing) {
+            Ok(pin) => pin,
+            Err(_) => {
+                let _ = store.settle_run_terminal(
+                    run_id,
+                    RunState::Failed,
+                    "input_unavailable",
+                    Vec::new(),
+                );
+                return;
+            }
+        },
+        None => match resolve_and_pin_source(
+            store,
+            data_root,
+            run_id,
+            &ctx.project_id,
+            &second_source_id,
+            1,
+        ) {
+            Ok(resolved) => resolved.pinned,
+            Err(SourceResolutionError::RunNotActive(_)) => {
+                let _ = store.settle_run_terminal(
+                    run_id,
+                    RunState::Cancelled,
+                    "stop_requested",
+                    Vec::new(),
+                );
+                return;
+            }
+            Err(err) => {
+                let _ = store.settle_run_terminal(
+                    run_id,
+                    RunState::Failed,
+                    err.outcome_reason(),
+                    Vec::new(),
+                );
+                return;
+            }
+        },
+    };
+
+    // 5. Run deterministic Core comparison adapter (outside SQLite write lock).
+    let mut staged = match compare_pinned_sources(&ctx.goal, &pin0, &pin1) {
+        Ok(s) => s,
+        Err(_) => {
+            let _ =
+                store.settle_run_terminal(run_id, RunState::Failed, "internal_error", Vec::new());
+            return;
+        }
+    };
+
+    // 6. Transition running -> verifying.
+    match store.transition_run(
+        run_id,
+        RunState::Verifying,
+        EventKind::StateChanged,
+        None,
+        None,
+    ) {
+        Ok(_) => {}
+        Err(_) => {
+            let _ = store.settle_run_terminal(
+                run_id,
+                RunState::Cancelled,
+                "stop_requested",
+                Vec::new(),
+            );
+            return;
+        }
+    }
+
+    if let Some(hooks) = &config.hooks {
+        hooks.before_verify(run_id, &mut staged);
+    }
+
+    // 7. Independent Core verification.
+    let verification = verify_staged_comparison(&ctx.goal, &[pin0, pin1], &staged);
+    if !verification.passed {
+        let _ = store.settle_run_terminal(
+            run_id,
+            RunState::Failed,
+            "check_failed",
+            verification.checks,
+        );
+        return;
+    }
+
+    // 8. Record publication intent BEFORE moving bytes.
+    let target_ref_id = Uuid::new_v4();
+    let target_rel_path = format!("artifacts/{run_id}/{target_ref_id}.md");
+    let target_full_path = data_root
+        .join("artifacts")
+        .join(run_id.to_string())
+        .join(format!("{target_ref_id}.md"));
+
+    if store
+        .record_publication_intent(
+            run_id,
+            target_ref_id,
+            &target_rel_path,
+            &staged.report_sha256,
+            &verification.checks,
+            &verification.evidence,
+            ctx.selected_option_id.as_deref(),
+        )
+        .is_err()
+    {
+        let _ = store.settle_run_terminal(
+            run_id,
+            RunState::Cancelled,
+            "stop_requested",
+            verification.checks,
+        );
+        return;
+    }
+
+    if let Some(hooks) = &config.hooks {
+        hooks.before_publish(run_id, &target_full_path);
+    }
+
+    // 9. Stage bytes on same volume and execute no-replace publication with proven ownership.
+    let published_identity = match publish_report_no_replace(
+        data_root,
+        run_id,
+        target_ref_id,
+        &target_full_path,
+        &staged.report_bytes,
+    ) {
+        Ok(identity) => identity,
+        Err(_) => {
+            let _ = store.settle_publication_ambiguous(run_id);
+            return;
+        }
+    };
+
+    if store
+        .record_published_ownership(run_id, published_identity)
+        .is_err()
+    {
+        return;
+    }
+
+    if let Some(hooks) = &config.hooks {
+        hooks.before_final_receipt(run_id);
+    }
+
+    // 10. Final atomic commit cutoff (Stop vs grant vs receipt).
+    let _ = store.commit_final_report_receipt(
+        run_id,
+        &ctx.project_id,
+        target_ref_id,
+        &target_rel_path,
+        &staged.report_sha256,
+        staged.report_bytes.len() as i64,
+        published_identity,
+    );
+
+    if let Some(hooks) = &config.hooks {
+        hooks.after_final_receipt(run_id);
+    }
+}
+
+fn find_pinned_by_order(
+    records: &[PinnedEvidenceRecord],
+    order: i64,
+) -> Option<&PinnedEvidenceRecord> {
+    records
+        .iter()
+        .find(|r| r.kind == "source_snapshot" && r.source_order == Some(order))
+}
+
+fn load_pinned_source_from_record(
+    data_root: &Path,
+    rec: &PinnedEvidenceRecord,
+) -> Result<PinnedSource, anyhow::Error> {
+    let bytes = read_retained_blob(data_root, &rec.storage_rel_path)?;
+    if sha256_hex(&bytes) != rec.sha256 {
+        anyhow::bail!("pinned evidence digest mismatch for {}", rec.ref_id);
+    }
+    Ok(PinnedSource {
+        ref_id: rec.ref_id,
+        source_id: rec.source_id.clone().unwrap_or_default(),
+        source_order: rec.source_order.unwrap_or(0),
+        sha256: rec.sha256.clone(),
+        media_type: MEDIA_TYPE_MARKDOWN.to_string(),
+        bytes,
+        file_identity: rec.file_identity,
+    })
+}
+
+/// Stages report bytes under `<data_root>/staging/` on the same volume, captures its Windows
+/// file identity, moves it to `target_full_path` using a no-replace same-volume primitive
+/// (`MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` or `MOVEFILE_COPY_ALLOWED`), and
+/// verifies that the published destination handle retains that exact Windows file identity.
+pub fn publish_report_no_replace(
+    data_root: &Path,
+    run_id: Uuid,
+    target_ref_id: Uuid,
+    target_full_path: &Path,
+    bytes: &[u8],
+) -> Result<Option<WindowsFileIdentity>, anyhow::Error> {
+    let staging_path = data_root
+        .join("staging")
+        .join(format!("{run_id}-{target_ref_id}.md.tmp"));
+
+    if let Some(parent) = target_full_path.parent() {
+        #[cfg(windows)]
+        {
+            apollo_client::profile::win::create_protected_directory(parent)
+                .map_err(|e| anyhow::anyhow!("create artifact dir: {e}"))?;
+        }
+        #[cfg(not(windows))]
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::Storage::FileSystem::{
+            CreateFileW, GetFileInformationByHandle, MoveFileExW, BY_HANDLE_FILE_INFORMATION,
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_GENERIC_READ, FILE_SHARE_DELETE, FILE_SHARE_READ, MOVE_FILE_FLAGS, OPEN_EXISTING,
+        };
+
+        let mut staged_file = apollo_client::profile::win::create_new_protected_file(&staging_path)
+            .map_err(|e| anyhow::anyhow!("create staged report: {e}"))?;
+        staged_file.write_all(bytes)?;
+        staged_file.sync_all()?;
+
+        let staged_identity = unsafe {
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            GetFileInformationByHandle(HANDLE(staged_file.as_raw_handle()), &mut info)
+                .map_err(|e| anyhow::anyhow!("stat staged report: {e}"))?;
+            WindowsFileIdentity {
+                volume_serial: info.dwVolumeSerialNumber,
+                file_index_high: info.nFileIndexHigh,
+                file_index_low: info.nFileIndexLow,
+            }
+        };
+        drop(staged_file);
+
+        let src_wide: Vec<u16> = staging_path.as_os_str().encode_wide().chain([0]).collect();
+        let dst_wide: Vec<u16> = target_full_path
+            .as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect();
+
+        // MOVE_FILE_FLAGS(0): strictly NO replace and NO cross-volume copy.
+        let move_res = unsafe {
+            MoveFileExW(
+                PCWSTR(src_wide.as_ptr()),
+                PCWSTR(dst_wide.as_ptr()),
+                MOVE_FILE_FLAGS(0),
+            )
+        };
+        if let Err(err) = move_res {
+            let _ = std::fs::remove_file(&staging_path);
+            anyhow::bail!("no-replace publish failed (destination exists or unprovable): {err}");
+        }
+
+        // Verify ownership identity on the published destination handle.
+        let verified_identity = unsafe {
+            let handle = CreateFileW(
+                PCWSTR(dst_wide.as_ptr()),
+                FILE_GENERIC_READ.0,
+                FILE_SHARE_READ | FILE_SHARE_DELETE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT,
+                None,
+            )
+            .map_err(|e| anyhow::anyhow!("reopen published artifact: {e}"))?;
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            let stat_res = GetFileInformationByHandle(handle, &mut info);
+            let _ = CloseHandle(handle);
+            stat_res.map_err(|e| anyhow::anyhow!("stat published artifact: {e}"))?;
+            if info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT.0 | FILE_ATTRIBUTE_DIRECTORY.0)
+                != 0
+            {
+                anyhow::bail!("published destination is not a regular file");
+            }
+            WindowsFileIdentity {
+                volume_serial: info.dwVolumeSerialNumber,
+                file_index_high: info.nFileIndexHigh,
+                file_index_low: info.nFileIndexLow,
+            }
+        };
+
+        if verified_identity != staged_identity {
+            anyhow::bail!("published destination file identity does not match staged file");
+        }
+        Ok(Some(verified_identity))
+    }
+
+    #[cfg(not(windows))]
+    {
+        if target_full_path.exists() {
+            anyhow::bail!("destination already exists");
+        }
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staging_path)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::hard_link(&staging_path, target_full_path)?;
+        let _ = std::fs::remove_file(&staging_path);
+        Ok(None)
+    }
+}

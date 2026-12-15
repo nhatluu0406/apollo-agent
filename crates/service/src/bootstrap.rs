@@ -11,7 +11,7 @@ use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
 use socket2::{Domain, Socket, Type};
 use tokio::net::TcpListener;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{oneshot, watch, Notify};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
@@ -20,14 +20,18 @@ const DRAIN_GRACE_PERIOD: Duration = Duration::from_secs(2);
 
 use crate::api::{router, ApiContext, FixtureHooks};
 use crate::discovery;
-use crate::profile::{acquire_session, prepare_data_root, ProfileSession};
-use crate::runtime::RuntimeState;
+use crate::executor::{spawn_executor, ExecutorConfig};
+use crate::profile::{acquire_session_with_clock, prepare_data_root, ProfileSession};
+use crate::runtime::{Clock, RuntimeState, SystemClock};
 use crate::store::StateStore;
 use crate::tls;
 
 pub struct RunningService {
     shutdown_tx: Option<oneshot::Sender<()>>,
     join: tokio::task::JoinHandle<Result<()>>,
+    executor_shutdown_tx: Option<watch::Sender<bool>>,
+    executor_join: Option<tokio::task::JoinHandle<()>>,
+    pub work_notify: Arc<Notify>,
     pub store: StateStore,
     // Dropped after the serve task finishes and store drops so SQLite closes and the profile lock releases last.
     _session: ProfileSession,
@@ -47,7 +51,14 @@ impl RunningService {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
+        if let Some(tx) = self.executor_shutdown_tx.take() {
+            let _ = tx.send(true);
+            self.work_notify.notify_waiters();
+        }
         let result = self.join.await.context("join serve task")?;
+        if let Some(exec_join) = self.executor_join.take() {
+            let _ = exec_join.await;
+        }
         // Close SQLite and wait for any in-flight blocking DB work to finish
         // BEFORE releasing the exclusive profile owner lock.
         let store_to_close = self.store.clone();
@@ -66,6 +77,10 @@ pub struct ListenerMetrics {
     pub tcp_accept_counter: Option<Arc<AtomicUsize>>,
     /// Fixture-owned request counters and transport fault hooks (integration tests).
     pub fixture_hooks: FixtureHooks,
+    /// Optional controlled clock for deterministic decision expiry tests.
+    pub clock: Option<Arc<dyn Clock>>,
+    /// Executor configuration (decision TTL and internal test hooks).
+    pub executor_config: ExecutorConfig,
 }
 
 pub async fn start_service(data_root: &Path) -> Result<RunningService> {
@@ -77,7 +92,8 @@ pub async fn start_service_with_metrics(
     metrics: ListenerMetrics,
 ) -> Result<RunningService> {
     let data_root = prepare_data_root(data_root)?;
-    let session = acquire_session(data_root.clone())?;
+    let clock: Arc<dyn Clock> = metrics.clock.unwrap_or_else(|| Arc::new(SystemClock));
+    let session = acquire_session_with_clock(data_root.clone(), clock)?;
     let instance_id = Uuid::new_v4();
     let mut bearer_bytes = [0u8; 32];
     getrandom::fill(&mut bearer_bytes).map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -91,6 +107,15 @@ pub async fn start_service_with_metrics(
         apollo_core::DB_SCHEMA_VERSION,
     );
     let store = session.store.clone();
+    let work_notify = Arc::new(Notify::new());
+    let (executor_shutdown_tx, executor_shutdown_rx) = watch::channel(false);
+    let executor_join = spawn_executor(
+        store.clone(),
+        session.data_root.clone(),
+        Arc::clone(&work_notify),
+        executor_shutdown_rx,
+        metrics.executor_config,
+    );
     let mutation_abort_notify = metrics
         .fixture_hooks
         .mutation_fault
@@ -99,6 +124,8 @@ pub async fn start_service_with_metrics(
     let app = router(ApiContext {
         runtime: runtime.clone(),
         store: store.clone(),
+        data_root: session.data_root.clone(),
+        work_notify: Arc::clone(&work_notify),
         fixture_hooks: metrics.fixture_hooks,
     });
 
@@ -214,6 +241,9 @@ pub async fn start_service_with_metrics(
     Ok(RunningService {
         shutdown_tx: Some(shutdown_tx),
         join,
+        executor_shutdown_tx: Some(executor_shutdown_tx),
+        executor_join: Some(executor_join),
+        work_notify,
         store,
         _session: session,
         data_root: stored_root,

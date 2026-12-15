@@ -146,6 +146,7 @@ async fn in_flight_mutation_loss_other_profile_zero_requests_to_b() {
                 post_tasks_counter: Some(Arc::clone(&b_posts)),
                 ..Default::default()
             },
+            ..Default::default()
         },
     )
     .await

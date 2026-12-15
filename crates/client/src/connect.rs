@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use apollo_core::protocol::{negotiate_range, Version, PROTOCOL_RANGE};
 use apollo_core::wire::{
-    AdmissionEnvelope, CapabilitiesEnvelope, Discovery, RunState, Snapshot, SnapshotEnvelope,
-    StatusEnvelope, Submit,
+    AdmissionEnvelope, CapabilitiesEnvelope, DecisionReceiptEnvelope, DecisionResponse, Discovery,
+    RunState, Snapshot, SnapshotEnvelope, StatusEnvelope, Submit,
 };
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
 use uuid::Uuid;
@@ -149,6 +149,76 @@ impl ApiClient {
             }
             Err(err) => Err(err),
         }
+    }
+
+    /// Submits a decision response (`select` or `deny`) to
+    /// `POST /v1/runs/{run_id}/decisions/{decision_id}`.
+    ///
+    /// On in-flight transport loss, performs at most one same-profile rediscovery, never
+    /// automatically resends the mutation, and returns `transport_interrupted`.
+    pub async fn decide(
+        &self,
+        run_id: Uuid,
+        decision_id: Uuid,
+        response: &DecisionResponse,
+    ) -> Result<DecisionReceiptEnvelope, ClientError> {
+        let body = serde_json::to_vec(response)
+            .map_err(|e| ClientError::api("invalid_request", format!("encode decision: {e}")))?;
+        let state = self.state.lock().unwrap().clone_state();
+        let path = format!("/v1/runs/{run_id}/decisions/{decision_id}");
+        let url = format!(
+            "https://{}:{}{}",
+            state.discovery.host, state.discovery.port, path
+        );
+        let host = format!("{}:{}", state.discovery.host, state.discovery.port);
+        let req = state
+            .inner
+            .post(url)
+            .timeout(std::time::Duration::from_secs(15))
+            .header(HOST, host)
+            .header(
+                AUTHORIZATION,
+                format!("Bearer {}", state.discovery.bearer_token),
+            )
+            .header(
+                "X-Apollo-Instance-Id",
+                state.discovery.instance_id.to_string(),
+            )
+            .header(
+                "X-Apollo-Protocol-Version",
+                format!("{}.{}", state.negotiated.major, state.negotiated.minor),
+            )
+            .header(CONTENT_TYPE, "application/json")
+            .body(body);
+        let resp = match req.send().await {
+            Ok(resp) => resp,
+            Err(err) => {
+                let client_err = ClientError::from(err);
+                if Self::rediscovery_eligible(&client_err) {
+                    return Err(self.handle_mutation_transport_loss(client_err).await);
+                }
+                return Err(client_err);
+            }
+        };
+        let status = resp.status();
+        let text = match resp.text().await {
+            Ok(text) => text,
+            Err(err) => {
+                let client_err = ClientError::from(err);
+                if Self::rediscovery_eligible(&client_err) {
+                    return Err(self.handle_mutation_transport_loss(client_err).await);
+                }
+                return Err(client_err);
+            }
+        };
+        if !status.is_success() {
+            let err = ClientError::parse_api_body(&text);
+            if Self::rediscovery_eligible(&err) {
+                return Err(self.handle_mutation_transport_loss(err).await);
+            }
+            return Err(err);
+        }
+        serde_json::from_str(&text).map_err(|e| ClientError::api("invalid_response", e.to_string()))
     }
 
     async fn handle_mutation_transport_loss(&self, err: ClientError) -> ClientError {

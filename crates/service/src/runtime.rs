@@ -1,10 +1,55 @@
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use apollo_core::protocol::Range;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use tokio::sync::Notify;
 use uuid::Uuid;
+
+/// Time source abstraction used by the state owner and execution worker for
+/// decision expiry and restart recovery.
+pub trait Clock: Send + Sync {
+    fn now(&self) -> DateTime<Utc>;
+}
+
+#[derive(Debug, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
+    }
+}
+
+/// Deterministic controllable clock for integration tests (e.g. decision expiry).
+#[derive(Debug, Clone)]
+pub struct ManualClock {
+    current: Arc<Mutex<DateTime<Utc>>>,
+}
+
+impl ManualClock {
+    pub fn new(initial: DateTime<Utc>) -> Self {
+        Self {
+            current: Arc::new(Mutex::new(initial)),
+        }
+    }
+
+    pub fn advance(&self, delta: Duration) {
+        let mut guard = self.current.lock().expect("manual clock lock");
+        *guard += delta;
+    }
+
+    pub fn set(&self, time: DateTime<Utc>) {
+        let mut guard = self.current.lock().expect("manual clock lock");
+        *guard = time;
+    }
+}
+
+impl Clock for ManualClock {
+    fn now(&self) -> DateTime<Utc> {
+        *self.current.lock().expect("manual clock lock")
+    }
+}
 
 #[derive(Clone)]
 pub struct RuntimeState {
