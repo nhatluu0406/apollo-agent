@@ -123,6 +123,92 @@ pub fn resolve_and_pin_source_with_hook(
     }
 }
 
+/// Holds a verified, read-shared handle to an owned destination artifact so its
+/// bytes and identity cannot be altered while the final receipt transaction commits.
+pub struct AttestedArtifact {
+    pub byte_len: i64,
+    pub identity: Option<WindowsFileIdentity>,
+    _held_handle: std::fs::File,
+}
+
+/// Re-attests a published destination artifact under `<data_root>/artifacts/`:
+/// - Rejects path escapes and reparse points.
+/// - On Windows, opens with `FILE_SHARE_READ` only (no write/delete share), verifies the
+///   live Windows file identity matches `expected_identity`, verifies canonical path stays
+///   under `<data_root>/artifacts/`, and reads exact bytes through that same handle to
+///   verify `sha256_hex(bytes) == expected_sha256`.
+/// - Returns `AttestedArtifact` holding the handle open until the caller's receipt commit finishes.
+pub fn attest_owned_artifact(
+    data_root: &Path,
+    storage_rel_path: &str,
+    expected_identity: Option<WindowsFileIdentity>,
+    expected_sha256: &str,
+) -> Result<AttestedArtifact, String> {
+    let rel = Path::new(storage_rel_path);
+    let mut comps = rel.components();
+    match comps.next() {
+        Some(Component::Normal(first)) if first == "artifacts" => {}
+        _ => return Err("artifact relative path must be under artifacts/".into()),
+    }
+    for comp in comps {
+        if matches!(
+            comp,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        ) {
+            return Err("invalid artifact relative path component".into());
+        }
+    }
+
+    let full = data_root.join(rel);
+    #[cfg(windows)]
+    {
+        let expected_id = expected_identity
+            .ok_or_else(|| "missing stored Windows file identity for owned artifact".to_string())?;
+        let artifacts_dir = data_root.join("artifacts");
+        let dir_handle = win::open_dir_no_reparse(&artifacts_dir)
+            .map_err(|e| format!("open artifacts dir: {e}"))?;
+        let _dir_guard = win::HandleGuard(dir_handle);
+        let canonical_artifacts = win::final_path_by_handle(dir_handle)
+            .map_err(|e| format!("canonicalize artifacts dir: {e}"))?;
+
+        let (mut file, live_id, final_path) = win::open_owned_artifact_locked(&full)?;
+        if live_id != expected_id {
+            return Err("published artifact Windows file identity mismatch".into());
+        }
+        if !is_strictly_inside_scope(&final_path, &canonical_artifacts) {
+            return Err("published artifact final path escapes artifacts directory".into());
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|e| format!("read published artifact: {e}"))?;
+        if sha256_hex(&bytes) != expected_sha256 {
+            return Err("published artifact digest mismatch at attestation".into());
+        }
+        Ok(AttestedArtifact {
+            byte_len: bytes.len() as i64,
+            identity: Some(live_id),
+            _held_handle: file,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = expected_identity;
+        let mut file =
+            std::fs::File::open(&full).map_err(|e| format!("open published artifact: {e}"))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|e| format!("read published artifact: {e}"))?;
+        if sha256_hex(&bytes) != expected_sha256 {
+            return Err("published artifact digest mismatch at attestation".into());
+        }
+        Ok(AttestedArtifact {
+            byte_len: bytes.len() as i64,
+            identity: None,
+            _held_handle: file,
+        })
+    }
+}
+
 /// Reads immutable retained bytes for an already-committed evidence or artifact relative path
 /// under `data_root`, verifying it stays strictly inside `data_root` and is not a reparse point.
 pub fn read_retained_blob(
@@ -549,6 +635,59 @@ mod win {
                 None,
             )
             .map_err(|e| map_open_error(path, e))
+        }
+    }
+
+    pub fn open_owned_artifact_locked(
+        path: &Path,
+    ) -> Result<
+        (
+            std::fs::File,
+            apollo_core::sources::WindowsFileIdentity,
+            PathBuf,
+        ),
+        String,
+    > {
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        unsafe {
+            // FILE_SHARE_READ only (no FILE_SHARE_WRITE / FILE_SHARE_DELETE) locks out
+            // writers and deleters while the handle is held across receipt commit.
+            let handle = CreateFileW(
+                PCWSTR(wide.as_ptr()),
+                FILE_GENERIC_READ.0,
+                FILE_SHARE_READ,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT,
+                None,
+            )
+            .map_err(|e| format!("open published artifact failed: {e}"))?;
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            if let Err(e) = GetFileInformationByHandle(handle, &mut info) {
+                let _ = CloseHandle(handle);
+                return Err(format!("stat published artifact failed: {e}"));
+            }
+            if info.dwFileAttributes & (FILE_ATTR_REPARSE | FILE_ATTR_DIR) != 0 {
+                let _ = CloseHandle(handle);
+                return Err("published artifact is a reparse point or directory".into());
+            }
+            let final_path = match final_path_by_handle(handle) {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = CloseHandle(handle);
+                    return Err(format!("final path of published artifact failed: {e}"));
+                }
+            };
+            let identity = apollo_core::sources::WindowsFileIdentity {
+                volume_serial: info.dwVolumeSerialNumber,
+                file_index_high: info.nFileIndexHigh,
+                file_index_low: info.nFileIndexLow,
+            };
+            Ok((
+                std::fs::File::from_raw_handle(handle.0),
+                identity,
+                final_path,
+            ))
         }
     }
 

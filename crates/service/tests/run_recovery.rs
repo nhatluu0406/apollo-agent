@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use apollo_client::{ApiClient, WatchItem};
 use apollo_core::runs::{EventKind, JournalPhase, JournalRecord};
+use apollo_core::sources::sha256_hex;
 use apollo_core::wire::{
     ArtifactRef, Check, DecisionPrompt, EvidenceRef, Outcome, RunState, Submit,
     TerminalOutcomeState,
@@ -12,6 +13,7 @@ use apollo_service::api::{FixtureHooks, MutationFaultControl, MutationFaultKind}
 use apollo_service::bootstrap::{
     start_service, start_service_with_metrics, ListenerMetrics, RunningService,
 };
+use apollo_service::executor::publish_report_no_replace;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -359,19 +361,34 @@ async fn startup_recovery_classifies_queued_waiting_and_active_journal_states_wi
         )
         .unwrap();
     let ev5 = sample_evidence();
-    let rep5 = sample_report();
+    let rep5_bytes = b"# Recovered Report\n\nVerified owned bytes.\n";
+    let rep5_sha = sha256_hex(rep5_bytes);
+    let rep5_ref_id = Uuid::new_v4();
+    let rep5 = ArtifactRef {
+        ref_id: rep5_ref_id,
+        sha256: Some(rep5_sha.clone()),
+        kind: Some("report".into()),
+    };
+    let rep5_rel = format!("artifacts/{r_ver_ok}/{rep5_ref_id}.md");
+    let rep5_full = root
+        .join("artifacts")
+        .join(r_ver_ok.to_string())
+        .join(format!("{rep5_ref_id}.md"));
     svc1.store
-        .record_journal_entry(
+        .record_publication_intent(
             r_ver_ok,
-            &JournalRecord {
-                phase: Some(JournalPhase::PublishedOwned),
-                target_id: Some(rep5.ref_id.to_string()),
-                expected_sha256: rep5.sha256.clone(),
-                checks: sample_passed_checks(&ev5),
-                evidence: vec![ev5],
-                report: Some(rep5.clone()),
-            },
+            rep5_ref_id,
+            &rep5_rel,
+            &rep5_sha,
+            &sample_passed_checks(&ev5),
+            &[ev5],
+            None,
         )
+        .unwrap();
+    let rep5_identity =
+        publish_report_no_replace(&root, r_ver_ok, rep5_ref_id, &rep5_full, rep5_bytes).unwrap();
+    svc1.store
+        .record_published_ownership(r_ver_ok, rep5_identity)
         .unwrap();
 
     // 6. Verifying (PublishedOwned + Stop) -> settles cancelled(stop_requested), no report exposed.

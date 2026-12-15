@@ -95,7 +95,7 @@ pub fn acquire_session_with_clock(
 
     let mut db = Connection::open(&db_path).context("open sqlite")?;
     migrate(&mut db, profile_id)?;
-    let store = StateStore::new_with_clock(db, profile_id, clock);
+    let store = StateStore::new_with_root_and_clock(db, profile_id, data_root.clone(), clock);
     store.recover_on_startup()?;
 
     Ok(ProfileSession {

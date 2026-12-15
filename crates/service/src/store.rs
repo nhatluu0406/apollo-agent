@@ -21,11 +21,12 @@ use apollo_core::wire::{
 use apollo_core::DB_SCHEMA_VERSION;
 use chrono::{DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
 use rusqlite::{params, Connection, InterruptHandle, OptionalExtension, TransactionBehavior};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::runtime::{Clock, SystemClock};
+use crate::sources::{attest_owned_artifact, AttestedArtifact};
 
 #[derive(Debug, Clone)]
 pub struct StoredBlobRecord {
@@ -114,6 +115,7 @@ pub struct EventBatch {
 
 struct StoreInner {
     profile_id: Uuid,
+    data_root: Option<PathBuf>,
     closed: Arc<AtomicBool>,
     conn: Mutex<Option<Connection>>,
     interrupt_handle: InterruptHandle,
@@ -132,6 +134,24 @@ impl StateStore {
     }
 
     pub fn new_with_clock(conn: Connection, profile_id: Uuid, clock: Arc<dyn Clock>) -> Self {
+        Self::new_inner(conn, profile_id, None, clock)
+    }
+
+    pub fn new_with_root_and_clock(
+        conn: Connection,
+        profile_id: Uuid,
+        data_root: PathBuf,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self::new_inner(conn, profile_id, Some(data_root), clock)
+    }
+
+    fn new_inner(
+        conn: Connection,
+        profile_id: Uuid,
+        data_root: Option<PathBuf>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         // Use a short SQLite busy_timeout so contended BEGIN IMMEDIATE checks
         // `closed` promptly during shutdown while our retry loop provides the
         // full bounded wait during normal operation.
@@ -140,6 +160,7 @@ impl StateStore {
         Self {
             inner: Arc::new(StoreInner {
                 profile_id,
+                data_root,
                 closed: Arc::new(AtomicBool::new(false)),
                 conn: Mutex::new(Some(conn)),
                 interrupt_handle,
@@ -691,9 +712,10 @@ impl StateStore {
             drop(stmt);
 
             let mut count = 0usize;
+            let mut held_handles: Vec<AttestedArtifact> = Vec::new();
             for run_id_str in run_ids {
                 let snap = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
-                let journal = read_journal_in_tx(tx, &run_id_str)?;
+                let mut journal = read_journal_in_tx(tx, &run_id_str)?;
                 let grants_active = check_run_grants_active_in_tx(
                     tx,
                     &profile_str,
@@ -706,6 +728,74 @@ impl StateStore {
                     .and_then(|d| DateTime::parse_from_rfc3339(&d.expires_at).ok())
                     .is_some_and(|exp| exp.with_timezone(&Utc) <= now_dt);
 
+                // Audit PublishedOwned: a stored PublishedOwned phase alone MUST NOT
+                // create a success receipt unless the current destination still proves
+                // ownership identity and exact expected digest.
+                let mut attested_for_run: Option<(String, String, String, AttestedArtifact)> = None;
+                let mut downgraded_ambiguous = false;
+                if snap.state == RunState::Verifying
+                    && journal.effective_phase() == JournalPhase::PublishedOwned
+                    && !snap.cancel_requested
+                    && grants_active
+                {
+                    #[allow(clippy::type_complexity)]
+                    let art_meta: Option<(
+                        Option<String>,
+                        Option<String>,
+                        Option<String>,
+                        Option<i64>,
+                        Option<i64>,
+                        Option<i64>,
+                    )> = tx
+                        .query_row(
+                            "SELECT target_id, expected_sha256, target_rel_path,
+                                    target_volume_serial, target_file_index_high, target_file_index_low
+                             FROM run_journal WHERE run_id = ?1",
+                            params![&run_id_str],
+                            |r| {
+                                Ok((
+                                    r.get(0)?,
+                                    r.get(1)?,
+                                    r.get(2)?,
+                                    r.get(3)?,
+                                    r.get(4)?,
+                                    r.get(5)?,
+                                ))
+                            },
+                        )
+                        .optional()
+                        .map_err(|e| RunError::Internal(format!("query journal artifact meta: {e}")))?;
+
+                    let attested_ok = match (self.inner.data_root.as_deref(), art_meta) {
+                        (
+                            Some(root),
+                            Some((Some(ref_id), Some(sha256), Some(rel_path), vol, hi, lo)),
+                        ) => {
+                            let stored_id = match (vol, hi, lo) {
+                                (Some(v), Some(h), Some(l)) => Some(WindowsFileIdentity {
+                                    volume_serial: v as u32,
+                                    file_index_high: h as u32,
+                                    file_index_low: l as u32,
+                                }),
+                                _ => None,
+                            };
+                            match attest_owned_artifact(root, &rel_path, stored_id, &sha256) {
+                                Ok(attested) => {
+                                    attested_for_run = Some((ref_id, sha256, rel_path, attested));
+                                    true
+                                }
+                                Err(_) => false,
+                            }
+                        }
+                        _ => false,
+                    };
+
+                    if !attested_ok {
+                        journal.phase = Some(JournalPhase::Ambiguous);
+                        downgraded_ambiguous = true;
+                    }
+                }
+
                 if let RecoveryAction::Settle {
                     state,
                     mut outcome,
@@ -713,7 +803,8 @@ impl StateStore {
                 } = classify_restart_run(&snap, decision_expired, grants_active, &journal)
                 {
                     if outcome.evidence.is_empty() {
-                        outcome.evidence = read_run_evidence_refs_in_tx(tx, &profile_str, &run_id_str)?;
+                        outcome.evidence =
+                            read_run_evidence_refs_in_tx(tx, &profile_str, &run_id_str)?;
                     }
                     let next_seq = snap.cursor_seq + 1;
                     let outcome_json = serde_json::to_string(&outcome)
@@ -765,7 +856,14 @@ impl StateStore {
                         .map_err(|e| RunError::Internal(format!("close recovered decision: {e}")))?;
                     }
 
-                    if mark_receipt_committed {
+                    if downgraded_ambiguous {
+                        tx.execute(
+                            "UPDATE run_journal SET phase = 'ambiguous', updated_at = ?1
+                             WHERE run_id = ?2",
+                            params![&now_str, &run_id_str],
+                        )
+                        .map_err(|e| RunError::Internal(format!("downgrade journal ambiguous: {e}")))?;
+                    } else if mark_receipt_committed {
                         tx.execute(
                             "UPDATE run_journal SET phase = 'receipt_committed', updated_at = ?1
                              WHERE run_id = ?2",
@@ -773,28 +871,7 @@ impl StateStore {
                         )
                         .map_err(|e| RunError::Internal(format!("update recovered journal: {e}")))?;
 
-                        // If the journal recorded an owned artifact path, expose it atomically
-                        // with the recovered receipt.
-                        #[allow(clippy::type_complexity)]
-                        let art_meta: Option<(
-                            Option<String>,
-                            Option<String>,
-                            Option<String>,
-                            Option<i64>,
-                            Option<i64>,
-                            Option<i64>,
-                        )> = tx
-                            .query_row(
-                                "SELECT target_id, expected_sha256, target_rel_path,
-                                        target_volume_serial, target_file_index_high, target_file_index_low
-                                 FROM run_journal WHERE run_id = ?1",
-                                params![&run_id_str],
-                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
-                            )
-                            .optional()
-                            .map_err(|e| RunError::Internal(format!("query journal artifact meta: {e}")))?;
-
-                        if let Some((Some(ref_id), Some(sha256), Some(rel_path), vol, hi, lo)) = art_meta {
+                        if let Some((ref_id, sha256, rel_path, attested)) = attested_for_run {
                             let project_id: String = tx
                                 .query_row(
                                     "SELECT project_id FROM tasks WHERE task_id = ?1",
@@ -802,19 +879,28 @@ impl StateStore {
                                     |r| r.get(0),
                                 )
                                 .map_err(|e| RunError::Internal(format!("query task project: {e}")))?;
+                            let (vol, hi, lo) = match attested.identity {
+                                Some(id) => (
+                                    Some(id.volume_serial as i64),
+                                    Some(id.file_index_high as i64),
+                                    Some(id.file_index_low as i64),
+                                ),
+                                None => (None, None, None),
+                            };
                             tx.execute(
                                 "INSERT OR IGNORE INTO run_artifacts (
                                      run_id, ref_id, profile_id, project_id, kind, sha256,
                                      media_type, byte_len, storage_rel_path,
                                      volume_serial, file_index_high, file_index_low, created_at
                                  )
-                                 VALUES (?1, ?2, ?3, ?4, 'report', ?5, 'text/markdown; charset=utf-8', 0, ?6, ?7, ?8, ?9, ?10)",
+                                 VALUES (?1, ?2, ?3, ?4, 'report', ?5, 'text/markdown; charset=utf-8', ?6, ?7, ?8, ?9, ?10, ?11)",
                                 params![
                                     &run_id_str,
                                     &ref_id,
                                     &profile_str,
                                     &project_id,
                                     &sha256,
+                                    attested.byte_len,
                                     &rel_path,
                                     vol,
                                     hi,
@@ -823,16 +909,18 @@ impl StateStore {
                                 ],
                             )
                             .map_err(|e| RunError::Internal(format!("insert recovered artifact: {e}")))?;
+                            held_handles.push(attested);
                         }
                     }
                     count += 1;
                 }
             }
-            Ok(count)
+            Ok((count, held_handles))
         })
         .map_err(|e| anyhow::anyhow!("startup recovery failed: {e}"))?;
 
-        Ok(settled)
+        let (settled_count, _held) = settled;
+        Ok(settled_count)
     }
 
     /// Idempotent Stop by exact `run_id`. Remains available to the authenticated profile
@@ -2787,10 +2875,10 @@ impl StateStore {
             .now()
             .to_rfc3339_opts(SecondsFormat::Secs, true);
 
-        let snap = run_immediate_run_tx(conn, &self.inner.closed, |tx| {
+        let (snap, _held_artifact) = run_immediate_run_tx(conn, &self.inner.closed, |tx| {
             let current = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
             if current.state.is_terminal() {
-                return Ok(current);
+                return Ok((current, None));
             }
             let journal = read_journal_in_tx(tx, &run_id_str)?;
             let evidence = if !journal.evidence.is_empty() {
@@ -2840,7 +2928,7 @@ impl StateStore {
                     ],
                 )
                 .map_err(|e| RunError::Internal(format!("insert stop-cutoff event: {e}")))?;
-                return read_snapshot_in_tx(tx, &profile_str, &run_id_str);
+                return Ok((read_snapshot_in_tx(tx, &profile_str, &run_id_str)?, None));
             }
 
             // Cutoff check 2: Current authority (project + all task sources + decision-selected source).
@@ -2886,18 +2974,79 @@ impl StateStore {
                     ],
                 )
                 .map_err(|e| RunError::Internal(format!("insert grant-cutoff event: {e}")))?;
-                return read_snapshot_in_tx(tx, &profile_str, &run_id_str);
+                return Ok((read_snapshot_in_tx(tx, &profile_str, &run_id_str)?, None));
             }
 
-            // Cutoff check 3: Verified intent & proven ownership in journal.
-            if journal.effective_phase() != JournalPhase::PublishedOwned
-                || journal.expected_sha256.as_deref() != Some(expected_sha256)
-                || journal.target_id.as_deref() != Some(&target_ref_id.to_string())
-            {
-                return Err(RunError::Internal(
-                    "publication journal missing proven ownership at receipt commit".into(),
-                ));
-            }
+            // Cutoff check 3: Verified intent, stored journal ownership, AND live destination
+            // attestation (holding read-only handle across commit so bytes/identity cannot
+            // change before receipt commits).
+            let journal_matches = journal.effective_phase() == JournalPhase::PublishedOwned
+                && journal.expected_sha256.as_deref() == Some(expected_sha256)
+                && journal.target_id.as_deref() == Some(&target_ref_id.to_string());
+
+            let attested = if journal_matches {
+                match self.inner.data_root.as_deref() {
+                    Some(root) => {
+                        attest_owned_artifact(root, target_rel_path, identity, expected_sha256).ok()
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            };
+
+            let Some(attested) = attested else {
+                // Destination proof lost before receipt commit: quarantine bytes (zero run_artifacts
+                // rows), mark journal ambiguous, and settle interrupted(reconciliation_required=true).
+                let outcome = Outcome {
+                    state: TerminalOutcomeState::Interrupted,
+                    reason: Some("reconciliation_required".into()),
+                    checks: journal.checks,
+                    report: None,
+                    evidence,
+                    reconciliation_required: true,
+                    extra: Default::default(),
+                };
+                let outcome_json = serde_json::to_string(&outcome).map_err(|e| {
+                    RunError::Internal(format!("encode ambiguous cutoff outcome: {e}"))
+                })?;
+                let next_seq = current.cursor_seq + 1;
+                let event = build_event(
+                    run_id,
+                    next_seq,
+                    EventKind::Settled,
+                    RunState::Interrupted,
+                    now.clone(),
+                );
+                tx.execute(
+                    "UPDATE run_journal SET phase = 'ambiguous', updated_at = ?1 WHERE run_id = ?2",
+                    params![&now, &run_id_str],
+                )
+                .map_err(|e| {
+                    RunError::Internal(format!("mark journal ambiguous at cutoff: {e}"))
+                })?;
+                tx.execute(
+                    "UPDATE runs
+                     SET state = 'interrupted', cursor_seq = ?1, decision_json = NULL,
+                         outcome_json = ?2, updated_at = ?3
+                     WHERE run_id = ?4 AND profile_id = ?5",
+                    params![next_seq, &outcome_json, &now, &run_id_str, &profile_str],
+                )
+                .map_err(|e| RunError::Internal(format!("settle ambiguous cutoff run: {e}")))?;
+                tx.execute(
+                    "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, '{}')",
+                    params![
+                        &run_id_str,
+                        event.seq,
+                        &event.event_type,
+                        event.state.as_str(),
+                        &event.occurred_at,
+                    ],
+                )
+                .map_err(|e| RunError::Internal(format!("insert ambiguous cutoff event: {e}")))?;
+                return Ok((read_snapshot_in_tx(tx, &profile_str, &run_id_str)?, None));
+            };
 
             let report_ref = ArtifactRef {
                 ref_id: target_ref_id,
@@ -2923,7 +3072,7 @@ impl StateStore {
                 RunState::Succeeded,
                 now.clone(),
             );
-            let (vol, hi, lo) = match identity {
+            let (vol, hi, lo) = match attested.identity {
                 Some(id) => (
                     Some(id.volume_serial as i64),
                     Some(id.file_index_high as i64),
@@ -2931,6 +3080,7 @@ impl StateStore {
                 ),
                 None => (None, None, None),
             };
+            let _ = byte_len;
 
             tx.execute(
                 "INSERT INTO run_artifacts (
@@ -2945,7 +3095,7 @@ impl StateStore {
                     &profile_str,
                     project_id,
                     expected_sha256,
-                    byte_len,
+                    attested.byte_len,
                     target_rel_path,
                     vol,
                     hi,
@@ -2984,7 +3134,10 @@ impl StateStore {
             )
             .map_err(|e| RunError::Internal(format!("insert succeeded event: {e}")))?;
 
-            read_snapshot_in_tx(tx, &profile_str, &run_id_str)
+            Ok((
+                read_snapshot_in_tx(tx, &profile_str, &run_id_str)?,
+                Some(attested),
+            ))
         })?;
 
         self.inner.event_notify.notify_waiters();

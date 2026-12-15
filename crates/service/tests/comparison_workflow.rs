@@ -8,13 +8,16 @@ use std::time::Duration;
 use apollo_client::ApiClient;
 use apollo_core::admission::CallerContext;
 use apollo_core::comparison::StagedComparison;
+use apollo_core::runs::EventKind;
 use apollo_core::sources::sha256_hex;
-use apollo_core::wire::{DecisionResponse, RunState, Submit, TerminalOutcomeState};
+use apollo_core::wire::{
+    Check, DecisionResponse, EvidenceRef, RunState, Submit, TerminalOutcomeState,
+};
 use apollo_service::api::{FixtureHooks, MutationFaultControl, MutationFaultKind};
 use apollo_service::bootstrap::{
     start_service, start_service_with_metrics, ListenerMetrics, RunningService,
 };
-use apollo_service::executor::{ExecutionHooks, ExecutorConfig};
+use apollo_service::executor::{publish_report_no_replace, ExecutionHooks, ExecutorConfig};
 use apollo_service::runtime::ManualClock;
 use apollo_service::sources::read_retained_blob;
 use apollo_service::store::StateStore;
@@ -650,7 +653,7 @@ async fn publication_verified_report_persists_checks_ownership_identity_and_rece
     let outcome = snap.outcome.as_ref().unwrap();
     let report_ref = outcome.report.as_ref().expect("verified report ref");
     assert_eq!(report_ref.kind.as_deref(), Some("report"));
-    assert_eq!(outcome.checks.len(), 4);
+    assert_eq!(outcome.checks.len(), 5);
     assert!(outcome.checks.iter().all(|c| c.status == "passed"));
 
     // Verify journal recorded receipt_committed + Windows ownership identity beyond digest.
@@ -1532,4 +1535,325 @@ async fn c34_decide_preserves_no_resend_on_transport_loss_and_explicit_replay_re
     assert_eq!(snap.state, RunState::Succeeded);
 
     svc.shutdown().await.unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// C3 Remediation Regressions (comparison claims, live destination attestation,
+// and startup PublishedOwned re-attestation)
+// ---------------------------------------------------------------------------
+
+struct RehashFalseClaimHook {
+    tamper_summary: bool,
+}
+
+impl ExecutionHooks for RehashFalseClaimHook {
+    fn before_verify(&self, _run_id: Uuid, staged: &mut StagedComparison) {
+        let md = std::str::from_utf8(&staged.report_bytes).unwrap();
+        let mutated = if self.tamper_summary {
+            md.replace("- Shared lines: 1", "- Shared lines: 999")
+                .replace("- Shared lines: 2", "- Shared lines: 999")
+        } else {
+            md.replace("+ [L3] Retention: 90 days", "+ [L3] Fabricated policy line")
+        };
+        assert_ne!(mutated, md, "hook must actually mutate the staged report");
+        staged.report_bytes = mutated.into_bytes();
+        staged.report_sha256 = sha256_hex(&staged.report_bytes);
+        if self.tamper_summary {
+            staged.summary.shared_lines = 999;
+        }
+    }
+}
+
+#[tokio::test]
+async fn publication_rehashed_false_summary_or_diff_fails_verification_without_report() {
+    for tamper_summary in [true, false] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("data");
+        let scope = dir.path().join("scope");
+        let (_old_bytes, _new_bytes) = setup_two_policy_docs(&scope);
+
+        let svc = start_service_with_metrics(
+            &root,
+            ListenerMetrics {
+                executor_config: ExecutorConfig {
+                    hooks: Some(Arc::new(RehashFalseClaimHook { tamper_summary })),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        register_scoped_sources(
+            &svc,
+            "policies",
+            &scope,
+            &[("policy-old", "old.md"), ("policy-new", "new.md")],
+        );
+
+        let client = ApiClient::connect(&root).await.unwrap();
+        let adm = client
+            .submit_task(
+                "c3.rem.claims:001",
+                &Submit {
+                    project_id: "policies".into(),
+                    goal: "Reject rehashed false comparison claims".into(),
+                    source_ids: vec!["policy-old".into(), "policy-new".into()],
+                },
+            )
+            .await
+            .unwrap()
+            .data;
+
+        let snap = client.wait_for_run(adm.run_id).await.unwrap();
+        assert_eq!(snap.state, RunState::Failed);
+        let outcome = snap.outcome.as_ref().unwrap();
+        assert_eq!(outcome.reason.as_deref(), Some("check_failed"));
+        assert!(outcome.report.is_none());
+        assert_eq!(
+            outcome
+                .checks
+                .iter()
+                .find(|c| c.code == "comparison_claims_valid")
+                .unwrap()
+                .status,
+            "failed"
+        );
+        assert_eq!(
+            outcome
+                .checks
+                .iter()
+                .find(|c| c.code == "staged_digest_matches")
+                .unwrap()
+                .status,
+            "passed"
+        );
+        let art_count: i64 = svc
+            .store
+            .with_connection(|c| {
+                Ok(c.query_row("SELECT COUNT(*) FROM run_artifacts", [], |r| r.get(0))?)
+            })
+            .unwrap();
+        assert_eq!(art_count, 0);
+
+        svc.shutdown().await.unwrap();
+    }
+}
+
+struct TamperPublishedDestinationHook {
+    target_path: Mutex<Option<PathBuf>>,
+}
+
+impl ExecutionHooks for TamperPublishedDestinationHook {
+    fn before_publish(&self, _run_id: Uuid, target_path: &Path) {
+        *self.target_path.lock().unwrap() = Some(target_path.to_path_buf());
+    }
+
+    fn before_final_receipt(&self, _run_id: Uuid) {
+        let path = self.target_path.lock().unwrap().clone().unwrap();
+        std::fs::write(
+            &path,
+            b"# Tampered destination bytes after ownership record\n",
+        )
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn publication_destination_tampered_before_final_receipt_quarantines_and_blocks_success() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("data");
+    let scope = dir.path().join("scope");
+    let (_old_bytes, _new_bytes) = setup_two_policy_docs(&scope);
+
+    let hook = Arc::new(TamperPublishedDestinationHook {
+        target_path: Mutex::new(None),
+    });
+    let svc = start_service_with_metrics(
+        &root,
+        ListenerMetrics {
+            executor_config: ExecutorConfig {
+                hooks: Some(hook.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    register_scoped_sources(
+        &svc,
+        "policies",
+        &scope,
+        &[("policy-old", "old.md"), ("policy-new", "new.md")],
+    );
+
+    let client = ApiClient::connect(&root).await.unwrap();
+    let adm = client
+        .submit_task(
+            "c3.rem.tamper:001",
+            &Submit {
+                project_id: "policies".into(),
+                goal: "Detect destination tampering before final receipt".into(),
+                source_ids: vec!["policy-old".into(), "policy-new".into()],
+            },
+        )
+        .await
+        .unwrap()
+        .data;
+
+    let snap = client.wait_for_run(adm.run_id).await.unwrap();
+    assert_eq!(snap.state, RunState::Interrupted);
+    let outcome = snap.outcome.as_ref().unwrap();
+    assert!(outcome.reconciliation_required);
+    assert_eq!(outcome.reason.as_deref(), Some("reconciliation_required"));
+    assert!(outcome.report.is_none());
+
+    // Journal downgraded to ambiguous, zero artifacts exposed, API denies access, retry blocked.
+    let (phase, target_id): (String, Option<String>) = svc
+        .store
+        .with_connection(|c| {
+            Ok(c.query_row(
+                "SELECT phase, target_id FROM run_journal WHERE run_id = ?1",
+                [adm.run_id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(phase, "ambiguous");
+
+    let art_count: i64 = svc
+        .store
+        .with_connection(|c| {
+            Ok(c.query_row("SELECT COUNT(*) FROM run_artifacts", [], |r| r.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(art_count, 0);
+
+    let ref_id: Uuid = target_id.unwrap().parse().unwrap();
+    let art_err = client
+        .get_artifact(adm.run_id, ref_id)
+        .await
+        .expect_err("quarantined destination must not be accessible");
+    assert_eq!(art_err.code(), "not_found");
+
+    let retry_err = client
+        .retry_run(adm.run_id, "c3.rem.tamper.retry:001")
+        .await
+        .expect_err("retry must be blocked when destination proof is lost");
+    assert_eq!(retry_err.code(), "reconciliation_required");
+
+    svc.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn publication_startup_recovery_rejects_published_owned_when_destination_proof_lost() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("data");
+
+    let svc1 = start_service(&root).await.unwrap();
+    svc1.store.register_fixture_project("policies").unwrap();
+    svc1.store
+        .register_fixture_source("policies", "policy-old", None)
+        .unwrap();
+    svc1.store
+        .register_fixture_source("policies", "policy-new", None)
+        .unwrap();
+
+    let client1 = ApiClient::connect(&root).await.unwrap();
+    let adm = client1
+        .submit_task(
+            "c3.rem.rec:001",
+            &Submit {
+                project_id: "policies".into(),
+                goal: "Startup recovery must re-attest PublishedOwned destination".into(),
+                source_ids: vec!["policy-old".into(), "policy-new".into()],
+            },
+        )
+        .await
+        .unwrap()
+        .data;
+
+    svc1.store
+        .transition_run(
+            adm.run_id,
+            RunState::Running,
+            EventKind::StateChanged,
+            None,
+            None,
+        )
+        .unwrap();
+    svc1.store
+        .transition_run(
+            adm.run_id,
+            RunState::Verifying,
+            EventKind::StateChanged,
+            None,
+            None,
+        )
+        .unwrap();
+
+    let report_bytes = b"# Valid Report\n";
+    let report_sha = sha256_hex(report_bytes);
+    let target_ref_id = Uuid::new_v4();
+    let rel_path = format!("artifacts/{}/{target_ref_id}.md", adm.run_id);
+    let full_path = root
+        .join("artifacts")
+        .join(adm.run_id.to_string())
+        .join(format!("{target_ref_id}.md"));
+    let ev = EvidenceRef {
+        ref_id: Uuid::new_v4(),
+        sha256: Some("a".repeat(64)),
+        kind: Some("source_snapshot".into()),
+    };
+    let checks = vec![Check {
+        code: "citation_resolves".into(),
+        status: "passed".into(),
+        evidence: vec![ev.clone()],
+        extra: Default::default(),
+    }];
+    svc1.store
+        .record_publication_intent(
+            adm.run_id,
+            target_ref_id,
+            &rel_path,
+            &report_sha,
+            &checks,
+            &[ev],
+            None,
+        )
+        .unwrap();
+    let identity =
+        publish_report_no_replace(&root, adm.run_id, target_ref_id, &full_path, report_bytes)
+            .unwrap();
+    svc1.store
+        .record_published_ownership(adm.run_id, identity)
+        .unwrap();
+    svc1.shutdown().await.unwrap();
+
+    // Mutate destination bytes while service is down so stored PublishedOwned no longer matches.
+    std::fs::write(&full_path, b"# Corrupted while offline\n").unwrap();
+
+    let svc2 = start_service(&root).await.unwrap();
+    let client2 = ApiClient::connect(&root).await.unwrap();
+    let recovered = client2.get_run(adm.run_id).await.unwrap().data;
+    assert_eq!(recovered.state, RunState::Interrupted);
+    let outcome = recovered.outcome.as_ref().unwrap();
+    assert!(outcome.reconciliation_required);
+    assert_eq!(outcome.reason.as_deref(), Some("reconciliation_required"));
+    assert!(outcome.report.is_none());
+
+    let art_err = client2
+        .get_artifact(adm.run_id, target_ref_id)
+        .await
+        .expect_err("corrupted destination must remain quarantined");
+    assert_eq!(art_err.code(), "not_found");
+
+    let retry_err = client2
+        .retry_run(adm.run_id, "c3.rem.rec.retry:001")
+        .await
+        .expect_err("retry must be blocked after ambiguous startup recovery");
+    assert_eq!(retry_err.code(), "reconciliation_required");
+
+    svc2.shutdown().await.unwrap();
 }
