@@ -3,9 +3,13 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::admission::AdmissionError;
-use crate::wire::{DecisionPrompt, Event, Outcome, RunState, Snapshot, TerminalOutcomeState};
+use crate::wire::{
+    ArtifactRef, Check, DecisionPrompt, Event, EvidenceRef, Outcome, RunState, Snapshot,
+    TerminalOutcomeState,
+};
 
 pub const MAX_CURSOR: i64 = 9_007_199_254_740_991;
+pub const SEMANTIC_RETRY_PAYLOAD_VERSION: i64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum RunError {
@@ -225,6 +229,310 @@ pub fn build_event(
     }
 }
 
+/// Versioned, decoded semantic payload for `retry` idempotency comparison.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SemanticRetryPayload {
+    pub version: i64,
+    pub target_run_id: Uuid,
+}
+
+impl SemanticRetryPayload {
+    pub fn new(target_run_id: Uuid) -> Self {
+        Self {
+            version: SEMANTIC_RETRY_PAYLOAD_VERSION,
+            target_run_id,
+        }
+    }
+}
+
+pub fn check_retry_replay_equivalence(
+    stored: &SemanticRetryPayload,
+    incoming: &SemanticRetryPayload,
+) -> Result<(), RunError> {
+    if stored == incoming {
+        Ok(())
+    } else {
+        Err(RunError::IdempotencyConflict)
+    }
+}
+
+/// Durable publication/effect journal phase for a run per `outcomes.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JournalPhase {
+    EffectAbsent,
+    IntentRecorded,
+    PublishedOwned,
+    Ambiguous,
+    ReceiptCommitted,
+}
+
+impl JournalPhase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::EffectAbsent => "none",
+            Self::IntentRecorded => "intent_recorded",
+            Self::PublishedOwned => "published_owned",
+            Self::Ambiguous => "ambiguous",
+            Self::ReceiptCommitted => "receipt_committed",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "none" => Some(Self::EffectAbsent),
+            "intent_recorded" => Some(Self::IntentRecorded),
+            "published_owned" => Some(Self::PublishedOwned),
+            "ambiguous" => Some(Self::Ambiguous),
+            "receipt_committed" => Some(Self::ReceiptCommitted),
+            _ => None,
+        }
+    }
+
+    pub fn is_ambiguous_on_restart(self) -> bool {
+        matches!(self, Self::Ambiguous | Self::IntentRecorded)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct JournalRecord {
+    pub phase: Option<JournalPhase>,
+    pub target_id: Option<String>,
+    pub expected_sha256: Option<String>,
+    pub checks: Vec<Check>,
+    pub evidence: Vec<EvidenceRef>,
+    pub report: Option<ArtifactRef>,
+}
+
+impl JournalRecord {
+    pub fn effective_phase(&self) -> JournalPhase {
+        self.phase.unwrap_or(JournalPhase::EffectAbsent)
+    }
+
+    pub fn all_checks_passed(&self) -> bool {
+        !self.checks.is_empty() && self.checks.iter().all(|c| c.status == "passed")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RecoveryAction {
+    NoChange,
+    Settle {
+        state: RunState,
+        outcome: Outcome,
+        mark_receipt_committed: bool,
+    },
+}
+
+/// Applies the frozen `runs.md` and `outcomes.md` restart recovery classification
+/// for one nonterminal run. Never creates new attempts.
+pub fn classify_restart_run(
+    snapshot: &Snapshot,
+    now_is_past_decision_expiry: bool,
+    grants_active: bool,
+    journal: &JournalRecord,
+) -> RecoveryAction {
+    match snapshot.state {
+        RunState::Queued => {
+            if snapshot.cancel_requested {
+                RecoveryAction::Settle {
+                    state: RunState::Cancelled,
+                    outcome: cancelled_outcome("stop_requested", vec![], vec![]),
+                    mark_receipt_committed: false,
+                }
+            } else {
+                RecoveryAction::NoChange
+            }
+        }
+        RunState::WaitingForInput => {
+            if snapshot.cancel_requested {
+                RecoveryAction::Settle {
+                    state: RunState::Cancelled,
+                    outcome: cancelled_outcome("stop_requested", vec![], vec![]),
+                    mark_receipt_committed: false,
+                }
+            } else if now_is_past_decision_expiry {
+                RecoveryAction::Settle {
+                    state: RunState::Failed,
+                    outcome: Outcome {
+                        state: TerminalOutcomeState::Failed,
+                        reason: Some("decision_expired".into()),
+                        checks: vec![],
+                        report: None,
+                        evidence: vec![],
+                        reconciliation_required: false,
+                        extra: Default::default(),
+                    },
+                    mark_receipt_committed: false,
+                }
+            } else {
+                RecoveryAction::NoChange
+            }
+        }
+        RunState::Running | RunState::Verifying => {
+            let phase = journal.effective_phase();
+            // Step 1: classify ownership. Ambiguous ownership or settlement ALWAYS requires
+            // reconciliation and blocks retry, even when Stop was requested.
+            if phase.is_ambiguous_on_restart() {
+                return RecoveryAction::Settle {
+                    state: RunState::Interrupted,
+                    outcome: Outcome {
+                        state: TerminalOutcomeState::Interrupted,
+                        reason: Some("reconciliation_required".into()),
+                        checks: journal.checks.clone(),
+                        report: None,
+                        evidence: journal.evidence.clone(),
+                        reconciliation_required: true,
+                        extra: Default::default(),
+                    },
+                    mark_receipt_committed: false,
+                };
+            }
+
+            // Step 2: ownership is proven or effect is proven absent.
+            // Stop wins over publication if no final receipt was committed yet.
+            if snapshot.cancel_requested {
+                return RecoveryAction::Settle {
+                    state: RunState::Cancelled,
+                    outcome: cancelled_outcome(
+                        "stop_requested",
+                        journal.checks.clone(),
+                        journal.evidence.clone(),
+                    ),
+                    mark_receipt_committed: false,
+                };
+            }
+
+            if !grants_active {
+                return RecoveryAction::Settle {
+                    state: RunState::Failed,
+                    outcome: Outcome {
+                        state: TerminalOutcomeState::Failed,
+                        reason: Some("grant_revoked".into()),
+                        checks: journal.checks.clone(),
+                        report: None,
+                        evidence: journal.evidence.clone(),
+                        reconciliation_required: false,
+                        extra: Default::default(),
+                    },
+                    mark_receipt_committed: false,
+                };
+            }
+
+            if snapshot.state == RunState::Verifying
+                && phase == JournalPhase::PublishedOwned
+                && journal.all_checks_passed()
+                && journal.report.is_some()
+            {
+                return RecoveryAction::Settle {
+                    state: RunState::Succeeded,
+                    outcome: Outcome {
+                        state: TerminalOutcomeState::Succeeded,
+                        reason: None,
+                        checks: journal.checks.clone(),
+                        report: journal.report.clone(),
+                        evidence: journal.evidence.clone(),
+                        reconciliation_required: false,
+                        extra: Default::default(),
+                    },
+                    mark_receipt_committed: true,
+                };
+            }
+
+            // Otherwise settle as interrupted (owned blob without success receipt stays quarantined).
+            RecoveryAction::Settle {
+                state: RunState::Interrupted,
+                outcome: Outcome {
+                    state: TerminalOutcomeState::Interrupted,
+                    reason: Some("service_restarted".into()),
+                    checks: journal.checks.clone(),
+                    report: None,
+                    evidence: journal.evidence.clone(),
+                    reconciliation_required: false,
+                    extra: Default::default(),
+                },
+                mark_receipt_committed: false,
+            }
+        }
+        RunState::Succeeded | RunState::Failed | RunState::Cancelled | RunState::Interrupted => {
+            RecoveryAction::NoChange
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StopAction {
+    AlreadyCancelledInFlight,
+    MarkCancelRequested,
+    SettleCancelled(Outcome),
+}
+
+pub fn evaluate_stop(snapshot: &Snapshot) -> Result<StopAction, RunError> {
+    if snapshot.state.is_terminal() {
+        return Err(RunError::AlreadyTerminal(Box::new(snapshot.clone())));
+    }
+    match snapshot.state {
+        RunState::Queued | RunState::WaitingForInput => Ok(StopAction::SettleCancelled(
+            cancelled_outcome("stop_requested", vec![], vec![]),
+        )),
+        RunState::Running | RunState::Verifying => {
+            if snapshot.cancel_requested {
+                Ok(StopAction::AlreadyCancelledInFlight)
+            } else {
+                Ok(StopAction::MarkCancelRequested)
+            }
+        }
+        RunState::Succeeded | RunState::Failed | RunState::Cancelled | RunState::Interrupted => {
+            Err(RunError::AlreadyTerminal(Box::new(snapshot.clone())))
+        }
+    }
+}
+
+pub fn validate_retry_target(
+    target: &Snapshot,
+    latest: &Snapshot,
+    any_active: bool,
+    any_unresolved_effect: bool,
+) -> Result<(), RunError> {
+    if any_unresolved_effect {
+        return Err(RunError::ReconciliationRequired(
+            "task has an unresolved prior effect requiring reconciliation".into(),
+        ));
+    }
+    if any_active {
+        return Err(RunError::RunAlreadyActive(
+            "task already has an active nonterminal attempt".into(),
+        ));
+    }
+    if target.run_id != latest.run_id {
+        return Err(RunError::StaleAttempt(format!(
+            "target run {} is not the latest attempt {}",
+            target.run_id, latest.run_id
+        )));
+    }
+    match target.state {
+        RunState::Succeeded => Err(RunError::AlreadyTerminal(Box::new(target.clone()))),
+        RunState::Failed | RunState::Cancelled | RunState::Interrupted => Ok(()),
+        RunState::Queued | RunState::Running | RunState::WaitingForInput | RunState::Verifying => {
+            Err(RunError::RunAlreadyActive(
+                "target run is still active".into(),
+            ))
+        }
+    }
+}
+
+fn cancelled_outcome(reason: &str, checks: Vec<Check>, evidence: Vec<EvidenceRef>) -> Outcome {
+    Outcome {
+        state: TerminalOutcomeState::Cancelled,
+        reason: Some(reason.into()),
+        checks,
+        report: None,
+        evidence,
+        reconciliation_required: false,
+        extra: Default::default(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,6 +594,102 @@ mod tests {
             assert!(terminal.is_terminal());
             assert!(!terminal.can_transition_to(RunState::Running));
             assert!(!terminal.can_transition_to(RunState::Cancelled));
+        }
+    }
+
+    fn base_snapshot(state: RunState, cancel_requested: bool) -> Snapshot {
+        Snapshot {
+            task_id: Uuid::new_v4(),
+            run_id: Uuid::new_v4(),
+            attempt_number: 1,
+            parent_run_id: None,
+            state,
+            cancel_requested,
+            cursor_seq: 2,
+            min_retained_seq: 1,
+            decision: None,
+            outcome: None,
+            extra: Default::default(),
+        }
+    }
+
+    #[test]
+    fn restart_classification_enforces_ambiguous_stop_grant_and_owned_verifying_rules() {
+        // Ambiguous ownership wins even over Stop.
+        let active_stop = base_snapshot(RunState::Verifying, true);
+        let ambig_journal = JournalRecord {
+            phase: Some(JournalPhase::Ambiguous),
+            ..Default::default()
+        };
+        match classify_restart_run(&active_stop, false, true, &ambig_journal) {
+            RecoveryAction::Settle { state, outcome, .. } => {
+                assert_eq!(state, RunState::Interrupted);
+                assert!(outcome.reconciliation_required);
+                assert_eq!(outcome.reason.as_deref(), Some("reconciliation_required"));
+                assert!(outcome.report.is_none());
+            }
+            other => panic!("expected ambiguous interrupted, got {other:?}"),
+        }
+
+        // Owned verifying + Stop => Cancelled, no report exposed.
+        let owned_journal = JournalRecord {
+            phase: Some(JournalPhase::PublishedOwned),
+            checks: vec![Check {
+                code: "citation_resolves".into(),
+                status: "passed".into(),
+                evidence: vec![],
+                extra: Default::default(),
+            }],
+            report: Some(ArtifactRef {
+                ref_id: Uuid::new_v4(),
+                sha256: Some("a".repeat(64)),
+                kind: Some("report".into()),
+            }),
+            ..Default::default()
+        };
+        match classify_restart_run(&active_stop, false, true, &owned_journal) {
+            RecoveryAction::Settle { state, outcome, .. } => {
+                assert_eq!(state, RunState::Cancelled);
+                assert!(outcome.report.is_none());
+                assert!(!outcome.reconciliation_required);
+            }
+            other => panic!("expected cancelled, got {other:?}"),
+        }
+
+        // Owned verifying + revoked grant => Failed(grant_revoked), no report exposed.
+        let active_no_stop = base_snapshot(RunState::Verifying, false);
+        match classify_restart_run(&active_no_stop, false, false, &owned_journal) {
+            RecoveryAction::Settle { state, outcome, .. } => {
+                assert_eq!(state, RunState::Failed);
+                assert_eq!(outcome.reason.as_deref(), Some("grant_revoked"));
+                assert!(outcome.report.is_none());
+            }
+            other => panic!("expected failed grant_revoked, got {other:?}"),
+        }
+
+        // Owned verifying + active grants + no Stop + passed checks => Succeeded with report!
+        match classify_restart_run(&active_no_stop, false, true, &owned_journal) {
+            RecoveryAction::Settle {
+                state,
+                outcome,
+                mark_receipt_committed,
+            } => {
+                assert_eq!(state, RunState::Succeeded);
+                assert!(mark_receipt_committed);
+                assert!(outcome.report.is_some());
+                assert!(outcome.reason.is_none());
+            }
+            other => panic!("expected succeeded, got {other:?}"),
+        }
+
+        // Waiting with expired decision => Failed(decision_expired).
+        let waiting = base_snapshot(RunState::WaitingForInput, false);
+        match classify_restart_run(&waiting, true, true, &JournalRecord::default()) {
+            RecoveryAction::Settle { state, outcome, .. } => {
+                assert_eq!(state, RunState::Failed);
+                assert_eq!(outcome.reason.as_deref(), Some("decision_expired"));
+            }
+            other => panic!("expected decision_expired, got {other:?}"),
         }
     }
 }

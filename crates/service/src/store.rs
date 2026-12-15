@@ -8,11 +8,15 @@ use apollo_core::admission::{
     LogicalCommand, SemanticSubmitPayload,
 };
 use apollo_core::runs::{
-    build_event, validate_cursor, validate_state_transition, EventKind, RunError,
+    build_event, check_retry_replay_equivalence, classify_restart_run, evaluate_stop,
+    validate_cursor, validate_retry_target, validate_state_transition, EventKind, JournalPhase,
+    JournalRecord, RecoveryAction, RunError, SemanticRetryPayload, StopAction,
 };
-use apollo_core::wire::{Admission, DecisionPrompt, Event, Outcome, RunState, Snapshot};
+use apollo_core::wire::{
+    Admission, ArtifactRef, Check, DecisionPrompt, Event, EvidenceRef, Outcome, RunState, Snapshot,
+};
 use apollo_core::DB_SCHEMA_VERSION;
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{params, Connection, InterruptHandle, OptionalExtension, TransactionBehavior};
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -382,6 +386,11 @@ impl StateStore {
 
         let result = run_immediate_run_tx(conn, &self.inner.closed, |tx| {
             let current = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+            if current.cancel_requested && next_state == RunState::Succeeded {
+                return Err(RunError::InvalidRequest(
+                    "stop won before final receipt; run cannot succeed".into(),
+                ));
+            }
             validate_state_transition(
                 current.state,
                 next_state,
@@ -490,6 +499,473 @@ impl StateStore {
 
         self.inner.event_notify.notify_waiters();
         Ok(snapshot)
+    }
+
+    /// Persists or updates the durable publication/effect journal for a run.
+    /// Internal/fixture helper; not exposed over HTTP.
+    pub fn record_journal_entry(
+        &self,
+        run_id: Uuid,
+        record: &JournalRecord,
+    ) -> Result<(), RunError> {
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+
+        run_immediate_run_tx(conn, &self.inner.closed, |tx| {
+            // Confirm run belongs to this profile.
+            let _ = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+            let checks_json = serde_json::to_string(&record.checks)
+                .map_err(|e| RunError::Internal(format!("encode journal checks: {e}")))?;
+            let evidence_json = serde_json::to_string(&record.evidence)
+                .map_err(|e| RunError::Internal(format!("encode journal evidence: {e}")))?;
+            let report_json = record
+                .report
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|e| RunError::Internal(format!("encode journal report: {e}")))?;
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            tx.execute(
+                "INSERT INTO run_journal (
+                     run_id, phase, target_id, expected_sha256,
+                     checks_json, evidence_json, report_json, updated_at
+                 )
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(run_id) DO UPDATE SET
+                     phase = excluded.phase,
+                     target_id = excluded.target_id,
+                     expected_sha256 = excluded.expected_sha256,
+                     checks_json = excluded.checks_json,
+                     evidence_json = excluded.evidence_json,
+                     report_json = excluded.report_json,
+                     updated_at = excluded.updated_at",
+                params![
+                    &run_id_str,
+                    record.effective_phase().as_str(),
+                    &record.target_id,
+                    &record.expected_sha256,
+                    &checks_json,
+                    &evidence_json,
+                    &report_json,
+                    &now,
+                ],
+            )
+            .map_err(|e| RunError::Internal(format!("upsert run_journal: {e}")))?;
+            Ok(())
+        })
+    }
+
+    /// Serializes startup recovery for all nonterminal runs before accepting any mutations.
+    /// Never creates new attempts.
+    pub fn recover_on_startup(&self) -> Result<usize> {
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| anyhow::anyhow!("state store mutex poisoned"))?;
+        let conn = guard
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("state store closed"))?;
+        let profile_str = self.inner.profile_id.to_string();
+        let now_dt = Utc::now();
+        let now_str = now_dt.to_rfc3339_opts(SecondsFormat::Secs, true);
+
+        let settled = run_immediate_run_tx(conn, &self.inner.closed, |tx| {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT run_id FROM runs
+                     WHERE profile_id = ?1
+                       AND state IN ('queued', 'running', 'waiting_for_input', 'verifying')
+                     ORDER BY created_at ASC, run_id ASC",
+                )
+                .map_err(|e| RunError::Internal(format!("prepare recovery query: {e}")))?;
+            let run_ids: Vec<String> = stmt
+                .query_map(params![&profile_str], |r| r.get(0))
+                .map_err(|e| RunError::Internal(format!("query nonterminal runs: {e}")))?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|e| RunError::Internal(format!("collect nonterminal runs: {e}")))?;
+            drop(stmt);
+
+            let mut count = 0usize;
+            for run_id_str in run_ids {
+                let snap = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+                let journal = read_journal_in_tx(tx, &run_id_str)?;
+                let grants_active = check_task_grants_active_in_tx(tx, &profile_str, &snap.task_id)?;
+                let decision_expired = snap
+                    .decision
+                    .as_ref()
+                    .and_then(|d| DateTime::parse_from_rfc3339(&d.expires_at).ok())
+                    .is_some_and(|exp| exp.with_timezone(&Utc) <= now_dt);
+
+                if let RecoveryAction::Settle {
+                    state,
+                    outcome,
+                    mark_receipt_committed,
+                } = classify_restart_run(&snap, decision_expired, grants_active, &journal)
+                {
+                    let next_seq = snap.cursor_seq + 1;
+                    let outcome_json = serde_json::to_string(&outcome)
+                        .map_err(|e| RunError::Internal(format!("encode recovery outcome: {e}")))?;
+                    let event = build_event(
+                        snap.run_id,
+                        next_seq,
+                        EventKind::Settled,
+                        state,
+                        now_str.clone(),
+                    );
+                    tx.execute(
+                        "UPDATE runs
+                         SET state = ?1, cursor_seq = ?2, decision_json = NULL,
+                             outcome_json = ?3, updated_at = ?4
+                         WHERE run_id = ?5 AND profile_id = ?6",
+                        params![
+                            state.as_str(),
+                            next_seq,
+                            &outcome_json,
+                            &now_str,
+                            &run_id_str,
+                            &profile_str,
+                        ],
+                    )
+                    .map_err(|e| RunError::Internal(format!("update recovered run: {e}")))?;
+
+                    tx.execute(
+                        "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
+                         VALUES (?1, ?2, ?3, ?4, ?5, '{}')",
+                        params![
+                            &run_id_str,
+                            event.seq,
+                            &event.event_type,
+                            event.state.as_str(),
+                            &event.occurred_at,
+                        ],
+                    )
+                    .map_err(|e| RunError::Internal(format!("insert recovery event: {e}")))?;
+
+                    if mark_receipt_committed {
+                        tx.execute(
+                            "UPDATE run_journal SET phase = 'receipt_committed', updated_at = ?1
+                             WHERE run_id = ?2",
+                            params![&now_str, &run_id_str],
+                        )
+                        .map_err(|e| RunError::Internal(format!("update recovered journal: {e}")))?;
+                    }
+                    count += 1;
+                }
+            }
+            Ok(count)
+        })
+        .map_err(|e| anyhow::anyhow!("startup recovery failed: {e}"))?;
+
+        Ok(settled)
+    }
+
+    /// Idempotent Stop by exact `run_id`. Remains available to the authenticated profile
+    /// even after source or project grants have been revoked.
+    pub fn stop_run(&self, caller: CallerContext, run_id: Uuid) -> Result<Snapshot, RunError> {
+        check_caller_history_access(&caller, self.inner.profile_id)?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+
+        let (snapshot, changed) = run_immediate_run_tx(conn, &self.inner.closed, |tx| {
+            let current = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+            match evaluate_stop(&current)? {
+                StopAction::AlreadyCancelledInFlight => Ok((current, false)),
+                StopAction::MarkCancelRequested => {
+                    let next_seq = current.cursor_seq + 1;
+                    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+                    let event = build_event(
+                        run_id,
+                        next_seq,
+                        EventKind::CancelRequested,
+                        current.state,
+                        now.clone(),
+                    );
+                    tx.execute(
+                        "UPDATE runs
+                         SET cancel_requested = 1, cursor_seq = ?1, updated_at = ?2
+                         WHERE run_id = ?3 AND profile_id = ?4",
+                        params![next_seq, &now, &run_id_str, &profile_str],
+                    )
+                    .map_err(|e| RunError::Internal(format!("mark cancel_requested: {e}")))?;
+                    tx.execute(
+                        "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
+                         VALUES (?1, ?2, ?3, ?4, ?5, '{}')",
+                        params![
+                            &run_id_str,
+                            event.seq,
+                            &event.event_type,
+                            event.state.as_str(),
+                            &event.occurred_at,
+                        ],
+                    )
+                    .map_err(|e| RunError::Internal(format!("insert cancel_requested event: {e}")))?;
+                    let updated = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+                    Ok((updated, true))
+                }
+                StopAction::SettleCancelled(outcome) => {
+                    let next_seq = current.cursor_seq + 1;
+                    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+                    let outcome_json = serde_json::to_string(&outcome)
+                        .map_err(|e| RunError::Internal(format!("encode stop outcome: {e}")))?;
+                    let event = build_event(
+                        run_id,
+                        next_seq,
+                        EventKind::Settled,
+                        RunState::Cancelled,
+                        now.clone(),
+                    );
+                    tx.execute(
+                        "UPDATE runs
+                         SET cancel_requested = 1, state = 'cancelled', cursor_seq = ?1,
+                             decision_json = NULL, outcome_json = ?2, updated_at = ?3
+                         WHERE run_id = ?4 AND profile_id = ?5",
+                        params![next_seq, &outcome_json, &now, &run_id_str, &profile_str],
+                    )
+                    .map_err(|e| RunError::Internal(format!("settle cancelled run: {e}")))?;
+                    tx.execute(
+                        "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
+                         VALUES (?1, ?2, ?3, ?4, ?5, '{}')",
+                        params![
+                            &run_id_str,
+                            event.seq,
+                            &event.event_type,
+                            event.state.as_str(),
+                            &event.occurred_at,
+                        ],
+                    )
+                    .map_err(|e| RunError::Internal(format!("insert cancelled event: {e}")))?;
+                    let updated = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+                    Ok((updated, true))
+                }
+            }
+        })?;
+
+        if changed {
+            self.inner.event_notify.notify_waiters();
+        }
+        Ok(snapshot)
+    }
+
+    /// Explicit idempotent retry of the latest eligible failed/cancelled/interrupted run.
+    /// Preserves all prior attempts by exact `run_id` and commits the new attempt, initial event,
+    /// and idempotency receipt atomically.
+    pub fn retry_run(
+        &self,
+        caller: CallerContext,
+        target_run_id: Uuid,
+        key: &IdempotencyKey,
+    ) -> Result<Admission, RunError> {
+        check_caller_history_access(&caller, self.inner.profile_id)?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let command = LogicalCommand::Retry.as_str();
+        let incoming_payload = SemanticRetryPayload::new(target_run_id);
+
+        let (admission, created) = run_immediate_run_tx(conn, &self.inner.closed, |tx| {
+            let existing: Option<(i64, String, String, String)> = tx
+                .query_row(
+                    "SELECT payload_version, semantic_payload_json, task_id, run_id
+                     FROM idempotency_receipts
+                     WHERE profile_id = ?1 AND command = ?2 AND idempotency_key = ?3",
+                    params![&profile_str, command, key.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .optional()
+                .map_err(|e| RunError::Internal(format!("query retry receipt: {e}")))?;
+
+            if let Some((stored_version, stored_json, task_id_str, run_id_str)) = existing {
+                let stored_payload: SemanticRetryPayload = serde_json::from_str(&stored_json)
+                    .map_err(|e| {
+                        RunError::Internal(format!("corrupt retry receipt payload: {e}"))
+                    })?;
+                if stored_payload.version != stored_version {
+                    return Err(RunError::Internal(
+                        "retry receipt payload version mismatch".into(),
+                    ));
+                }
+                check_retry_replay_equivalence(&stored_payload, &incoming_payload)?;
+                let task_id = Uuid::parse_str(&task_id_str)
+                    .map_err(|e| RunError::Internal(format!("corrupt task_id: {e}")))?;
+                let run_id = Uuid::parse_str(&run_id_str)
+                    .map_err(|e| RunError::Internal(format!("corrupt run_id: {e}")))?;
+                return Ok((
+                    Admission {
+                        task_id,
+                        run_id,
+                        replayed: true,
+                    },
+                    false,
+                ));
+            }
+
+            let target_run_str = target_run_id.to_string();
+            let target = read_snapshot_in_tx(tx, &profile_str, &target_run_str)?;
+            let task_id_str = target.task_id.to_string();
+
+            let mut stmt = tx
+                .prepare(
+                    "SELECT run_id FROM runs
+                     WHERE task_id = ?1 AND profile_id = ?2
+                     ORDER BY attempt_number DESC",
+                )
+                .map_err(|e| RunError::Internal(format!("prepare task runs query: {e}")))?;
+            let task_run_ids: Vec<String> = stmt
+                .query_map(params![&task_id_str, &profile_str], |r| r.get(0))
+                .map_err(|e| RunError::Internal(format!("query task runs: {e}")))?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|e| RunError::Internal(format!("collect task runs: {e}")))?;
+            drop(stmt);
+
+            let mut latest: Option<Snapshot> = None;
+            let mut any_active = false;
+            let mut any_unresolved_effect = false;
+            for rid in &task_run_ids {
+                let snap = read_snapshot_in_tx(tx, &profile_str, rid)?;
+                let journal = read_journal_in_tx(tx, rid)?;
+                if !snap.state.is_terminal() {
+                    any_active = true;
+                }
+                if snap
+                    .outcome
+                    .as_ref()
+                    .is_some_and(|o| o.reconciliation_required)
+                    || journal.effective_phase().is_ambiguous_on_restart()
+                {
+                    any_unresolved_effect = true;
+                }
+                if latest.is_none() {
+                    latest = Some(snap);
+                }
+            }
+            let latest = latest.ok_or_else(|| RunError::NotFound("no runs for task".into()))?;
+            validate_retry_target(&target, &latest, any_active, any_unresolved_effect)?;
+
+            // Check active authorization for the task's project and original source_ids.
+            let (project_id, source_ids_json): (String, String) = tx
+                .query_row(
+                    "SELECT project_id, source_ids_json FROM tasks
+                     WHERE task_id = ?1 AND profile_id = ?2",
+                    params![&task_id_str, &profile_str],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(|e| RunError::Internal(format!("query task for retry: {e}")))?;
+            let source_ids: Vec<String> = serde_json::from_str(&source_ids_json)
+                .map_err(|e| RunError::Internal(format!("decode task source_ids: {e}")))?;
+
+            let project_status = query_project_grant(tx, &profile_str, &project_id)?;
+            let mut source_statuses = Vec::with_capacity(source_ids.len());
+            for source_id in &source_ids {
+                let status = query_source_grant(tx, &profile_str, &project_id, source_id)?;
+                source_statuses.push((source_id.as_str(), status));
+            }
+            authorize_new_submission(project_status, &source_statuses)?;
+
+            let new_run_id = Uuid::new_v4();
+            let new_run_id_str = new_run_id.to_string();
+            let next_attempt = latest.attempt_number + 1;
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            let initial_event = initial_admitted_event(new_run_id, now.clone());
+            let semantic_payload_json = serde_json::to_string(&incoming_payload)
+                .map_err(|e| RunError::Internal(format!("encode retry payload: {e}")))?;
+
+            tx.execute(
+                "INSERT INTO runs (
+                     run_id, task_id, profile_id, attempt_number, parent_run_id,
+                     state, cancel_requested, cursor_seq, min_retained_seq, created_at, updated_at
+                 )
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'queued', 0, 1, 1, ?6, ?6)",
+                params![
+                    &new_run_id_str,
+                    &task_id_str,
+                    &profile_str,
+                    next_attempt,
+                    &target_run_str,
+                    &now,
+                ],
+            )
+            .map_err(|e| RunError::Internal(format!("insert retry run: {e}")))?;
+
+            tx.execute(
+                "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
+                 VALUES (?1, ?2, ?3, 'queued', ?4, '{}')",
+                params![
+                    &new_run_id_str,
+                    initial_event.seq,
+                    &initial_event.event_type,
+                    &initial_event.occurred_at,
+                ],
+            )
+            .map_err(|e| RunError::Internal(format!("insert retry initial event: {e}")))?;
+
+            tx.execute(
+                "INSERT INTO idempotency_receipts (
+                     profile_id, command, idempotency_key, payload_version,
+                     semantic_payload_json, task_id, run_id, created_at
+                 )
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    &profile_str,
+                    command,
+                    key.as_str(),
+                    incoming_payload.version,
+                    &semantic_payload_json,
+                    &task_id_str,
+                    &new_run_id_str,
+                    &now,
+                ],
+            )
+            .map_err(|e| RunError::Internal(format!("insert retry receipt: {e}")))?;
+
+            Ok((
+                Admission {
+                    task_id: target.task_id,
+                    run_id: new_run_id,
+                    replayed: false,
+                },
+                true,
+            ))
+        })?;
+
+        if created {
+            self.inner.event_notify.notify_waiters();
+        }
+        Ok(admission)
     }
 
     /// Synthetic profile fixture helper: registers (or re-activates) a project grant.
@@ -606,6 +1082,92 @@ impl StateStore {
         tx.commit()?;
         Ok(())
     }
+}
+
+fn read_journal_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    run_id_str: &str,
+) -> Result<JournalRecord, RunError> {
+    #[allow(clippy::type_complexity)]
+    let row: Option<(
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+    )> = tx
+        .query_row(
+            "SELECT phase, target_id, expected_sha256, checks_json, evidence_json, report_json
+             FROM run_journal
+             WHERE run_id = ?1",
+            params![run_id_str],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| RunError::Internal(format!("query run_journal: {e}")))?;
+
+    let Some((phase_str, target_id, expected_sha256, checks_json, evidence_json, report_json)) =
+        row
+    else {
+        return Ok(JournalRecord::default());
+    };
+
+    let phase = JournalPhase::parse(&phase_str)
+        .ok_or_else(|| RunError::Internal(format!("corrupt journal phase: {phase_str}")))?;
+    let checks: Vec<Check> = serde_json::from_str(&checks_json)
+        .map_err(|e| RunError::Internal(format!("corrupt journal checks_json: {e}")))?;
+    let evidence: Vec<EvidenceRef> = serde_json::from_str(&evidence_json)
+        .map_err(|e| RunError::Internal(format!("corrupt journal evidence_json: {e}")))?;
+    let report = report_json
+        .map(|s| serde_json::from_str::<ArtifactRef>(&s))
+        .transpose()
+        .map_err(|e| RunError::Internal(format!("corrupt journal report_json: {e}")))?;
+
+    Ok(JournalRecord {
+        phase: Some(phase),
+        target_id,
+        expected_sha256,
+        checks,
+        evidence,
+        report,
+    })
+}
+
+fn check_task_grants_active_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    profile_id: &str,
+    task_id: &Uuid,
+) -> Result<bool, RunError> {
+    let (project_id, source_ids_json): (String, String) = tx
+        .query_row(
+            "SELECT project_id, source_ids_json FROM tasks
+             WHERE task_id = ?1 AND profile_id = ?2",
+            params![task_id.to_string(), profile_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| RunError::Internal(format!("query task grants: {e}")))?;
+    let source_ids: Vec<String> = serde_json::from_str(&source_ids_json)
+        .map_err(|e| RunError::Internal(format!("decode task source_ids: {e}")))?;
+
+    if query_project_grant(tx, profile_id, &project_id)? != GrantStatus::Active {
+        return Ok(false);
+    }
+    for source_id in &source_ids {
+        if query_source_grant(tx, profile_id, &project_id, source_id)? != GrantStatus::Active {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn read_snapshot_in_tx(
@@ -929,6 +1491,10 @@ pub fn migrate(db: &mut Connection, profile_id: Uuid) -> Result<()> {
         apply_v3_migration(db)?;
     }
 
+    if current_version < 4 {
+        apply_v4_migration(db)?;
+    }
+
     Ok(())
 }
 
@@ -1038,5 +1604,29 @@ fn apply_v3_migration(db: &mut Connection) -> Result<()> {
     )
     .context("apply v3 sqlite migration")?;
     tx.commit().context("commit v3 sqlite migration")?;
+    Ok(())
+}
+
+fn apply_v4_migration(db: &mut Connection) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS run_journal (
+             run_id TEXT PRIMARY KEY,
+             phase TEXT NOT NULL CHECK (phase IN (
+                 'none', 'intent_recorded', 'published_owned', 'ambiguous', 'receipt_committed'
+             )),
+             target_id TEXT,
+             expected_sha256 TEXT,
+             checks_json TEXT NOT NULL DEFAULT '[]',
+             evidence_json TEXT NOT NULL DEFAULT '[]',
+             report_json TEXT,
+             updated_at TEXT NOT NULL,
+             FOREIGN KEY (run_id) REFERENCES runs(run_id)
+         );
+         INSERT INTO meta (key, value) VALUES ('db_schema_version', '4')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+    )
+    .context("apply v4 sqlite migration")?;
+    tx.commit().context("commit v4 sqlite migration")?;
     Ok(())
 }

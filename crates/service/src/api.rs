@@ -61,6 +61,8 @@ impl MutationFaultControl {
 pub struct FixtureHooks {
     pub status_request_counter: Option<Arc<AtomicUsize>>,
     pub post_tasks_counter: Option<Arc<AtomicUsize>>,
+    pub post_stop_counter: Option<Arc<AtomicUsize>>,
+    pub post_retry_counter: Option<Arc<AtomicUsize>>,
     pub mutation_fault: Option<Arc<MutationFaultControl>>,
     /// One-shot fixture hook: when positive, an SSE watch stream closes right after emitting
     /// an event with `seq >= value` (resetting the hook to 0). Not exposed over HTTP.
@@ -84,6 +86,14 @@ pub fn router(ctx: ApiContext) -> Router {
         )
         .route("/v1/runs/{run_id}", get(get_run))
         .route("/v1/runs/{run_id}/events", get(watch_run_events))
+        .route(
+            "/v1/runs/{run_id}/stop",
+            post(stop_run).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/v1/runs/{run_id}/retry",
+            post(retry_run).layer(DefaultBodyLimit::disable()),
+        )
         .with_state(Arc::new(ctx))
 }
 
@@ -125,6 +135,8 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
             features.insert("tasks".into(), true);
             features.insert("runs".into(), true);
             features.insert("watch".into(), true);
+            features.insert("stop".into(), true);
+            features.insert("retry".into(), true);
             let data = Capabilities {
                 protocol_version: version,
                 features,
@@ -269,6 +281,181 @@ async fn get_run(
             false,
         ),
     }
+}
+
+async fn stop_run(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(run_id_raw): AxumPath<String>,
+    body: Body,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    let run_id = match parse_run_id_param(&run_id_raw) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    if let Some(counter) = ctx.fixture_hooks.post_stop_counter.as_ref() {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }
+    if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
+        if fault.take_if_kind(MutationFaultKind::DropBeforeAdmit) {
+            fault.abort_conn.notify_waiters();
+            return std::future::pending::<Response>().await;
+        }
+    }
+
+    let body_bytes = match to_bytes(body, MAX_REQUEST_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "request body exceeds max_request_bytes",
+                json!({}),
+                false,
+            );
+        }
+    };
+    if !body_bytes.is_empty() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "stop takes no request body",
+            json!({}),
+            false,
+        );
+    }
+
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    let result = tokio::task::spawn_blocking(move || store.stop_run(caller, run_id)).await;
+    let snapshot = match result {
+        Ok(Ok(snapshot)) => snapshot,
+        Ok(Err(err)) => return run_error_response(err),
+        Err(err) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                &format!("stop task join error: {err}"),
+                json!({}),
+                false,
+            );
+        }
+    };
+
+    if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
+        if fault.take_if_kind(MutationFaultKind::DropAfterCommit) {
+            fault.abort_conn.notify_waiters();
+            return std::future::pending::<Response>().await;
+        }
+    }
+
+    (StatusCode::OK, Json(SnapshotEnvelope { data: snapshot })).into_response()
+}
+
+async fn retry_run(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(run_id_raw): AxumPath<String>,
+    body: Body,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    let run_id = match parse_run_id_param(&run_id_raw) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    if let Some(counter) = ctx.fixture_hooks.post_retry_counter.as_ref() {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }
+    if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
+        if fault.take_if_kind(MutationFaultKind::DropBeforeAdmit) {
+            fault.abort_conn.notify_waiters();
+            return std::future::pending::<Response>().await;
+        }
+    }
+
+    let idempotency_key = match extract_idempotency_key(&headers) {
+        Ok(key) => key,
+        Err(resp) => return resp,
+    };
+
+    let body_bytes = match to_bytes(body, MAX_REQUEST_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "request body exceeds max_request_bytes",
+                json!({}),
+                false,
+            );
+        }
+    };
+    if !body_bytes.is_empty() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "retry takes no request body",
+            json!({}),
+            false,
+        );
+    }
+
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    let result =
+        tokio::task::spawn_blocking(move || store.retry_run(caller, run_id, &idempotency_key))
+            .await;
+    let admission = match result {
+        Ok(Ok(admission)) => admission,
+        Ok(Err(err)) => return run_error_response(err),
+        Err(err) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                &format!("retry task join error: {err}"),
+                json!({}),
+                false,
+            );
+        }
+    };
+
+    if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
+        if fault.take_if_kind(MutationFaultKind::DropAfterCommit) {
+            fault.abort_conn.notify_waiters();
+            return std::future::pending::<Response>().await;
+        }
+    }
+
+    (StatusCode::OK, Json(AdmissionEnvelope { data: admission })).into_response()
 }
 
 async fn watch_run_events(

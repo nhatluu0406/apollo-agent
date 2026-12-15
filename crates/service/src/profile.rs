@@ -82,6 +82,7 @@ pub fn acquire_session(data_root: PathBuf) -> Result<ProfileSession> {
     let mut db = Connection::open(&db_path).context("open sqlite")?;
     migrate(&mut db, profile_id)?;
     let store = StateStore::new(db, profile_id);
+    store.recover_on_startup()?;
 
     Ok(ProfileSession {
         data_root,

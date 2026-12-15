@@ -97,63 +97,115 @@ impl ApiClient {
         match post_json_with_state(&state, "/v1/tasks", idempotency_key, submit).await {
             Ok(env) => Ok(env),
             Err(err) if Self::rediscovery_eligible(&err) => {
-                let (data_root, old_profile) = {
-                    let mut guard = self.state.lock().unwrap();
-                    if guard.rediscovery_used {
-                        return Err(ClientError::api(
-                            "transport_interrupted",
-                            format!("transport interrupted during mutation: {err}"),
-                        ));
-                    }
-                    guard.rediscovery_used = true;
-                    guard.rediscovery_attempts += 1;
-                    (guard.data_root.clone(), guard.discovery.profile_id)
-                };
-
-                let new_disc = match profile::read_discovery(&data_root) {
-                    Ok(disc) => disc,
-                    Err(redisc_err) => {
-                        return Err(ClientError::api(
-                            "transport_interrupted",
-                            format!(
-                                "transport interrupted during mutation; rediscovery failed ({})",
-                                redisc_err.code()
-                            ),
-                        ));
-                    }
-                };
-
-                if new_disc.profile_id != old_profile {
-                    return Err(ClientError::api(
-                        "transport_interrupted",
-                        "transport interrupted during mutation; rediscovery rejected (profile_mismatch)",
-                    ));
-                }
-
-                match Self::bootstrap(&data_root, new_disc).await {
-                    Ok(rebuilt) => {
-                        let replacement = rebuilt.state.lock().unwrap().clone_state();
-                        {
-                            let mut guard = self.state.lock().unwrap();
-                            let attempts = guard.rediscovery_attempts;
-                            *guard = replacement;
-                            guard.rediscovery_attempts = attempts;
-                        }
-                        Err(ClientError::api(
-                            "transport_interrupted",
-                            "transport interrupted during mutation; reattached without automatic resend",
-                        ))
-                    }
-                    Err(redisc_err) => Err(ClientError::api(
-                        "transport_interrupted",
-                        format!(
-                            "transport interrupted during mutation; rediscovery failed ({})",
-                            redisc_err.code()
-                        ),
-                    )),
-                }
+                Err(self.handle_mutation_transport_loss(err).await)
             }
             Err(err) => Err(err),
+        }
+    }
+
+    /// Requests idempotent cancellation of `run_id` via `POST /v1/runs/{run_id}/stop`.
+    ///
+    /// - Returns `Ok(SnapshotEnvelope)` when Stop succeeds (or is idempotently repeated on an
+    ///   in-flight active run).
+    /// - Returns `Err(ClientError::Api { code: "already_terminal", .. })` when the run is already
+    ///   terminal; use [`ClientError::already_terminal_snapshot`] to extract the terminal snapshot
+    ///   from `details`.
+    /// - On transport loss, performs at most one bounded same-profile rediscovery, never
+    ///   automatically resends the mutation, and returns `transport_interrupted`.
+    pub async fn stop_run(&self, run_id: Uuid) -> Result<SnapshotEnvelope, ClientError> {
+        let state = self.state.lock().unwrap().clone_state();
+        let path = format!("/v1/runs/{run_id}/stop");
+        match post_empty_with_state(&state, &path, None).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Requests an explicit idempotent retry of `run_id` via `POST /v1/runs/{run_id}/retry`.
+    ///
+    /// - Validates `idempotency_key` client-side before sending.
+    /// - Returns `Ok(AdmissionEnvelope)` with the new attempt's `run_id` (or `replayed: true`
+    ///   for an equivalent replay).
+    /// - On `already_terminal` (retrying a `succeeded` run), [`ClientError::already_terminal_snapshot`]
+    ///   extracts the terminal snapshot from `details`.
+    /// - On transport loss, performs at most one bounded same-profile rediscovery, never
+    ///   automatically resends the mutation, and returns `transport_interrupted`.
+    pub async fn retry_run(
+        &self,
+        run_id: Uuid,
+        idempotency_key: &str,
+    ) -> Result<AdmissionEnvelope, ClientError> {
+        apollo_core::admission::IdempotencyKey::parse(idempotency_key)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        let state = self.state.lock().unwrap().clone_state();
+        let path = format!("/v1/runs/{run_id}/retry");
+        match post_empty_with_state(&state, &path, Some(idempotency_key)).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn handle_mutation_transport_loss(&self, err: ClientError) -> ClientError {
+        let (data_root, old_profile) = {
+            let mut guard = self.state.lock().unwrap();
+            if guard.rediscovery_used {
+                return ClientError::api(
+                    "transport_interrupted",
+                    format!("transport interrupted during mutation: {err}"),
+                );
+            }
+            guard.rediscovery_used = true;
+            guard.rediscovery_attempts += 1;
+            (guard.data_root.clone(), guard.discovery.profile_id)
+        };
+
+        let new_disc = match profile::read_discovery(&data_root) {
+            Ok(disc) => disc,
+            Err(redisc_err) => {
+                return ClientError::api(
+                    "transport_interrupted",
+                    format!(
+                        "transport interrupted during mutation; rediscovery failed ({})",
+                        redisc_err.code()
+                    ),
+                );
+            }
+        };
+
+        if new_disc.profile_id != old_profile {
+            return ClientError::api(
+                "transport_interrupted",
+                "transport interrupted during mutation; rediscovery rejected (profile_mismatch)",
+            );
+        }
+
+        match Self::bootstrap(&data_root, new_disc).await {
+            Ok(rebuilt) => {
+                let replacement = rebuilt.state.lock().unwrap().clone_state();
+                {
+                    let mut guard = self.state.lock().unwrap();
+                    let attempts = guard.rediscovery_attempts;
+                    *guard = replacement;
+                    guard.rediscovery_attempts = attempts;
+                }
+                ClientError::api(
+                    "transport_interrupted",
+                    "transport interrupted during mutation; reattached without automatic resend",
+                )
+            }
+            Err(redisc_err) => ClientError::api(
+                "transport_interrupted",
+                format!(
+                    "transport interrupted during mutation; rediscovery failed ({})",
+                    redisc_err.code()
+                ),
+            ),
         }
     }
 
@@ -441,6 +493,45 @@ async fn post_json_with_state<B: serde::Serialize, T: serde::de::DeserializeOwne
         .send()
         .await
         .map_err(ClientError::from)?;
+    if !resp.status().is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(ClientError::parse_api_body(&text));
+    }
+    resp.json().await.map_err(ClientError::from)
+}
+
+async fn post_empty_with_state<T: serde::de::DeserializeOwned>(
+    state: &ClientState,
+    path: &str,
+    idempotency_key: Option<&str>,
+) -> Result<T, ClientError> {
+    let version = state.negotiated;
+    let url = format!(
+        "https://{}:{}{}",
+        state.discovery.host, state.discovery.port, path
+    );
+    let host = format!("{}:{}", state.discovery.host, state.discovery.port);
+    let mut req = state
+        .inner
+        .post(url)
+        .timeout(std::time::Duration::from_secs(15))
+        .header(HOST, host)
+        .header(
+            AUTHORIZATION,
+            format!("Bearer {}", state.discovery.bearer_token),
+        )
+        .header(
+            "X-Apollo-Instance-Id",
+            state.discovery.instance_id.to_string(),
+        )
+        .header(
+            "X-Apollo-Protocol-Version",
+            format!("{}.{}", version.major, version.minor),
+        );
+    if let Some(key) = idempotency_key {
+        req = req.header("Idempotency-Key", key);
+    }
+    let resp = req.send().await.map_err(ClientError::from)?;
     if !resp.status().is_success() {
         let text = resp.text().await.unwrap_or_default();
         return Err(ClientError::parse_api_body(&text));
