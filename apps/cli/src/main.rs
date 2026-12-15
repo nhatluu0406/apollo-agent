@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use apollo_client::connect::ApiClient;
 use apollo_client::profile;
 use apollo_client::watch::WatchItem;
-use apollo_core::wire::{DataEnvelope, RunState, Submit};
+use apollo_core::wire::{DataEnvelope, DecisionResponse, RunState, Submit};
 use clap::{Parser, Subcommand};
 use uuid::Uuid;
 
@@ -52,6 +52,22 @@ enum Commands {
         #[arg(long)]
         key: String,
     },
+    Decide {
+        run: Uuid,
+        decision: Uuid,
+        #[arg(long, conflicts_with = "deny")]
+        option: Option<String>,
+        #[arg(long, conflicts_with = "option")]
+        deny: bool,
+    },
+    Artifact {
+        run: Uuid,
+        reference: Uuid,
+    },
+    Evidence {
+        run: Uuid,
+        reference: Uuid,
+    },
 }
 
 #[tokio::main]
@@ -72,6 +88,18 @@ async fn main() -> ExitCode {
         Commands::Wait { run } => run_wait(cli.data_dir.as_deref(), run).await,
         Commands::Stop { run } => run_stop(cli.data_dir.as_deref(), run).await,
         Commands::Retry { run, key } => run_retry(cli.data_dir.as_deref(), run, &key).await,
+        Commands::Decide {
+            run,
+            decision,
+            option,
+            deny,
+        } => run_decide(cli.data_dir.as_deref(), run, decision, option, deny).await,
+        Commands::Artifact { run, reference } => {
+            run_artifact(cli.data_dir.as_deref(), run, reference).await
+        }
+        Commands::Evidence { run, reference } => {
+            run_evidence(cli.data_dir.as_deref(), run, reference).await
+        }
     };
     match result {
         Ok(code) => code,
@@ -251,6 +279,75 @@ async fn run_retry(
                 println!("{}", serde_json::to_string(&DataEnvelope { data: snap })?);
             }
             Ok(map_client_error(&err))
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_decide(
+    data_dir: Option<&std::path::Path>,
+    run_id: Uuid,
+    decision_id: Uuid,
+    option: Option<String>,
+    deny: bool,
+) -> anyhow::Result<ExitCode> {
+    let response = match (option, deny) {
+        (Some(option_id), false) => DecisionResponse::Select {
+            action: "select".into(),
+            option_id,
+        },
+        (None, true) => DecisionResponse::Deny {
+            action: "deny".into(),
+        },
+        _ => {
+            eprintln!("invalid_request: decide requires exactly one of --option <ID> or --deny");
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.decide(run_id, decision_id, &response).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_artifact(
+    data_dir: Option<&std::path::Path>,
+    run_id: Uuid,
+    ref_id: Uuid,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.get_artifact(run_id, ref_id).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_evidence(
+    data_dir: Option<&std::path::Path>,
+    run_id: Uuid,
+    ref_id: Uuid,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.get_evidence(run_id, ref_id).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
         }
         Err(err) => Ok(map_client_error(&err)),
     }

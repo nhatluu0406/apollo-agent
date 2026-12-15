@@ -1,13 +1,16 @@
 #![cfg(windows)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use apollo_client::ApiClient;
 use apollo_core::admission::CallerContext;
 use apollo_core::comparison::StagedComparison;
 use apollo_core::sources::sha256_hex;
 use apollo_core::wire::{DecisionResponse, RunState, Submit, TerminalOutcomeState};
+use apollo_service::api::{FixtureHooks, MutationFaultControl, MutationFaultKind};
 use apollo_service::bootstrap::{
     start_service, start_service_with_metrics, ListenerMetrics, RunningService,
 };
@@ -15,8 +18,10 @@ use apollo_service::executor::{ExecutionHooks, ExecutorConfig};
 use apollo_service::runtime::ManualClock;
 use apollo_service::sources::read_retained_blob;
 use apollo_service::store::StateStore;
+use base64::Engine as _;
 use chrono::{Duration as ChronoDuration, TimeZone, Utc};
 use tempfile::tempdir;
+use tokio::process::Command;
 use uuid::Uuid;
 
 fn setup_two_policy_docs(scope: &std::path::Path) -> (Vec<u8>, Vec<u8>) {
@@ -1137,4 +1142,394 @@ async fn publication_live_stop_and_grant_revocation_on_both_sides_of_final_cutof
 
         svc.shutdown().await.unwrap();
     }
+}
+
+// ---------------------------------------------------------------------------
+// C3.4 — Exact reopening through API and CLI (unfiltered comparison_workflow)
+// ---------------------------------------------------------------------------
+
+fn build_apollo_cli() -> PathBuf {
+    let build = std::process::Command::new(env!("CARGO"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .args([
+            "build",
+            "--locked",
+            "-p",
+            "apollo-cli",
+            "--bin",
+            "apollo",
+            "--message-format=json",
+        ])
+        .output()
+        .expect("spawn cargo build for apollo CLI");
+    assert!(
+        build.status.success(),
+        "build apollo CLI failed: {}\n{}",
+        String::from_utf8_lossy(&build.stderr),
+        String::from_utf8_lossy(&build.stdout)
+    );
+    build
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
+        .filter(|message| {
+            message["reason"] == "compiler-artifact" && message["target"]["name"] == "apollo"
+        })
+        .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+        .expect("Cargo did not report the apollo executable")
+}
+
+async fn run_apollo_cli(exe: &Path, root: &Path, args: &[&str]) -> std::process::Output {
+    let mut command = Command::new(exe);
+    command
+        .arg("--data-dir")
+        .arg(root)
+        .args(args)
+        .kill_on_drop(true);
+    tokio::time::timeout(Duration::from_secs(15), command.output())
+        .await
+        .expect("apollo CLI timed out")
+        .expect("apollo CLI spawn")
+}
+
+#[tokio::test]
+async fn c34_cli_decide_artifact_evidence_exact_reopen_after_source_change_and_restart() {
+    let exe = build_apollo_cli();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("data");
+    let scope = dir.path().join("scope");
+    let (old_bytes, new_bytes) = setup_two_policy_docs(&scope);
+
+    let svc = start_service(&root).await.unwrap();
+    let bearer_token_1 = svc.bearer_token.clone();
+    register_scoped_sources(
+        &svc,
+        "policies",
+        &scope,
+        &[("policy-old", "old.md"), ("policy-new", "new.md")],
+    );
+
+    // 1. Submit 1-source task via CLI -> wait exits 6 with waiting_for_input.
+    let submit = run_apollo_cli(
+        &exe,
+        &root,
+        &[
+            "submit",
+            "--project",
+            "policies",
+            "--goal",
+            "C3.4 CLI end-to-end comparison",
+            "--source",
+            "policy-old",
+            "--key",
+            "c34.cli:001",
+        ],
+    )
+    .await;
+    assert_eq!(
+        submit.status.code(),
+        Some(0),
+        "submit stderr={}",
+        String::from_utf8_lossy(&submit.stderr)
+    );
+    let run_id: Uuid = serde_json::from_slice::<serde_json::Value>(&submit.stdout).unwrap()["data"]
+        ["run_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let wait1 = run_apollo_cli(&exe, &root, &["wait", &run_id.to_string()]).await;
+    assert_eq!(
+        wait1.status.code(),
+        Some(6),
+        "wait must exit 6 for decision"
+    );
+    let wait1_json: serde_json::Value = serde_json::from_slice(&wait1.stdout).unwrap();
+    let decision_id: Uuid = wait1_json["data"]["decision"]["decision_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    // Missing --option/--deny -> exit 2.
+    let bad_decide = run_apollo_cli(
+        &exe,
+        &root,
+        &["decide", &run_id.to_string(), &decision_id.to_string()],
+    )
+    .await;
+    assert_eq!(bad_decide.status.code(), Some(2));
+
+    // 2. Answer decision via CLI `apollo decide RUN DECISION --option policy-new`.
+    let decide = run_apollo_cli(
+        &exe,
+        &root,
+        &[
+            "decide",
+            &run_id.to_string(),
+            &decision_id.to_string(),
+            "--option",
+            "policy-new",
+        ],
+    )
+    .await;
+    assert_eq!(
+        decide.status.code(),
+        Some(0),
+        "decide stderr={}",
+        String::from_utf8_lossy(&decide.stderr)
+    );
+    let decide_json: serde_json::Value = serde_json::from_slice(&decide.stdout).unwrap();
+    assert_eq!(decide_json["data"]["action"], "select");
+    assert_eq!(decide_json["data"]["replayed"], false);
+
+    // 3. Wait for completion -> exit 0 with succeeded report & evidence refs.
+    let wait2 = run_apollo_cli(&exe, &root, &["wait", &run_id.to_string()]).await;
+    assert_eq!(wait2.status.code(), Some(0));
+    let wait2_json: serde_json::Value = serde_json::from_slice(&wait2.stdout).unwrap();
+    let report_ref_id: Uuid = wait2_json["data"]["outcome"]["report"]["ref_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let report_sha = wait2_json["data"]["outcome"]["report"]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let ev0_ref_id: Uuid = wait2_json["data"]["outcome"]["evidence"][0]["ref_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let ev1_ref_id: Uuid = wait2_json["data"]["outcome"]["evidence"][1]["ref_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    // 4. Modify and delete both original source files, then restart the service.
+    std::fs::write(scope.join("old.md"), b"# COMPLETELY DIFFERENT OLD\n").unwrap();
+    std::fs::remove_file(scope.join("new.md")).unwrap();
+    svc.shutdown().await.unwrap();
+
+    let svc2 = start_service(&root).await.unwrap();
+    let bearer_token_2 = svc2.bearer_token.clone();
+
+    // 5. Reopen exact report and both evidence snapshots via CLI after restart.
+    let art_out = run_apollo_cli(
+        &exe,
+        &root,
+        &["artifact", &run_id.to_string(), &report_ref_id.to_string()],
+    )
+    .await;
+    assert_eq!(
+        art_out.status.code(),
+        Some(0),
+        "artifact stderr={}",
+        String::from_utf8_lossy(&art_out.stderr)
+    );
+    let art_json: serde_json::Value = serde_json::from_slice(&art_out.stdout).unwrap();
+    assert_eq!(art_json["data"]["run_id"], run_id.to_string());
+    assert_eq!(art_json["data"]["ref_id"], report_ref_id.to_string());
+    assert_eq!(art_json["data"]["sha256"], report_sha);
+    assert_eq!(
+        art_json["data"]["media_type"],
+        "text/markdown; charset=utf-8"
+    );
+    assert_eq!(art_json["data"]["encoding"], "base64");
+    let decoded_report = base64::engine::general_purpose::STANDARD
+        .decode(art_json["data"]["bytes"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(sha256_hex(&decoded_report), report_sha);
+    let report_md = std::str::from_utf8(&decoded_report).unwrap();
+    assert!(report_md.contains("# Comparison Report"));
+    assert!(report_md.contains("C3.4 CLI end-to-end comparison"));
+
+    let ev0_out = run_apollo_cli(
+        &exe,
+        &root,
+        &["evidence", &run_id.to_string(), &ev0_ref_id.to_string()],
+    )
+    .await;
+    assert_eq!(ev0_out.status.code(), Some(0));
+    let ev0_json: serde_json::Value = serde_json::from_slice(&ev0_out.stdout).unwrap();
+    let ev0_bytes = base64::engine::general_purpose::STANDARD
+        .decode(ev0_json["data"]["bytes"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(ev0_bytes, old_bytes);
+    assert_eq!(ev0_json["data"]["sha256"], sha256_hex(&old_bytes));
+
+    let ev1_out = run_apollo_cli(
+        &exe,
+        &root,
+        &["evidence", &run_id.to_string(), &ev1_ref_id.to_string()],
+    )
+    .await;
+    assert_eq!(ev1_out.status.code(), Some(0));
+    let ev1_json: serde_json::Value = serde_json::from_slice(&ev1_out.stdout).unwrap();
+    let ev1_bytes = base64::engine::general_purpose::STANDARD
+        .decode(ev1_json["data"]["bytes"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(ev1_bytes, new_bytes);
+    assert_eq!(ev1_json["data"]["sha256"], sha256_hex(&new_bytes));
+
+    // 6. Wrong-run references must return not_found (exit 5).
+    let wrong_run = Uuid::new_v4();
+    let wrong_art = run_apollo_cli(
+        &exe,
+        &root,
+        &[
+            "artifact",
+            &wrong_run.to_string(),
+            &report_ref_id.to_string(),
+        ],
+    )
+    .await;
+    assert_eq!(wrong_art.status.code(), Some(5));
+    assert!(String::from_utf8_lossy(&wrong_art.stderr).contains("not_found"));
+
+    let wrong_ev = run_apollo_cli(
+        &exe,
+        &root,
+        &["evidence", &wrong_run.to_string(), &ev0_ref_id.to_string()],
+    )
+    .await;
+    assert_eq!(wrong_ev.status.code(), Some(5));
+    assert!(String::from_utf8_lossy(&wrong_ev.stderr).contains("not_found"));
+
+    // 7. Missing retained bytes must return evidence_unavailable (exit 5) with NO fallback to
+    //    the modified current source file on disk.
+    let ev0_blob = root
+        .join("evidence")
+        .join(run_id.to_string())
+        .join(format!("{ev0_ref_id}.md"));
+    std::fs::remove_file(&ev0_blob).unwrap();
+    let missing_ev = run_apollo_cli(
+        &exe,
+        &root,
+        &["evidence", &run_id.to_string(), &ev0_ref_id.to_string()],
+    )
+    .await;
+    assert_eq!(missing_ev.status.code(), Some(5));
+    let missing_stderr = String::from_utf8_lossy(&missing_ev.stderr);
+    assert!(missing_stderr.contains("evidence_unavailable"));
+    assert!(!missing_stderr.contains(&bearer_token_1));
+    assert!(!missing_stderr.contains(&bearer_token_2));
+
+    // 8. Revoked grant blocks both artifact and evidence reads (exit 4, grant_revoked)
+    //    without leaking credentials.
+    svc2.store
+        .revoke_fixture_source("policies", "policy-new")
+        .unwrap();
+    let rev_art = run_apollo_cli(
+        &exe,
+        &root,
+        &["artifact", &run_id.to_string(), &report_ref_id.to_string()],
+    )
+    .await;
+    assert_eq!(rev_art.status.code(), Some(4));
+    let rev_art_stderr = String::from_utf8_lossy(&rev_art.stderr);
+    assert!(rev_art_stderr.contains("grant_revoked"));
+    assert!(!rev_art_stderr.contains(&bearer_token_2));
+
+    let rev_ev1 = run_apollo_cli(
+        &exe,
+        &root,
+        &["evidence", &run_id.to_string(), &ev1_ref_id.to_string()],
+    )
+    .await;
+    assert_eq!(rev_ev1.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&rev_ev1.stderr).contains("grant_revoked"));
+
+    svc2.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn c34_decide_preserves_no_resend_on_transport_loss_and_explicit_replay_resolves() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("data");
+    let scope = dir.path().join("scope");
+    let (_old_bytes, _new_bytes) = setup_two_policy_docs(&scope);
+
+    let post_decision_counter = Arc::new(AtomicUsize::new(0));
+    let fault = Arc::new(MutationFaultControl::new(
+        MutationFaultKind::DropAfterCommit,
+    ));
+    fault.disarm();
+    let svc = start_service_with_metrics(
+        &root,
+        ListenerMetrics {
+            fixture_hooks: FixtureHooks {
+                post_decision_counter: Some(Arc::clone(&post_decision_counter)),
+                mutation_fault: Some(Arc::clone(&fault)),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    register_scoped_sources(
+        &svc,
+        "policies",
+        &scope,
+        &[("policy-old", "old.md"), ("policy-new", "new.md")],
+    );
+
+    let client = ApiClient::connect(&root).await.unwrap();
+    let adm = client
+        .submit_task(
+            "c34.noresend:001",
+            &Submit {
+                project_id: "policies".into(),
+                goal: "Decide transport loss test".into(),
+                source_ids: vec!["policy-old".into()],
+            },
+        )
+        .await
+        .unwrap()
+        .data;
+    let waiting = client.wait_for_run(adm.run_id).await.unwrap();
+    let dec_id = waiting.decision.as_ref().unwrap().decision_id;
+
+    // Arm DropAfterCommit for decide: commit succeeds on server, connection drops before reply.
+    fault.arm();
+    let err = client
+        .decide(
+            adm.run_id,
+            dec_id,
+            &DecisionResponse::Select {
+                action: "select".into(),
+                option_id: "policy-new".into(),
+            },
+        )
+        .await
+        .expect_err("lost decide reply must return transport_interrupted");
+    assert_eq!(err.code(), "transport_interrupted");
+    assert_eq!(
+        post_decision_counter.load(Ordering::SeqCst),
+        1,
+        "client must NEVER automatically resend decide mutation"
+    );
+
+    // Explicit caller replay returns replayed=true and run completes.
+    let replay = client
+        .decide(
+            adm.run_id,
+            dec_id,
+            &DecisionResponse::Select {
+                action: "select".into(),
+                option_id: "policy-new".into(),
+            },
+        )
+        .await
+        .unwrap()
+        .data;
+    assert!(replay.replayed);
+    assert_eq!(replay.action, "select");
+    let snap = client.wait_for_run(adm.run_id).await.unwrap();
+    assert_eq!(snap.state, RunState::Succeeded);
+
+    svc.shutdown().await.unwrap();
 }

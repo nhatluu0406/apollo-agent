@@ -9,9 +9,11 @@ use apollo_core::admission::{
 use apollo_core::comparison::parse_decision_response_json_strict;
 use apollo_core::protocol::{negotiate, NegotiationError, Version, PROTOCOL_RANGE};
 use apollo_core::runs::{RunError, MAX_CURSOR};
+use apollo_core::sources::sha256_hex;
 use apollo_core::wire::{
-    AdmissionEnvelope, Capabilities, CapabilitiesEnvelope, DecisionReceiptEnvelope, ErrorBody,
-    ErrorEnvelopeOuter, Event, Limits, ServiceState, SnapshotEnvelope, Status, StatusEnvelope,
+    AdmissionEnvelope, Capabilities, CapabilitiesEnvelope, Content, ContentEnvelope,
+    DecisionReceiptEnvelope, ErrorBody, ErrorEnvelopeOuter, Event, Limits, ServiceState,
+    SnapshotEnvelope, Status, StatusEnvelope,
 };
 use apollo_core::SERVICE_VERSION;
 use axum::body::{to_bytes, Body, Bytes};
@@ -20,6 +22,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::Engine as _;
 use constant_time_eq::constant_time_eq;
 use serde_json::json;
 use tokio::sync::Notify;
@@ -51,6 +54,10 @@ impl MutationFaultControl {
 
     pub fn arm(&self) {
         self.armed.store(true, Ordering::SeqCst);
+    }
+
+    pub fn disarm(&self) {
+        self.armed.store(false, Ordering::SeqCst);
     }
 
     fn take_if_kind(&self, expected: MutationFaultKind) -> bool {
@@ -103,6 +110,8 @@ pub fn router(ctx: ApiContext) -> Router {
             "/v1/runs/{run_id}/decisions/{decision_id}",
             post(respond_decision).layer(DefaultBodyLimit::disable()),
         )
+        .route("/v1/runs/{run_id}/artifacts/{ref_id}", get(get_artifact))
+        .route("/v1/runs/{run_id}/evidence/{ref_id}", get(get_evidence))
         .with_state(Arc::new(ctx))
 }
 
@@ -579,6 +588,109 @@ async fn respond_decision(
         Json(DecisionReceiptEnvelope { data: receipt }),
     )
         .into_response()
+}
+
+async fn get_artifact(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath((run_id_raw, ref_id_raw)): AxumPath<(String, String)>,
+) -> Response {
+    serve_content_ref(ctx, headers, run_id_raw, ref_id_raw, true).await
+}
+
+async fn get_evidence(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath((run_id_raw, ref_id_raw)): AxumPath<(String, String)>,
+) -> Response {
+    serve_content_ref(ctx, headers, run_id_raw, ref_id_raw, false).await
+}
+
+async fn serve_content_ref(
+    ctx: Arc<ApiContext>,
+    headers: HeaderMap,
+    run_id_raw: String,
+    ref_id_raw: String,
+    is_artifact: bool,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    let run_id = match parse_run_id_param(&run_id_raw) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let ref_id = match Uuid::parse_str(&ref_id_raw) {
+        Ok(id) => id,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "invalid ref_id UUID",
+                json!({}),
+                false,
+            );
+        }
+    };
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    let data_root = ctx.data_root.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let rec = if is_artifact {
+            store.get_authorized_artifact(caller, run_id, ref_id)?
+        } else {
+            store.get_authorized_evidence(caller, run_id, ref_id)?
+        };
+        let bytes = crate::sources::read_retained_blob(&data_root, &rec.storage_rel_path).map_err(
+            |_| {
+                RunError::EvidenceUnavailable(format!(
+                    "retained content unavailable for {run_id}/{ref_id}"
+                ))
+            },
+        )?;
+        if sha256_hex(&bytes) != rec.sha256 {
+            return Err(RunError::EvidenceUnavailable(format!(
+                "retained content digest mismatch for {run_id}/{ref_id}"
+            )));
+        }
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        Ok(Content {
+            run_id: rec.run_id,
+            ref_id: rec.ref_id,
+            sha256: rec.sha256,
+            media_type: rec.media_type,
+            encoding: "base64".into(),
+            bytes: encoded,
+        })
+    })
+    .await;
+
+    match result {
+        Ok(Ok(content)) => {
+            (StatusCode::OK, Json(ContentEnvelope { data: content })).into_response()
+        }
+        Ok(Err(err)) => run_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("content read task join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
 }
 
 async fn watch_run_events(

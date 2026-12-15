@@ -28,6 +28,15 @@ use uuid::Uuid;
 use crate::runtime::{Clock, SystemClock};
 
 #[derive(Debug, Clone)]
+pub struct StoredBlobRecord {
+    pub run_id: Uuid,
+    pub ref_id: Uuid,
+    pub sha256: String,
+    pub media_type: String,
+    pub storage_rel_path: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct RunExecutionContext {
     pub run_id: Uuid,
     pub task_id: Uuid,
@@ -2980,6 +2989,129 @@ impl StateStore {
 
         self.inner.event_notify.notify_waiters();
         Ok(snap)
+    }
+
+    /// Resolves a verified published artifact by `(run_id, ref_id)` after rechecking
+    /// profile history access and current run authorization (project + all sources).
+    pub fn get_authorized_artifact(
+        &self,
+        caller: CallerContext,
+        run_id: Uuid,
+        ref_id: Uuid,
+    ) -> Result<StoredBlobRecord, RunError> {
+        check_caller_history_access(&caller, self.inner.profile_id)?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+        let ref_id_str = ref_id.to_string();
+
+        run_read_tx(conn, &self.inner.closed, |tx| {
+            let row: Option<(String, String, String, String)> = tx
+                .query_row(
+                    "SELECT a.sha256, a.media_type, a.storage_rel_path, r.task_id
+                     FROM run_artifacts a
+                     JOIN runs r ON r.run_id = a.run_id
+                     WHERE a.run_id = ?1 AND a.ref_id = ?2 AND a.profile_id = ?3",
+                    params![&run_id_str, &ref_id_str, &profile_str],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()
+                .map_err(|e| RunError::Internal(format!("query run_artifacts: {e}")))?;
+            let Some((sha256, media_type, storage_rel_path, task_id_str)) = row else {
+                return Err(RunError::NotFound(format!(
+                    "artifact not found: {run_id}/{ref_id}"
+                )));
+            };
+            let task_id = Uuid::parse_str(&task_id_str)
+                .map_err(|e| RunError::Internal(format!("corrupt task_id: {e}")))?;
+            if !check_run_grants_active_in_tx(tx, &profile_str, &task_id, &run_id_str)? {
+                return Err(RunError::GrantRevoked(format!(
+                    "read authority revoked for artifact {run_id}/{ref_id}"
+                )));
+            }
+            Ok(StoredBlobRecord {
+                run_id,
+                ref_id,
+                sha256,
+                media_type,
+                storage_rel_path,
+            })
+        })
+    }
+
+    /// Resolves a pinned evidence snapshot by `(run_id, ref_id)` after rechecking
+    /// profile history access and current project + source read authorization.
+    pub fn get_authorized_evidence(
+        &self,
+        caller: CallerContext,
+        run_id: Uuid,
+        ref_id: Uuid,
+    ) -> Result<StoredBlobRecord, RunError> {
+        check_caller_history_access(&caller, self.inner.profile_id)?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+        let ref_id_str = ref_id.to_string();
+
+        run_read_tx(conn, &self.inner.closed, |tx| {
+            #[allow(clippy::type_complexity)]
+            let row: Option<(String, Option<String>, String, String, String)> = tx
+                .query_row(
+                    "SELECT project_id, source_id, sha256, media_type, storage_rel_path
+                     FROM run_evidence
+                     WHERE run_id = ?1 AND ref_id = ?2 AND profile_id = ?3",
+                    params![&run_id_str, &ref_id_str, &profile_str],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .optional()
+                .map_err(|e| RunError::Internal(format!("query run_evidence: {e}")))?;
+            let Some((project_id, source_id, sha256, media_type, storage_rel_path)) = row else {
+                return Err(RunError::NotFound(format!(
+                    "evidence not found: {run_id}/{ref_id}"
+                )));
+            };
+            if query_project_grant(tx, &profile_str, &project_id)? != GrantStatus::Active {
+                return Err(RunError::GrantRevoked(format!(
+                    "project grant revoked: {project_id}"
+                )));
+            }
+            if let Some(sid) = source_id.as_deref() {
+                if query_source_grant(tx, &profile_str, &project_id, sid)? != GrantStatus::Active {
+                    return Err(RunError::GrantRevoked(format!(
+                        "source grant revoked: {project_id}/{sid}"
+                    )));
+                }
+            }
+            Ok(StoredBlobRecord {
+                run_id,
+                ref_id,
+                sha256,
+                media_type,
+                storage_rel_path,
+            })
+        })
     }
 }
 

@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use apollo_core::protocol::{negotiate_range, Version, PROTOCOL_RANGE};
 use apollo_core::wire::{
-    AdmissionEnvelope, CapabilitiesEnvelope, DecisionReceiptEnvelope, DecisionResponse, Discovery,
-    RunState, Snapshot, SnapshotEnvelope, StatusEnvelope, Submit,
+    AdmissionEnvelope, CapabilitiesEnvelope, ContentEnvelope, DecisionReceiptEnvelope,
+    DecisionResponse, Discovery, RunState, Snapshot, SnapshotEnvelope, StatusEnvelope, Submit,
 };
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
 use uuid::Uuid;
@@ -286,6 +286,26 @@ impl ApiClient {
     /// Reads a consistent run snapshot and cursor from `GET /v1/runs/{run_id}`.
     pub async fn get_run(&self, run_id: Uuid) -> Result<SnapshotEnvelope, ClientError> {
         self.get_json(&format!("/v1/runs/{run_id}")).await
+    }
+
+    /// Reads an exact verified report artifact from `GET /v1/runs/{run_id}/artifacts/{ref_id}`.
+    pub async fn get_artifact(
+        &self,
+        run_id: Uuid,
+        ref_id: Uuid,
+    ) -> Result<ContentEnvelope, ClientError> {
+        self.get_json(&format!("/v1/runs/{run_id}/artifacts/{ref_id}"))
+            .await
+    }
+
+    /// Reads an exact pinned evidence snapshot from `GET /v1/runs/{run_id}/evidence/{ref_id}`.
+    pub async fn get_evidence(
+        &self,
+        run_id: Uuid,
+        ref_id: Uuid,
+    ) -> Result<ContentEnvelope, ClientError> {
+        self.get_json(&format!("/v1/runs/{run_id}/evidence/{ref_id}"))
+            .await
     }
 
     /// Opens a single authenticated SSE watch stream for `run_id` starting strictly after `after`.
