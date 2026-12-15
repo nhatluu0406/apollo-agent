@@ -41,6 +41,29 @@ fn write_discovery(root: &std::path::Path, disc: &Discovery) {
         .expect("protected discovery write");
 }
 
+/// Waits until the accept counter is stable (readiness probe accepts race ahead of callers).
+async fn stable_tcp_accept_count(counter: &AtomicUsize) -> usize {
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_millis(750);
+    let mut last = counter.load(Ordering::SeqCst);
+    let mut stable_ticks = 0u32;
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let cur = counter.load(Ordering::SeqCst);
+        if cur == last {
+            stable_ticks += 1;
+            if stable_ticks >= 3 {
+                return cur;
+            }
+        } else {
+            last = cur;
+            stable_ticks = 0;
+        }
+    }
+    counter.load(Ordering::SeqCst)
+}
+
 fn read_discovery_bytes_with_client_sharing(path: &std::path::Path) -> Option<Vec<u8>> {
     use apollo_client::profile::win::{open_file_read_validate, HandleGuard};
     use windows::Win32::Storage::FileSystem::{GetFileSizeEx, ReadFile};
@@ -271,7 +294,7 @@ async fn matrix_10_warm_rediscovery_other_profile_zero_accepts_to_b() {
     .expect("profile b serve");
     let disc_b = profile::read_discovery(&root_b).expect("disc b");
     let profile_b = disc_b.profile_id;
-    let b_after_b_start = b_accepts.load(Ordering::SeqCst);
+    let b_after_b_start = stable_tcp_accept_count(&b_accepts).await;
 
     let svc_a = start_service(&root_a).await.expect("profile a serve");
     let client = ApiClient::connect(&root_a).await.expect("warm connect a");
@@ -297,7 +320,7 @@ async fn matrix_10_warm_rediscovery_other_profile_zero_accepts_to_b() {
         "profile_mismatch"
     );
 
-    let before_rediscovery = b_accepts.load(Ordering::SeqCst);
+    let before_rediscovery = stable_tcp_accept_count(&b_accepts).await;
     let err = client
         .status()
         .await
@@ -321,7 +344,7 @@ async fn matrix_10_warm_rediscovery_other_profile_zero_accepts_to_b() {
         "second status must not connect to profile B"
     );
 
-    let before_direct_b = b_accepts.load(Ordering::SeqCst);
+    let before_direct_b = stable_tcp_accept_count(&b_accepts).await;
     ApiClient::connect(&root_b)
         .await
         .expect("direct connect b")
