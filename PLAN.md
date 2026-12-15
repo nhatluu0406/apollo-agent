@@ -4,7 +4,7 @@ Status: C5.2 accepted offline on `dev/v1.0.0`. X1.1 is next. C5.3 awaits approva
 
 ## Scope and non-goals
 
-The first workflow runs on Windows without a GUI. A person submits one goal, Apollo compares two registered Markdown revisions, and the runtime produces a versioned internal report with independent checks. The normal case has zero decisions. An incomplete case asks once for a required source from existing grants. The portable release also requires Desktop Core and the three CLI agents in X1. The [coverage map](docs/v1-design-coverage.md#remaining-product-decisions) records additional product decisions before release.
+The first workflow runs on Windows without a GUI. A person submits one goal, Apollo compares two registered Markdown revisions, and the runtime produces a versioned internal report with independent checks. The normal case has zero decisions. An incomplete case asks once for a required source from existing grants. Apollo supports two execution modes: installed CLI agents and configured cloud APIs. The portable release targets Desktop Core, the three CLI agents in X1, and at least one qualified cloud API. OpenAI is the first cloud target, with Gemini and DeepSeek explicitly planned. The [coverage map](docs/v1-design-coverage.md#remaining-product-decisions) records release decisions for the additional providers and features.
 
 ## Tracking
 
@@ -64,17 +64,20 @@ After C3. Owns fault injection, the actual CLI/service fixture harness and Windo
 - [x] **C4.2** Qualify headless CLI submission, one necessary decision, Stop, restart, exact reopening and replay without duplicate attempts or reports with `headless_core`.
 - [x] **C4.3** Qualify `0d923f3` with 116 Windows workspace tests and a portable release smoke. The [first hosted Windows run](https://github.com/nhatluu0406/apollo-agent/actions/runs/49607877383/job/152768749768) passed release build, workspace tests and contract checks. LeanLoop doctor failed on checkout line endings. `e94c260` corrects the manifests for LF checkouts. Hosted confirmation of the fix is pending.
 
-### C5. Provider qualification
+### C5. Cloud API qualification
 
-After C4. High risk, sequential. Owns one scoped structured-output adapter. The service owns provider calls and the existing runtime owns verification and publication.
+After C4. High risk, sequential by provider. The service owns cloud calls and credentials, and the runtime verifies and publishes the result. An explicit selection determines the adapter, model and destination for the run. Provider availability and credentials are scoped to their respective connections.
 
 - [x] **C5.1** Select OpenAI Responses with pinned `gpt-5.4-mini-2026-03-17` for offline qualification. The [provider decision](docs/c5-provider-decision.md) and four `provider_fixture` tests were accepted at `44ce93f`. Destination approval and live qualification remain in C5.3. Host-tool adapters wait for X1.
 - [x] **C5.2** Qualify the service-owned OpenAI Responses adapter through loopback replay. Accepted at `2162dd1` with seven `provider_adapter` tests and 26 comparison and recovery tests. Covers scoped input, exact evidence, failure without publication, redaction, CLI Stop and request teardown. The deterministic workflow remains the default.
-- [ ] **C5.3** Run one opt-in Windows smoke with synthetic inputs after the OpenAI destination is approved. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline. X1 can proceed from the offline C5.2 baseline.
+- [ ] **C5.3** Add the service-owned OpenAI HTTPS transport and run-scoped credential handling. Verify the transport and failure paths offline. After destination approval, run one opt-in Windows smoke through the normal service and CLI with synthetic inputs. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline. X1 can proceed from C5.2.
+- [ ] **C5.4** Qualify the Gemini cloud API following C5.3. Review the supported endpoint, model, output capabilities and usage semantics for its intended workflow. Verify offline replay, missing credentials, quota failure, Stop and result checks through service and CLI before an approved synthetic smoke.
+- [ ] **C5.5** Qualify the DeepSeek cloud API following C5.3, with its own endpoint, model, output capability and usage review and service/CLI replay. Verify provider failure, budget handling, Stop and result checks before an approved synthetic smoke. Provide the service capability required by M1 if DeepSeek is selected for Manager or Writer.
+- [ ] **C5.6** After D1 and the selected cloud gates, expose the qualified cloud connections alongside CLI agents. Verify connection and model selection, clear missing-credential and unavailable states, selected destination, usage, and exact results shared by Desktop and CLI. Keep credential storage and provider authentication in the service.
 
 ## Remaining delivery order
 
-Run handoffs sequentially from X1.1 through X1.2, D1, then X1.3–X1.5. Review scope in M1.0, deliver any selected M1.1 and F1 work, then qualify W1 and S1 before R1. If X1.2 awaits a live prerequisite after X1.1 passes, proceed with D1 on the deterministic Core path and resume X1 at the first unchecked item. Keep C5.3 separate from this sequence. Serialize changes to wire types, migrations and effect settlement.
+Run handoffs sequentially from X1.1 through X1.2, D1, then X1.3–X1.5. If X1.2 awaits a live prerequisite after X1.1 passes, proceed with D1 on the deterministic Core path and resume X1 at the first unchecked item. Schedule C5.3 as a separate handoff when ready, and complete the selected cloud gates and C5.6 before R1. Review scope in M1.0, deliver any selected M1.1 and F1 work, then qualify W1 and S1. Sequence a selected Manager provider before M1.1. Serialize changes to wire types, migrations and effect settlement.
 
 ### X1. CLI agents
 
@@ -128,7 +131,7 @@ After W1. High risk, sequential wire/migration ownership. Qualify a deterministi
 
 ### R1. Release
 
-After D1 and X1 acceptance, headless Wiki and schedules, the [remaining scope decisions](docs/v1-design-coverage.md#remaining-product-decisions), and all selected native gates. High risk. Deliver one portable ZIP for the selected Windows target with runnable binaries and an explicit launch entry point. First launch initializes the profile in the sibling `data/` directory. Document supported external CLI versions and sign-in prerequisites.
+After D1, X1, at least one live cloud API and C5.6 acceptance, headless Wiki and schedules, and the [remaining scope decisions](docs/v1-design-coverage.md#remaining-product-decisions). High risk. Deliver one portable ZIP for the selected Windows target with runnable binaries and an explicit launch entry point. First launch initializes the profile in the sibling `data/` directory. Document supported external CLI versions, sign-in prerequisites and cloud connection setup.
 
 - [ ] **R1.1** Extract to a supported local NTFS folder and launch as a standard user from another working directory. Resolve the sibling `data/` root for CLI, runner and Desktop, including WebView2 data. Verify the portable launcher uses an explicit root and creates no Installed Apps registration, Windows service, startup entries or separate Apollo profile. For Desktop, test the documented WebView2 prerequisite and missing-runtime behavior. Verify binary replacement preserves `data/`, and verify backup/restore and rollback across schema changes, diagnostics and exact evidence. Keep schedules paused during restore if included.
 - [ ] **R1.2** Record release evidence, green hosted Windows checks for the exact candidate, and license review for redistributed dependencies, fonts and assets. Confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.

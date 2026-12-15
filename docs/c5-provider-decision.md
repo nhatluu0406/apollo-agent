@@ -6,7 +6,7 @@ Status: Accepted for offline adapter implementation. C5.3 still requires approva
 
 ## 1. Decision Summary
 
-Apollo selects the **OpenAI Responses API** (`POST https://api.openai.com/v1/responses`) with the pinned model snapshot **`gpt-5.4-mini-2026-03-17`** (standard API processing tier) as its single C5 structured-output provider.
+Apollo selected the **OpenAI Responses API** (`POST https://api.openai.com/v1/responses`) with the pinned model snapshot **`gpt-5.4-mini-2026-03-17`** (standard API processing tier) for its first structured-output qualification. The comparison below records the original selection. Gemini and DeepSeek have their own qualification steps in the [cloud API plan](../PLAN.md#c5-cloud-api-qualification).
 
 This choice satisfies the C5.1 eligibility criteria in [PLAN.md](../PLAN.md) and [docs/core-architecture.md](core-architecture.md):
 
@@ -145,4 +145,4 @@ Before C5.3 opt-in smoke may run, the owner must approve:
 ## 8. Next Steps
 
 - **C5.2**: Implement the service-owned OpenAI Responses adapter behind a narrow internal boundary, qualified with replayable local HTTP responses covering authorized pinned input only, unavailability, timeouts, malformed/tool-call/refusal output, redaction, and `Stop` during the call.
-- **C5.3**: After owner approval of the destination in Section 7, run one opt-in Windows smoke with synthetic inputs and record exact report, evidence, checks, and redacted diagnostics.
+- **C5.3**: Add the live HTTPS transport and run-scoped credential handling, with offline transport tests. After owner approval of the destination in Section 7, run one opt-in Windows smoke with synthetic inputs and record exact report, evidence, checks, and redacted diagnostics.
