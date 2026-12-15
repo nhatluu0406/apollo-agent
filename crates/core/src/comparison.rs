@@ -428,22 +428,32 @@ fn first_citation_line<'a>(lines: &[&'a str]) -> (usize, &'a str) {
 }
 
 struct ParsedReportSections<'a> {
-    goal_body: &'a str,
-    sources_body: &'a str,
     summary_body: &'a str,
     differences_body: &'a str,
     citations_body: &'a str,
 }
 
-fn parse_report_sections(text: &str) -> Option<ParsedReportSections<'_>> {
-    let rest = text.strip_prefix("# Comparison Report\n\n## Goal\n\n")?;
-    let (goal_body, rest) = rest.split_once("\n\n## Sources\n\n")?;
-    let (sources_body, rest) = rest.split_once("\n## Summary\n\n")?;
+fn parse_report_sections<'a>(
+    text: &'a str,
+    goal: &str,
+    pinned: &[PinnedSource],
+) -> Option<ParsedReportSections<'a>> {
+    let [left, right] = pinned else {
+        return None;
+    };
+    let expected_sources = format!(
+        "1. `{}` (ref: `{}`, sha256: `{}`)\n2. `{}` (ref: `{}`, sha256: `{}`)\n",
+        left.source_id, left.ref_id, left.sha256, right.source_id, right.ref_id, right.sha256
+    );
+    let rest = text
+        .strip_prefix("# Comparison Report\n\n## Goal\n\n")?
+        .strip_prefix(goal)?
+        .strip_prefix("\n\n## Sources\n\n")?
+        .strip_prefix(&expected_sources)?
+        .strip_prefix("\n## Summary\n\n")?;
     let (summary_body, rest) = rest.split_once("\n## Differences\n\n")?;
     let (differences_body, citations_body) = rest.split_once("\n## Citations\n\n")?;
     Some(ParsedReportSections {
-        goal_body,
-        sources_body: sources_body.trim_end_matches('\n'),
         summary_body: summary_body.trim_end_matches('\n'),
         differences_body: differences_body.trim_end_matches('\n'),
         citations_body: citations_body.trim_end_matches('\n'),
@@ -493,13 +503,15 @@ fn verify_claims_against_pinned(
     if parsed_summary != expected_summary {
         return false;
     }
-    if parsed_summary.shared_lines + parsed_summary.removed_lines != left_lines.len()
-        || parsed_summary.shared_lines + parsed_summary.added_lines != right_lines.len()
+    if left_lines.len().checked_sub(parsed_summary.removed_lines)
+        != Some(parsed_summary.shared_lines)
+        || right_lines.len().checked_sub(parsed_summary.added_lines)
+            != Some(parsed_summary.shared_lines)
     {
         return false;
     }
 
-    let diff_lines: Vec<&str> = sections.differences_body.lines().collect();
+    let diff_lines: Vec<&str> = sections.differences_body.split('\n').collect();
     if diff_lines.len() == 1
         && diff_lines[0] == "No textual differences between the two pinned revisions."
     {
@@ -617,24 +629,9 @@ pub fn verify_staged_comparison(
         && !staged.report_bytes.is_empty()
         && sha256_hex(&staged.report_bytes) == staged.report_sha256;
 
-    let parsed_sections = report_text.and_then(parse_report_sections);
-
-    // Check 3: Required report structure and exact source identity bindings.
-    let structure_ok = match (&parsed_sections, pinned.len() == 2) {
-        (Some(sec), true) => {
-            let expected_sources = format!(
-                "1. `{}` (ref: `{}`, sha256: `{}`)\n2. `{}` (ref: `{}`, sha256: `{}`)",
-                pinned[0].source_id,
-                pinned[0].ref_id,
-                pinned[0].sha256,
-                pinned[1].source_id,
-                pinned[1].ref_id,
-                pinned[1].sha256
-            );
-            sec.goal_body == goal && sec.sources_body == expected_sources
-        }
-        _ => false,
-    };
+    // Match the known goal and source bindings before parsing report sections.
+    let parsed_sections = report_text.and_then(|text| parse_report_sections(text, goal, pinned));
+    let structure_ok = parsed_sections.is_some();
 
     // Check 4: Independent verification of Summary counts and Differences lines against pinned bytes.
     let claims_ok = match (&parsed_sections, revisions_ok) {
@@ -653,7 +650,7 @@ pub fn verify_staged_comparison(
     // Check 5: Independent citation resolution from both staged Markdown and structured citations.
     let citations_ok = match (&parsed_sections, revisions_ok) {
         (Some(sec), true) if !staged.citations.is_empty() => {
-            let md_lines: Vec<&str> = sec.citations_body.lines().collect();
+            let md_lines: Vec<&str> = sec.citations_body.split('\n').collect();
             let mut md_cited_refs = HashSet::new();
             let md_ok = !md_lines.is_empty()
                 && md_lines.iter().all(|line| {
@@ -846,6 +843,20 @@ mod tests {
         assert!(md_same.contains("No textual differences between the two pinned revisions."));
         assert!(
             verify_staged_comparison("Same check", &[left_same, right_same], &staged_same).passed
+        );
+    }
+
+    #[test]
+    fn verifier_preserves_heading_text_and_exact_source_excerpts() {
+        let goal = "Compare these excerpts:\n\n## Sources\n\nCheck both revisions.";
+        let left = sample_pin("old\n\n## Summary\n\ncopy", 0, b"Original\r");
+        let right = sample_pin("new", 1, b"Updated\n");
+        let staged = compare_pinned_sources(goal, &left, &right).unwrap();
+        let verified = verify_staged_comparison(goal, &[left, right], &staged);
+        assert!(
+            verified.passed,
+            "verification failed: {:?}",
+            verified.checks
         );
     }
 
