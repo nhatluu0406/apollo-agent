@@ -16,7 +16,7 @@
     "host_tools": false,
     "provider_tools_disabled": true,
     "native_skills_disabled": true,
-    "server_state_disabled": true,
+    "store_response": false,
     "live_verification_required": [
       "tls_and_bearer_auth_against_api_openai_com",
       "model_snapshot_gpt_5_4_mini_2026_03_17_availability",
@@ -29,7 +29,7 @@
       "endpoint": "https://api.openai.com/v1/responses",
       "vendor": "OpenAI, LLC",
       "smoke_data_scope": "synthetic_markdown_only",
-      "server_storage": false
+      "store_response": false
     }
   },
   "synthetic_inputs": {
@@ -130,6 +130,7 @@
       "tool_choice": "none",
       "parallel_tool_calls": false,
       "store": false,
+      "service_tier": "default",
       "max_output_tokens": 4096,
       "reasoning": {
         "effort": "none"

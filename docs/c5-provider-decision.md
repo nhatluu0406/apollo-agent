@@ -2,7 +2,7 @@
 
 Date: 2026-12-16
 Stage: C5.1 (Provider qualification — decision and offline fixture)
-Status: Recommended for coordinator and owner review (C5.2 adapter implementation and C5.3 live smoke deferred)
+Status: Accepted for offline adapter implementation. C5.3 still requires approval of the destination and synthetic smoke.
 
 ## 1. Decision Summary
 
@@ -28,7 +28,7 @@ All protocol details below were verified against OpenAI's official API documenta
 | Endpoint | `POST https://api.openai.com/v1/responses` | OpenAI Responses API v1 (`POST /v1/responses`) |
 | API Version | REST path `/v1` (no separate version header required; behavioral pinning via dated model snapshot) | OpenAI API reference |
 | Model & Pinned Snapshot | `gpt-5.4-mini-2026-03-17` (alias `gpt-5.4-mini`, released 2026-03-17) | Active on standard API; supports Responses API and Structured Outputs (`strict: true`) |
-| Processing Tier | Standard (`service_tier` omitted or `"default"`) | Avoids EU data residency `fast`/`priority` shutdown scheduled for 2027-01-11 |
+| Processing Tier | Standard (`service_tier: "default"`) | [Responses API request schema](https://developers.openai.com/api/reference/resources/responses/methods/create) |
 | Authentication | `Authorization: Bearer <OPENAI_API_KEY>` (optional `OpenAI-Organization` and `OpenAI-Project` headers for non-project-scoped keys) | `https://platform.openai.com/docs/api-reference/authentication` |
 | Structured Output Mode | `text.format` with `"type": "json_schema"`, `"name": "apollo_comparison_v1"`, `"strict": true`, and strict JSON Schema (`additionalProperties: false`, all properties in `required`) | `https://platform.openai.com/docs/guides/structured-outputs` |
 | Tool / Skill Disablement | `"tools": []`, `"tool_choice": "none"`, `"parallel_tool_calls": false`, `"store": false`, no `previous_response_id`, no built-in/hosted tools | `https://platform.openai.com/docs/api-reference/responses/create` |
@@ -52,7 +52,7 @@ Required headers:
 Required JSON body invariants:
 - `model`: `"gpt-5.4-mini-2026-03-17"`
 - `instructions`: Fixed system prompt instructing the model to compare only the two pinned Markdown inputs and emit JSON conforming to `apollo_comparison_v1`.
-- `input`: Single user message containing only the authorized task goal and the two pinned source texts (bound by `source_id`, `ref_id`, and `sha256`).
+- `input`: Single user message containing only the authorized task goal and two pinned source texts labeled with source IDs and SHA-256 digests. The runtime retains revision references and local paths. The provider cannot supply replacements for these bindings.
 - `text.format`:
   - `type`: `"json_schema"`
   - `name`: `"apollo_comparison_v1"`
@@ -66,13 +66,14 @@ Required JSON body invariants:
 - `tool_choice`: `"none"`
 - `parallel_tool_calls`: `false`
 - `store`: `false`
+- `service_tier`: `"default"`
 - `max_output_tokens`: bounded integer (for example `4096`)
 - `reasoning`: `{ "effort": "none" }` (subject to live verification in C5.3; see Section 6)
 
 ### 3.2 Response Payload and Fail-Closed Rules
 
 A valid response must satisfy all of the following:
-1. HTTP status `200 OK` and `object == "response"` and `status == "completed"`.
+1. HTTP status `200 OK`, `object == "response"`, `status == "completed"`, and `model` matches the pinned snapshot.
 2. `error` is `null` and `incomplete_details` is `null`.
 3. `output` contains only `"type": "message"` items with `role == "assistant"` and `status == "completed"`. Any tool-call item (`function_call`, `web_search_call`, `file_search_call`, `code_interpreter_call`, `shell_call`, `mcp_call`, `computer_call`, or any unknown item type) fails closed immediately.
 4. `output[].content` contains exactly one `"type": "output_text"` item with non-empty `text`. Any `"type": "refusal"` content item or unexpected content type fails closed immediately.
@@ -97,7 +98,7 @@ All non-2xx responses, timeouts, transport errors, and mid-flight `Stop` cancell
 Apollo requires a fail-closed guarantee that neither host tools nor native skills can activate during C5 execution:
 
 1. **No host execution surface**: The OpenAI Responses API is a remote stateless JSON-over-HTTPS endpoint. Unlike CLI adapters, it spawns no local subprocess, cannot read or write the Windows filesystem, cannot execute shell commands, and cannot load local `AGENTS.md`, `SKILL.md`, or extension directories.
-2. **No provider-side tools or skills enabled**: In the Responses API, built-in tools (`web_search`, `file_search`, `code_interpreter`, `shell` containers, `computer_use`, `mcp`, `image_generation`) and custom function tools are opt-in via the request `tools` array. Sending `"tools": []`, `"tool_choice": "none"`, `"parallel_tool_calls": false`, and `"store": false` explicitly disables all tool invocation and server-side state retention.
+2. **No provider-side tools or skills enabled**: The request supplies an empty `tools` array, sets `tool_choice` to `none`, and disables parallel tool calls. Construct the request from a fixed field set and omit conversation and previous-response identifiers. See the [Responses API request schema](https://developers.openai.com/api/reference/resources/responses/methods/create).
 3. **Fail-closed response enforcement**: Even if a misconfigured proxy or upstream regression emits any non-`message` output item (such as `function_call` or `shell_call`) or a `refusal`, Apollo's adapter rejects the response before report rendering or publication.
 
 ## 5. Synthetic Offline Request and Capability Fixture
@@ -110,11 +111,11 @@ What the offline fixture demonstrates:
 
 | Fixture Scenario | Assertion Verified Offline |
 | --- | --- |
-| Capability declaration | Declares `adapter_id: "api:openai-responses"`, pinned model `gpt-5.4-mini-2026-03-17`, `structured_outputs: true`, `host_tools: false`, `provider_tools_disabled: true`, `native_skills_disabled: true`, `server_state_disabled: true`, and explicit `live_verification_required` items. |
+| Capability declaration | Declares `adapter_id: "api:openai-responses"`, pinned model `gpt-5.4-mini-2026-03-17`, `structured_outputs: true`, `host_tools: false`, `provider_tools_disabled: true`, `native_skills_disabled: true`, `store_response: false`, and explicit `live_verification_required` items. |
 | Request invariant check | Validates endpoint `https://api.openai.com/v1/responses`, required `Authorization: Bearer <redacted>` header template, `tools: []`, `tool_choice: "none"`, `parallel_tool_calls: false`, `store: false`, `text.format.type == "json_schema"`, `strict == true`, and that only the two synthetic pinned inputs appear in `input`. |
 | Valid structured-output response | Extracts `output[0].content[0].text`, validates it against the embedded `apollo_comparison_v1` JSON Schema via `jsonschema`, renders canonical report bytes, and confirms the existing unmodified `apollo_core::comparison::verify_staged_comparison` passes all 5 checks (`passed == true`). |
 | Fail-closed tool-call rejection | Confirms a synthetic response containing an unexpected `function_call` item in `output[]` is rejected before rendering or verification. |
-| Fail-closed refusal rejection | Confirms a synthetic response containing a `{"type": "refusal", ...}` content item is rejected before rendering or verification. |
+| Fail-closed refusal and envelope rejection | Confirms a synthetic refusal, wrong snapshot, invalid message role, incomplete status or details, and empty output text are rejected before rendering or verification. |
 | Fail-closed hallucinated claims rejection | Confirms a schema-valid JSON response with fabricated diff counts/lines is caught and rejected (`passed == false`) by the existing unmodified `verify_staged_comparison` (`comparison_claims_valid` fails). |
 | Fail-closed unsafe request rejection | Confirms request validation rejects any request fixture that adds a tool to `tools[]`, sets `tool_choice != "none"`, sets `store != false`, or omits `strict: true`. |
 
@@ -130,7 +131,7 @@ Offline documentation and fixtures cannot prove runtime behavior of the remote s
 
 ## 7. Destination Approval Gate Before C5.3
 
-Per [PLAN.md](../PLAN.md) and [docs/core-architecture.md](core-architecture.md), **no data may leave the Windows host** without explicit owner approval of the external destination.
+Per [PLAN.md](../PLAN.md) and [docs/core-architecture.md](core-architecture.md), sending provider inputs to an external destination requires explicit owner approval of that destination.
 
 Before C5.3 opt-in smoke may run, the owner must approve:
 
@@ -138,6 +139,8 @@ Before C5.3 opt-in smoke may run, the owner must approve:
 - **Model**: `gpt-5.4-mini-2026-03-17` (standard tier)
 - **Data scope**: Synthetic Markdown comparison fixture inputs only (no real project files, no credentials, no local profile paths), sent with `"store": false`
 - **Execution boundary**: Opt-in Windows smoke command only; the default workspace test gate remains 100% offline.
+
+`store: false` disables stored Responses application state for this request. OpenAI documents abuse-monitoring retention separately. Record the project's applicable data controls for the synthetic smoke. Any later use of real project data requires its own authorization. See [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data).
 
 ## 8. Next Steps
 

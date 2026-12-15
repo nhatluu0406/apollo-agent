@@ -76,8 +76,13 @@ fn extract_structured_output_text(resp: &Value) -> Result<&str, String> {
     if resp.get("status").and_then(Value::as_str) != Some("completed") {
         return Err("response status must be \"completed\"".to_string());
     }
-    if !resp.get("error").is_none_or(Value::is_null) {
-        return Err("response error must be null".to_string());
+    if resp.get("error") != Some(&Value::Null)
+        || resp.get("incomplete_details") != Some(&Value::Null)
+    {
+        return Err("response error and incomplete_details must be null".to_string());
+    }
+    if resp.get("model").and_then(Value::as_str) != Some("gpt-5.4-mini-2026-03-17") {
+        return Err("response model must match the pinned snapshot".to_string());
     }
     let output = resp
         .get("output")
@@ -94,6 +99,11 @@ fn extract_structured_output_text(resp: &Value) -> Result<&str, String> {
             .ok_or_else(|| "output item missing type".to_string())?;
         if item_type != "message" {
             return Err(format!("disallowed non-message output item: {item_type}"));
+        }
+        if item.get("role").and_then(Value::as_str) != Some("assistant")
+            || item.get("status").and_then(Value::as_str) != Some("completed")
+        {
+            return Err("output message must be completed and from the assistant".to_string());
         }
         let content = item
             .get("content")
@@ -113,7 +123,8 @@ fn extract_structured_output_text(resp: &Value) -> Result<&str, String> {
             text_out = Some(
                 part.get("text")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| "output_text missing text string".to_string())?,
+                    .filter(|text| !text.trim().is_empty())
+                    .ok_or_else(|| "output_text must contain non-empty text".to_string())?,
             );
         }
     }
@@ -232,7 +243,7 @@ fn c5_1_capabilities_and_request_invariants_pass_offline() {
     assert_eq!(caps["host_tools"], false);
     assert_eq!(caps["provider_tools_disabled"], true);
     assert_eq!(caps["native_skills_disabled"], true);
-    assert_eq!(caps["server_state_disabled"], true);
+    assert_eq!(caps["store_response"], false);
     assert!(
         !caps["live_verification_required"]
             .as_array()
@@ -248,13 +259,31 @@ fn c5_1_capabilities_and_request_invariants_pass_offline() {
     let req = &fixture["valid_request"];
     assert_eq!(req["method"], "POST");
     assert_eq!(req["endpoint"], "https://api.openai.com/v1/responses");
-    assert!(req["headers"]["Authorization"]
-        .as_str()
-        .expect("auth header")
-        .starts_with("Bearer "));
+    assert_eq!(
+        req["headers"]["Authorization"],
+        "Bearer <REDACTED_OPENAI_API_KEY>"
+    );
     assert_eq!(req["body"]["model"], "gpt-5.4-mini-2026-03-17");
+    assert_eq!(req["body"]["service_tier"], "default");
     validate_tool_off_request_invariants(&req["body"])
         .expect("valid_request must satisfy tool-off and strict schema invariants");
+    let (goal, pinned) = load_pinned_sources(&fixture);
+    let [left, right] = pinned.as_slice() else {
+        panic!("fixture must contain exactly two sources");
+    };
+    let expected_input = format!(
+        "Goal: {goal}\n\nSource 1 ({}, sha256={}):\n{}\nSource 2 ({}, sha256={}):\n{}",
+        left.source_id,
+        left.sha256,
+        std::str::from_utf8(&left.bytes).expect("left Markdown source"),
+        right.source_id,
+        right.sha256,
+        std::str::from_utf8(&right.bytes).expect("right Markdown source"),
+    );
+    assert_eq!(
+        req["body"]["input"],
+        serde_json::json!([{ "role": "user", "content": expected_input }])
+    );
 
     // Verify rejected request fixtures fail closed.
     for case in [
@@ -291,7 +320,7 @@ fn c5_1_valid_structured_output_passes_schema_and_independent_verifier() {
     );
 
     let structured: StructuredComparison =
-        serde_json::from_value(parsed_val).expect("deserialize StructuredComparison");
+        serde_json::from_str(text).expect("deserialize StructuredComparison");
     let staged = render_staged_comparison(&goal, &pinned[0], &pinned[1], &structured)
         .expect("render StagedComparison");
 
@@ -302,6 +331,29 @@ fn c5_1_valid_structured_output_passes_schema_and_independent_verifier() {
         verification.checks
     );
     assert_eq!(verification.checks.len(), 5);
+}
+
+#[test]
+fn c5_1_rejects_invalid_response_envelopes() {
+    let fixture = load_fixture();
+    for (pointer, value) in [
+        ("/status", Value::from("incomplete")),
+        ("/model", Value::from("gpt-5.4-mini")),
+        (
+            "/incomplete_details",
+            serde_json::json!({"reason": "max_output_tokens"}),
+        ),
+        ("/output/0/role", Value::from("user")),
+        ("/output/0/status", Value::from("incomplete")),
+        ("/output/0/content/0/text", Value::from("")),
+    ] {
+        let mut response = fixture["valid_response"].clone();
+        *response.pointer_mut(pointer).expect("fixture field") = value;
+        assert!(
+            extract_structured_output_text(&response).is_err(),
+            "accepted invalid field {pointer}"
+        );
+    }
 }
 
 #[test]
@@ -337,7 +389,7 @@ fn c5_1_fail_closed_on_tool_call_refusal_and_hallucinated_claims() {
         "hallucinated fixture is intentionally schema-valid to test independent Core checks"
     );
     let structured: StructuredComparison =
-        serde_json::from_value(parsed_val).expect("deserialize hallucinated StructuredComparison");
+        serde_json::from_str(text).expect("deserialize hallucinated StructuredComparison");
     let staged = render_staged_comparison(&goal, &pinned[0], &pinned[1], &structured)
         .expect("render hallucinated StagedComparison");
 
