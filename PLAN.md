@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C5.2 accepted offline on `dev/v1.0.0`. X1.1 is next. C5.3 awaits approval for a separate live OpenAI smoke. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status: C5.2 accepted offline on `dev/v1.0.0`. Gemini Neon is proposed for X1.1. C5.3a prepares the cloud transport offline, and C5.3 is the live OpenAI gate. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -8,7 +8,13 @@ The first workflow runs on Windows without a GUI. A person submits one goal, Apo
 
 ## Tracking
 
-The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The test commands named below are planned entry points until their owning subtasks land.
+The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask after its verifier passes and Codex accepts the candidate, or after its decision is recorded with a link. A stage passes when the required and selected subtasks and the stage gate pass. Record deferred scope and blocked dependencies without marking those implementation steps complete.
+
+### Handoff and closeout
+
+1. The implementing agent records the candidate SHA, exact verifier results and any blocker in its current `state/reports/<agent>.md`. Send a short verdict and the report path in chat. For Cursor handoffs, run the [Gemini review script](AGENTS.md#work-in-this-repository) against the committed SHA. Codex reviews Gemini's implementation directly and accepts each candidate against the plan.
+2. After each accepted subtask, add the result to `PLAN.md`, keep binding decisions in the relevant contract or docs, and update the current checkpoint. The coordinator clears superseded task briefs, reports, debug logs and disposable fixtures after confirming that their needed evidence is recorded. Retain active evidence, reusable fixtures and research. Keep disposable reports and debug data out of Git.
+3. At stage close, condense the completed steps in the style of C1 and C2. Keep the accepted SHA, verifier and unresolved limits visible. Review the exact staged paths for scratch output or unrelated files. Refresh the single `artifacts/apollo-v1.0.0/` preview when an accepted stage changes runnable behavior and its smoke gate passes. Preserve its `data/` root.
 
 ## Preparation and contract review
 
@@ -68,16 +74,42 @@ After C3. Owns fault injection, the actual CLI/service fixture harness and Windo
 
 After C4. High risk, sequential by provider. The service owns cloud calls and credentials, and the runtime verifies and publishes the result. An explicit selection determines the adapter, model and destination for the run. Provider availability and credentials are scoped to their respective connections.
 
+Reuse one cloud execution path for scoped input, credentials, timeouts, cancellation, diagnostics, usage and verified outcomes. When the second provider lands, extract proven shared behavior from the OpenAI path. Reuse protocol code where the actual API contract is compatible. Add a focused adapter only for demonstrated request, response, authentication or capability differences. Provider-specific gates apply the same contract verifier with the provider's fixtures and live evidence.
+
 - [x] **C5.1** Select OpenAI Responses with pinned `gpt-5.4-mini-2026-03-17` for offline qualification. The [provider decision](docs/c5-provider-decision.md) and four `provider_fixture` tests were accepted at `44ce93f`. Destination approval and live qualification remain in C5.3. Host-tool adapters wait for X1.
 - [x] **C5.2** Qualify the service-owned OpenAI Responses adapter through loopback replay. Accepted at `2162dd1` with seven `provider_adapter` tests and 26 comparison and recovery tests. Covers scoped input, exact evidence, failure without publication, redaction, CLI Stop and request teardown. The deterministic workflow remains the default.
-- [ ] **C5.3** Add the service-owned OpenAI HTTPS transport and run-scoped credential handling. Verify the transport and failure paths offline. After destination approval, run one opt-in Windows smoke through the normal service and CLI with synthetic inputs. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline. X1 can proceed from C5.2.
+- [ ] **C5.3a** Add the service-owned OpenAI HTTPS transport and run-scoped credential handling. Verify bounded requests, identity validation, redaction, Stop and failure handling with a local fixture before enabling live traffic.
+- [ ] **C5.3** After C5.3a and destination approval, run one opt-in Windows smoke through the normal service and CLI with synthetic inputs. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline. X1 can proceed from C5.2.
 - [ ] **C5.4** Qualify the Gemini cloud API following C5.3. Review the supported endpoint, model, output capabilities and usage semantics for its intended workflow. Verify offline replay, missing credentials, quota failure, Stop and result checks through service and CLI before an approved synthetic smoke.
 - [ ] **C5.5** Qualify the DeepSeek cloud API following C5.3, with its own endpoint, model, output capability and usage review and service/CLI replay. Verify provider failure, budget handling, Stop and result checks before an approved synthetic smoke. Provide the service capability required by M1 if DeepSeek is selected for Manager or Writer.
 - [ ] **C5.6** After D1 and the selected cloud gates, expose the qualified cloud connections alongside CLI agents. Verify connection and model selection, clear missing-credential and unavailable states, selected destination, usage, and exact results shared by Desktop and CLI. Keep credential storage and provider authentication in the service.
 
 ## Remaining delivery order
 
-Run handoffs sequentially from X1.1 through X1.2, D1, then X1.3–X1.5. If X1.2 awaits a live prerequisite after X1.1 passes, proceed with D1 on the deterministic Core path and resume X1 at the first unchecked item. Schedule C5.3 as a separate handoff when ready, and complete the selected cloud gates and C5.6 before R1. Review scope in M1.0, deliver any selected M1.1 and F1 work, then qualify W1 and S1. Sequence a selected Manager provider before M1.1. Serialize changes to wire types, migrations and effect settlement.
+1. **X1.1, X1.2** establish the worker contract and prove one real Codex run. If the Codex smoke is waiting on a live prerequisite, D1 can proceed on the deterministic Core path after X1.1 passes.
+2. **D1.0–D1.3** qualify project provisioning and shared reads, build Desktop Core, and exercise a real portable-profile workflow in WebView2.
+3. **X1.3–X1.5** qualify `agy` and Claude Code independently, then expose the three CLI profiles in Desktop. Complete X1.2 before the Agents screen gate.
+4. **C5.3a, C5.3, M1.0, selected C5.4/C5.5, then C5.6** bring up the first cloud provider and settle additional provider and Manager release scope before implementing the selected cloud paths and connecting them in Desktop. If live approval or account access blocks a smoke, deliver the next unblocked scope or headless task and return to the live gate when available.
+5. **Selected M1.1 and F1, then W1 and S1** deliver the approved Manager/Files slices and the Wiki and schedule headless gates. Connect native Wiki and Schedules when selected.
+6. **R1** verifies the fresh portable ZIP and the same candidate on hosted Windows. Run handoffs sequentially and serialize changes to wire types, migrations and effect settlement.
+
+### Proposed agent assignments
+
+Codex coordinates and accepts each deliverable. Cursor implementers include a Gemini review using the repository script. Gemini Neon implementers hand their candidates directly to Codex. A brief may group consecutive subtasks for one agent. Execute and verify one named subtask at a time.
+
+| Subtasks | Proposed lead |
+| --- | --- |
+| X1.1 | Gemini Neon for the worker, capability and permission contract |
+| X1.2–X1.4 | Cursor Composer 2.5 for Windows CLI adapters and process lifecycle |
+| D1.0, D1.2, X1.5 | Claude Sonnet in Cursor for screen mapping and frontend workflows |
+| D1.0a–D1.0b | Gemini Neon for the service contracts, project provisioning and CLI evidence |
+| D1.1, D1.3 | Cursor Composer 2.5 for the native bridge and Windows WebView2 acceptance |
+| C5.3a–C5.5 | Gemini Neon for transport, protocol compatibility and cloud qualification |
+| C5.6 | Claude Sonnet in Cursor for cloud connection and model selection in Desktop |
+| M1.0, M1.1 | Codex with the owner for scope and destination decisions. Gemini Neon for the bounded Manager implementation if selected |
+| F1.1, W1.1–W1.2, S1.1–S1.3 | Gemini Neon for versioned files, Wiki integrity and durable scheduling |
+| W1.3, S1.4 | Claude Sonnet in Cursor for the selected native workflows |
+| R1.1, R1.2 | Cursor Composer 2.5 for portable Windows verification. Codex for candidate acceptance and release coordination |
 
 ### X1. CLI agents
 
@@ -95,6 +127,7 @@ After C4. The deterministic Core flow can qualify independently of C5. Exposing 
 
 - [ ] **D1.0** Freeze the desktop screen contract for Welcome/runner attach, Home, Chat, Inbox, History, reports/evidence and Settings using the [design map](docs/v1-design-coverage.md#screen-and-workflow-map). Give each route a field and operation map, stable IDs, typed loading/empty/error states, permission copy and acceptance journeys. Identify shared reads and keep the layout focused on the goal and actual outcome.
 - [ ] **D1.0a** Qualify the required shared reads for project/source selection, run History and pending decisions through service and CLI before wiring the screens. Extend the [Core API](contracts/v1/api-cli.md) with the smallest compatible contracts. Test scope, pagination where required, empty profiles, stable links and historical or revoked entries.
+- [ ] **D1.0b** Qualify minimum project provisioning from a fresh profile through service and CLI. Let the owner select a local project folder and register Markdown sources under an explicit read grant. Verify scope, revocation, idempotent registration, persistence across restart and a first verified comparison without fixture seeding. Bind the native onboarding flow in D1.2 to this contract.
 - [ ] **D1.1** Build the Tauri 2 shell and typed Rust bridge over the shared client. Verify Rust/renderer payloads against golden examples, profile and ID parity with CLI, attach and version mismatch, cursor resume and snapshot fallback, and window close/reopen while the independent service continues. Keep credentials in Rust, constrain IPC to Core commands and place WebView2 data beneath the selected profile root.
 - [ ] **D1.2** Connect the Desktop Core journeys to real service state. Verify zero decisions for two inputs, a shared Chat/Inbox decision when required, Stop, eligible retry, explicit unavailable and recovery states, and exact History/report/evidence links through direct entry, reload and Back. Verify the scoped picker, command palette, sanitized Markdown and scoped links with renderer tests.
 - [ ] **D1.3** Qualify native Windows WebView2 on a disposable profile. Compare CLI and Desktop IDs after disconnect, restart and reattach. Record keyboard and target-specific focus return, Light/Dark at 720/1024/1180/1280 CSS px, EN/VI operational copy and local date/time, native Telex/VNI, contrast and NVDA reading order. Portable bundle acceptance follows in R1.
@@ -133,5 +166,5 @@ After W1. High risk, sequential wire/migration ownership. Qualify a deterministi
 
 After D1, X1, at least one live cloud API and C5.6 acceptance, headless Wiki and schedules, and the [remaining scope decisions](docs/v1-design-coverage.md#remaining-product-decisions). High risk. Deliver one portable ZIP for the selected Windows target with runnable binaries and an explicit launch entry point. First launch initializes the profile in the sibling `data/` directory. Document supported external CLI versions, sign-in prerequisites and cloud connection setup.
 
-- [ ] **R1.1** Extract to a supported local NTFS folder and launch as a standard user from another working directory. Resolve the sibling `data/` root for CLI, runner and Desktop, including WebView2 data. Verify the portable launcher uses an explicit root and creates no Installed Apps registration, Windows service, startup entries or separate Apollo profile. For Desktop, test the documented WebView2 prerequisite and missing-runtime behavior. Verify binary replacement preserves `data/`, and verify backup/restore and rollback across schema changes, diagnostics and exact evidence. Keep schedules paused during restore if included.
+- [ ] **R1.1** Extract to a supported local NTFS folder and launch as a standard user from another working directory. Resolve the sibling `data/` root for CLI, runner and Desktop, including WebView2 data. Register a project and produce the first verified result from a fresh profile. Verify the portable launcher uses an explicit root and creates no Installed Apps registration, Windows service, startup entries or separate Apollo profile. Test the documented WebView2 prerequisite and missing-runtime behavior. Verify binary replacement preserves `data/`, and verify backup/restore and rollback across schema changes, diagnostics and exact evidence. Keep schedules paused during restore.
 - [ ] **R1.2** Record release evidence, green hosted Windows checks for the exact candidate, and license review for redistributed dependencies, fonts and assets. Confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
