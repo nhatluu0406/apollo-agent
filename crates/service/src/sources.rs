@@ -152,11 +152,27 @@ pub fn target_artifact_is_proven_absent(data_root: &Path, storage_rel_path: &str
         return false;
     }
 
-    let full = data_root.join(rel);
-    match std::fs::symlink_metadata(&full) {
-        Ok(_) => false,
-        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+    // symlink_metadata protects only the last component of each lookup.
+    let mut path = data_root.to_path_buf();
+    let mut components = rel.components().peekable();
+    while let Some(component) = components.next() {
+        path.push(component.as_os_str());
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(err) => return err.kind() == std::io::ErrorKind::NotFound,
+        };
+        if components.peek().is_none() || !metadata.is_dir() || metadata.is_symlink() {
+            return false;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes() & win::FILE_ATTR_REPARSE != 0 {
+                return false;
+            }
+        }
     }
+    false
 }
 
 /// Re-attests a published destination artifact under `<data_root>/artifacts/`:

@@ -15,6 +15,35 @@ use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use uuid::Uuid;
 
+#[cfg(windows)]
+#[test]
+fn artifact_absence_requires_regular_parent_directories() {
+    use apollo_service::sources::target_artifact_is_proven_absent;
+
+    let profile = TempDir::new().expect("profile fixture");
+    let other = TempDir::new().expect("empty junction destination");
+    let artifacts = profile.path().join("artifacts");
+    std::fs::create_dir(&artifacts).expect("create artifacts directory");
+    let relative = "artifacts/attempt/report.md";
+    assert!(target_artifact_is_proven_absent(profile.path(), relative));
+
+    let junction = artifacts.join("attempt");
+    let result = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(other.path())
+        .output()
+        .expect("create fixture junction");
+    assert!(
+        result.status.success(),
+        "mklink failed: {:?}",
+        result.stderr
+    );
+    let classified_as_absent = target_artifact_is_proven_absent(profile.path(), relative);
+    std::fs::remove_dir(&junction).expect("remove fixture junction");
+    assert!(!classified_as_absent);
+}
+
 fn decode_content_bytes(content: &Content) -> Vec<u8> {
     assert_eq!(content.encoding, "base64");
     base64::engine::general_purpose::STANDARD
@@ -142,6 +171,18 @@ async fn effect_recovery_child_worker() {
     std::future::pending::<()>().await;
 }
 
+struct CrashChild(Child);
+
+impl Drop for CrashChild {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 struct CrashHarness {
     _tmp: TempDir,
     data_root: PathBuf,
@@ -180,9 +221,9 @@ impl CrashHarness {
         }
     }
 
-    fn spawn_child(&self, crash_point: &str) -> Child {
+    fn spawn_child(&self, crash_point: &str) -> CrashChild {
         let exe = std::env::current_exe().expect("current test exe");
-        Command::new(exe)
+        let child = Command::new(exe)
             .args(["--exact", "effect_recovery_child_worker", "--nocapture"])
             .env(ENV_CHILD_MODE, "1")
             .env(ENV_DATA_ROOT, &self.data_root)
@@ -190,26 +231,26 @@ impl CrashHarness {
             .env(ENV_SYNC_DIR, &self.sync_dir)
             .env(ENV_CRASH_POINT, crash_point)
             .spawn()
-            .expect("spawn child worker")
+            .expect("spawn child worker");
+        CrashChild(child)
     }
 
-    async fn wait_for_ready(&self, child: &mut Child) {
+    async fn wait_for_ready(&self, child: &mut CrashChild) {
         let ready = self.sync_dir.join("ready.flag");
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
             if ready.exists() {
                 return;
             }
-            if let Some(status) = child.try_wait().expect("poll child") {
+            if let Some(status) = child.0.try_wait().expect("poll child") {
                 panic!("child exited prematurely before ready: {status}");
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        let _ = child.kill();
         panic!("timed out waiting for child service ready");
     }
 
-    async fn wait_for_pause(&self, child: &mut Child) -> PausedMarker {
+    async fn wait_for_pause(&self, child: &mut CrashChild) -> PausedMarker {
         let paused = self.sync_dir.join("paused.json");
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
@@ -217,18 +258,17 @@ impl CrashHarness {
                 let raw = std::fs::read(&paused).expect("read paused marker");
                 return serde_json::from_slice(&raw).expect("parse paused marker");
             }
-            if let Some(status) = child.try_wait().expect("poll child") {
+            if let Some(status) = child.0.try_wait().expect("poll child") {
                 panic!("child exited prematurely before pause marker: {status}");
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        let _ = child.kill();
         panic!("timed out waiting for child pause marker");
     }
 
-    fn kill_child_abruptly(mut child: Child) {
-        child.kill().expect("abruptly kill child process");
-        let status = child.wait().expect("wait for killed child");
+    fn kill_child_abruptly(mut child: CrashChild) {
+        child.0.kill().expect("abruptly kill child process");
+        let status = child.0.wait().expect("wait for killed child");
         assert!(
             !status.success(),
             "abruptly terminated child must exit non-zero, got {status}"
