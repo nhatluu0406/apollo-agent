@@ -182,14 +182,16 @@ async fn run_watch(
         Ok(v) => v,
         Err(code) => return Ok(code),
     };
-    let start_after = match after {
-        Some(cursor) => cursor,
-        None => client.get_run(run_id).await?.data.cursor_seq,
-    };
-    let mut watcher = client.watch_run(run_id, Some(start_after));
-    while let Some(item) = watcher.next_item().await? {
-        if let WatchItem::Event(ev) = item {
-            println!("{}", serde_json::to_string(&DataEnvelope { data: ev })?);
+    let mut watcher = client.watch_run(run_id, after);
+    loop {
+        match watcher.next_item().await {
+            Ok(Some(item)) => {
+                if let WatchItem::Event(ev) = item {
+                    println!("{}", serde_json::to_string(&DataEnvelope { data: ev })?);
+                }
+            }
+            Ok(None) => break,
+            Err(err) => return Ok(map_client_error(&err)),
         }
     }
     Ok(ExitCode::SUCCESS)

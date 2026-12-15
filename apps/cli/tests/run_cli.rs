@@ -318,6 +318,50 @@ async fn wait_returns_typed_exits_for_cancelled_and_succeeded() {
 }
 
 #[tokio::test]
+async fn watch_missing_run_and_invalid_cursor_typed_failures() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("watch-err-profile");
+    let service = start_service(&root).await.unwrap();
+    register_default_grants(&service);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let missing = Uuid::new_v4();
+    let not_found = apollo_cmd(&root, &["watch", &missing.to_string()]).await;
+    assert_eq!(not_found.status.code(), Some(5));
+
+    let submit = apollo_cmd(
+        &root,
+        &[
+            "submit",
+            "--project",
+            "policies",
+            "--goal",
+            "Invalid cursor",
+            "--source",
+            "policy-old",
+            "--source",
+            "policy-new",
+            "--key",
+            "c24.cli.watch.cursor:001",
+        ],
+    )
+    .await;
+    assert!(submit.status.success());
+    let run_id: Uuid = serde_json::from_slice::<serde_json::Value>(&submit.stdout).unwrap()["data"]
+        ["run_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let bad_cursor = apollo_cmd(&root, &["watch", &run_id.to_string(), "--after", "99999"]).await;
+    assert_eq!(bad_cursor.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad_cursor.stderr).contains("invalid_cursor"));
+
+    service.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn show_missing_run_typed_failure() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("missing-profile");

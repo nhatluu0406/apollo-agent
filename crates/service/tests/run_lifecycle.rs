@@ -45,11 +45,32 @@ fn register_default_grants(svc: &RunningService) {
         .unwrap();
 }
 
+fn ensure_apollo_cli_built() {
+    let status = std::process::Command::new("cargo")
+        .args(["build", "-p", "apollo-cli", "--bin", "apollo"])
+        .status()
+        .expect("spawn cargo build for apollo CLI");
+    assert!(
+        status.success(),
+        "cargo build -p apollo-cli --bin apollo failed"
+    );
+}
+
 fn apollo_bin() -> std::path::PathBuf {
     if let Ok(path) = std::env::var("CARGO_BIN_EXE_apollo") {
         return path.into();
     }
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/apollo.exe")
+    let profile = std::env::var("PROFILE").unwrap_or_else(|_| "debug".into());
+    let target_dir = std::env::var("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target")
+        });
+    target_dir.join(profile).join(if cfg!(windows) {
+        "apollo.exe"
+    } else {
+        "apollo"
+    })
 }
 
 async fn apollo(root: &std::path::Path, args: &[&str]) -> std::process::Output {
@@ -64,6 +85,7 @@ async fn apollo(root: &std::path::Path, args: &[&str]) -> std::process::Output {
 
 #[tokio::test]
 async fn c24_cli_run_lifecycle_gate() {
+    ensure_apollo_cli_built();
     let dir = tempdir().unwrap();
     let root = dir.path().join("c24-gate");
     let service = start_service(&root).await.unwrap();
