@@ -1,6 +1,6 @@
 # Apollo v1 Core architecture draft
 
-The [Core v1 API/CLI contract](../contracts/v1/api-cli.md) governs the first headless comparison workflow. The [implementation plan](../PLAN.md) sets delivery order. The [Core plan review](core-plan-review.md) and [v0 architecture review](v0-architecture-review.md) record provenance.
+The [Core v1 API/CLI contract](../contracts/v1/api-cli.md) governs the first headless comparison workflow. The [implementation plan](../PLAN.md) sets delivery order. The [design coverage map](v1-design-coverage.md) traces later runtime and native boundaries. The [Core plan review](core-plan-review.md) and [v0 architecture review](v0-architecture-review.md) record provenance.
 
 ## Ownership and entry points
 

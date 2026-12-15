@@ -1,10 +1,10 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C5.2 accepted offline on `dev/v1.0.0`. X1.1 is the next agent integration subtask. C5.3 awaits approval for a separate live OpenAI smoke. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference.
+Status: C5.2 accepted offline on `dev/v1.0.0`. X1.1 is next. C5.3 awaits approval for a separate live OpenAI smoke. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
-Prove one complete workflow on Windows without a GUI process. A person submits one goal, Apollo compares two registered Markdown revisions, and the runtime produces a versioned internal report with independent checks. The normal case has zero decisions. A deliberately incomplete case asks once for a required source from existing grants. Develop in release order, with later capabilities gated individually. Broad filesystem writes, arbitrary shell, Labs, worker fan-out, cross-provider fallback, skill installation, MCP, Office, voice, and channels are outside Core.
+The first workflow runs on Windows without a GUI. A person submits one goal, Apollo compares two registered Markdown revisions, and the runtime produces a versioned internal report with independent checks. The normal case has zero decisions. An incomplete case asks once for a required source from existing grants. The portable release also requires Desktop Core and the three CLI agents in X1. The [coverage map](docs/v1-design-coverage.md#remaining-product-decisions) records additional product decisions before release.
 
 ## Tracking
 
@@ -72,49 +72,63 @@ After C4. High risk, sequential. Owns one scoped structured-output adapter. The 
 - [x] **C5.2** Qualify the service-owned OpenAI Responses adapter through loopback replay. Accepted at `2162dd1` with seven `provider_adapter` tests and 26 comparison and recovery tests. Covers scoped input, exact evidence, failure without publication, redaction, CLI Stop and request teardown. The deterministic workflow remains the default.
 - [ ] **C5.3** Run one opt-in Windows smoke with synthetic inputs after the OpenAI destination is approved. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline. X1 can proceed from the offline C5.2 baseline.
 
-## Later slices
+## Remaining delivery order
 
-### D1. Desktop Core
-
-After C4. The deterministic Core flow can qualify independently of C5. Exposing the live C5 provider requires C5.3 acceptance. The Agents screen depends on the X1 service and CLI gates. Desktop owns `apps/desktop/` and its screen contract. Shared read API changes must be sequenced with other Core changes.
-
-- [ ] **D1.0** Map Home/submit, run details, decision, History, report/evidence and runner status to the [Core API](contracts/v1/api-cli.md) in a desktop screen contract. Record route inputs, durable IDs, errors, acceptance journeys and local theme/language preferences. The current API opens runs by ID and accepts registered source IDs. A shared History list or source picker needs dedicated read operations. If the approved journeys require either, review the smallest contract addition and qualify it through CLI and service tests before connecting the screen. Use [Claude's design](docs/v0-design-review.md) as the UX reference.
-- [ ] **D1.1** Build the Tauri 2 shell and typed Rust bridge over the shared client. Verify Rust/renderer payloads against golden examples, profile and ID parity with CLI, attach and version mismatch, cursor resume and snapshot fallback, and window close/reopen while the independent service continues. Keep credentials in Rust, constrain IPC to Core commands and place WebView2 data beneath the selected profile root.
-- [ ] **D1.2** Connect the Desktop Core journeys to real service state. Verify zero decisions for two inputs, one same-run decision when required, Stop and eligible retry, explicit runner-unavailable and recovery states, and exact report/evidence links through direct entry, reload and Back. Verify sanitized Markdown and scoped link handling with renderer tests.
-- [ ] **D1.3** Qualify the native Windows WebView2 app on a disposable profile. Run the same journeys against the real service and compare exact CLI and Desktop IDs after disconnect, restart and reattach. Record automated results and human checks for keyboard/focus return, Light/Dark at 720/1024/1180/1280 CSS px and EN/VI input, including native Telex/VNI. Portable bundle acceptance follows in R1.
-
-### W1. Wiki
-
-After C4. High risk, sequential wire/migration ownership.
-
-- [ ] **W1.1** Define scoped Markdown ownership, source and evidence retention pins, optimistic external-edit checks and restore semantics.
-- [ ] **W1.2** Qualify CLI/service writes, cross-project denial, protection of user-authored text, restart and restore-as-new.
-- [ ] **W1.3** If native Wiki is selected, integrate it after W1.2 and the Desktop Core gate. Verify exact topic revisions and citations, conflict recovery and restore-as-new in WebView2.
-
-### S1. Schedules
-
-After C4. High risk, sequential wire/migration ownership.
-
-- [ ] **S1.1** Define versioned standing policies and durable occurrences with stable submit keys and unattended decision behavior.
-- [ ] **S1.2** Run fake-clock checks for overlap, DST, missed work, claim/dispatch interruption, unexpected decisions, duplicate ticks, restart, Pause, Stop occurrence and restore-paused.
-- [ ] **S1.3** Prove two exact occurrence reports with GUI closed and runner active before enabling native schedules.
-- [ ] **S1.4** If native schedules are selected, integrate them after S1.3 and the Desktop Core gate. Verify runner status, Pause/Resume versus Stop of an occurrence, missed-run behavior and exact occurrence links in WebView2.
+Run handoffs sequentially from X1.1 through X1.2, D1, then X1.3–X1.5. Review scope in M1.0, deliver any selected M1.1 and F1 work, then qualify W1 and S1 before R1. If X1.2 awaits a live prerequisite after X1.1 passes, proceed with D1 on the deterministic Core path and resume X1 at the first unchecked item. Keep C5.3 separate from this sequence. Serialize changes to wire types, migrations and effect settlement.
 
 ### X1. CLI agents
 
 After C5.2 and Core cancellation qualification. High risk, sequential. Codex CLI, Antigravity (`agy`) and Claude Code are v1.0.0 release requirements, as described by the [v0 architecture](artifacts/apollo-v0/docs/apollo-v0/ARCHITECTURE.md) and [agent decisions](artifacts/apollo-v0/docs/apollo-v0/DECISIONS.md). The service owns execution and policy. The CLI and Desktop share the agent and run contracts. Full Manager routing, provider fallback, Labs, skill installation and MCP have separate scope and acceptance decisions.
 
-- [ ] **X1.1** Freeze the worker and agent contract before live execution. Record supported protocol and capability evidence per CLI, installed/sign-in status, approved destinations, project grants, per-run native tool and skill controls, usage/admission, normalized events, receipts and Windows process supervision. Verify schema examples and offline transcripts for access denial, missing login, unknown capability, Stop and restart. Record any tool boundary that blocks a live adapter.
+- [ ] **X1.1** Freeze the worker and agent contracts before live execution. Record per-CLI protocol, capability, version and sign-in evidence, effective grants and approved destinations, per-run native tool and skill controls, normalized events, exact receipts, usage/admission and Windows process supervision. Verify schema examples and offline transcripts for missing login, unknown capability, timeout, access denial, cap reservation/reconciliation, Stop and restart. Record unsupported controls and block affected capabilities. Confirm global CLI configuration is preserved.
 - [ ] **X1.2** Qualify Codex CLI as Coder. Run a synthetic scoped goal through the Apollo service and CLI on Windows. Verify detected version and sign-in, approved data scope, process-tree Stop, independent result checks and exact evidence after reconnect or restart.
 - [ ] **X1.3** Qualify Antigravity (`agy`) as Researcher against the same Windows service and CLI gate with its own protocol, sign-in and usage evidence. Verify a scoped research goal and exact source citations. A Gemini CLI run cannot substitute for `agy` evidence.
 - [ ] **X1.4** Qualify Claude Code as Reviewer against the same Windows service and CLI gate with its own protocol, sign-in and usage evidence. Verify scoped review and checked findings with exact evidence.
-- [ ] **X1.5** Connect the native Agents screen after D1 and X1.2–X1.4. Verify in WebView2 that each of the three profiles shows service-reported availability, submits to the selected adapter and reopens the same attempt and evidence as the CLI.
+- [ ] **X1.5** Connect Agents, direct selection and usage after D1 and X1.2–X1.4. Verify in WebView2 that each profile shows service-reported availability, uses the selected adapter, exposes actual or explicitly estimated/unknown usage, and reopens the same attempt and evidence as the CLI. Exercise disconnected, not signed in, incompatible and quota-blocked cases.
+
+### D1. Desktop Core
+
+After C4. The deterministic Core flow can qualify independently of C5. Exposing the live C5 provider requires C5.3 acceptance. The Agents screen depends on the X1 service and CLI gates. Desktop owns `apps/desktop/` and its screen contract. Shared read API changes must be sequenced with other Core changes.
+
+- [ ] **D1.0** Freeze the desktop screen contract for Welcome/runner attach, Home, Chat, Inbox, History, reports/evidence and Settings using the [design map](docs/v1-design-coverage.md#screen-and-workflow-map). Give each route a field and operation map, stable IDs, typed loading/empty/error states, permission copy and acceptance journeys. Identify shared reads and keep the layout focused on the goal and actual outcome.
+- [ ] **D1.0a** Qualify the required shared reads for project/source selection, run History and pending decisions through service and CLI before wiring the screens. Extend the [Core API](contracts/v1/api-cli.md) with the smallest compatible contracts. Test scope, pagination where required, empty profiles, stable links and historical or revoked entries.
+- [ ] **D1.1** Build the Tauri 2 shell and typed Rust bridge over the shared client. Verify Rust/renderer payloads against golden examples, profile and ID parity with CLI, attach and version mismatch, cursor resume and snapshot fallback, and window close/reopen while the independent service continues. Keep credentials in Rust, constrain IPC to Core commands and place WebView2 data beneath the selected profile root.
+- [ ] **D1.2** Connect the Desktop Core journeys to real service state. Verify zero decisions for two inputs, a shared Chat/Inbox decision when required, Stop, eligible retry, explicit unavailable and recovery states, and exact History/report/evidence links through direct entry, reload and Back. Verify the scoped picker, command palette, sanitized Markdown and scoped links with renderer tests.
+- [ ] **D1.3** Qualify native Windows WebView2 on a disposable profile. Compare CLI and Desktop IDs after disconnect, restart and reattach. Record keyboard and target-specific focus return, Light/Dark at 720/1024/1180/1280 CSS px, EN/VI operational copy and local date/time, native Telex/VNI, contrast and NVDA reading order. Portable bundle acceptance follows in R1.
+
+### M1. Manager and delegation
+
+After X1. High risk. Claude's default proposal is DeepSeek for Manager and Writer. Qualify a bounded delegation path before considering concurrency or fallback.
+
+- [ ] **M1.0** Review the [remaining release decisions](docs/v1-design-coverage.md#remaining-product-decisions) with the owner. Draft an executable fixture for one goal with two ordered agent steps, inherited grants, bounded spend, cancellation and one checked outcome with linked receipts. Verify that the proposed plan cannot widen scope or change destination. Record whether the bounded Manager enters v1.0.0 and which adapter and destination it uses.
+- [ ] **M1.1** If approved for this release, qualify the two-step Manager fixture through service and CLI, then one native result journey. Verify that a direct selection preserves the chosen agent, an exception uses one durable decision, and Stop/restart retains parent and child evidence without duplicating effects.
+
+### F1. Project Files and follow-ups
+
+After D1.0a and the additional release-scope decision. Sequential ownership of scoped file reads and writes. D1 already opens exact run artifacts.
+
+- [ ] **F1.1** If selected, qualify authorized project tree/read and text/Markdown edits through CLI/service with exact revisions, optimistic conflicts, preservation of originals and explicit export destination. Verify a follow-up starts from the chosen revision and creates a new checked output version. Gate native file browsing, editing and follow-up on those tests. Office/PDF and OnlyOffice have separate release decisions.
+
+### W1. Wiki
+
+After D1 and X1. High risk, sequential wire/migration ownership. Use F1's file contract if general file editing or external reconciliation is selected.
+
+- [ ] **W1.1** Define scoped Markdown ownership, source and evidence retention pins, optimistic external-edit checks and restore semantics.
+- [ ] **W1.2** Qualify CLI/service scoped ingest, query and audit, cross-project denial, conflict detection, protection of user-authored text, restart and restore-as-new. Check that an exact historical topic retains its own citations after edits and restores.
+- [ ] **W1.3** If native Wiki is selected, integrate it after W1.2 and the Desktop Core gate. Verify exact topic revisions and citations, conflict recovery and restore-as-new in WebView2.
+
+### S1. Schedules
+
+After W1. High risk, sequential wire/migration ownership. Qualify a deterministic scheduled goal first, then enable scheduled Wiki audit against the accepted W1.2 operations.
+
+- [ ] **S1.1** Define versioned standing policies and durable occurrences with stable submit keys and unattended decision behavior.
+- [ ] **S1.2** Run fake-clock checks for overlap, DST, missed work, claim/dispatch interruption, unexpected decisions, duplicate ticks, restart, Pause, Stop occurrence and restore-paused.
+- [ ] **S1.3** Prove two exact occurrence reports with GUI closed and runner active before enabling native schedules.
+- [ ] **S1.4** If native schedules are selected, integrate Agenda and Home catch-up after S1.3 and D1. Verify runner status, Pause/Resume versus Stop of an occurrence, missed-run behavior and exact occurrence links in WebView2.
 
 ### R1. Release
 
-After agreement on stable scope, X1 acceptance and all other selected feature/native gates. High risk. Deliver one portable ZIP for the selected Windows target. The bundle contains runnable binaries and an explicit launch entry point. It creates local profile data on first launch and ships without a populated profile. Document supported external CLI versions and sign-in prerequisites.
+After D1 and X1 acceptance, headless Wiki and schedules, the [remaining scope decisions](docs/v1-design-coverage.md#remaining-product-decisions), and all selected native gates. High risk. Deliver one portable ZIP for the selected Windows target with runnable binaries and an explicit launch entry point. First launch initializes the profile in the sibling `data/` directory. Document supported external CLI versions and sign-in prerequisites.
 
 - [ ] **R1.1** Extract to a supported local NTFS folder and launch as a standard user from another working directory. Resolve the sibling `data/` root for CLI, runner and Desktop, including WebView2 data. Verify the portable launcher uses an explicit root and creates no Installed Apps registration, Windows service, startup entries or separate Apollo profile. For Desktop, test the documented WebView2 prerequisite and missing-runtime behavior. Verify binary replacement preserves `data/`, and verify backup/restore and rollback across schema changes, diagnostics and exact evidence. Keep schedules paused during restore if included.
-- [ ] **R1.2** Record release evidence and confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
-
-Run the current implementation handoffs sequentially. Serialize changes to shared wire types, migrations and journal semantics.
+- [ ] **R1.2** Record release evidence, green hosted Windows checks for the exact candidate, and license review for redistributed dependencies, fonts and assets. Confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.

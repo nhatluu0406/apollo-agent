@@ -2,7 +2,7 @@
 
 - Runtime: independent, Windows-first Rust modular monolith. SQLite holds durable runtime state. Exact artifacts and evidence have stable revision references.
 - Clients: CLI and the Tauri 2 Rust bridge use the same authenticated, versioned loopback API. WebView2 presents runtime state through the bridge.
-- Design: the [Claude handoff](artifacts/apollo-v0/README.md) is the offline UX reference. Put accepted behavior and screen contracts in `docs/` and production UI in `apps/desktop/` when its gate passes.
+- Design: use the [Claude handoff](artifacts/apollo-v0/README.md) as the offline UX reference and the [coverage map](docs/v1-design-coverage.md) for feature ownership. Put accepted behavior and screen contracts in `docs/` and production UI in `apps/desktop/` when its gate passes.
 - Development workflow: LeanLoop tier 0 and 1, installed from upstream commit `8442e9e9e3f567c980aceb244294c786d6f376b8` (`1.0.0-rc.1` with later installer, skill sync, and doctor fixes). Verify with `python scripts/leanloop/doctor.py --strict`.
 
 ## Project layout
