@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -689,6 +689,214 @@ async fn v2_profile_upgrades_cleanly_to_v3_and_preserves_admission_receipts() {
     assert!(replay.data.replayed);
     assert_eq!(replay.data.task_id, task_id);
     assert_eq!(replay.data.run_id, run_id);
+
+    shutdown_with_deadline(svc).await;
+}
+
+#[tokio::test]
+async fn watch_at_already_consumed_terminal_cursor_completes_with_zero_events() {
+    let (_tmp, root) = test_profile_dir("watch-terminal-cursor");
+    let disconnect_after = Arc::new(AtomicI64::new(0));
+    let svc = start_service_with_metrics(
+        &root,
+        ListenerMetrics {
+            fixture_hooks: FixtureHooks {
+                watch_disconnect_after_seq: Some(Arc::clone(&disconnect_after)),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("start service");
+    svc.store.register_fixture_project("policies").unwrap();
+    svc.store
+        .register_fixture_source("policies", "policy-old", None)
+        .unwrap();
+    svc.store
+        .register_fixture_source("policies", "policy-new", None)
+        .unwrap();
+
+    let client = ApiClient::connect(&root).await.expect("connect");
+    let run_id = client
+        .submit_task("c22.term.cursor:001", &sample_submit())
+        .await
+        .expect("submit")
+        .data
+        .run_id;
+
+    // Stop the queued run so it settles at cursor_seq = 2 (cancelled).
+    let stopped = client.stop_run(run_id).await.expect("stop queued").data;
+    assert_eq!(stopped.state, RunState::Cancelled);
+    assert_eq!(stopped.cursor_seq, 2);
+
+    // 1. watch_from_snapshot on the terminal snapshot completes immediately with zero events.
+    let mut watcher_from_snap = client.watch_from_snapshot(&stopped);
+    let first = tokio::time::timeout(Duration::from_secs(5), watcher_from_snap.next_item())
+        .await
+        .expect("watch_from_snapshot timeout")
+        .expect("watch_from_snapshot must not error on empty terminal stream");
+    assert!(first.is_none());
+    assert!(watcher_from_snap.is_terminal());
+    assert_eq!(watcher_from_snap.last_applied_seq(), 2);
+
+    // 2. Explicit after=2 on the terminal run also completes cleanly with zero events.
+    let mut watcher_explicit = client.watch_run(run_id, Some(2));
+    let first_explicit = tokio::time::timeout(Duration::from_secs(5), watcher_explicit.next_item())
+        .await
+        .expect("watch_run(after=2) timeout")
+        .expect("watch_run(after=2) must not error on empty terminal stream");
+    assert!(first_explicit.is_none());
+    assert!(watcher_explicit.is_terminal());
+    assert_eq!(watcher_explicit.last_applied_seq(), 2);
+
+    // 3. Disconnect BEFORE the final cursor (after seq 1 when terminal cursor is 2) MUST replay seq 2.
+    disconnect_after.store(1, Ordering::SeqCst);
+    let mut watcher_replay = client.watch_run(run_id, Some(0));
+    let mut seqs = Vec::new();
+    while let Some(item) = tokio::time::timeout(Duration::from_secs(5), watcher_replay.next_item())
+        .await
+        .expect("replay timeout")
+        .expect("replay error")
+    {
+        match item {
+            WatchItem::Event(ev) => seqs.push(ev.seq),
+            WatchItem::SnapshotRefreshed(s) => panic!("unexpected refresh: {s:?}"),
+        }
+    }
+    assert_eq!(disconnect_after.load(Ordering::SeqCst), 0);
+    assert_eq!(seqs, vec![1, 2]);
+    assert!(watcher_replay.is_terminal());
+
+    shutdown_with_deadline(svc).await;
+}
+
+#[tokio::test]
+async fn wait_for_run_continues_watching_when_waiting_event_races_with_concurrent_resume() {
+    let (_tmp, root) = test_profile_dir("wait-for-run-race");
+    let get_run_counter = Arc::new(AtomicUsize::new(0));
+    let svc = start_service_with_metrics(
+        &root,
+        ListenerMetrics {
+            fixture_hooks: FixtureHooks {
+                get_run_counter: Some(Arc::clone(&get_run_counter)),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("start service");
+    svc.store.register_fixture_project("policies").unwrap();
+    svc.store
+        .register_fixture_source("policies", "policy-old", None)
+        .unwrap();
+    svc.store
+        .register_fixture_source("policies", "policy-new", None)
+        .unwrap();
+
+    let client = ApiClient::connect(&root).await.expect("connect");
+    let run_id = client
+        .submit_task("c22.wait.race:001", &sample_submit())
+        .await
+        .expect("submit")
+        .data
+        .run_id;
+
+    // Start wait_for_run while run is queued (seq 1).
+    let client_wait = client.clone();
+    let wait_handle = tokio::spawn(async move { client_wait.wait_for_run(run_id).await });
+
+    // Wait deterministically until wait_for_run completes its initial GET /v1/runs/{run_id}.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while get_run_counter.load(Ordering::SeqCst) < 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("initial get_run should execute");
+
+    // Advance queued -> running (2) -> waiting_for_input (3) -> running (4) atomically in sequence
+    // so the SSE stream delivers the waiting_for_input event (seq 3), triggering wait_for_run's
+    // follow-up GET, which observes the already-resumed active Running snapshot (seq 4).
+    svc.store
+        .transition_run(
+            run_id,
+            RunState::Running,
+            EventKind::StateChanged,
+            None,
+            None,
+        )
+        .unwrap();
+    let decision = DecisionPrompt {
+        decision_id: Uuid::new_v4(),
+        run_id,
+        kind: "select_source".into(),
+        option_ids: vec!["policy-new".into()],
+        expires_at: "2099-01-01T00:00:00Z".into(),
+    };
+    svc.store
+        .transition_run(
+            run_id,
+            RunState::WaitingForInput,
+            EventKind::DecisionRequested,
+            Some(decision),
+            None,
+        )
+        .unwrap();
+    svc.store
+        .transition_run(
+            run_id,
+            RunState::Running,
+            EventKind::DecisionResolved,
+            None,
+            None,
+        )
+        .unwrap();
+
+    // Wait deterministically until wait_for_run has performed the follow-up GET (counter >= 2)
+    // and confirm it did NOT return the active Running snapshot!
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while get_run_counter.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("follow-up get_run after waiting event should execute");
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert!(
+        !wait_handle.is_finished(),
+        "wait_for_run must keep watching when follow-up snapshot is active Running"
+    );
+
+    // Now finish the run: verifying (5) -> succeeded (6).
+    svc.store
+        .transition_run(
+            run_id,
+            RunState::Verifying,
+            EventKind::StateChanged,
+            None,
+            None,
+        )
+        .unwrap();
+    svc.store
+        .transition_run(
+            run_id,
+            RunState::Succeeded,
+            EventKind::Settled,
+            None,
+            Some(sample_succeeded_outcome()),
+        )
+        .unwrap();
+
+    let final_snap = tokio::time::timeout(Duration::from_secs(5), wait_handle)
+        .await
+        .expect("wait_for_run should finish after terminal state")
+        .expect("join wait_for_run")
+        .expect("wait_for_run result");
+    assert_eq!(final_snap.run_id, run_id);
+    assert_eq!(final_snap.state, RunState::Succeeded);
+    assert_eq!(final_snap.cursor_seq, 6);
 
     shutdown_with_deadline(svc).await;
 }

@@ -60,6 +60,7 @@ impl MutationFaultControl {
 #[derive(Default, Clone)]
 pub struct FixtureHooks {
     pub status_request_counter: Option<Arc<AtomicUsize>>,
+    pub get_run_counter: Option<Arc<AtomicUsize>>,
     pub post_tasks_counter: Option<Arc<AtomicUsize>>,
     pub post_stop_counter: Option<Arc<AtomicUsize>>,
     pub post_retry_counter: Option<Arc<AtomicUsize>>,
@@ -260,6 +261,9 @@ async fn get_run(
             json!({}),
             false,
         );
+    }
+    if let Some(counter) = ctx.fixture_hooks.get_run_counter.as_ref() {
+        counter.fetch_add(1, Ordering::SeqCst);
     }
 
     let caller = CallerContext {

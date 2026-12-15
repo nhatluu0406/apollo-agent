@@ -494,6 +494,12 @@ pub fn validate_retry_target(
     any_active: bool,
     any_unresolved_effect: bool,
 ) -> Result<(), RunError> {
+    if target.run_id != latest.run_id {
+        return Err(RunError::StaleAttempt(format!(
+            "target run {} is not the latest attempt {}",
+            target.run_id, latest.run_id
+        )));
+    }
     if any_unresolved_effect {
         return Err(RunError::ReconciliationRequired(
             "task has an unresolved prior effect requiring reconciliation".into(),
@@ -503,12 +509,6 @@ pub fn validate_retry_target(
         return Err(RunError::RunAlreadyActive(
             "task already has an active nonterminal attempt".into(),
         ));
-    }
-    if target.run_id != latest.run_id {
-        return Err(RunError::StaleAttempt(format!(
-            "target run {} is not the latest attempt {}",
-            target.run_id, latest.run_id
-        )));
     }
     match target.state {
         RunState::Succeeded => Err(RunError::AlreadyTerminal(Box::new(target.clone()))),
@@ -691,5 +691,30 @@ mod tests {
             }
             other => panic!("expected decision_expired, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn retry_target_prioritizes_stale_attempt_over_active_successor() {
+        let old = base_snapshot(RunState::Cancelled, true);
+        let mut latest = base_snapshot(RunState::Queued, false);
+        latest.attempt_number = 2;
+        latest.parent_run_id = Some(old.run_id);
+
+        // Retrying old run while successor is queued/active => stale_attempt.
+        assert!(matches!(
+            validate_retry_target(&old, &latest, true, false),
+            Err(RunError::StaleAttempt(_))
+        ));
+        // Retrying the active latest run itself => run_already_active.
+        assert!(matches!(
+            validate_retry_target(&latest, &latest, true, false),
+            Err(RunError::RunAlreadyActive(_))
+        ));
+        // Retrying an eligible latest run with an unresolved prior effect => reconciliation_required.
+        let failed_latest = base_snapshot(RunState::Failed, false);
+        assert!(matches!(
+            validate_retry_target(&failed_latest, &failed_latest, false, true),
+            Err(RunError::ReconciliationRequired(_))
+        ));
     }
 }

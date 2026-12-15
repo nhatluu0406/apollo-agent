@@ -270,28 +270,43 @@ impl ApiClient {
 
     /// Implements the CLI `wait` workflow: fetches the current snapshot, returns immediately if
     /// already `waiting_for_input` or terminal, otherwise watches from `snapshot.cursor_seq` until
-    /// the run reaches `waiting_for_input` or a terminal state and returns the fresh snapshot.
+    /// the run reaches a current `waiting_for_input` or terminal state and returns that snapshot.
+    ///
+    /// If a `waiting_for_input` event is observed on the stream but a concurrent decision response
+    /// has already resumed the run before the follow-up snapshot read executes, `wait_for_run`
+    /// continues watching from the fresher active snapshot rather than returning an active state.
     pub async fn wait_for_run(&self, run_id: Uuid) -> Result<Snapshot, ClientError> {
-        let initial = self.get_run(run_id).await?.data;
-        if initial.state == RunState::WaitingForInput || initial.state.is_terminal() {
-            return Ok(initial);
-        }
-        let mut watcher = self.watch_from_snapshot(&initial);
-        while let Some(item) = watcher.next_item().await? {
-            match item {
-                WatchItem::Event(ev) => {
-                    if ev.state == RunState::WaitingForInput || ev.state.is_terminal() {
-                        return Ok(self.get_run(run_id).await?.data);
+        let mut current = self.get_run(run_id).await?.data;
+        loop {
+            if current.state == RunState::WaitingForInput || current.state.is_terminal() {
+                return Ok(current);
+            }
+            let mut watcher = self.watch_from_snapshot(&current);
+            let mut next_snapshot: Option<Snapshot> = None;
+            while let Some(item) = watcher.next_item().await? {
+                match item {
+                    WatchItem::Event(ev) => {
+                        if ev.state == RunState::WaitingForInput || ev.state.is_terminal() {
+                            let snap = self.get_run(run_id).await?.data;
+                            if snap.state == RunState::WaitingForInput || snap.state.is_terminal() {
+                                return Ok(snap);
+                            }
+                            next_snapshot = Some(snap);
+                            break;
+                        }
                     }
-                }
-                WatchItem::SnapshotRefreshed(snap) => {
-                    if snap.state == RunState::WaitingForInput || snap.state.is_terminal() {
-                        return Ok(*snap);
+                    WatchItem::SnapshotRefreshed(snap) => {
+                        if snap.state == RunState::WaitingForInput || snap.state.is_terminal() {
+                            return Ok(*snap);
+                        }
                     }
                 }
             }
+            current = match next_snapshot {
+                Some(snap) => snap,
+                None => self.get_run(run_id).await?.data,
+            };
         }
-        Ok(self.get_run(run_id).await?.data)
     }
 
     pub(crate) async fn rediscover_same_profile(

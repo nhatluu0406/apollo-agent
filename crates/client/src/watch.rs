@@ -7,8 +7,10 @@
 //!   [`WatchItem::SnapshotRefreshed`], the watcher has automatically recovered from
 //!   `cursor_expired` via a fresh snapshot and advanced its cursor.
 //! - `apollo wait RUN`: call [`ApiClient::wait_for_run`] (or fetch an initial snapshot and drive
-//!   [`ApiClient::watch_from_snapshot`]) until the run reaches `waiting_for_input` or a terminal
-//!   state.
+//!   [`ApiClient::watch_from_snapshot`]) until the run reaches a current `waiting_for_input` or
+//!   terminal state.
+
+use std::collections::VecDeque;
 
 use apollo_core::wire::{Event, Snapshot};
 use uuid::Uuid;
@@ -44,9 +46,12 @@ impl EventStream {
 
     /// Reads the next valid `Event` from this SSE connection.
     /// Returns `Ok(None)` when the server closes the stream cleanly.
+    /// Any incomplete trailing frame on a dropped connection is discarded without advancing
+    /// the caller's checkpoint so reconnect replays it cleanly.
     pub async fn next_event(&mut self) -> Result<Option<Event>, ClientError> {
         loop {
-            if let Some(frame) = self.parser.next_frame() {
+            if let Some(frame_res) = self.parser.next_frame() {
+                let frame = frame_res?;
                 if let Some(event) = parse_event_frame(&frame, self.run_id)? {
                     return Ok(Some(event));
                 }
@@ -58,12 +63,9 @@ impl EventStream {
                     self.parser.push_bytes(&chunk);
                 }
                 Ok(None) => {
-                    self.parser.finish();
-                    if let Some(frame) = self.parser.next_frame() {
-                        if let Some(event) = parse_event_frame(&frame, self.run_id)? {
-                            return Ok(Some(event));
-                        }
-                    }
+                    // Per SSE framing rules, only blank-line-terminated frames are complete.
+                    // Discard any incomplete trailing bytes on EOF to preserve the last checkpoint.
+                    self.parser.discard_incomplete();
                     return Ok(None);
                 }
                 Err(err) => return Err(ClientError::from(err)),
@@ -79,7 +81,8 @@ impl EventStream {
 /// - Resumes from `last_applied_seq` and suppresses duplicate deliveries (`seq <= last_applied_seq`).
 /// - Automatically recovers from `cursor_expired` by fetching a fresh snapshot and continuing
 ///   from the snapshot's `cursor_seq`.
-/// - Stops cleanly (`Ok(None)`) after delivering a terminal event or refreshing onto a terminal snapshot.
+/// - Stops cleanly (`Ok(None)`) after delivering a terminal event, refreshing onto a terminal
+///   snapshot, or observing an empty terminal stream at an already-consumed terminal cursor.
 pub struct RunWatcher {
     client: ApiClient,
     profile_id: Uuid,
@@ -165,10 +168,40 @@ impl RunWatcher {
                     return Ok(Some(WatchItem::Event(event)));
                 }
                 Ok(None) => {
-                    // Stream closed before a terminal event (e.g. retention invalidated the open
-                    // stream, service drained/restarted, or forced disconnect). Reopen from
-                    // `last_applied_seq`, falling back to same-profile rediscovery if needed.
+                    // Stream closed before delivering a terminal event. Distinguish between:
+                    // 1) An already-consumed terminal cursor (server legitimately sent 0 events
+                    //    and closed because `after == cursor_seq` and run is terminal), vs.
+                    // 2) A mid-stream disconnect before the final cursor or retention invalidation.
                     self.stream = None;
+
+                    match self.client.get_run(self.run_id).await {
+                        Ok(env) => {
+                            if self.client.discovery().profile_id != self.profile_id {
+                                return Err(ClientError::api(
+                                    "profile_mismatch",
+                                    "profile mismatch during watch completion check",
+                                ));
+                            }
+                            let snap = env.data;
+                            if snap.run_id != self.run_id {
+                                return Err(ClientError::api(
+                                    "invalid_request",
+                                    "snapshot run_id mismatch during watch completion check",
+                                ));
+                            }
+                            if snap.state.is_terminal() && snap.cursor_seq <= self.last_applied_seq
+                            {
+                                self.terminal_seen = true;
+                                return Ok(None);
+                            }
+                        }
+                        Err(err) if Self::is_reconnectable(&err) => {
+                            self.try_reconnect_same_profile(err).await?;
+                            continue;
+                        }
+                        Err(err) => return Err(err),
+                    }
+
                     if self.reconnect_attempts_since_progress >= 2 {
                         return Err(ClientError::api(
                             "transport_interrupted",
@@ -210,6 +243,12 @@ impl RunWatcher {
 
     async fn refresh_from_snapshot(&mut self) -> Result<Snapshot, ClientError> {
         let env = self.client.get_run(self.run_id).await?;
+        if self.client.discovery().profile_id != self.profile_id {
+            return Err(ClientError::api(
+                "profile_mismatch",
+                "profile mismatch during cursor recovery",
+            ));
+        }
         let snap = env.data;
         if snap.run_id != self.run_id {
             return Err(ClientError::api(
@@ -244,8 +283,8 @@ impl RunWatcher {
 
 #[derive(Default)]
 struct SseParser {
-    buffer: String,
-    pending_frames: std::collections::VecDeque<SseFrame>,
+    buffer: Vec<u8>,
+    pending_frames: VecDeque<Result<SseFrame, ClientError>>,
 }
 
 #[derive(Debug, Default)]
@@ -257,37 +296,50 @@ struct SseFrame {
 
 impl SseParser {
     fn push_bytes(&mut self, bytes: &[u8]) {
-        self.buffer.push_str(&String::from_utf8_lossy(bytes));
+        self.buffer.extend_from_slice(bytes);
         self.drain_complete_frames();
     }
 
-    fn finish(&mut self) {
-        if !self.buffer.trim().is_empty() {
-            self.buffer.push_str("\n\n");
-            self.drain_complete_frames();
-        }
+    fn discard_incomplete(&mut self) {
+        self.buffer.clear();
     }
 
-    fn next_frame(&mut self) -> Option<SseFrame> {
+    fn next_frame(&mut self) -> Option<Result<SseFrame, ClientError>> {
         self.pending_frames.pop_front()
     }
 
     fn drain_complete_frames(&mut self) {
-        loop {
-            let split = self
-                .buffer
-                .find("\n\n")
-                .map(|i| (i, 2))
-                .or_else(|| self.buffer.find("\r\n\r\n").map(|i| (i, 4)));
-            let Some((idx, sep_len)) = split else {
-                break;
-            };
-            let raw_block = self.buffer[..idx].to_string();
-            self.buffer.drain(..idx + sep_len);
-            if let Some(frame) = parse_sse_block(&raw_block) {
-                self.pending_frames.push_back(frame);
+        while let Some((idx, sep_len)) = find_frame_delimiter(&self.buffer) {
+            let raw_block: Vec<u8> = self.buffer.drain(..idx + sep_len).collect();
+            let frame_bytes = &raw_block[..idx];
+            match std::str::from_utf8(frame_bytes) {
+                Ok(text) => {
+                    if let Some(frame) = parse_sse_block(text) {
+                        self.pending_frames.push_back(Ok(frame));
+                    }
+                }
+                Err(err) => {
+                    self.pending_frames.push_back(Err(ClientError::api(
+                        "invalid_request",
+                        format!("invalid UTF-8 in SSE frame: {err}"),
+                    )));
+                }
             }
         }
+    }
+}
+
+fn find_frame_delimiter(buf: &[u8]) -> Option<(usize, usize)> {
+    let lf = buf.windows(2).position(|w| w == b"\n\n").map(|i| (i, 2));
+    let crlf = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| (i, 4));
+    match (lf, crlf) {
+        (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
     }
 }
 
@@ -381,13 +433,13 @@ mod tests {
             serde_json::to_string(&ev2).unwrap(),
         );
         let mut parser = SseParser::default();
-        // Feed in small chunks to verify framing across chunk boundaries.
         for chunk in payload.as_bytes().chunks(13) {
             parser.push_bytes(chunk);
         }
         let mut applied = Vec::new();
         let mut last_seq = 0i64;
-        while let Some(frame) = parser.next_frame() {
+        while let Some(frame_res) = parser.next_frame() {
+            let frame = frame_res.unwrap();
             let ev = parse_event_frame(&frame, run_id).unwrap().unwrap();
             if ev.seq > last_seq {
                 last_seq = ev.seq;
@@ -395,5 +447,57 @@ mod tests {
             }
         }
         assert_eq!(applied, vec![1, 2]);
+    }
+
+    #[test]
+    fn sse_parser_preserves_multibyte_vietnamese_utf8_across_chunks_and_discards_incomplete_tail() {
+        let run_id = Uuid::new_v4();
+        let note = "Tiếng Việt — đối chiếu bản thảo";
+        let mut extra = std::collections::BTreeMap::new();
+        extra.insert("note".into(), serde_json::Value::String(note.into()));
+        let ev1 = Event {
+            run_id,
+            seq: 1,
+            event_type: "admitted".into(),
+            state: RunState::Queued,
+            occurred_at: "2026-12-15T01:00:00Z".into(),
+            extra,
+        };
+        let frame1 = format!(
+            "id: 1\nevent: admitted\ndata: {}\n\n",
+            serde_json::to_string(&ev1).unwrap()
+        );
+        let bytes1 = frame1.as_bytes();
+
+        // Find the multi-byte UTF-8 sequence for 'ế' (E1 BA BF) and split right inside it.
+        let target_char = "ế".as_bytes();
+        assert_eq!(target_char.len(), 3);
+        let pos = bytes1
+            .windows(target_char.len())
+            .position(|w| w == target_char)
+            .expect("find Vietnamese character bytes");
+        let split_at = pos + 1;
+
+        let mut parser = SseParser::default();
+        parser.push_bytes(&bytes1[..split_at]);
+        assert!(parser.next_frame().is_none());
+        parser.push_bytes(&bytes1[split_at..]);
+
+        // Also push a truncated incomplete second frame (mid-UTF-8, no \n\n) simulating a drop.
+        let incomplete_tail = b"id: 2\nevent: state_changed\ndata: {\"note\":\"Ti\xE1\xBA";
+        parser.push_bytes(incomplete_tail);
+
+        // Complete frame 1 decodes with the exact Vietnamese string.
+        let frame = parser.next_frame().expect("frame 1").expect("valid utf8");
+        let decoded = parse_event_frame(&frame, run_id).unwrap().unwrap();
+        assert_eq!(decoded.seq, 1);
+        assert_eq!(
+            decoded.extra.get("note").and_then(|v| v.as_str()),
+            Some(note)
+        );
+
+        // On dropped connection EOF, incomplete tail is discarded without corrupting checkpoint.
+        parser.discard_incomplete();
+        assert!(parser.next_frame().is_none());
     }
 }

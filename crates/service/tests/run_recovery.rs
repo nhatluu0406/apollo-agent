@@ -628,6 +628,32 @@ async fn retry_enforces_eligibility_preserves_prior_attempts_and_handles_idempot
     assert_eq!(snap2.parent_run_id, Some(run1));
     assert_eq!(snap2.state, RunState::Queued);
 
+    // While successor run2 is queued/active:
+    // - Fresh-key retry of old run1 MUST return stale_attempt (not run_already_active).
+    // - Fresh-key retry of active latest run2 MUST return run_already_active.
+    // - Equivalent-key replay of the original retry of run1 MUST return the original receipt.
+    let err_stale_while_queued = client
+        .retry_run(run1, "c23.elig.stale.queued:001")
+        .await
+        .expect_err(
+            "fresh-key retry of old run while successor is queued must return stale_attempt",
+        );
+    assert_eq!(err_stale_while_queued.code(), "stale_attempt");
+
+    let err_active_run2 = client
+        .retry_run(run2, "c23.elig.active.run2:001")
+        .await
+        .expect_err("fresh-key retry of active latest run must return run_already_active");
+    assert_eq!(err_active_run2.code(), "run_already_active");
+
+    let replay_while_queued = client
+        .retry_run(run1, "c23.elig.r1:001")
+        .await
+        .expect("equivalent-key replay while successor is queued must return original receipt")
+        .data;
+    assert!(replay_while_queued.replayed);
+    assert_eq!(replay_while_queued.run_id, run2);
+
     // Stop run2 so no attempt is active; retrying stale run1 with a new key -> stale_attempt.
     client.stop_run(run2).await.unwrap();
     let err_stale = client
