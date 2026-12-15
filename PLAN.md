@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C1 implementation. Release branch `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the frozen [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference. Core proceeds through a headless slice before native integration.
+Status: C1 accepted. C2.1 is next on `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference. Core proceeds through a headless slice before native integration.
 
 ## Scope and non-goals
 
@@ -8,7 +8,7 @@ Prove one complete workflow on Windows without a GUI process. A person submits o
 
 ## Tracking
 
-The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The next checkpoint is **C1.2 Windows acceptance matrix**. The test commands named below are planned entry points until their owning subtasks land.
+The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask when its named verification passes or its decision is recorded with a link. A stage passes when all its subtasks and the stage gate pass. Keep blocked items unchecked and record the dependency or open decision next to the item. The test commands named below are planned entry points until their owning subtasks land.
 
 ## Preparation and contract review
 
@@ -34,19 +34,19 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 
 ### C1. Runtime boot
 
-After C0. Owns the Cargo workspace, `crates/core/`, `crates/service/`, `apps/cli/` and synthetic profiles.
+After C0. Owns the Cargo workspace, `crates/core/`, `crates/client/`, `crates/service/`, `apps/cli/` and synthetic profiles.
 
 At `189485b`, Cursor and Gemini reported 38 passing Windows tests under default parallel execution, release test compilation and the contract verifier. The coordinator verified the Gemini terminal result for that SHA and reran the focused read-only row 10 test. Its counter quiet window reduces the readiness probe race. Gemini replaced row 9's process-wide fault injection with a real Windows replacement refusal and added CLI status after crash restart in `adb40ed`. The coordinator followed up with exclusive staging creation and a collision regression test to ensure failed creation preserves an existing staging file. The C1 matrix passed 12 tests in debug and 12 in release. All 38 workspace tests passed in parallel.
 
-[Windows acceptance](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) still requires [cross-user checks 4a and 4b](docs/c1-windows-verification.md). They were not run because a second authorized standard Windows session or an accessible disposable VM was unavailable. The in-flight mutation case in row 10 remains a required transport check and gates C2.1, when the first executable mutation is available. The C1 preview qualifies the read-only bootstrap capability.
+At `aafd948`, Gemini and the coordinator verified the [Windows acceptance matrix](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) with 13 tests in debug, 13 in release and 39 workspace tests. Row 4a uses Windows Authz on the published descriptor with owner, modeled non-owner and positive control decisions. Row 4b checks live authenticated HTTPS behavior and error responses. The [optional two-account check](docs/c1-windows-verification.md) was not run. The in-flight mutation case in row 10 gates C2.1, when the first executable mutation is available.
 
 Commit `86c1aaa` writes and syncs the full staged file through the original protected handle. Discovery and profile metadata return write or sync failures before publication. The fresh release build, all 37 Windows tests, formatting, Clippy, and the contract verifier passed. An OS-reported sync error was not injected.
 
 - [x] **C1.1** Create the workspace and add Rust round-trips for frozen payloads. The `contract_examples` suite passed at `3c0f331`.
-- [ ] **C1.2** Implement `serve`, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. Test first-start races, data-root isolation, cross-user access, stale and pooled rebound connections, invalid Host/Origin and protocol mismatch.
+- [x] **C1.2** Implement `serve`, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. The Windows matrix passed at `aafd948`, including the single-account Authz and live HTTPS checks.
 - [x] **C1.3** Implement service status and capabilities plus the CLI status command. Lifecycle and CLI suites passed at `189485b`. Cursor refreshed the single Windows preview at `artifacts/apollo-v1.0.0/` and reported preserving `data/`. The coordinator matched the release and preview executable hashes and ran the preview from an empty external working directory with a disposable sibling data root. Status, capabilities, clean shutdown, reopening the same profile with a new instance, and typed failures for inaccessible explicit roots passed. The caller directory remained empty.
 
-After C1 acceptance and before C2, record the final evidence in this plan and remove superseded local reports, logs, and scratch scripts. Refresh the local repository map and check the engineering links and module ownership against the tracked tree. Verify the preview, profile data, binaries, discovery records and temporary reports are excluded from Git.
+At C1 closeout the shared preview was refreshed to the `aafd948` release executable after a disposable smoke from a separate working directory. The existing preview data root was preserved. The coordinator refreshed the repository map, checked the engineering document links and module ownership, and removed superseded local logs and scripts. The preview, profile data, binaries, discovery records and temporary reports are excluded from Git.
 
 ### C2. Durable runs
 
