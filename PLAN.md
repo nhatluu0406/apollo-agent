@@ -45,7 +45,7 @@ After C1. Owns admission, run state, events, journal and the corresponding CLI c
 - [x] **C2.1** Qualify atomic submission, receipt replay and zero automatic mutation resends.
 - [x] **C2.2** Qualify consistent snapshots, ordered watch and cursor recovery.
 - [x] **C2.3** Qualify Stop, restart recovery and explicit retry with exact historical attempts.
-- [x] **C2.4** Qualify all six CLI run commands with `cargo test -p apollo-service --test run_lifecycle`. Accepted at $short with 80 Windows workspace tests and a portable preview smoke.
+- [x] **C2.4** Qualify all six CLI run commands with `cargo test -p apollo-service --test run_lifecycle`. Accepted at `e36787a` with 80 Windows workspace tests and a portable preview smoke.
 
 ### C3. Scoped comparison and one decision
 
