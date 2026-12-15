@@ -1,0 +1,39 @@
+name: Core Windows gate
+
+on:
+  push:
+    branches: [main, "dev/v*"]
+  pull_request:
+    branches: [main, "dev/v*"]
+
+jobs:
+  core-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Release CLI
+        run: cargo build --locked --release -p apollo-cli
+
+      - name: Workspace tests
+        run: cargo test --locked --workspace
+
+      - name: Core contract verifier
+        run: python scripts/verify_core_contracts.py
+
+      - name: LeanLoop doctor
+        run: python scripts/leanloop/doctor.py --strict
+
+      - name: Project skill sync
+        run: python scripts/sync_project_skills.py --check
+
+      - name: Whitespace check
+        run: git diff --check

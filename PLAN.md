@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C4.1 accepted. C4.2 is next on `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference. Core proceeds through a headless slice before native integration.
+Status: C4.2 and C4.3 implemented; Gemini review pending on the committed candidate on `dev/v1.0.0`. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines repository ownership. Claude's [HTML](artifacts/apollo-v0/design/apollo-v0/index.html) is a UX reference. Core proceeds through a headless slice before native integration.
 
 ## Scope and non-goals
 
@@ -61,8 +61,8 @@ After C2. Owns source pins, comparison, decisions, verified publication and exac
 After C3. Owns fault injection, the actual CLI/service fixture harness and Windows CI.
 
 - [x] **C4.1** Qualify abrupt process termination around intent, publication and receipt. Verify Stop ordering, retained evidence and blocked retry on ambiguous ownership. Accepted at `cbd35b5` with eight `effect_recovery` tests and 115 Windows workspace tests.
-- [ ] **C4.2** Exercise real CLI/service with the GUI closed, including typed exits, one necessary decision, Stop, restart and exact reopening. Verify the repeat submission creates no duplicate attempt or effect with `cargo test -p apollo-cli --test headless_core`.
-- [ ] **C4.3** Run Windows acceptance from a clean synthetic profile and configure Windows CI for the same gate. Run `cargo fmt --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo build --locked --release -p apollo-cli`, `cargo test --locked --workspace`, `python scripts/leanloop/doctor.py --strict`, `python scripts/sync_project_skills.py --check` and `git diff --check`. Review changed module boundaries and confirm every new entry point has a caller and verifier. Record the exact revision, commands, local results and hosted CI status.
+- [x] **C4.2** Exercise real CLI/service with the GUI closed, including typed exits, one necessary decision, Stop, restart and exact reopening. Verify the repeat submission creates no duplicate attempt or effect with `cargo test -p apollo-cli --test headless_core`.
+- [x] **C4.3** Run Windows acceptance from a clean synthetic profile and configure Windows CI for the same gate. Run `cargo fmt --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo build --locked --release -p apollo-cli`, `cargo test --locked --workspace`, `python scripts/leanloop/doctor.py --strict`, `python scripts/sync_project_skills.py --check` and `git diff --check`. Review changed module boundaries and confirm every new entry point has a caller and verifier. Record the exact revision, commands, local results and hosted CI status.
 
 ### C5. Provider qualification
 

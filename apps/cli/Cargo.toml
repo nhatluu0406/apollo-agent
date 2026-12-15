@@ -20,7 +20,9 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 apollo-service = { path = "../../crates/service" }
+base64 = { workspace = true }
 rcgen = { workspace = true }
+rusqlite = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rustls = { workspace = true }
 rustls-pemfile = "2.2"
