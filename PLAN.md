@@ -49,12 +49,12 @@ After C1. Owns admission, run state, events, journal and the corresponding CLI c
 
 ### C3. Scoped comparison and one decision
 
-After C2. Owns the scoped Markdown workflow from source resolution to verified internal report.
+After C2. High risk and sequential. Core owns comparison and verification, the service owns source access and durable settlement, and the shared client and CLI expose the accepted API. C3 implements and verifies the normal publication path and live authority checks. C4 qualifies crash recovery and full headless acceptance.
 
-- [ ] **C3.1** Use the fixture projects and grants from C2.1 to resolve authorized sources and pin immutable bytes. Add Windows path escape, replacement and live-revocation tests.
-- [ ] **C3.2** Implement the deterministic comparison adapter and one missing-source decision. Verify zero decisions for two authorized inputs and same-run continuation when a needed option is supplied. Cover denied, stale and expired responses.
-- [ ] **C3.3** Independently verify cited source revisions and staged Markdown, then publish the internal report. Test failed checks and the absence of verified output on failure.
-- [ ] **C3.4** Expose CLI decision response, report and evidence reads. Verify exact reopening after source changes with `cargo test -p apollo-service --test comparison_workflow`.
+- [ ] **C3.1** Resolve registered sources under active grants and pin immutable revisions. Verify Windows path escape, replacement and live revocation with `cargo test -p apollo-service --test source_resolution`.
+- [ ] **C3.2** Run the deterministic comparison with zero decisions for two inputs and one missing-source selection that resumes the same run. Verify denial, expiry, stale responses and revocation with `cargo test -p apollo-service --test comparison_workflow decision`.
+- [ ] **C3.3** Independently verify citations and staged Markdown, then publish the internal report and commit its receipt. Verify failed checks, no-replace publication and the final Stop and grant cutoff with `cargo test -p apollo-service --test comparison_workflow publication`.
+- [ ] **C3.4** Expose CLI decision response, report and evidence reads through the shared client. Verify authorized exact reopening after source changes and restart with `cargo test -p apollo-service --test comparison_workflow`. Run the workspace and contract gates before handing off C3.
 
 ### C4. Crash recovery and headless acceptance
 
