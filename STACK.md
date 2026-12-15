@@ -11,8 +11,9 @@
 | --- | --- |
 | `contracts/v1/` | Accepted wire schemas and golden examples, starting at C0 |
 | `crates/core/` | Domain use cases, run transitions and workflow verification, starting at C1 |
+| `crates/client/` | Shared authenticated API client, Windows profile and discovery checks |
 | `crates/service/` | Runtime ownership, local API, persistence and Windows integration, starting at C1 |
-| `apps/cli/` | CLI entry point and local API client, starting at C1 |
+| `apps/cli/` | Command parsing, service entry point, and user-facing output and exit codes |
 | `apps/desktop/` | Tauri shell, typed bridge and production interface, starting at D1 |
 | `tests/fixtures/` | Synthetic fixtures used across packages or clients. Package-specific tests and fixtures live with their package. |
 | `docs/` | Product decisions, architecture, accepted screen behavior and review evidence |
