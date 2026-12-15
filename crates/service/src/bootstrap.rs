@@ -1,5 +1,9 @@
 use std::net::SocketAddr;
 use std::path::Path;
+#[cfg(debug_assertions)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(debug_assertions)]
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -15,6 +19,17 @@ use uuid::Uuid;
 
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const DRAIN_GRACE_PERIOD: Duration = Duration::from_secs(2);
+
+#[cfg(debug_assertions)]
+static TEST_TCP_ACCEPT_COUNTER: OnceLock<Mutex<Option<Arc<AtomicUsize>>>> = OnceLock::new();
+
+/// Counts loopback TCP accepts on the next `start_service` listener (debug integration tests).
+#[cfg(debug_assertions)]
+#[allow(dead_code)]
+pub fn set_test_tcp_accept_counter(counter: Option<Arc<AtomicUsize>>) {
+    let slot = TEST_TCP_ACCEPT_COUNTER.get_or_init(|| Mutex::new(None));
+    *slot.lock().expect("test accept counter lock") = counter;
+}
 
 use crate::api::{router, ApiContext};
 use crate::discovery;
@@ -76,6 +91,10 @@ pub async fn start_service(data_root: &Path) -> Result<RunningService> {
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
     let (drain_tx, drain_rx) = watch::channel(false);
     let data_root_for_task = session.data_root.clone();
+    #[cfg(debug_assertions)]
+    let tcp_accept_counter = TEST_TCP_ACCEPT_COUNTER
+        .get()
+        .and_then(|slot| slot.lock().ok().and_then(|guard| guard.clone()));
     let join = tokio::spawn(async move {
         let mut connections = JoinSet::new();
         loop {
@@ -87,6 +106,10 @@ pub async fn start_service(data_root: &Path) -> Result<RunningService> {
                 Some(_) = connections.join_next(), if !connections.is_empty() => {}
                 accepted = listener.accept() => {
                     let (stream, _) = accepted?;
+                    #[cfg(debug_assertions)]
+                    if let Some(counter) = tcp_accept_counter.as_ref() {
+                        counter.fetch_add(1, Ordering::Relaxed);
+                    }
                     let acceptor = acceptor.clone();
                     let app = app.clone();
                     let mut conn_shutdown_rx = drain_rx.clone();
