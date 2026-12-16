@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C5.2 accepted offline on `dev/v1.0.0`. Gemini Neon is proposed for the shared CLI and cloud execution contract in X1.1. C6 qualifies provisioning and per-run selection before live adapter gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status: C5.2 accepted offline on `dev/v1.0.0`. X1.1 is in revision after [contract review](docs/core-plan-review.md#x11-contract-review-opus-and-coordinator). C6 qualifies provisioning and per-run selection before live adapter gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -21,7 +21,7 @@ The checklists below are the release progress record. Use the subtask ID in hand
 - [x] **P0.1** Prepare the release branch and validate LeanLoop. Verifier `python scripts/leanloop/doctor.py --strict`.
 - [x] **P0.2** Review the [full Claude package](docs/v0-architecture-review.md) and [reference UI](docs/v0-design-review.md). Verifier `node artifacts/apollo-v0/design/apollo-v0/verify-node.js`.
 - [x] **P0.3** Draft Core architecture and install project implementation skills. Owns `PLAN.md`, `docs/` and the nine Apollo directories in `.agents/skills/`. Validate skill frontmatter, relative references and LeanLoop invariants.
-- [x] **P0.4** Obtain an independent Gemini review of scope, invariants, failure paths, dependency order and skill drift. See [review findings and disposition](docs/core-plan-review.md).
+- [x] **P0.4** Obtain an independent Gemini review of scope, invariants, failure paths, dependency order and skill drift. See [review findings and disposition](docs/core-plan-review.md#pre-c0-plan-review-gemini).
 - [x] **P0.5** Rename and sync the project skills. Verifier `python scripts/sync_project_skills.py --check`.
 
 ## Core build order

@@ -1,4 +1,29 @@
-# Gemini review record
+# Core plan and contract review record
+
+## Independent plan review (Opus)
+
+Opus reviewed `3782c3e` and returned **Ready with changes**. The coordinator recorded the disposition in `328bde9`.
+
+| Finding | Disposition |
+| --- | --- |
+| Production project/source provisioning and per-run adapter selection had no owner. | C6.1 and C6.2 own qualification through the normal service and CLI before live adapters use either capability. X1.1 owns the shared contract. |
+| The proposed adapter roles implied separate workflows without an independent verifier. | All three required CLI adapters first qualify on the same scoped comparison. R0.1 owns release scope for additional workflows and features that affect navigation. |
+| CLI execution needed explicit destination approval, containment, and usage accounting. | X1.1 defines the boundaries. X1.2–X1.4 and C5 qualify actual Windows CLI and cloud behavior. |
+| Portable launch, packaging, and scope decisions lacked explicit sequencing. | D1.1 owns launcher and runner lifecycle. R1.0 owns packaging and recovery preparation. R1.1 qualifies the portable package on a standard-user Windows profile. C4.4 owns the hosted Windows regression separately. |
+
+The [delivery order and agent assignments](../PLAN.md#remaining-delivery-order) supersede the review's proposed milestone labels and staffing. Opus verified the offline Node design checks and repository checks in its review environment. Rust, native Windows and portable package acceptance remain separate evidence.
+
+## X1.1 contract review (Opus and coordinator)
+
+Candidate `85007a0` requires changes before freeze. Windows checks reproduced 23 accepted and 9 rejected Core examples, 20 accepted and 13 rejected draft examples, 9 and 18 cross-version fixture checks, and the Core Rust contract round-trip.
+
+- **Dispatch and recovery (B1–B3).** Serialize current authority and Stop with the durable dispatch marker before writing per-run inputs. Preserve the separate publication cutoff. Recover usage from durable observations. An unresolved execution effect holds its concurrency slot and blocks retry until reconciled.
+- **Budget and connection identity (B4–B6).** Give shared scopes authoritative caps and concurrency limits. Preserve budget and connection identity across routine key rotation. Track verified or unknown CLI account identity and reject an observed mismatch. Qualify actual account detection in each adapter gate.
+- **Wire contract.** Require the execution field in v1.1 snapshots, close public receipts to undeclared fields, and verify the v1.0 projection against the frozen Core schema. Preserve the existing SSE event vocabulary.
+
+The [execution contract](../contracts/v1/execution.md) is the candidate specification. X1.1 remains open while these changes are pending. Runtime race, crash and adapter evidence follows in C6.2, X1.2–X1.4 and C5.3a.
+
+## Pre-C0 plan review (Gemini)
 
 Received on 2026-12-14 from Gemini 4 Neon (High) via Antigravity. This P0.4 request supplied the draft plan, architecture, stack, implementation skills and selected proposal excerpts inline. The separate [Claude architecture review](v0-architecture-review.md) and [design review](v0-design-review.md) were P0.2 inputs outside Gemini's snapshot. The findings below retain the paths and skill names from that draft. An **[open]** label records a question or an evidence gap at the time of review.
 
