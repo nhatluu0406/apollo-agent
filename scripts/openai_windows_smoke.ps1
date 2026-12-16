@@ -24,7 +24,7 @@ param(
 
     [int] $PeriodTokenCap = 500000,
 
-    [int] $PeriodRequestCap = 2,
+    [int] $PeriodRequestCap = 1,
 
     [switch] $SkipOfflineOrchestrate
 )
@@ -97,7 +97,15 @@ function Assert-NoReplayEnv {
     }
 }
 
+function Assert-CleanGitTree {
+    $dirty = git -C $RepoRoot status --porcelain
+    if ($dirty) {
+        throw 'Live/release smoke requires a clean git working tree; commit or stash changes first'
+    }
+}
+
 function Build-ReleaseApolloExe {
+    Assert-CleanGitTree
     $exe = Join-Path $RepoRoot 'target\release\apollo.exe'
     Push-Location $RepoRoot
   $env:CARGO_INCREMENTAL = '0'
@@ -138,13 +146,12 @@ function Build-OfflineReplayApolloExe {
 
 function Invoke-SetupProvision {
     param([string] $Root, [string] $CredPath, [string] $FixtureScope)
+    Push-Location $RepoRoot
+    $env:CARGO_INCREMENTAL = '0'
+    cargo build -p openai-smoke-setup --locked | Out-Null
+    if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'openai-smoke-setup build failed' }
+    Pop-Location
     $setup = Join-Path $RepoRoot 'target\debug\openai-smoke-setup.exe'
-    if (-not (Test-Path $setup)) {
-        Push-Location $RepoRoot
-        $env:CARGO_INCREMENTAL = '0'
-        cargo build -p openai-smoke-setup --locked | Out-Null
-        Pop-Location
-    }
     $args = @(
         'provision',
         '--data-dir', $Root,
@@ -227,11 +234,11 @@ function Invoke-OfflineOrchestrate {
     }
     $apollo = Build-OfflineReplayApolloExe
     $replayBin = Join-Path $RepoRoot 'target\debug\openai-smoke-replay.exe'
-    if (-not (Test-Path $replayBin)) {
-        Push-Location $RepoRoot
-        cargo build -p openai-smoke-setup --bin openai-smoke-replay --locked | Out-Null
-        Pop-Location
-    }
+    Push-Location $RepoRoot
+    cargo build -p openai-smoke-setup --bin openai-smoke-replay --locked | Out-Null
+    if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'openai-smoke-replay build failed' }
+    Pop-Location
+    $replayBin = Join-Path $RepoRoot 'target\debug\openai-smoke-replay.exe'
     $work = Join-Path $env:TEMP ('openai-smoke-work-' + [guid]::NewGuid().ToString('n'))
     New-Item -ItemType Directory -Force -Path $work | Out-Null
     $root = Resolve-ProfileRoot -AllowSpacesSegment
@@ -367,6 +374,7 @@ function Invoke-OfflineOrchestrate {
 
         $exeInfo = @{
             path = $apollo
+            build_profile = 'debug+qualification-fixture'
             source_sha = (git -C $RepoRoot rev-parse HEAD)
             sha256 = (Get-FileHash -Path $apollo -Algorithm SHA256).Hash.ToLowerInvariant()
         }

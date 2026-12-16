@@ -32,7 +32,7 @@ impl Default for ProvisionLimits {
         Self {
             max_concurrency: 1,
             period_token_cap: Some(500_000),
-            period_request_cap: Some(2),
+            period_request_cap: Some(1),
             period_cost_micros_usd_cap: None,
         }
     }
@@ -50,13 +50,20 @@ impl Drop for ZeroizingSecret {
 
 fn read_secret_file(path: &Path) -> anyhow::Result<String> {
     let bytes = std::fs::read(path)?;
-    let text =
-        String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("credential file not utf-8"))?;
-    let trimmed = text.trim().to_string();
-    if trimmed.is_empty() {
-        anyhow::bail!("credential file is empty");
+    match String::from_utf8(bytes) {
+        Ok(text) => {
+            let trimmed = text.trim().to_string();
+            if trimmed.is_empty() {
+                anyhow::bail!("credential file is empty");
+            }
+            Ok(trimmed)
+        }
+        Err(err) => {
+            let mut raw = err.into_bytes();
+            raw.zeroize();
+            anyhow::bail!("credential file not utf-8");
+        }
     }
-    Ok(trimmed)
 }
 
 /// Writes execution + optional fixture rows while the caller owns the store.
