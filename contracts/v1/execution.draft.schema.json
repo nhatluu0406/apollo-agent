@@ -1,11 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://apollo.local/contracts/v1/execution.draft.schema.json",
   "title": "Apollo v1.1 Draft Shared Execution Contract JSON Schema (X1.1)",
   "$defs": {
-    "Uuid": {
-      "type": "string",
-      "format": "uuid"
-    },
     "Sha256": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
@@ -35,9 +32,13 @@
         "deepseek.api.chat"
       ]
     },
-    "CredentialRef": {
-      "type": "string",
-      "pattern": "^wincred:Apollo/[A-Za-z0-9._:-]{1,128}/[A-Za-z0-9._:-]{1,128}$"
+    "ControlVerification": {
+      "enum": [
+        "verified",
+        "unverified",
+        "unsupported",
+        "not_applicable"
+      ]
     },
     "ExecutionSelection": {
       "type": "object",
@@ -178,15 +179,11 @@
           "minLength": 1,
           "maxLength": 128
         },
-        "credential_ref": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CredentialRef"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "credential_configured": {
+          "type": "boolean"
+        },
+        "budget_scope": {
+          "$ref": "#/$defs/OpaqueId"
         },
         "tool_policy": {
           "const": "disabled"
@@ -206,7 +203,8 @@
         "adapter_kind",
         "destination_id",
         "requested_model",
-        "credential_ref",
+        "credential_configured",
+        "budget_scope",
         "tool_policy",
         "caps",
         "enabled"
@@ -227,9 +225,6 @@
           },
           "then": {
             "properties": {
-              "credential_ref": {
-                "$ref": "#/$defs/CredentialRef"
-              },
               "requested_model": {
                 "type": "string",
                 "minLength": 1,
@@ -239,8 +234,8 @@
           },
           "else": {
             "properties": {
-              "credential_ref": {
-                "type": "null"
+              "credential_configured": {
+                "const": false
               }
             }
           }
@@ -286,14 +281,6 @@
       ],
       "additionalProperties": false
     },
-    "ControlVerification": {
-      "enum": [
-        "verified",
-        "unverified",
-        "unsupported",
-        "not_applicable"
-      ]
-    },
     "ProfileStatus": {
       "type": "object",
       "properties": {
@@ -318,6 +305,27 @@
         },
         "destination_id": {
           "$ref": "#/$defs/DestinationId"
+        },
+        "readiness_state": {
+          "enum": [
+            "fresh",
+            "stale",
+            "unknown"
+          ]
+        },
+        "checked_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "expires_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
         },
         "capability_state": {
           "enum": [
@@ -387,13 +395,16 @@
         "adapter_kind",
         "adapter_version",
         "destination_id",
+        "readiness_state",
+        "checked_at",
+        "expires_at",
         "capability_state",
         "sign_in_state",
         "credential_configured",
         "required_controls",
         "unknown_fields"
       ],
-      "additionalProperties": true
+      "additionalProperties": false
     },
     "UsageAmounts": {
       "type": "object",
@@ -462,7 +473,10 @@
       "type": "object",
       "properties": {
         "reservation_id": {
-          "$ref": "#/$defs/Uuid"
+          "$ref": "core.schema.json#/$defs/Uuid"
+        },
+        "budget_scope": {
+          "$ref": "#/$defs/OpaqueId"
         },
         "meter_unit": {
           "enum": [
@@ -509,6 +523,7 @@
       },
       "required": [
         "reservation_id",
+        "budget_scope",
         "meter_unit",
         "status",
         "measurement_status",
@@ -516,7 +531,149 @@
         "reserved",
         "actual"
       ],
-      "additionalProperties": true
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "reserved",
+                  "released"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "actual": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "properties": {
+                  "status": {
+                    "const": "reconciled"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "measurement_status": {
+                    "const": "reported"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "actual": {
+                "$ref": "#/$defs/UsageAmounts"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "allOf": [
+              {
+                "properties": {
+                  "meter_unit": {
+                    "const": "tokens_usd"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "status": {
+                        "const": "reconciled"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "measurement_status": {
+                        "const": "reported"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "actual": {
+                "type": "object",
+                "required": [
+                  "total_tokens"
+                ],
+                "properties": {
+                  "total_tokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "allOf": [
+              {
+                "properties": {
+                  "meter_unit": {
+                    "const": "cli_requests"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "status": {
+                        "const": "reconciled"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "measurement_status": {
+                        "const": "reported"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "actual": {
+                "type": "object",
+                "required": [
+                  "requests"
+                ],
+                "properties": {
+                  "requests": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "PinnedInput": {
       "type": "object",
@@ -527,7 +684,7 @@
           "maxLength": 128
         },
         "ref_id": {
-          "$ref": "#/$defs/Uuid"
+          "$ref": "core.schema.json#/$defs/Uuid"
         },
         "sha256": {
           "$ref": "#/$defs/Sha256"
@@ -550,6 +707,9 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991
+        },
+        "budget_scope": {
+          "$ref": "#/$defs/OpaqueId"
         },
         "requested": {
           "type": "object",
@@ -685,6 +845,7 @@
       "required": [
         "profile_id",
         "profile_revision",
+        "budget_scope",
         "requested",
         "resolved",
         "pinned_inputs",
@@ -694,381 +855,67 @@
       ],
       "additionalProperties": true
     },
-    "ArtifactRef": {
-      "type": "object",
-      "properties": {
-        "ref_id": {
-          "$ref": "#/$defs/Uuid"
-        },
-        "sha256": {
-          "$ref": "#/$defs/Sha256"
-        },
-        "kind": {
-          "const": "report"
-        }
-      },
-      "required": [
-        "ref_id",
-        "sha256",
-        "kind"
-      ],
-      "additionalProperties": true
-    },
-    "EvidenceRef": {
-      "type": "object",
-      "properties": {
-        "ref_id": {
-          "$ref": "#/$defs/Uuid"
-        },
-        "sha256": {
-          "$ref": "#/$defs/Sha256"
-        },
-        "kind": {
-          "enum": [
-            "source_snapshot",
-            "check_input",
-            "execution_receipt"
-          ]
-        }
-      },
-      "required": [
-        "ref_id",
-        "sha256",
-        "kind"
-      ],
-      "additionalProperties": true
-    },
-    "Check": {
-      "type": "object",
-      "properties": {
-        "code": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128
-        },
-        "status": {
-          "enum": [
-            "passed",
-            "failed"
-          ]
-        },
-        "evidence": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/EvidenceRef"
-          }
-        }
-      },
-      "required": [
-        "code",
-        "status",
-        "evidence"
-      ],
-      "additionalProperties": true
-    },
-    "OutcomeV11": {
-      "type": "object",
-      "properties": {
-        "state": {
-          "enum": [
-            "succeeded",
-            "failed",
-            "cancelled",
-            "interrupted"
-          ]
-        },
-        "reason": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "minLength": 1
-        },
-        "checks": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Check"
-          }
-        },
-        "report": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ArtifactRef"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "evidence": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/EvidenceRef"
-          }
-        },
-        "reconciliation_required": {
-          "type": "boolean"
-        },
-        "execution": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ExecutionReceipt"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "state",
-        "reason",
-        "checks",
-        "report",
-        "evidence",
-        "reconciliation_required"
-      ],
-      "additionalProperties": true,
+    "SnapshotV11": {
       "allOf": [
         {
-          "if": {
-            "properties": {
-              "state": {
-                "const": "succeeded"
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "reason": {
-                "type": "null"
-              },
-              "report": {
-                "$ref": "#/$defs/ArtifactRef"
-              },
-              "reconciliation_required": {
-                "const": false
-              }
-            }
-          },
-          "else": {
-            "properties": {
-              "reason": {
-                "type": "string",
-                "minLength": 1
-              },
-              "report": {
-                "type": "null"
-              }
-            }
-          }
+          "$ref": "core.schema.json#/$defs/Snapshot"
         },
         {
-          "if": {
-            "properties": {
-              "reconciliation_required": {
-                "const": true
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "state": {
-                "const": "interrupted"
-              }
+          "type": "object",
+          "properties": {
+            "execution": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ExecutionReceipt"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         }
       ]
     },
-    "SnapshotV11": {
-      "type": "object",
-      "properties": {
-        "task_id": {
-          "$ref": "#/$defs/Uuid"
-        },
-        "run_id": {
-          "$ref": "#/$defs/Uuid"
-        },
-        "attempt_number": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991
-        },
-        "parent_run_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Uuid"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "state": {
-          "enum": [
-            "queued",
-            "running",
-            "waiting_for_input",
-            "verifying",
-            "succeeded",
-            "failed",
-            "cancelled",
-            "interrupted"
-          ]
-        },
-        "cancel_requested": {
-          "type": "boolean"
-        },
-        "cursor_seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991
-        },
-        "min_retained_seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991
-        },
-        "decision": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "outcome": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/OutcomeV11"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "execution": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ExecutionReceipt"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "task_id",
-        "run_id",
-        "attempt_number",
-        "parent_run_id",
-        "state",
-        "cancel_requested",
-        "cursor_seq",
-        "min_retained_seq",
-        "decision",
-        "outcome"
-      ],
-      "additionalProperties": true
+    "Event": {
+      "$ref": "core.schema.json#/$defs/Event"
     },
-    "EventV11": {
-      "type": "object",
-      "properties": {
-        "run_id": {
-          "$ref": "#/$defs/Uuid"
+    "ErrorEnvelopeV11": {
+      "allOf": [
+        {
+          "$ref": "core.schema.json#/$defs/ErrorEnvelope"
         },
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991
-        },
-        "type": {
-          "enum": [
-            "admitted",
-            "state_changed",
-            "cancel_requested",
-            "decision_requested",
-            "decision_resolved",
-            "execution_bound",
-            "usage_reconciled",
-            "settled"
-          ]
-        },
-        "state": {
-          "enum": [
-            "queued",
-            "running",
-            "waiting_for_input",
-            "verifying",
-            "succeeded",
-            "failed",
-            "cancelled",
-            "interrupted"
-          ]
-        },
-        "occurred_at": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "run_id",
-        "seq",
-        "type",
-        "state",
-        "occurred_at"
-      ],
-      "additionalProperties": true
-    },
-    "ErrorEnvelope": {
-      "type": "object",
-      "properties": {
-        "error": {
+        {
           "type": "object",
           "properties": {
-            "code": {
-              "enum": [
-                "invalid_request",
-                "idempotency_conflict",
-                "grant_revoked",
-                "profile_not_found",
-                "profile_disabled",
-                "profile_revision_mismatch",
-                "destination_not_approved",
-                "capability_unavailable",
-                "control_unverified",
-                "not_signed_in",
-                "auth_status_unknown",
-                "usage_cap_reached",
-                "concurrency_limit_reached"
-              ]
-            },
-            "message": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 2048
-            },
-            "details": {
-              "type": "object"
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "invalid_request",
+                    "idempotency_conflict",
+                    "grant_revoked",
+                    "profile_not_found",
+                    "profile_disabled",
+                    "profile_revision_mismatch",
+                    "execution_binding_changed",
+                    "destination_not_approved",
+                    "readiness_unknown",
+                    "readiness_stale",
+                    "capability_unavailable",
+                    "control_unverified",
+                    "not_signed_in",
+                    "auth_status_unknown",
+                    "usage_cap_reached",
+                    "concurrency_limit_reached"
+                  ]
+                }
+              }
             }
-          },
-          "required": [
-            "code",
-            "message",
-            "details"
-          ],
-          "additionalProperties": true
+          }
         }
-      },
-      "required": [
-        "error"
-      ],
-      "additionalProperties": true,
-      "not": {
-        "required": [
-          "data"
-        ]
-      }
+      ]
     }
   }
 }
