@@ -76,38 +76,57 @@ fn replace_file(tmp: &Path, dest: &Path) -> Result<()> {
         use std::thread;
         use std::time::{Duration, Instant};
         use windows::core::PCWSTR;
-        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+        use windows::Win32::Foundation::ERROR_SHARING_VIOLATION;
         use windows::Win32::Storage::FileSystem::{
-            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            MoveFileExW, ReplaceFileW, MOVEFILE_WRITE_THROUGH, REPLACEFILE_WRITE_THROUGH,
         };
 
-        // runtime-bootstrap.md — short bounded retry for transient AV / reader contention.
-        const REPLACE_RETRY_BUDGET: Duration = Duration::from_secs(5);
-        let deadline = Instant::now() + REPLACE_RETRY_BUDGET;
         let tmp_w: Vec<u16> = tmp.as_os_str().encode_wide().chain([0]).collect();
         let dest_w: Vec<u16> = dest.as_os_str().encode_wide().chain([0]).collect();
-        let flags = if dest.exists() {
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
-        } else {
-            MOVEFILE_WRITE_THROUGH
-        };
-        let mut backoff = Duration::from_millis(1);
-        loop {
-            let result =
-                unsafe { MoveFileExW(PCWSTR(tmp_w.as_ptr()), PCWSTR(dest_w.as_ptr()), flags) };
-            if result.is_ok() {
-                return Ok(());
+
+        if dest.exists() {
+            // Clients read discovery through open handles that share DELETE.
+            // MoveFileExW(..., MOVEFILE_REPLACE_EXISTING) still fails with
+            // ERROR_ACCESS_DENIED while any handle is open, including delete-sharing
+            // readers. ReplaceFileW matches the client contract and succeeds while
+            // delete-sharing readers are open (learn.microsoft.com/win32/api/winbase/nf-winbase-replacefilew).
+            const REPLACE_RETRY_BUDGET: Duration = Duration::from_secs(5);
+            let deadline = Instant::now() + REPLACE_RETRY_BUDGET;
+            let mut backoff = Duration::from_millis(1);
+            loop {
+                let result = unsafe {
+                    ReplaceFileW(
+                        PCWSTR(dest_w.as_ptr()),
+                        PCWSTR(tmp_w.as_ptr()),
+                        PCWSTR::null(),
+                        REPLACEFILE_WRITE_THROUGH,
+                        None,
+                        None,
+                    )
+                };
+                if result.is_ok() {
+                    return Ok(());
+                }
+                let err = result.unwrap_err();
+                // A restrictive foreign handle (no FILE_SHARE_DELETE) must fail closed.
+                if err.code() == ERROR_SHARING_VIOLATION.to_hresult() && Instant::now() < deadline {
+                    thread::sleep(backoff);
+                    backoff = (backoff * 2).min(Duration::from_millis(32));
+                    continue;
+                }
+                return Err(err).context("atomic discovery replace");
             }
-            let err = result.unwrap_err();
-            let retryable = err.code() == ERROR_SHARING_VIOLATION.to_hresult()
-                || err.code() == ERROR_ACCESS_DENIED.to_hresult();
-            if retryable && Instant::now() < deadline {
-                thread::sleep(backoff);
-                backoff = (backoff * 2).min(Duration::from_millis(32));
-                continue;
-            }
-            return Err(err).context("atomic discovery replace");
         }
+
+        let result = unsafe {
+            MoveFileExW(
+                PCWSTR(tmp_w.as_ptr()),
+                PCWSTR(dest_w.as_ptr()),
+                MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        result.context("atomic discovery install")?;
+        Ok(())
     }
     #[cfg(not(windows))]
     {
