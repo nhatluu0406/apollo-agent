@@ -117,8 +117,8 @@ Discovery lives at `<data_root>/runtime/endpoint.json`, readable only under the 
 
 Publication:
 
-- Write `endpoint.<instance_id>.tmp` with protected DACL, flush, close, then replace `endpoint.json` atomically on the same volume (`MoveFileExW` with replace and write-through).
-- Readers must tolerate complete old-or-new records under concurrent read and publish-failure scenarios.
+- Write `endpoint.<instance_id>.tmp` with protected DACL, flush, and close the staging handle. Replace `endpoint.json` on the same local NTFS volume with `SetFileInformationByHandle` / `FileRenameInfoEx` and `FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS` so delete-sharing production readers can stay open. Failed replacement must leave the prior `endpoint.json` readable with its protected ACL; the staging file may be removed afterward. Other protected metadata files may keep `MoveFileExW` replace when not subject to sustained concurrent readers.
+- Readers must observe only complete old-or-new records under concurrent read and publish-failure scenarios; an open handle keeps the bytes it already read after POSIX replacement.
 - Clean shutdown removes `endpoint.json`; crash may leave stale discovery until the next successful publication.
 
 Native clients pin one HTTP client stack per discovered tuple (port, CA, bearer, `profile_id`, `instance_id`). Do not mix discovery from different roots or instances in one pooled client.
@@ -214,5 +214,5 @@ Verifier (planned at C1.3): documented smoke steps in `artifacts/apollo-v1.0.0/R
 
 ## Open implementation notes (non-blocking for C0.1)
 
-- C1 may need a short bounded retry on discovery replace if antivirus briefly denies replace; behavior must remain atomic and fail closed if replace cannot complete.
+- Profile metadata `MoveFileExW` replace may retry briefly on `ERROR_SHARING_VIOLATION` only. Discovery POSIX replace does not use `ReplaceFileW` (no backup path) and does not extend retries as the primary correctness fix.
 - Rows 4a and 4b gate C1.2 on one standard Windows account in debug and release through `cargo test -p apollo-service --test c1_matrix`. Authz evaluates a modeled authorization context against the live descriptor. The [two-account runbook](../../docs/c1-windows-verification.md) provides optional end-to-end evidence with a real non-owner logon token.

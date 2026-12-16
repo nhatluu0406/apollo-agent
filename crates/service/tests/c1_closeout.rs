@@ -163,18 +163,24 @@ async fn matrix_9_atomic_replace_under_concurrent_readers() {
 
     let stop = Arc::new(AtomicBool::new(false));
     let reads = Arc::new(AtomicUsize::new(0));
+    let reader_failed = Arc::new(AtomicBool::new(false));
     let mut handles = Vec::new();
     for _ in 0..8 {
         let root = root_for_readers.clone();
         let stop = Arc::clone(&stop);
         let reads = Arc::clone(&reads);
+        let reader_failed = Arc::clone(&reader_failed);
         handles.push(std::thread::spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
-                // Production clients retry rediscovery; a transient missing endpoint during
-                // replace must not crash the reader.
-                if let Ok(disc) = profile::read_discovery(&root) {
-                    assert_eq!(disc.profile_id, expected_profile_id);
-                    reads.fetch_add(1, Ordering::Relaxed);
+            while !stop.load(Ordering::Relaxed) && !reader_failed.load(Ordering::Relaxed) {
+                match profile::read_discovery(&root) {
+                    Ok(disc) => {
+                        assert_eq!(disc.profile_id, expected_profile_id);
+                        reads.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(err) => {
+                        reader_failed.store(true, Ordering::Relaxed);
+                        panic!("production discovery read failed: {err}");
+                    }
                 }
             }
         }));
@@ -205,9 +211,60 @@ async fn matrix_9_atomic_replace_under_concurrent_readers() {
         handle.join().expect("reader thread");
     }
     assert!(
+        !reader_failed.load(Ordering::Relaxed),
+        "production readers must not fail while endpoint exists"
+    );
+    assert!(
         reads.load(Ordering::Relaxed) > 0,
         "concurrent readers must observe discovery during replace"
     );
+    shutdown_with_deadline(service).await;
+}
+
+/// Matrix 9 — held production reader keeps prior bytes; new open sees replaced record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn matrix_9_held_production_reader_sees_stable_bytes_across_posix_replace() {
+    use apollo_client::profile::win::{open_file_read_validate, HandleGuard};
+    use windows::Win32::Storage::FileSystem::{GetFileSizeEx, ReadFile};
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("posix-held");
+    let service = start_service(&root).await.unwrap();
+    let before = profile::read_discovery(&root).unwrap();
+    let endpoint = root.join("runtime").join("endpoint.json");
+
+    let handle = open_file_read_validate(&endpoint).expect("production open");
+    let _guard = HandleGuard(handle);
+    let held_bytes = unsafe {
+        let mut size = 0i64;
+        GetFileSizeEx(handle, &mut size).expect("size");
+        let mut buf = vec![0u8; size.max(0) as usize];
+        let mut read = 0u32;
+        ReadFile(handle, Some(&mut buf), Some(&mut read), None).expect("read held");
+        buf.truncate(read as usize);
+        buf
+    };
+    let before_disc: Discovery = serde_json::from_slice(&held_bytes).expect("held json");
+
+    let new_instance = Uuid::new_v4();
+    discovery::publish(
+        &root,
+        before.profile_id,
+        new_instance,
+        before.port,
+        &before.tls_ca_cert_pem,
+        "posix-held-bearer",
+    )
+    .expect("posix replace under held reader");
+
+    assert_eq!(before_disc.bearer_token, before.bearer_token);
+    assert_eq!(before_disc.instance_id, before.instance_id);
+
+    let after = profile::read_discovery(&root).expect("new open after replace");
+    assert_eq!(after.instance_id, new_instance);
+    assert_eq!(after.bearer_token, "posix-held-bearer");
+    assert_ne!(after.bearer_token, before.bearer_token);
+
     shutdown_with_deadline(service).await;
 }
 
