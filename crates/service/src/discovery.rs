@@ -74,14 +74,16 @@ fn replace_file(tmp: &Path, dest: &Path) -> Result<()> {
     {
         use std::os::windows::ffi::OsStrExt;
         use std::thread;
-        use std::time::Duration;
+        use std::time::{Duration, Instant};
         use windows::core::PCWSTR;
         use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
         use windows::Win32::Storage::FileSystem::{
             MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
         };
 
-        const MAX_REPLACE_ATTEMPTS: u32 = 256;
+        // runtime-bootstrap.md — short bounded retry for transient AV / reader contention.
+        const REPLACE_RETRY_BUDGET: Duration = Duration::from_secs(5);
+        let deadline = Instant::now() + REPLACE_RETRY_BUDGET;
         let tmp_w: Vec<u16> = tmp.as_os_str().encode_wide().chain([0]).collect();
         let dest_w: Vec<u16> = dest.as_os_str().encode_wide().chain([0]).collect();
         let flags = if dest.exists() {
@@ -89,7 +91,8 @@ fn replace_file(tmp: &Path, dest: &Path) -> Result<()> {
         } else {
             MOVEFILE_WRITE_THROUGH
         };
-        for attempt in 0..MAX_REPLACE_ATTEMPTS {
+        let mut backoff = Duration::from_millis(1);
+        loop {
             let result =
                 unsafe { MoveFileExW(PCWSTR(tmp_w.as_ptr()), PCWSTR(dest_w.as_ptr()), flags) };
             if result.is_ok() {
@@ -98,13 +101,13 @@ fn replace_file(tmp: &Path, dest: &Path) -> Result<()> {
             let err = result.unwrap_err();
             let retryable = err.code() == ERROR_SHARING_VIOLATION.to_hresult()
                 || err.code() == ERROR_ACCESS_DENIED.to_hresult();
-            if retryable && attempt + 1 < MAX_REPLACE_ATTEMPTS {
-                thread::sleep(Duration::from_millis(2));
+            if retryable && Instant::now() < deadline {
+                thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_millis(32));
                 continue;
             }
             return Err(err).context("atomic discovery replace");
         }
-        unreachable!("replace attempts exhausted");
     }
     #[cfg(not(windows))]
     {
