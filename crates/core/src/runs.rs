@@ -3,6 +3,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::admission::AdmissionError;
+use crate::execution::ExecutionError;
 use crate::wire::{
     ArtifactRef, Check, DecisionPrompt, Event, EvidenceRef, Outcome, RunState, Snapshot,
     TerminalOutcomeState,
@@ -46,11 +47,14 @@ pub enum RunError {
     ServiceDraining,
     #[error("internal error: {0}")]
     Internal(String),
+    #[error(transparent)]
+    Execution(#[from] ExecutionError),
 }
 
 impl RunError {
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Execution(err) => err.code(),
             Self::InvalidRequest(_) => "invalid_request",
             Self::InvalidCursor(_) => "invalid_cursor",
             Self::CursorExpired { .. } => "cursor_expired",
@@ -79,6 +83,7 @@ impl From<AdmissionError> for RunError {
             AdmissionError::IdempotencyConflict => Self::IdempotencyConflict,
             AdmissionError::ServiceDraining => Self::ServiceDraining,
             AdmissionError::Internal(msg) => Self::Internal(msg),
+            AdmissionError::Execution(err) => Self::Execution(err),
         }
     }
 }

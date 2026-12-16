@@ -1,6 +1,6 @@
 # Shared Execution Contract (v1.1 — X1.1)
 
-Status: **Accepted for X1.1**. This specification is the implementation baseline for C6.2. The active runtime and wire contract remain at v1.0 until the v1.1 implementation passes its gate.
+Status: **Accepted for X1.1**. This specification is the implementation baseline for C6.2. C6.2 implements it through `apollo serve`, the shared client and the CLI at protocol 1.1 (`features.execution_selection`, `features.execution_readiness`); omitted selection and 1.0 callers keep the deterministic path and v1.0 projection. The service database schema is 7.
 
 This contract defines one service-owned execution boundary for installed CLI agents (`cli:codex`, `cli:agy`, `cli:claude`) and cloud API adapters (`cloud:openai`, `cloud:gemini`, `cloud:deepseek`), while preserving full backward compatibility with the frozen Core v1.0 deterministic workflow ([api-cli.md](api-cli.md), [runs.md](runs.md), [outcomes.md](outcomes.md)).
 

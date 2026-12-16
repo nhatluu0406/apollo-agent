@@ -30,6 +30,10 @@ use std::path::{Path, PathBuf};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use apollo_core::execution::ExecutionError;
+
+pub mod exec;
+
 use crate::runtime::{Clock, SystemClock};
 use crate::sources::{
     attest_owned_artifact, target_artifact_is_proven_absent, validate_scope_root_for_registration,
@@ -376,6 +380,23 @@ impl StateStore {
             )
             .map_err(|e| AdmissionError::Internal(format!("insert receipt: {e}")))?;
 
+            if let Some(selection) = &payload.execution {
+                exec::admit_selected_in_tx(
+                    tx,
+                    &exec::AdmitContext {
+                        run_id: &run_id_str,
+                        project_id: &payload.project_id,
+                        goal_chars: payload.goal.chars().count(),
+                        now: self.inner.clock.now(),
+                    },
+                    exec::AdmitMode::Submit(selection),
+                )
+                .map_err(|failure| match failure {
+                    exec::AdmitFailure::Execution(err) => AdmissionError::Execution(err),
+                    exec::AdmitFailure::Internal(msg) => AdmissionError::Internal(msg),
+                })?;
+            }
+
             Ok(Admission {
                 task_id,
                 run_id,
@@ -713,6 +734,14 @@ impl StateStore {
     /// Serializes startup recovery for all nonterminal runs before accepting any mutations.
     /// Never creates new attempts.
     pub fn recover_on_startup(&self) -> Result<usize> {
+        self.recover_on_startup_with_probe(None)
+    }
+
+    /// Recovery that can positively prove a post-`may_dispatch` CLI effect is gone.
+    pub fn recover_on_startup_with_probe(
+        &self,
+        probe: Option<&dyn crate::execution::EffectProbe>,
+    ) -> Result<usize> {
         let mut guard = self
             .inner
             .conn
@@ -866,10 +895,28 @@ impl StateStore {
 
                 if let RecoveryAction::Settle {
                     state,
-                    mut outcome,
+                    outcome,
                     mark_receipt_committed,
                 } = classify_restart_run(&snap, decision_expired, grants_active, &journal)
                 {
+                    // Selected runs that crossed the durable `may_dispatch` marker resolve their
+                    // external effect before settlement; an unproven effect keeps the slot held.
+                    let mut unresolved = false;
+                    if let Some(recovered) = exec::recovery_execution_in_tx(tx, &run_id_str)? {
+                        if recovered.dispatched {
+                            let resolved = exec::classify_recovered_effect(
+                                &recovered, snap.state, snap.run_id, probe,
+                            );
+                            exec::set_effect_state_in_tx(
+                                tx,
+                                &run_id_str,
+                                if resolved { "resolved" } else { "unresolved" },
+                            )?;
+                            unresolved = !resolved;
+                        }
+                    }
+                    let (state, mut outcome) =
+                        exec::apply_unresolved_override(state, outcome, unresolved);
                     if outcome.evidence.is_empty() {
                         outcome.evidence =
                             read_run_evidence_refs_in_tx(tx, &profile_str, &run_id_str)?;
@@ -990,6 +1037,9 @@ impl StateStore {
         .map_err(|e| anyhow::anyhow!("startup recovery failed: {e}"))?;
 
         let (settled_count, _held) = settled;
+        if let Some(root) = self.inner.data_root.as_deref() {
+            exec::cleanup_stale_run_dirs(root);
+        }
         Ok(settled_count)
     }
 
@@ -1116,6 +1166,17 @@ impl StateStore {
         target_run_id: Uuid,
         key: &IdempotencyKey,
     ) -> Result<Admission, RunError> {
+        self.retry_run_with_protocol(caller, target_run_id, key, true)
+    }
+
+    /// Retry with explicit protocol capability: a v1.0 caller cannot retry a selected run.
+    pub fn retry_run_with_protocol(
+        &self,
+        caller: CallerContext,
+        target_run_id: Uuid,
+        key: &IdempotencyKey,
+        execution_enabled: bool,
+    ) -> Result<Admission, RunError> {
         check_caller_history_access(&caller, self.inner.profile_id)?;
         if self.inner.closed.load(Ordering::SeqCst) {
             return Err(RunError::ServiceDraining);
@@ -1197,11 +1258,12 @@ impl StateStore {
                 if !snap.state.is_terminal() {
                     any_active = true;
                 }
-                if snap
+                let flagged = snap
                     .outcome
                     .as_ref()
-                    .is_some_and(|o| o.reconciliation_required)
-                    || journal.effective_phase().is_ambiguous_on_restart()
+                    .is_some_and(|o| o.reconciliation_required);
+                if journal.effective_phase().is_ambiguous_on_restart()
+                    || (flagged && !exec::effect_cleared_in_tx(tx, rid)?)
                 {
                     any_unresolved_effect = true;
                 }
@@ -1213,14 +1275,15 @@ impl StateStore {
             validate_retry_target(&target, &latest, any_active, any_unresolved_effect)?;
 
             // Check active authorization for the task's project and original source_ids.
-            let (project_id, source_ids_json): (String, String) = tx
+            let (project_id, source_ids_json, task_goal): (String, String, String) = tx
                 .query_row(
-                    "SELECT project_id, source_ids_json FROM tasks
+                    "SELECT project_id, source_ids_json, goal FROM tasks
                      WHERE task_id = ?1 AND profile_id = ?2",
                     params![&task_id_str, &profile_str],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .map_err(|e| RunError::Internal(format!("query task for retry: {e}")))?;
+            let task_goal_chars = task_goal.chars().count();
             let source_ids: Vec<String> = serde_json::from_str(&source_ids_json)
                 .map_err(|e| RunError::Internal(format!("decode task source_ids: {e}")))?;
 
@@ -1287,6 +1350,29 @@ impl StateStore {
                 ],
             )
             .map_err(|e| RunError::Internal(format!("insert retry receipt: {e}")))?;
+
+            let prior_run_id = &task_run_ids[0];
+            if exec::run_has_execution_in_tx(tx, prior_run_id)? {
+                if !execution_enabled {
+                    return Err(RunError::Execution(ExecutionError::CapabilityUnavailable(
+                        "retrying a profile-selected run requires protocol 1.1".into(),
+                    )));
+                }
+                exec::admit_selected_in_tx(
+                    tx,
+                    &exec::AdmitContext {
+                        run_id: &new_run_id_str,
+                        project_id: &project_id,
+                        goal_chars: task_goal_chars,
+                        now: self.inner.clock.now(),
+                    },
+                    exec::AdmitMode::Retry { prior_run_id },
+                )
+                .map_err(|failure| match failure {
+                    exec::AdmitFailure::Execution(err) => RunError::Execution(err),
+                    exec::AdmitFailure::Internal(msg) => RunError::Internal(msg),
+                })?;
+            }
 
             Ok((
                 Admission {
@@ -4440,6 +4526,7 @@ fn run_immediate_run_tx<T>(
                     return Err(RunError::ServiceDraining);
                 }
                 let result = f(&tx)?;
+                exec::sweep_terminal_usage(&tx)?;
                 tx.commit().map_err(|e| {
                     if closed.load(Ordering::SeqCst) {
                         RunError::ServiceDraining
@@ -4779,6 +4866,10 @@ pub fn migrate(db: &mut Connection, profile_id: Uuid) -> Result<()> {
         apply_v6_migration(db)?;
     }
 
+    if current_version < 7 {
+        apply_v7_migration(db)?;
+    }
+
     Ok(())
 }
 
@@ -4985,6 +5076,14 @@ fn apply_v5_migration(db: &mut Connection) -> Result<()> {
     )
     .context("apply v5 sqlite migration")?;
     tx.commit().context("commit v5 sqlite migration")?;
+    Ok(())
+}
+
+fn apply_v7_migration(db: &mut Connection) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(exec::V7_SQL)
+        .context("apply v7 sqlite migration")?;
+    tx.commit().context("commit v7 sqlite migration")?;
     Ok(())
 }
 

@@ -79,6 +79,15 @@ pub fn acquire_session_with_clock(
     data_root: PathBuf,
     clock: Arc<dyn Clock>,
 ) -> Result<ProfileSession> {
+    acquire_session_with_probe(data_root, clock, None)
+}
+
+/// Acquires the profile and runs startup recovery; `probe` can prove post-dispatch effects gone.
+pub fn acquire_session_with_probe(
+    data_root: PathBuf,
+    clock: Arc<dyn Clock>,
+    probe: Option<Arc<dyn crate::execution::EffectProbe>>,
+) -> Result<ProfileSession> {
     let lock_path = data_root.join("runtime").join("owner.lock");
     let lock = acquire_owner_lock(&lock_path)?;
     let profile_path = data_root.join("profile.json");
@@ -96,7 +105,7 @@ pub fn acquire_session_with_clock(
     let mut db = Connection::open(&db_path).context("open sqlite")?;
     migrate(&mut db, profile_id)?;
     let store = StateStore::new_with_root_and_clock(db, profile_id, data_root.clone(), clock);
-    store.recover_on_startup()?;
+    store.recover_on_startup_with_probe(probe.as_deref())?;
 
     Ok(ProfileSession {
         data_root,

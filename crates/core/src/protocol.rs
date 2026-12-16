@@ -15,11 +15,15 @@ pub struct Range {
 
 pub const PROTOCOL_VERSION: Version = Version { major: 1, minor: 0 };
 
+/// Negotiable range: `1.0` is the frozen deterministic contract; `1.1` adds execution selection.
 pub const PROTOCOL_RANGE: Range = Range {
     major: 1,
     min_minor: 0,
-    max_minor: 0,
+    max_minor: 1,
 };
+
+/// Minor version that enables per-run execution selection and the versioned snapshot.
+pub const EXECUTION_MINOR: u16 = 1;
 
 pub fn negotiate(client: Version, supported: Range) -> Result<Version, NegotiationError> {
     if client.major != supported.major {

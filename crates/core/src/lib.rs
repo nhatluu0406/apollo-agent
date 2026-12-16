@@ -1,5 +1,6 @@
 pub mod admission;
 pub mod comparison;
+pub mod execution;
 pub mod protocol;
 pub mod provisioning;
 pub mod runs;
@@ -7,4 +8,4 @@ pub mod sources;
 pub mod wire;
 
 pub const SERVICE_VERSION: &str = "1.0.0";
-pub const DB_SCHEMA_VERSION: i64 = 6;
+pub const DB_SCHEMA_VERSION: i64 = 7;

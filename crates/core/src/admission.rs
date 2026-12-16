@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::execution::{ExecutionError, ExecutionSelection};
 use crate::wire::{Event, RunState, Submit};
 
 pub const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
@@ -31,11 +32,14 @@ pub enum AdmissionError {
     ServiceDraining,
     #[error("internal error: {0}")]
     Internal(String),
+    #[error(transparent)]
+    Execution(#[from] ExecutionError),
 }
 
 impl AdmissionError {
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Execution(err) => err.code(),
             Self::InvalidRequest(_) => "invalid_request",
             Self::GrantRevoked(_) => "grant_revoked",
             Self::NotFound(_) => "not_found",
@@ -109,16 +113,32 @@ pub struct SemanticSubmitPayload {
     pub project_id: String,
     pub goal: String,
     pub source_ids: Vec<String>,
+    /// Canonical execution selection (`null` when omitted). Omitted keeps the v1.0 byte shape
+    /// so historical receipts replay unchanged; `profile_revision` is `Some` only when the
+    /// caller pinned it explicitly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<ExecutionSelection>,
 }
 
 impl SemanticSubmitPayload {
     pub fn from_submit(submit: &Submit) -> Result<Self, AdmissionError> {
+        Self::from_submit_with_execution(submit, None)
+    }
+
+    pub fn from_submit_with_execution(
+        submit: &Submit,
+        execution: Option<ExecutionSelection>,
+    ) -> Result<Self, AdmissionError> {
         validate_submit(submit)?;
+        if let Some(selection) = &execution {
+            selection.validate()?;
+        }
         Ok(Self {
             version: SEMANTIC_SUBMIT_PAYLOAD_VERSION,
             project_id: submit.project_id.clone(),
             goal: submit.goal.clone(),
             source_ids: submit.source_ids.clone(),
+            execution,
         })
     }
 }

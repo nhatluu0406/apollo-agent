@@ -34,6 +34,12 @@ enum Commands {
         sources: Vec<String>,
         #[arg(long)]
         key: String,
+        /// Execution profile to run with (protocol 1.1). Omit for the deterministic workflow.
+        #[arg(long)]
+        profile: Option<String>,
+        /// Pin an exact profile revision; requires `--profile`.
+        #[arg(long = "profile-revision", requires = "profile")]
+        profile_revision: Option<i64>,
     },
     Show {
         run: Uuid,
@@ -78,6 +84,16 @@ enum Commands {
         #[command(subcommand)]
         action: SourceCommands,
     },
+    Execution {
+        #[command(subcommand)]
+        action: ExecutionCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum ExecutionCommands {
+    /// Refresh local readiness for a profile (no project or source input).
+    Probe { profile: String },
 }
 
 #[derive(Subcommand)]
@@ -143,7 +159,27 @@ async fn main() -> ExitCode {
             goal,
             sources,
             key,
-        } => run_submit(cli.data_dir.as_deref(), &project, &goal, &sources, &key).await,
+            profile,
+            profile_revision,
+        } => {
+            run_submit(
+                cli.data_dir.as_deref(),
+                &project,
+                &goal,
+                &sources,
+                &key,
+                profile.map(|profile_id| apollo_core::execution::ExecutionSelection {
+                    profile_id,
+                    profile_revision,
+                }),
+            )
+            .await
+        }
+        Commands::Execution { action } => match action {
+            ExecutionCommands::Probe { profile } => {
+                run_execution_probe(cli.data_dir.as_deref(), &profile).await
+            }
+        },
         Commands::Show { run } => run_show(cli.data_dir.as_deref(), run).await,
         Commands::Watch { run, after } => run_watch(cli.data_dir.as_deref(), run, after).await,
         Commands::Wait { run } => run_wait(cli.data_dir.as_deref(), run).await,
@@ -281,6 +317,7 @@ async fn run_submit(
     goal: &str,
     sources: &[String],
     key: &str,
+    selection: Option<apollo_core::execution::ExecutionSelection>,
 ) -> anyhow::Result<ExitCode> {
     let (_root, client) = match connect(data_dir).await {
         Ok(v) => v,
@@ -291,7 +328,28 @@ async fn run_submit(
         goal: goal.to_string(),
         source_ids: sources.to_vec(),
     };
-    match client.submit_task(key, &submit).await {
+    let result = match &selection {
+        Some(selection) => client.submit_task_selected(key, &submit, selection).await,
+        None => client.submit_task(key, &submit).await,
+    };
+    match result {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_execution_probe(
+    data_dir: Option<&std::path::Path>,
+    profile: &str,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.probe_profile(profile).await {
         Ok(env) => {
             println!("{}", serde_json::to_string(&env)?);
             Ok(ExitCode::SUCCESS)
@@ -648,6 +706,9 @@ fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
         | "invalid_host"
         | "origin_not_allowed"
         | "grant_revoked"
+        | "destination_not_approved"
+        | "not_signed_in"
+        | "auth_status_unknown"
         | "scope_escape"
         | "protocol_major_incompatible"
         | "protocol_minor_unsupported" => ExitCode::from(4),
@@ -662,7 +723,16 @@ fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
         | "reconciliation_required"
         | "decision_conflict"
         | "decision_closed"
-        | "capability_unavailable" => ExitCode::from(5),
+        | "capability_unavailable"
+        | "profile_not_found"
+        | "profile_disabled"
+        | "profile_revision_mismatch"
+        | "execution_binding_changed"
+        | "readiness_unknown"
+        | "readiness_stale"
+        | "control_unverified"
+        | "usage_cap_reached"
+        | "concurrency_limit_reached" => ExitCode::from(5),
         "internal_error" => ExitCode::from(10),
         _ => ExitCode::from(3),
     }

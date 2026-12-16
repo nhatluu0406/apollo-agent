@@ -11,7 +11,8 @@ Run `python scripts/verify_core_contracts.py` with Python's `jsonschema` package
 | Service lifecycle is local to the service process | `apollo serve --data-dir PATH` | — |
 | `GET /v1/status` | `apollo status` | Status |
 | `GET /v1/capabilities` | `apollo capabilities` | Capabilities |
-| `POST /v1/tasks` | `apollo submit --project ID --goal TEXT [--source ID]... --key KEY` | Admission |
+| `POST /v1/tasks` | `apollo submit --project ID --goal TEXT [--source ID]... --key KEY [--profile ID [--profile-revision N]]` | Admission |
+| `POST /v1/execution/profiles/{profile_id}/probe` (1.1) | `apollo execution probe PROFILE` | ProfileStatus |
 | `GET /v1/runs/{run_id}` | `apollo show RUN`; `apollo wait RUN` also uses watch | Snapshot |
 | `GET /v1/runs/{run_id}/events?after=N` | `apollo watch RUN [--after N]` | Event (SSE data) |
 | `POST /v1/runs/{run_id}/stop` | `apollo stop RUN` | Snapshot |

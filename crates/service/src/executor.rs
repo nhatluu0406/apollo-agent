@@ -13,8 +13,10 @@ use chrono::Duration as ChronoDuration;
 use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
+use crate::execution::{DispatchError, DispatchPoint, DispatchRequest, ExecutionRuntime};
 use crate::provider::{OpenAiResponsesAdapter, ProviderError};
 use crate::sources::{read_retained_blob, resolve_and_pin_source};
+use crate::store::exec::{AuthorityLoss, DispatchDecision, ExecDispatchInfo};
 use crate::store::{PinnedEvidenceRecord, StateStore};
 
 /// Default TTL for a missing-source decision prompt.
@@ -44,6 +46,8 @@ pub struct ExecutorConfig {
     /// Optional service-owned structured-output provider adapter (C5.2).
     /// `None` preserves the deterministic Core comparison workflow as the default.
     pub provider: Option<OpenAiResponsesAdapter>,
+    /// Profile-selected execution adapters and fixture barriers (C6.2). Empty by default.
+    pub execution: ExecutionRuntime,
 }
 
 impl Default for ExecutorConfig {
@@ -52,6 +56,7 @@ impl Default for ExecutorConfig {
             decision_ttl: ChronoDuration::seconds(DEFAULT_DECISION_TTL_SECS),
             hooks: None,
             provider: None,
+            execution: ExecutionRuntime::default(),
         }
     }
 }
@@ -304,21 +309,76 @@ fn execute_one_run(
 
     // 5. Run comparison adapter (outside SQLite write lock).
     //    Deterministic Core comparison remains the default when `config.provider` is `None`.
-    let mut staged = match &config.provider {
-        None => match compare_pinned_sources(&ctx.goal, &pin0, &pin1) {
-            Ok(s) => s,
-            Err(_) => {
-                let _ = store.settle_run_terminal(
-                    run_id,
-                    RunState::Failed,
-                    "internal_error",
-                    Vec::new(),
-                );
-                return;
+    let selected_staged = match store.exec_dispatch_info(run_id) {
+        Err(_) => return,
+        Ok(None) => None,
+        Ok(Some(info)) => {
+            match dispatch_selected(
+                store,
+                data_root,
+                run_id,
+                &ctx.goal,
+                [&pin0, &pin1],
+                info,
+                config,
+                shutdown_rx,
+            ) {
+                Some(staged) => Some(staged),
+                None => return,
             }
-        },
-        Some(adapter) => {
-            if store.is_run_cancel_requested(run_id) || *shutdown_rx.borrow() {
+        }
+    };
+    let mut staged = match selected_staged {
+        Some(staged) => staged,
+        None => match &config.provider {
+            None => match compare_pinned_sources(&ctx.goal, &pin0, &pin1) {
+                Ok(s) => s,
+                Err(_) => {
+                    let _ = store.settle_run_terminal(
+                        run_id,
+                        RunState::Failed,
+                        "internal_error",
+                        Vec::new(),
+                    );
+                    return;
+                }
+            },
+            Some(adapter) => {
+                if store.is_run_cancel_requested(run_id) || *shutdown_rx.borrow() {
+                    if store.is_run_cancel_requested(run_id) {
+                        let _ = store.settle_run_terminal(
+                            run_id,
+                            RunState::Cancelled,
+                            "stop_requested",
+                            Vec::new(),
+                        );
+                    }
+                    return;
+                }
+                let store_for_cancel = store.clone();
+                let notify_for_cancel = Arc::clone(work_notify);
+                let mut shutdown_for_cancel = shutdown_rx.clone();
+                let cancel_fut = async move {
+                    loop {
+                        if store_for_cancel.is_run_cancel_requested(run_id)
+                            || *shutdown_for_cancel.borrow()
+                        {
+                            return;
+                        }
+                        let notified = notify_for_cancel.notified();
+                        tokio::pin!(notified);
+                        tokio::select! {
+                            biased;
+                            _ = wait_shutdown(&mut shutdown_for_cancel) => return,
+                            _ = &mut notified => {}
+                            _ = tokio::time::sleep(Duration::from_millis(15)) => {}
+                        }
+                    }
+                };
+                let result = tokio::runtime::Handle::current().block_on(
+                    adapter.compare_pinned_sources(run_id, &ctx.goal, &pin0, &pin1, cancel_fut),
+                );
+                // Re-check Stop after the provider returns so any late output is discarded.
                 if store.is_run_cancel_requested(run_id) {
                     let _ = store.settle_run_terminal(
                         run_id,
@@ -326,67 +386,34 @@ fn execute_one_run(
                         "stop_requested",
                         Vec::new(),
                     );
+                    return;
                 }
-                return;
-            }
-            let store_for_cancel = store.clone();
-            let notify_for_cancel = Arc::clone(work_notify);
-            let mut shutdown_for_cancel = shutdown_rx.clone();
-            let cancel_fut = async move {
-                loop {
-                    if store_for_cancel.is_run_cancel_requested(run_id)
-                        || *shutdown_for_cancel.borrow()
-                    {
+                if *shutdown_rx.borrow() || store.is_closed() {
+                    return;
+                }
+                match result {
+                    Ok(s) => s,
+                    Err(ProviderError::Cancelled) => {
+                        let _ = store.settle_run_terminal(
+                            run_id,
+                            RunState::Cancelled,
+                            "stop_requested",
+                            Vec::new(),
+                        );
                         return;
                     }
-                    let notified = notify_for_cancel.notified();
-                    tokio::pin!(notified);
-                    tokio::select! {
-                        biased;
-                        _ = wait_shutdown(&mut shutdown_for_cancel) => return,
-                        _ = &mut notified => {}
-                        _ = tokio::time::sleep(Duration::from_millis(15)) => {}
+                    Err(err) => {
+                        let _ = store.settle_run_terminal(
+                            run_id,
+                            RunState::Failed,
+                            err.outcome_reason(),
+                            Vec::new(),
+                        );
+                        return;
                     }
                 }
-            };
-            let result = tokio::runtime::Handle::current().block_on(
-                adapter.compare_pinned_sources(run_id, &ctx.goal, &pin0, &pin1, cancel_fut),
-            );
-            // Re-check Stop after the provider returns so any late output is discarded.
-            if store.is_run_cancel_requested(run_id) {
-                let _ = store.settle_run_terminal(
-                    run_id,
-                    RunState::Cancelled,
-                    "stop_requested",
-                    Vec::new(),
-                );
-                return;
             }
-            if *shutdown_rx.borrow() || store.is_closed() {
-                return;
-            }
-            match result {
-                Ok(s) => s,
-                Err(ProviderError::Cancelled) => {
-                    let _ = store.settle_run_terminal(
-                        run_id,
-                        RunState::Cancelled,
-                        "stop_requested",
-                        Vec::new(),
-                    );
-                    return;
-                }
-                Err(err) => {
-                    let _ = store.settle_run_terminal(
-                        run_id,
-                        RunState::Failed,
-                        err.outcome_reason(),
-                        Vec::new(),
-                    );
-                    return;
-                }
-            }
-        }
+        },
     };
 
     // 6. Transition running -> verifying.
@@ -505,6 +532,178 @@ fn execute_one_run(
 
     if let Some(hooks) = &config.hooks {
         hooks.after_final_receipt(run_id);
+    }
+}
+
+fn settle_authority_loss(store: &StateStore, run_id: Uuid, loss: AuthorityLoss) {
+    let (state, reason) = loss.terminal();
+    let _ = store.settle_run_terminal(run_id, state, reason, Vec::new());
+}
+
+/// Drives one profile-selected attempt through the durable dispatch protocol. Returns the staged
+/// comparison to verify, or `None` when the run was settled (or the service is shutting down).
+#[allow(clippy::too_many_arguments)]
+fn dispatch_selected(
+    store: &StateStore,
+    data_root: &Path,
+    run_id: Uuid,
+    goal: &str,
+    inputs: [&PinnedSource; 2],
+    info: ExecDispatchInfo,
+    config: &ExecutorConfig,
+    shutdown_rx: &watch::Receiver<bool>,
+) -> Option<StagedComparison> {
+    // A durable marker already exists: automatic redispatch is forbidden. Recovery owns it.
+    if info.dispatched {
+        return None;
+    }
+    let exec = &config.execution;
+    exec.reach(run_id, DispatchPoint::BeforeDispatchCommit);
+    let decision = match store.commit_may_dispatch(run_id, &|| {
+        exec.reach(run_id, DispatchPoint::InsideDispatchTx)
+    }) {
+        Ok(decision) => decision,
+        Err(_) => return None,
+    };
+    let profile = match decision {
+        DispatchDecision::Denied { .. } => return None,
+        DispatchDecision::Authorized { profile } => profile,
+    };
+
+    // Post-commit, before any per-run input is written.
+    exec.reach(run_id, DispatchPoint::AfterDispatchCommit);
+    if let Some(loss) = store.authority_loss(run_id) {
+        let _ = store.abort_dispatch(run_id);
+        settle_authority_loss(store, run_id, loss);
+        return None;
+    }
+    if *shutdown_rx.borrow() || store.is_closed() {
+        return None;
+    }
+
+    let Some(adapter) = exec.adapters.get(profile.adapter_kind) else {
+        let _ = store.abort_dispatch(run_id);
+        let _ = store.settle_run_terminal(
+            run_id,
+            RunState::Failed,
+            "capability_unavailable",
+            Vec::new(),
+        );
+        return None;
+    };
+
+    // Materialize per-run inputs only now: the marker is durable and authority was just re-read.
+    let work_dir = data_root.join("tmp").join(format!("exec-{run_id}"));
+    let materialized = std::fs::create_dir_all(&work_dir)
+        .and_then(|_| std::fs::write(work_dir.join("goal.txt"), goal.as_bytes()))
+        .and_then(|_| std::fs::write(work_dir.join("input-0.md"), &inputs[0].bytes))
+        .and_then(|_| std::fs::write(work_dir.join("input-1.md"), &inputs[1].bytes));
+    if materialized.is_err() {
+        let _ = std::fs::remove_dir_all(&work_dir);
+        let _ = store.abort_dispatch(run_id);
+        let _ = store.settle_run_terminal(run_id, RunState::Failed, "internal_error", Vec::new());
+        return None;
+    }
+
+    exec.reach(run_id, DispatchPoint::AfterMaterialization);
+    if let Some(loss) = store.authority_loss(run_id) {
+        let _ = std::fs::remove_dir_all(&work_dir);
+        let _ = store.abort_dispatch(run_id);
+        settle_authority_loss(store, run_id, loss);
+        return None;
+    }
+    if *shutdown_rx.borrow() || store.is_closed() {
+        let _ = std::fs::remove_dir_all(&work_dir);
+        let _ = store.abort_dispatch(run_id);
+        return None;
+    }
+
+    let cancel =
+        || *shutdown_rx.borrow() || store.is_closed() || store.authority_loss(run_id).is_some();
+    let request = DispatchRequest {
+        run_id,
+        profile: &profile,
+        goal,
+        inputs,
+        work_dir: &work_dir,
+        timeout: Duration::from_millis(profile.bounds.timeout_ms.max(1) as u64),
+    };
+    let result = adapter.execute(&request, &cancel);
+    let _ = std::fs::remove_dir_all(&work_dir);
+
+    let record_failure_side_effects =
+        |usage: Option<&apollo_core::execution::UsageObservation>,
+         resolved: Option<&apollo_core::execution::ResolvedIdentity>| {
+            if let Some(resolved) = resolved {
+                let _ = store.record_resolved_execution(
+                    run_id,
+                    resolved,
+                    None,
+                    apollo_core::execution::ControlVerification::Unverified,
+                    apollo_core::execution::ControlVerification::Unverified,
+                );
+            }
+            if let Some(usage) = usage {
+                let _ = store.record_usage_observation(run_id, usage);
+            }
+        };
+
+    match result {
+        Ok(output) => {
+            let _ = store.record_resolved_execution(
+                run_id,
+                &output.resolved,
+                output.provider_request_id.as_deref(),
+                output.working_dir_isolated,
+                output.env_minimized,
+            );
+            let _ = store.record_usage_observation(run_id, &output.usage);
+            exec.reach(run_id, DispatchPoint::AfterUsageObserved);
+            if store.is_closed() || *shutdown_rx.borrow() {
+                return None;
+            }
+            if let Some(loss) = store.authority_loss(run_id) {
+                settle_authority_loss(store, run_id, loss);
+                return None;
+            }
+            Some(output.staged)
+        }
+        Err(DispatchError::Cancelled { usage }) => {
+            record_failure_side_effects(usage.as_ref(), None);
+            if store.is_closed() {
+                return None;
+            }
+            match store.authority_loss(run_id) {
+                Some(loss) => settle_authority_loss(store, run_id, loss),
+                None if *shutdown_rx.borrow() => {}
+                None => {
+                    let _ = store.settle_run_terminal(
+                        run_id,
+                        RunState::Cancelled,
+                        "stop_requested",
+                        Vec::new(),
+                    );
+                }
+            }
+            None
+        }
+        Err(DispatchError::Failed {
+            reason,
+            usage,
+            resolved,
+        }) => {
+            record_failure_side_effects(usage.as_ref(), resolved.as_ref());
+            if store.is_closed() {
+                return None;
+            }
+            match store.authority_loss(run_id) {
+                Some(loss) => settle_authority_loss(store, run_id, loss),
+                None => {
+                    let _ = store.settle_run_terminal(run_id, RunState::Failed, reason, Vec::new());
+                }
+            }
+            None
+        }
     }
 }
 

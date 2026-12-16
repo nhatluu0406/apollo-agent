@@ -123,12 +123,12 @@ async fn c61_fresh_profile_provisioning_comparison_restart_and_revocation() {
     let serve = ForegroundServe::spawn_from(&root, &unrelated_cwd);
     let profile_id = wait_status_ready(&root, &unrelated_cwd, None).await;
 
-    // 1. Capabilities advertise additive `projects: true` while keeping v1.0 protocol.
+    // 1. Capabilities advertise additive `projects: true` while negotiating the highest common 1.1 protocol.
     let caps_out = apollo_cli(&root, &unrelated_cwd, &["capabilities"]).await;
     assert_eq!(caps_out.status.code(), Some(0));
     let caps_json: serde_json::Value = serde_json::from_slice(&caps_out.stdout).unwrap();
     assert_eq!(caps_json["data"]["protocol_version"]["major"], 1);
-    assert_eq!(caps_json["data"]["protocol_version"]["minor"], 0);
+    assert_eq!(caps_json["data"]["protocol_version"]["minor"], 1);
     assert_eq!(caps_json["data"]["features"]["projects"], true);
 
     let scope_a_str = scope_a.to_str().unwrap();
@@ -1170,7 +1170,7 @@ async fn c61_v5_c4_c5_profile_upgrade_preserves_grants_runs_and_evidence() {
     let status_out = apollo_cli(&root, &unrelated_cwd, &["status"]).await;
     assert_eq!(status_out.status.code(), Some(0));
     let status_json: serde_json::Value = serde_json::from_slice(&status_out.stdout).unwrap();
-    assert_eq!(status_json["data"]["schema_version"], 6);
+    assert_eq!(status_json["data"]["schema_version"], 7);
     assert_eq!(status_json["data"]["profile_id"], profile_id.to_string());
 
     // Persisted C4/C5 project & source grants and IDs are preserved, and already-revoked

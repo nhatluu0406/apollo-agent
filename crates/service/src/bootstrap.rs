@@ -21,7 +21,7 @@ const DRAIN_GRACE_PERIOD: Duration = Duration::from_secs(2);
 use crate::api::{router, ApiContext, FixtureHooks};
 use crate::discovery;
 use crate::executor::{spawn_executor, ExecutorConfig};
-use crate::profile::{acquire_session_with_clock, prepare_data_root, ProfileSession};
+use crate::profile::{acquire_session_with_probe, prepare_data_root, ProfileSession};
 use crate::runtime::{Clock, RuntimeState, SystemClock};
 use crate::store::StateStore;
 use crate::tls;
@@ -93,7 +93,9 @@ pub async fn start_service_with_metrics(
 ) -> Result<RunningService> {
     let data_root = prepare_data_root(data_root)?;
     let clock: Arc<dyn Clock> = metrics.clock.unwrap_or_else(|| Arc::new(SystemClock));
-    let session = acquire_session_with_clock(data_root.clone(), clock)?;
+    let execution = metrics.executor_config.execution.clone();
+    let probe: Arc<dyn crate::execution::EffectProbe> = Arc::new(execution.adapters.clone());
+    let session = acquire_session_with_probe(data_root.clone(), clock, Some(probe))?;
     let instance_id = Uuid::new_v4();
     let mut bearer_bytes = [0u8; 32];
     getrandom::fill(&mut bearer_bytes).map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -127,6 +129,7 @@ pub async fn start_service_with_metrics(
         data_root: session.data_root.clone(),
         work_notify: Arc::clone(&work_notify),
         fixture_hooks: metrics.fixture_hooks,
+        execution,
     });
 
     let listener = bind_loopback()?;

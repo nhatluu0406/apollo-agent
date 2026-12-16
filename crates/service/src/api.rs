@@ -7,6 +7,7 @@ use apollo_core::admission::{
     MAX_REQUEST_BYTES,
 };
 use apollo_core::comparison::parse_decision_response_json_strict;
+use apollo_core::execution::{parse_strict_submit_json_v11, ExecutionReceipt};
 use apollo_core::protocol::{negotiate, NegotiationError, Version, PROTOCOL_RANGE};
 use apollo_core::provisioning::{
     parse_strict_register_project_json, parse_strict_register_source_json, validate_opaque_id,
@@ -34,8 +35,26 @@ use serde_json::json;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use crate::execution::ExecutionRuntime;
 use crate::runtime::RuntimeState;
 use crate::store::StateStore;
+
+/// `Snapshot` plus the required v1.1 `execution` field (`null` for deterministic runs).
+#[derive(serde::Serialize)]
+struct SnapshotV11 {
+    #[serde(flatten)]
+    snapshot: apollo_core::wire::Snapshot,
+    execution: Option<ExecutionReceipt>,
+}
+
+#[derive(serde::Serialize)]
+struct SnapshotV11Envelope {
+    data: SnapshotV11,
+}
+
+fn execution_negotiated(version: Version) -> bool {
+    version.minor >= apollo_core::protocol::EXECUTION_MINOR
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MutationFaultKind {
@@ -92,6 +111,7 @@ pub struct ApiContext {
     pub data_root: std::path::PathBuf,
     pub work_notify: Arc<Notify>,
     pub fixture_hooks: FixtureHooks,
+    pub execution: ExecutionRuntime,
 }
 
 pub fn router(ctx: ApiContext) -> Router {
@@ -101,6 +121,10 @@ pub fn router(ctx: ApiContext) -> Router {
         .route(
             "/v1/tasks",
             post(submit_task).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/v1/execution/profiles/{profile_id}/probe",
+            post(probe_profile).layer(DefaultBodyLimit::disable()),
         )
         .route("/v1/runs/{run_id}", get(get_run))
         .route("/v1/runs/{run_id}/events", get(watch_run_events))
@@ -187,6 +211,10 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
             features.insert("stop".into(), true);
             features.insert("retry".into(), true);
             features.insert("projects".into(), true);
+            if execution_negotiated(version) {
+                features.insert("execution_selection".into(), true);
+                features.insert("execution_readiness".into(), true);
+            }
             let data = Capabilities {
                 protocol_version: version,
                 features,
@@ -207,9 +235,10 @@ async fn submit_task(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
-        return resp;
-    }
+    let version = match auth_and_version(&ctx, &headers, true) {
+        Ok(version) => version,
+        Err(resp) => return resp,
+    };
     if ctx.runtime.is_draining() || ctx.store.is_closed() {
         return error_response(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -247,14 +276,22 @@ async fn submit_task(
         }
     };
 
-    let submit = match parse_strict_submit_json(&body_bytes) {
-        Ok(submit) => submit,
-        Err(err) => return admission_error_response(err),
+    let (submit, selection) = if execution_negotiated(version) {
+        match parse_strict_submit_json_v11(&body_bytes) {
+            Ok(parsed) => parsed,
+            Err(err) => return admission_error_response(err),
+        }
+    } else {
+        match parse_strict_submit_json(&body_bytes) {
+            Ok(submit) => (submit, None),
+            Err(err) => return admission_error_response(err),
+        }
     };
-    let semantic_payload = match SemanticSubmitPayload::from_submit(&submit) {
-        Ok(payload) => payload,
-        Err(err) => return admission_error_response(err),
-    };
+    let semantic_payload =
+        match SemanticSubmitPayload::from_submit_with_execution(&submit, selection) {
+            Ok(payload) => payload,
+            Err(err) => return admission_error_response(err),
+        };
 
     let caller = CallerContext {
         profile_id: ctx.runtime.profile_id,
@@ -299,9 +336,10 @@ async fn get_run(
     headers: HeaderMap,
     AxumPath(run_id_raw): AxumPath<String>,
 ) -> Response {
-    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
-        return resp;
-    }
+    let version = match auth_and_version(&ctx, &headers, true) {
+        Ok(version) => version,
+        Err(resp) => return resp,
+    };
     let run_id = match parse_run_id_param(&run_id_raw) {
         Ok(id) => id,
         Err(resp) => return resp,
@@ -324,6 +362,32 @@ async fn get_run(
         can_read_history: true,
     };
     let store = ctx.store.clone();
+    if execution_negotiated(version) {
+        let result = tokio::task::spawn_blocking(move || {
+            store.get_run_snapshot_with_execution(caller, run_id)
+        })
+        .await;
+        return match result {
+            Ok(Ok((snapshot, execution))) => (
+                StatusCode::OK,
+                Json(SnapshotV11Envelope {
+                    data: SnapshotV11 {
+                        snapshot,
+                        execution,
+                    },
+                }),
+            )
+                .into_response(),
+            Ok(Err(err)) => run_error_response(err),
+            Err(err) => error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                &format!("snapshot task join error: {err}"),
+                json!({}),
+                false,
+            ),
+        };
+    }
     let result = tokio::task::spawn_blocking(move || store.get_run_snapshot(caller, run_id)).await;
     match result {
         Ok(Ok(snapshot)) => {
@@ -346,9 +410,10 @@ async fn stop_run(
     AxumPath(run_id_raw): AxumPath<String>,
     body: Body,
 ) -> Response {
-    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
-        return resp;
-    }
+    let version = match auth_and_version(&ctx, &headers, true) {
+        Ok(version) => version,
+        Err(resp) => return resp,
+    };
     let run_id = match parse_run_id_param(&run_id_raw) {
         Ok(id) => id,
         Err(resp) => return resp,
@@ -422,7 +487,101 @@ async fn stop_run(
         }
     }
 
+    if execution_negotiated(version) {
+        let store = ctx.store.clone();
+        let receipt = tokio::task::spawn_blocking(move || store.exec_receipt(run_id)).await;
+        return match receipt {
+            Ok(Ok(execution)) => (
+                StatusCode::OK,
+                Json(SnapshotV11Envelope {
+                    data: SnapshotV11 {
+                        snapshot,
+                        execution,
+                    },
+                }),
+            )
+                .into_response(),
+            Ok(Err(err)) => run_error_response(err),
+            Err(err) => error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                &format!("receipt task join error: {err}"),
+                json!({}),
+                false,
+            ),
+        };
+    }
     (StatusCode::OK, Json(SnapshotEnvelope { data: snapshot })).into_response()
+}
+
+async fn probe_profile(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(profile_id): AxumPath<String>,
+    body: Body,
+) -> Response {
+    let version = match auth_and_version(&ctx, &headers, true) {
+        Ok(version) => version,
+        Err(resp) => return resp,
+    };
+    if !execution_negotiated(version) {
+        return error_response(
+            StatusCode::CONFLICT,
+            "capability_unavailable",
+            "execution readiness requires protocol 1.1",
+            json!({}),
+            false,
+        );
+    }
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    if validate_opaque_id("profile_id", &profile_id).is_err() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "invalid profile_id",
+            json!({}),
+            false,
+        );
+    }
+    match to_bytes(body, MAX_REQUEST_BYTES).await {
+        Ok(bytes) if bytes.is_empty() => {}
+        _ => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "probe takes no request body",
+                json!({}),
+                false,
+            )
+        }
+    }
+    let store = ctx.store.clone();
+    let execution = ctx.execution.clone();
+    let result =
+        tokio::task::spawn_blocking(move || execution.probe_profile(&store, &profile_id)).await;
+    match result {
+        Ok(Ok(status)) => (
+            StatusCode::OK,
+            Json(apollo_core::execution::ProfileStatusEnvelope { data: status }),
+        )
+            .into_response(),
+        Ok(Err(err)) => run_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("probe task join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
 }
 
 async fn retry_run(
@@ -431,9 +590,10 @@ async fn retry_run(
     AxumPath(run_id_raw): AxumPath<String>,
     body: Body,
 ) -> Response {
-    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
-        return resp;
-    }
+    let version = match auth_and_version(&ctx, &headers, true) {
+        Ok(version) => version,
+        Err(resp) => return resp,
+    };
     let run_id = match parse_run_id_param(&run_id_raw) {
         Ok(id) => id,
         Err(resp) => return resp,
@@ -489,9 +649,11 @@ async fn retry_run(
         can_read_history: true,
     };
     let store = ctx.store.clone();
-    let result =
-        tokio::task::spawn_blocking(move || store.retry_run(caller, run_id, &idempotency_key))
-            .await;
+    let execution_enabled = execution_negotiated(version);
+    let result = tokio::task::spawn_blocking(move || {
+        store.retry_run_with_protocol(caller, run_id, &idempotency_key, execution_enabled)
+    })
+    .await;
     let admission = match result {
         Ok(Ok(admission)) => admission,
         Ok(Err(err)) => return run_error_response(err),
@@ -990,8 +1152,14 @@ fn parse_after_query(query: Option<&str>) -> Result<i64, Response> {
     Ok(after.unwrap_or(0))
 }
 
+fn execution_error_response(err: &apollo_core::execution::ExecutionError) -> Response {
+    let status = StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::CONFLICT);
+    error_response(status, err.code(), &err.to_string(), json!({}), false)
+}
+
 fn run_error_response(err: RunError) -> Response {
     match err {
+        RunError::Execution(err) => execution_error_response(&err),
         RunError::InvalidRequest(msg) => error_response(
             StatusCode::BAD_REQUEST,
             "invalid_request",
@@ -1136,6 +1304,9 @@ fn admission_error_response(err: AdmissionError) -> Response {
         AdmissionError::IdempotencyConflict => StatusCode::CONFLICT,
         AdmissionError::ServiceDraining => StatusCode::SERVICE_UNAVAILABLE,
         AdmissionError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        AdmissionError::Execution(inner) => {
+            StatusCode::from_u16(inner.http_status()).unwrap_or(StatusCode::CONFLICT)
+        }
     };
     error_response(status, err.code(), &err.to_string(), json!({}), false)
 }

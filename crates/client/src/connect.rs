@@ -107,6 +107,114 @@ impl ApiClient {
         }
     }
 
+    /// Submits a profile-selected task (`execution` member, protocol `1.1`).
+    pub async fn submit_task_selected(
+        &self,
+        idempotency_key: &str,
+        submit: &Submit,
+        selection: &apollo_core::execution::ExecutionSelection,
+    ) -> Result<AdmissionEnvelope, ClientError> {
+        apollo_core::admission::IdempotencyKey::parse(idempotency_key)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        let state = self.state.lock().unwrap().clone_state();
+        if state.negotiated.minor < apollo_core::protocol::EXECUTION_MINOR {
+            return Err(ClientError::api(
+                "capability_unavailable",
+                "execution selection requires protocol 1.1",
+            ));
+        }
+        #[derive(serde::Serialize)]
+        struct SelectedSubmit<'a> {
+            #[serde(flatten)]
+            submit: &'a Submit,
+            execution: &'a apollo_core::execution::ExecutionSelection,
+        }
+        let body = SelectedSubmit {
+            submit,
+            execution: selection,
+        };
+        match post_json_with_state(&state, "/v1/tasks", idempotency_key, &body).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Explicit local readiness probe for `profile_id` (no project input; protocol `1.1`).
+    pub async fn probe_profile(
+        &self,
+        profile_id: &str,
+    ) -> Result<apollo_core::execution::ProfileStatusEnvelope, ClientError> {
+        validate_opaque_id("profile_id", profile_id)
+            .map_err(|err| ClientError::api("invalid_request", err.to_string()))?;
+        let state = self.state.lock().unwrap().clone_state();
+        let path = format!("/v1/execution/profiles/{profile_id}/probe");
+        match post_empty_with_state(&state, &path, None).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Sends one request at an explicit protocol version and returns the raw status and JSON
+    /// body (including error envelopes). Used to prove `1.0` and `1.1` wire behavior.
+    pub async fn raw_at_version(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        version: Version,
+        idempotency_key: Option<&str>,
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, serde_json::Value), ClientError> {
+        let state = self.state.lock().unwrap().clone_state();
+        let url = format!(
+            "https://{}:{}{}",
+            state.discovery.host, state.discovery.port, path
+        );
+        let host = format!("{}:{}", state.discovery.host, state.discovery.port);
+        let mut req = state
+            .inner
+            .request(method, url)
+            .timeout(std::time::Duration::from_secs(15))
+            .header(HOST, host)
+            .header(
+                AUTHORIZATION,
+                format!("Bearer {}", state.discovery.bearer_token),
+            )
+            .header(
+                "X-Apollo-Instance-Id",
+                state.discovery.instance_id.to_string(),
+            )
+            .header(
+                "X-Apollo-Protocol-Version",
+                format!("{}.{}", version.major, version.minor),
+            );
+        if let Some(key) = idempotency_key {
+            req = req.header("Idempotency-Key", key);
+        }
+        if let Some(bytes) = body {
+            req = req.header(CONTENT_TYPE, "application/json").body(bytes);
+        }
+        let resp = req.send().await.map_err(ClientError::from)?;
+        let status = resp.status().as_u16();
+        let value = resp.json().await.unwrap_or(serde_json::Value::Null);
+        Ok((status, value))
+    }
+
+    /// Reads a run snapshot with its exact execution receipt (`None` for deterministic runs).
+    pub async fn get_run_execution(
+        &self,
+        run_id: Uuid,
+    ) -> Result<(Snapshot, Option<apollo_core::execution::ExecutionReceipt>), ClientError> {
+        let snapshot = self.get_run(run_id).await?.data;
+        let receipt = apollo_core::execution::execution_from_snapshot(&snapshot)?;
+        Ok((snapshot, receipt))
+    }
+
     pub async fn register_project(
         &self,
         idempotency_key: &str,
