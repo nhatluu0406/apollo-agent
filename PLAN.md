@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C6 and X1.1 are accepted on `dev/v1.0.0`. C5.2 is accepted offline. X1.2 is next and qualifies the Codex CLI adapter. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status: C6 and X1.1 are accepted on `dev/v1.0.0`. C5.2 and X1.2 offline are accepted. C5.3a is next while the live Codex CLI gate stays open. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -94,7 +94,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **X1.2 → C5.3a → C5.3** qualify the first CLI and cloud adapters. Finish offline evidence first. A pending live prerequisite leaves that gate open while the next independent step proceeds.
+1. **C5.3a → C5.3** qualify the OpenAI transport offline and then with an approved smoke. Finish X1.2 live qualification when its independent prerequisites are met.
 2. **R0.1 → D1.0–D1.3** settle the features that affect navigation, then build Desktop Core on the qualified headless contracts. D1 can use deterministic execution while adapter live checks wait.
 3. **X1.3–X1.5 → selected C5.4/C5.5 → C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and qualify and expose the selected cloud connections. Each UI gate depends on its corresponding adapter acceptance.
 4. **Selected M1 and F1 → W1 → S1** deliver selected Manager and Files work, then qualify headless Wiki and schedules. Connect native Wiki and Schedules when selected.
@@ -126,7 +126,9 @@ Use Claude Code Opus 5.5 for focused second reviews when contract compatibility,
 After C5.2 and Core cancellation qualification. High risk, sequential. Codex CLI, Antigravity (`agy`) and Claude Code are v1.0.0 release requirements, as described by the [v0 architecture](artifacts/apollo-v0/docs/apollo-v0/ARCHITECTURE.md) and [agent decisions](artifacts/apollo-v0/docs/apollo-v0/DECISIONS.md). The service owns execution and policy. The CLI and Desktop share the agent and run contracts. Full Manager routing, provider fallback, Labs, skill installation and MCP have separate scope and acceptance decisions.
 
 - [x] **X1.1** Accept the [shared CLI/cloud execution contract](contracts/v1/execution.md) after [independent review](docs/core-plan-review.md#x11-contract-review-opus-and-coordinator). Candidate `e834f30` passed the Core and execution schema verifiers (23/9 and 22/19), 9 legacy and 14 projection checks, and the Core Rust round-trip. C6.2, C5.3a and X1.2–X1.4 own the deferred runtime acceptance cases.
-- [ ] **X1.2** After C6, qualify the Codex CLI Coder profile on the existing scoped Markdown comparison via the Apollo service and CLI. Run offline fixtures first. Verify no spawn or input handoff for an unapproved destination, denial outside the project, no credential leakage, whole-tree Stop and cleanup after service termination, unexpected output rejection, and exact evidence after reconnect. Complete the live synthetic run once the destination and account are available.
+- **X1.2** Qualify the Codex CLI Coder profile for scoped Markdown comparison through the Apollo service and CLI.
+  - [x] **Offline.** Accepted at `08fcece` with 13 `execution_codex_cli` tests and the `x1_2_codex_headless` journey. Covers executable binding, zero-effect denials, bounded Windows tree teardown, unresolved retry protection, output verification, and exact evidence reopening.
+  - [ ] **Live.** Prove required controls on the real Codex build, then run an approved synthetic comparison using the configured account and destination. Production readiness stays blocked while required controls are unverified.
 - [ ] **X1.3** Qualify the Antigravity (`agy`) Researcher profile using the same scoped comparison and Windows acceptance, with its own protocol, sign-in and usage evidence. Verify exact citations for the two pinned inputs.
 - [ ] **X1.4** Qualify the Claude Code Reviewer profile using the same scoped comparison and Windows acceptance, with its own protocol, sign-in and usage evidence. Dedicated role workflows require separate scope and verifiers recorded through R0.1.
 - [ ] **X1.5** Connect Agents, direct selection and usage after D1 and X1.2–X1.4. Verify in WebView2 that each profile shows service-reported availability, uses the selected adapter, exposes actual or explicitly estimated/unknown usage, and reopens the same attempt and evidence as the CLI. Exercise disconnected, not signed in, incompatible and quota-blocked cases.
