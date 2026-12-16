@@ -128,6 +128,11 @@ pub fn run_in_job(
             stderr = thread.join().unwrap_or_default();
         }
     }
+    // A fast exit can race the poll above; the reader's flag is final only after the join.
+    let ended = match ended {
+        Ended::Exited(_) if overflow.load(Ordering::SeqCst) => Ended::OutputOverflow,
+        other => other,
+    };
     Ok(Captured {
         ended,
         stdout,
@@ -142,8 +147,9 @@ fn read_bounded(mut pipe: impl Read, max: usize, overflow: &AtomicBool) -> Vec<u
     loop {
         match pipe.read(&mut buf) {
             Ok(0) | Err(_) => break,
+            // Keep draining after overflow so the child never blocks, but keep only the prefix.
             Ok(n) => {
-                if kept.len() + n <= max {
+                if !overflow.load(Ordering::SeqCst) && kept.len() + n <= max {
                     kept.extend_from_slice(&buf[..n]);
                 } else {
                     overflow.store(true, Ordering::SeqCst);
@@ -442,5 +448,55 @@ mod fallback {
 
     pub fn tree_kill_supported() -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Chunks(Vec<Vec<u8>>);
+
+    impl Read for Chunks {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                return Ok(0);
+            }
+            let chunk = self.0.remove(0);
+            buf[..chunk.len()].copy_from_slice(&chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    #[test]
+    fn overflow_keeps_only_the_contiguous_prefix() {
+        let flag = AtomicBool::new(false);
+        let pipe = Chunks(vec![vec![b'a'; 6], vec![b'b'; 6], vec![b'c'; 2]]);
+        assert_eq!(read_bounded(pipe, 10, &flag), vec![b'a'; 6]);
+        assert!(flag.load(Ordering::SeqCst));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fast_exit_after_overflow_is_reported_as_overflow() {
+        let job = JobTree::create(None).expect("job");
+        let system_root = std::env::var_os("SystemRoot").expect("SystemRoot");
+        let mut cmd = Command::new(std::path::Path::new(&system_root).join(r"System32\cmd.exe"));
+        cmd.args(["/d", "/c", "echo 0123456789012345678901234567890123456789"]);
+        let captured = run_in_job(
+            &job,
+            cmd,
+            RunSpec {
+                stdin: None,
+                timeout: Duration::from_secs(10),
+                max_stdout: 8,
+            },
+            &|| false,
+            &mut |_| {},
+        )
+        .expect("run");
+        assert_eq!(captured.ended, Ended::OutputOverflow);
+        assert!(captured.stdout.len() <= 8);
+        assert!(captured.tree_cleared);
     }
 }

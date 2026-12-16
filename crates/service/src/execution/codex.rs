@@ -445,6 +445,9 @@ impl ExecutionAdapter for CodexCliAdapter {
             }
             _ => {}
         }
+        if !version.tree_cleared {
+            return Err(failed("provider_error", None));
+        }
         let adapter_version = (version.ended == Ended::Exited(Some(0)))
             .then(|| parse_version_line(&version.stdout))
             .flatten();
@@ -718,7 +721,10 @@ fn parse_fixture_doctor(stdout: &[u8]) -> Option<(RequiredControls, Option<Strin
 fn summarize_events(stdout: &[u8]) -> EventSummary {
     let mut summary = EventSummary::default();
     for raw in stdout.split(|b| *b == b'\n') {
-        let line = String::from_utf8_lossy(raw);
+        let Ok(line) = std::str::from_utf8(raw) else {
+            summary.invalid = true;
+            continue;
+        };
         let line = line.trim();
         if line.is_empty() {
             continue;
@@ -754,11 +760,21 @@ fn summarize_events(stdout: &[u8]) -> EventSummary {
                 };
                 let input = count("input_tokens");
                 let output = count("output_tokens");
+                let total = match input.zip(output) {
+                    Some((i, o)) => match i.checked_add(o) {
+                        Some(total) => Some(total),
+                        None => {
+                            summary.invalid = true;
+                            None
+                        }
+                    },
+                    None => None,
+                };
                 summary.usage = UsageAmounts {
                     input_tokens: input,
                     output_tokens: output,
                     cached_tokens: count("cached_input_tokens"),
-                    total_tokens: input.zip(output).map(|(i, o)| i + o),
+                    total_tokens: total,
                     ..UsageAmounts::default()
                 };
             }
@@ -809,5 +825,12 @@ mod tests {
         assert!(summarize_events(br#"{"type":"surprise"}"#).invalid);
         let dup = br#"{"type":"turn.completed","type":"turn.completed"}"#;
         assert!(summarize_events(dup).invalid);
+        let overflow = format!(
+            r#"{{"type":"turn.completed","usage":{{"input_tokens":{},"output_tokens":1}}}}"#,
+            i64::MAX
+        );
+        let s = summarize_events(overflow.as_bytes());
+        assert!(s.invalid && s.usage.total_tokens.is_none());
+        assert!(summarize_events(b"{\"type\":\"turn.started\",\"x\":\"\xff\"}\n").invalid);
     }
 }

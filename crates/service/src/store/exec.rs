@@ -150,6 +150,33 @@ fn internal(context: &str, err: impl std::fmt::Display) -> RunError {
     RunError::Internal(format!("{context}: {err}"))
 }
 
+/// Contract ranges for the optional `ProfileBounds` / `ProfileSubCaps` values.
+fn validate_optional_bounds(bounds: &ProfileBounds) -> Result<(), RunError> {
+    const MAX_SAFE: i64 = 9_007_199_254_740_991;
+    let check = |field: &str, value: Option<i64>, max: i64| match value {
+        Some(v) if !(1..=max).contains(&v) => Err(RunError::InvalidRequest(format!(
+            "{field} must be in 1..={max}"
+        ))),
+        _ => Ok(()),
+    };
+    check("max_output_tokens", bounds.max_output_tokens, 1_000_000)?;
+    if let Some(caps) = &bounds.sub_caps {
+        check("sub_caps.max_concurrency", caps.max_concurrency, 16)?;
+        check("sub_caps.period_token_cap", caps.period_token_cap, MAX_SAFE)?;
+        check(
+            "sub_caps.period_cost_micros_usd_cap",
+            caps.period_cost_micros_usd_cap,
+            MAX_SAFE,
+        )?;
+        check(
+            "sub_caps.period_request_cap",
+            caps.period_request_cap,
+            MAX_SAFE,
+        )?;
+    }
+    Ok(())
+}
+
 /// Admission failure inside the shared submit/retry transaction.
 pub(super) enum AdmitFailure {
     Execution(ExecutionError),
@@ -1345,6 +1372,7 @@ impl StateStore {
                 "timeout_ms must be in 1000..=3600000".into(),
             ));
         }
+        validate_optional_bounds(&input.bounds)?;
         self.exec_write(|tx| {
             let budget_scope = match &input.connection_id {
                 Some(connection_id) => {

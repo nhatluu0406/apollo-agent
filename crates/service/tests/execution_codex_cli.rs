@@ -505,6 +505,30 @@ async fn ex10_codex_fixture_publishes_verified_report_from_isolated_minimal_env(
         .unwrap()
         .data;
     assert_eq!(again, first, "identical PUT keeps the active revision");
+    let mut out_of_range = codex_profile(None);
+    out_of_range.bounds = Some(ProfileBounds {
+        max_output_tokens: Some(0),
+        ..ProfileBounds::default()
+    });
+    let err = rig
+        .client
+        .put_execution_profile(PROFILE, &out_of_range)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "invalid_request");
+    out_of_range.bounds = Some(ProfileBounds {
+        sub_caps: Some(apollo_core::execution::ProfileSubCaps {
+            max_concurrency: Some(17),
+            ..Default::default()
+        }),
+        ..ProfileBounds::default()
+    });
+    let err = rig
+        .client
+        .put_execution_profile(PROFILE, &out_of_range)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "invalid_request");
     let err = rig
         .client
         .set_destination_approval("ghost", CODEX.canonical_destination(), &approval(true))
