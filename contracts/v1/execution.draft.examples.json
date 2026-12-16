@@ -1,0 +1,705 @@
+[
+  {
+    "name": "submit-legacy-omitted-execution",
+    "definition": "SubmitV11",
+    "valid": true,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare the policy revisions.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ]
+    }
+  },
+  {
+    "name": "submit-selected-cloud-openai-pinned-rev",
+    "definition": "SubmitV11",
+    "valid": true,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare the policy revisions.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ],
+      "execution": {
+        "profile_id": "openai-compare",
+        "profile_revision": 2
+      }
+    }
+  },
+  {
+    "name": "submit-selected-cli-codex-active-rev",
+    "definition": "SubmitV11",
+    "valid": true,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare the policy revisions.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ],
+      "execution": {
+        "profile_id": "codex-coder"
+      }
+    }
+  },
+  {
+    "name": "profile-cloud-openai",
+    "definition": "ExecutionProfile",
+    "valid": true,
+    "value": {
+      "profile_id": "openai-compare",
+      "profile_revision": 2,
+      "display_name": "OpenAI Responses (Pinned Mini)",
+      "role_label": "general",
+      "adapter_kind": "cloud:openai",
+      "destination_id": "openai.api.responses",
+      "requested_model": "gpt-5.4-mini-2026-03-17",
+      "credential_ref": "wincred:Apollo/default/openai-primary",
+      "tool_policy": "disabled",
+      "caps": {
+        "timeout_ms": 60000,
+        "max_concurrency": 2,
+        "max_output_tokens": 4096,
+        "period_token_cap": 1000000,
+        "period_cost_micros_usd_cap": 5000000,
+        "period_request_cap": null
+      },
+      "enabled": true
+    }
+  },
+  {
+    "name": "profile-cli-codex",
+    "definition": "ExecutionProfile",
+    "valid": true,
+    "value": {
+      "profile_id": "codex-coder",
+      "profile_revision": 1,
+      "display_name": "Codex CLI (Coder)",
+      "role_label": "coder",
+      "adapter_kind": "cli:codex",
+      "destination_id": "openai.codex.cloud",
+      "requested_model": null,
+      "credential_ref": null,
+      "tool_policy": "disabled",
+      "caps": {
+        "timeout_ms": 180000,
+        "max_concurrency": 1,
+        "max_output_tokens": null,
+        "period_token_cap": null,
+        "period_cost_micros_usd_cap": null,
+        "period_request_cap": 200
+      },
+      "enabled": true
+    }
+  },
+  {
+    "name": "destination-approval-approved",
+    "definition": "DestinationApproval",
+    "valid": true,
+    "value": {
+      "project_id": "policies",
+      "destination_id": "openai.codex.cloud",
+      "approved": true,
+      "approved_revision": 1,
+      "updated_at": "2026-12-16T06:00:00Z",
+      "data_controls_note": "Approved for synthetic comparison fixtures only."
+    }
+  },
+  {
+    "name": "profile-status-agy-unverified-control",
+    "definition": "ProfileStatus",
+    "valid": true,
+    "value": {
+      "profile_id": "agy-researcher",
+      "profile_revision": 1,
+      "adapter_kind": "cli:agy",
+      "adapter_version": "1.5.31",
+      "destination_id": "google.antigravity.cloudcode",
+      "capability_state": "capability_unknown",
+      "sign_in_state": "signed_in",
+      "credential_configured": false,
+      "required_controls": {
+        "non_interactive": "verified",
+        "structured_output": "verified",
+        "tool_disable_verified": "unverified",
+        "skill_disable_verified": "verified",
+        "process_tree_kill_verified": "unverified",
+        "sign_in_probe_readonly": "verified"
+      },
+      "unknown_fields": [
+        "usage_schema"
+      ]
+    }
+  },
+  {
+    "name": "snapshot-cloud-openai-succeeded-reported-usage",
+    "definition": "SnapshotV11",
+    "valid": true,
+    "value": {
+      "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+      "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+      "attempt_number": 1,
+      "parent_run_id": null,
+      "state": "succeeded",
+      "cancel_requested": false,
+      "cursor_seq": 10,
+      "min_retained_seq": 1,
+      "decision": null,
+      "execution": {
+        "profile_id": "openai-compare",
+        "profile_revision": 2,
+        "requested": {
+          "adapter_kind": "cloud:openai",
+          "destination_id": "openai.api.responses",
+          "model": "gpt-5.4-mini-2026-03-17"
+        },
+        "resolved": {
+          "adapter_kind": "cloud:openai",
+          "adapter_version": "apollo-cloud-openai/1.0",
+          "destination_id": "openai.api.responses",
+          "endpoint": "https://api.openai.com/v1/responses",
+          "model": "gpt-5.4-mini-2026-03-17",
+          "model_version": "gpt-5.4-mini-2026-03-17",
+          "unknown_fields": []
+        },
+        "pinned_inputs": [
+          {
+            "source_id": "policy-old",
+            "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          },
+          {
+            "source_id": "policy-new",
+            "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d05",
+            "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          }
+        ],
+        "controls": {
+          "working_dir_isolated": "not_applicable",
+          "env_minimized": "not_applicable",
+          "tools_disabled": "verified",
+          "skills_disabled": "verified"
+        },
+        "usage": {
+          "reservation_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d09",
+          "meter_unit": "tokens_usd",
+          "status": "reconciled",
+          "measurement_status": "reported",
+          "period_key": "2026-12",
+          "reserved": {
+            "requests": 1,
+            "total_tokens": 6000,
+            "cost_micros_usd": 12000
+          },
+          "actual": {
+            "requests": 1,
+            "input_tokens": 1120,
+            "output_tokens": 640,
+            "cached_tokens": 0,
+            "reasoning_tokens": 0,
+            "total_tokens": 1760,
+            "cost_micros_usd": 3100
+          }
+        },
+        "provider_request_id": "resp_01synthetic"
+      },
+      "outcome": {
+        "state": "succeeded",
+        "reason": null,
+        "checks": [
+          {
+            "code": "citation_resolves",
+            "status": "passed",
+            "evidence": [
+              {
+                "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+                "sha256": "abababababababababababababababababababababababababababababababab",
+                "kind": "source_snapshot"
+              }
+            ]
+          }
+        ],
+        "report": {
+          "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+          "sha256": "abababababababababababababababababababababababababababababababab",
+          "kind": "report"
+        },
+        "evidence": [
+          {
+            "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "kind": "source_snapshot"
+          }
+        ],
+        "reconciliation_required": false
+      }
+    }
+  },
+  {
+    "name": "snapshot-cli-codex-succeeded-unknown-usage",
+    "definition": "SnapshotV11",
+    "valid": true,
+    "value": {
+      "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+      "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d10",
+      "attempt_number": 1,
+      "parent_run_id": null,
+      "state": "succeeded",
+      "cancel_requested": false,
+      "cursor_seq": 10,
+      "min_retained_seq": 1,
+      "decision": null,
+      "execution": {
+        "profile_id": "codex-coder",
+        "profile_revision": 1,
+        "requested": {
+          "adapter_kind": "cli:codex",
+          "destination_id": "openai.codex.cloud",
+          "model": null
+        },
+        "resolved": {
+          "adapter_kind": "cli:codex",
+          "adapter_version": "codex-cli 0.172.0",
+          "destination_id": "openai.codex.cloud",
+          "endpoint": null,
+          "model": null,
+          "model_version": null,
+          "unknown_fields": [
+            "endpoint",
+            "model",
+            "model_version"
+          ]
+        },
+        "pinned_inputs": [
+          {
+            "source_id": "policy-old",
+            "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        ],
+        "controls": {
+          "working_dir_isolated": "verified",
+          "env_minimized": "verified",
+          "tools_disabled": "verified",
+          "skills_disabled": "verified"
+        },
+        "usage": {
+          "reservation_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d11",
+          "meter_unit": "cli_requests",
+          "status": "reconciled_unknown",
+          "measurement_status": "unknown",
+          "period_key": "2026-12",
+          "reserved": {
+            "requests": 1
+          },
+          "actual": {
+            "requests": 1,
+            "total_tokens": null,
+            "cost_micros_usd": null,
+            "quota_window_percent": null
+          }
+        },
+        "provider_request_id": null
+      },
+      "outcome": {
+        "state": "succeeded",
+        "reason": null,
+        "checks": [],
+        "report": {
+          "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d12",
+          "sha256": "abababababababababababababababababababababababababababababababab",
+          "kind": "report"
+        },
+        "evidence": [],
+        "reconciliation_required": false
+      }
+    }
+  },
+  {
+    "name": "snapshot-timeout-failed",
+    "definition": "SnapshotV11",
+    "valid": true,
+    "value": {
+      "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+      "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d13",
+      "attempt_number": 1,
+      "parent_run_id": null,
+      "state": "failed",
+      "cancel_requested": false,
+      "cursor_seq": 6,
+      "min_retained_seq": 1,
+      "decision": null,
+      "outcome": {
+        "state": "failed",
+        "reason": "execution_timeout",
+        "checks": [],
+        "report": null,
+        "evidence": [],
+        "reconciliation_required": false
+      }
+    }
+  },
+  {
+    "name": "snapshot-stop-cancelled",
+    "definition": "SnapshotV11",
+    "valid": true,
+    "value": {
+      "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+      "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d14",
+      "attempt_number": 1,
+      "parent_run_id": null,
+      "state": "cancelled",
+      "cancel_requested": true,
+      "cursor_seq": 6,
+      "min_retained_seq": 1,
+      "decision": null,
+      "outcome": {
+        "state": "cancelled",
+        "reason": "stop_requested",
+        "checks": [],
+        "report": null,
+        "evidence": [],
+        "reconciliation_required": false
+      }
+    }
+  },
+  {
+    "name": "snapshot-restart-interrupted",
+    "definition": "SnapshotV11",
+    "valid": true,
+    "value": {
+      "task_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+      "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d15",
+      "attempt_number": 1,
+      "parent_run_id": null,
+      "state": "interrupted",
+      "cancel_requested": false,
+      "cursor_seq": 5,
+      "min_retained_seq": 1,
+      "decision": null,
+      "outcome": {
+        "state": "interrupted",
+        "reason": "service_restarted",
+        "checks": [],
+        "report": null,
+        "evidence": [],
+        "reconciliation_required": false
+      }
+    }
+  },
+  {
+    "name": "event-execution-bound",
+    "definition": "EventV11",
+    "valid": true,
+    "value": {
+      "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+      "seq": 2,
+      "type": "execution_bound",
+      "state": "running",
+      "occurred_at": "2026-12-16T06:00:01Z"
+    }
+  },
+  {
+    "name": "event-usage-reconciled",
+    "definition": "EventV11",
+    "valid": true,
+    "value": {
+      "run_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d03",
+      "seq": 9,
+      "type": "usage_reconciled",
+      "state": "verifying",
+      "occurred_at": "2026-12-16T06:00:05Z"
+    }
+  },
+  {
+    "name": "error-destination-not-approved",
+    "definition": "ErrorEnvelope",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "destination_not_approved",
+        "message": "project destination is not approved",
+        "details": {
+          "project_id": "policies",
+          "destination_id": "openai.codex.cloud"
+        }
+      }
+    }
+  },
+  {
+    "name": "error-not-signed-in",
+    "definition": "ErrorEnvelope",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "not_signed_in",
+        "message": "selected adapter is not signed in",
+        "details": {
+          "profile_id": "claude-reviewer",
+          "adapter_kind": "cli:claude"
+        }
+      }
+    }
+  },
+  {
+    "name": "error-control-unverified",
+    "definition": "ErrorEnvelope",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "control_unverified",
+        "message": "required safety control is unverified",
+        "details": {
+          "profile_id": "agy-researcher",
+          "control": "tool_disable_verified"
+        }
+      }
+    }
+  },
+  {
+    "name": "error-usage-cap-reached",
+    "definition": "ErrorEnvelope",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "usage_cap_reached",
+        "message": "period usage cap reached",
+        "details": {
+          "profile_id": "openai-compare",
+          "period_key": "2026-12"
+        }
+      }
+    }
+  },
+  {
+    "name": "error-profile-revision-mismatch",
+    "definition": "ErrorEnvelope",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "profile_revision_mismatch",
+        "message": "requested profile revision does not match active revision",
+        "details": {
+          "profile_id": "openai-compare",
+          "requested_revision": 1,
+          "active_revision": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "reject-submit-execution-null",
+    "definition": "SubmitV11",
+    "valid": false,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare.",
+      "source_ids": [
+        "policy-old"
+      ],
+      "execution": null
+    }
+  },
+  {
+    "name": "reject-submit-execution-secret-field",
+    "definition": "SubmitV11",
+    "valid": false,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare.",
+      "source_ids": [
+        "policy-old"
+      ],
+      "execution": {
+        "profile_id": "openai-compare",
+        "api_key": "sk-never-allowed"
+      }
+    }
+  },
+  {
+    "name": "reject-submit-zero-revision",
+    "definition": "SubmitV11",
+    "valid": false,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare.",
+      "source_ids": [
+        "policy-old"
+      ],
+      "execution": {
+        "profile_id": "openai-compare",
+        "profile_revision": 0
+      }
+    }
+  },
+  {
+    "name": "reject-cloud-profile-missing-credential-ref",
+    "definition": "ExecutionProfile",
+    "valid": false,
+    "value": {
+      "profile_id": "openai-bad",
+      "profile_revision": 1,
+      "display_name": "Bad OpenAI",
+      "role_label": "general",
+      "adapter_kind": "cloud:openai",
+      "destination_id": "openai.api.responses",
+      "requested_model": "gpt-5.4-mini-2026-03-17",
+      "credential_ref": null,
+      "tool_policy": "disabled",
+      "caps": {
+        "timeout_ms": 60000,
+        "max_concurrency": 1
+      },
+      "enabled": true
+    }
+  },
+  {
+    "name": "reject-cloud-profile-raw-secret-ref",
+    "definition": "ExecutionProfile",
+    "valid": false,
+    "value": {
+      "profile_id": "openai-bad-secret",
+      "profile_revision": 1,
+      "display_name": "Bad Secret",
+      "role_label": "general",
+      "adapter_kind": "cloud:openai",
+      "destination_id": "openai.api.responses",
+      "requested_model": "gpt-5.4-mini-2026-03-17",
+      "credential_ref": "sk-proj-raw-secret-material",
+      "tool_policy": "disabled",
+      "caps": {
+        "timeout_ms": 60000,
+        "max_concurrency": 1
+      },
+      "enabled": true
+    }
+  },
+  {
+    "name": "reject-cli-profile-with-credential-ref",
+    "definition": "ExecutionProfile",
+    "valid": false,
+    "value": {
+      "profile_id": "codex-bad",
+      "profile_revision": 1,
+      "display_name": "Bad Codex",
+      "role_label": "coder",
+      "adapter_kind": "cli:codex",
+      "destination_id": "openai.codex.cloud",
+      "requested_model": null,
+      "credential_ref": "wincred:Apollo/default/should-not-exist",
+      "tool_policy": "disabled",
+      "caps": {
+        "timeout_ms": 60000,
+        "max_concurrency": 1
+      },
+      "enabled": true
+    }
+  },
+  {
+    "name": "reject-profile-tools-enabled",
+    "definition": "ExecutionProfile",
+    "valid": false,
+    "value": {
+      "profile_id": "codex-unsafe",
+      "profile_revision": 1,
+      "display_name": "Unsafe Codex",
+      "role_label": "coder",
+      "adapter_kind": "cli:codex",
+      "destination_id": "openai.codex.cloud",
+      "requested_model": null,
+      "credential_ref": null,
+      "tool_policy": "enabled",
+      "caps": {
+        "timeout_ms": 60000,
+        "max_concurrency": 1
+      },
+      "enabled": true
+    }
+  },
+  {
+    "name": "reject-timeout-outcome-with-report",
+    "definition": "OutcomeV11",
+    "valid": false,
+    "value": {
+      "state": "failed",
+      "reason": "execution_timeout",
+      "checks": [],
+      "report": {
+        "ref_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "sha256": "abababababababababababababababababababababababababababababababab",
+        "kind": "report"
+      },
+      "evidence": [],
+      "reconciliation_required": false
+    }
+  },
+  {
+    "name": "reject-negative-usage-tokens",
+    "definition": "UsageReceipt",
+    "valid": false,
+    "value": {
+      "reservation_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d09",
+      "meter_unit": "tokens_usd",
+      "status": "reconciled",
+      "measurement_status": "reported",
+      "period_key": "2026-12",
+      "reserved": {
+        "requests": 1,
+        "total_tokens": 100
+      },
+      "actual": {
+        "requests": 1,
+        "total_tokens": -5
+      }
+    }
+  },
+  {
+    "name": "reject-receipt-empty-pinned-inputs",
+    "definition": "ExecutionReceipt",
+    "valid": false,
+    "value": {
+      "profile_id": "openai-compare",
+      "profile_revision": 2,
+      "requested": {
+        "adapter_kind": "cloud:openai",
+        "destination_id": "openai.api.responses",
+        "model": "gpt-5.4-mini-2026-03-17"
+      },
+      "resolved": {
+        "adapter_kind": "cloud:openai",
+        "adapter_version": "apollo-cloud-openai/1.0",
+        "destination_id": "openai.api.responses",
+        "endpoint": "https://api.openai.com/v1/responses",
+        "model": "gpt-5.4-mini-2026-03-17",
+        "model_version": "gpt-5.4-mini-2026-03-17",
+        "unknown_fields": []
+      },
+      "pinned_inputs": [],
+      "controls": {
+        "working_dir_isolated": "not_applicable",
+        "env_minimized": "not_applicable",
+        "tools_disabled": "verified",
+        "skills_disabled": "verified"
+      },
+      "usage": {
+        "reservation_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d09",
+        "meter_unit": "tokens_usd",
+        "status": "reconciled",
+        "measurement_status": "reported",
+        "period_key": "2026-12",
+        "reserved": {
+          "requests": 1,
+          "total_tokens": 100
+        },
+        "actual": {
+          "requests": 1,
+          "total_tokens": 90
+        }
+      },
+      "provider_request_id": null
+    }
+  }
+]
