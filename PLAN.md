@@ -106,20 +106,24 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 Codex Sol 6.2 coordinates sequencing, reviews evidence and accepts each deliverable. A brief may group consecutive subtasks for one agent. Execute and verify one named subtask at a time.
 
-| Subtasks | Proposed lead |
-| --- | --- |
-| C5.3a, C5.3 | Cursor Sonnet 5.5 for OpenAI HTTPS transport and approved live qualification. Agy Gemini reviews C5.3a. Codex reviews the C5.3 smoke evidence |
-| D1.0a | Agy Gemini for shared CLI reads. Cursor Composer backs up Windows implementation |
-| X1.2–X1.4 | Cursor Composer for Windows CLI adapters and process lifecycle |
-| D1.0 | Claude Code Sonnet 5.5 for the screen-to-API contract, permissions and acceptance journeys |
-| D1.2, X1.5, C5.6, W1.3, S1.4 | Cursor Sonnet 5.5 for frontend implementation and visual iteration |
-| D1.1, D1.3 | Cursor Composer for the native bridge and Windows WebView2 acceptance |
-| C5.4–C5.5 | Agy Gemini for provider qualification and protocol compatibility |
-| R0.1, M1.0, M1.1 | Codex Sol 6.2 with the owner for scope and destination decisions. Agy Gemini for the bounded Manager implementation if selected |
-| F1.1, W1.1–W1.2, S1.1–S1.3 | Agy Gemini for versioned files, Wiki integrity and durable scheduling |
-| R1.0–R1.2 | Cursor Composer for packaging and Windows verification. Codex Sol 6.2 for release coordination |
+Choose the model first for work that changes authority, credential handling, process containment, durable recovery or data integrity. Use Opus or Codex on those boundaries from the initial brief. Identify the side effects the verifier must rule out on denial, cancellation and recovery. Use Sonnet or Composer for bounded implementation with stable contracts and executable verifiers. Record the tool and model separately in each brief and handoff. X1.2 offline was implemented in Cursor with Opus from the first pass.
 
-Use Claude Code Opus 5.5 for focused second reviews when contract compatibility, authorization, migration or recovery remains unresolved. Use Cursor Grok 4.7 for an independent diagnosis of a stuck regression and Cursor Grok 4.6 for bounded fixture, verifier or log triage. Qualify either backup on a bounded task before assigning it shared Core changes. Record the actual model, execution environment and tools used in handoffs. Windows, WebView2 and live provider evidence comes from an environment with the relevant access.
+| Subtasks | Difficulty and principal risk | Proposed lead and review |
+| --- | --- | --- |
+| C5.3a | High. First production HTTPS path, private credentials, destination authority, cancellation and accounting | Cursor Opus 5.5 owns the transport and credentials. Review the credential and destination decisions, then qualify the transport with local TLS replay in the same subtask. Agy Gemini reviews the exact candidate |
+| C5.3 | Medium implementation, high-impact live action. A real credential and metered request | Codex Sol 6.2 coordinates the approved smoke and verifies evidence on Windows |
+| X1.2 live, X1.3–X1.4 | Very high. Prove controls and account binding per CLI and preserve whole-tree Stop, restart and retry behavior | Cursor Opus 5.5 owns adapter boundaries. Composer can implement bounded fixture and protocol wiring once the boundary is established. Gemini reviews focused Windows evidence |
+| C5.4–C5.5 | Medium to high. Provider-specific capabilities, usage and live qualification | Cursor Sonnet 5.5 qualifies each provider on the established cloud path. Route changes to shared authentication, authority or accounting to Opus before implementation |
+| R0.1, M1.0 | High-impact product decisions. Release scope, delegated authority and spend | Codex Sol 6.2 with the owner |
+| D1.0, D1.0a | Medium to high. Screen contract, permission states and backwards-compatible shared reads | Claude Code Sonnet 5.5 owns the screen contract. Cursor Sonnet 5.5 owns the bounded reads. Codex reviews compatibility and scope |
+| D1.1 | High. Native IPC boundary, runner attachment and profile ownership | Cursor Opus 5.5 leads bridge and launcher design and implementation. Composer can handle bounded Windows wiring once contracts are established |
+| D1.2, X1.5, C5.6, W1.3, S1.4 | Medium to high. UI integration against accepted contracts, permission states and exact links | Cursor Sonnet 5.5 with WebView2 evidence for the shipped journeys |
+| D1.3 | Medium. Native verification and reproducible fixes across WebView2, input and accessibility | Cursor Composer owns the Windows matrix. Sonnet handles renderer fixes |
+| M1.1, F1.1, W1.1–W1.2, S1.1–S1.2 | High to very high. Delegated authority, file writes, historical citations and unattended durable work | Cursor Opus 5.5 or Codex Sol 6.2 owns the designated task. Use independent focused review for grants, publication, migrations or recovery |
+| S1.3, R1.1 | Medium execution, high release impact. Native verification with the runner or portable bundle | Cursor Composer owns repeatable Windows evidence. Codex reviews failures affecting durable state or profile data |
+| R1.0, R1.2 | High. Backup, restore, rollback, portable profile integrity and release sign-off | Cursor Opus 5.5 owns recovery and packaging boundaries. Composer can handle bounded bundle wiring. Codex coordinates the exact hosted gate and owner release approval |
+
+Reserve Agy Gemini primarily for focused independent review on committed candidates. Use Claude Code Opus 5.5 for an independent second review when contract, authorization or recovery findings need adjudication. Use Cursor Grok 4.7 for independent stuck-regression diagnosis and Cursor Grok 4.6 for bounded fixture or log triage. Assess Windows, WebView2 and live-provider evidence in an environment with the relevant access.
 
 ### X1. CLI agents
 
