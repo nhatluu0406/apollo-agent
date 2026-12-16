@@ -1,6 +1,6 @@
-# Shared Execution Contract (v1.1 Draft — X1.1)
+# Shared Execution Contract (v1.1 — X1.1)
 
-Status: **Freeze-ready candidate for X1.1** (revises `85007a0` to resolve Opus B1–B6 and coordinator schema findings).
+Status: **Accepted for X1.1**. This specification is the implementation baseline for C6.2. The active runtime and wire contract remain at v1.0 until the v1.1 implementation passes its gate.
 
 This contract defines one service-owned execution boundary for installed CLI agents (`cli:codex`, `cli:agy`, `cli:claude`) and cloud API adapters (`cloud:openai`, `cloud:gemini`, `cloud:deepseek`), while preserving full backward compatibility with the frozen Core v1.0 deterministic workflow ([api-cli.md](api-cli.md), [runs.md](runs.md), [outcomes.md](outcomes.md)).
 
@@ -126,6 +126,7 @@ Apollo enforces three strictly separated boundaries:
 3. **Single-Transaction Pre-Dispatch Linearization (`may_dispatch`)**:
    - Grant revocation, destination revocation, Stop, profile disablement, and readiness invalidation are all serialized SQLite writer transactions.
    - The pre-dispatch authority check and the durable `may_dispatch` journal marker MUST commit in **one single SQLite writer transaction**. Inside that transaction, re-read: `cancel_requested` (Stop flag), active project & source read grants, active `(project_id, destination_id)` approval, profile `enabled == true`, and `ReadinessRecord` validity (fresh, same executable fingerprint, and matching verified `account_identity` if previously verified).
+   - Validate readiness against the attempt's pinned material binding. A profile edit cannot redirect queued work: if the current material binding no longer matches, settle with `execution_binding_changed`. Resolve cloud credentials only for the pinned `connection_id`. Routine key rotation within that connection remains eligible subject to current readiness.
    - That transaction commits **exactly one** of two mutually exclusive outcomes:
      - **Authorize dispatch**: write `may_dispatch`, transition to `running`, and keep the usage reservation `reserved`; OR
      - **Deny before dispatch**: settle the run immediately as `cancelled` (`stop_requested`) or `failed` (`grant_revoked`, `destination_not_approved`, `profile_disabled`, `readiness_stale`, `not_signed_in`, or `execution_binding_changed`) and mark the reservation `released`.
@@ -133,6 +134,7 @@ Apollo enforces three strictly separated boundaries:
    - **After `may_dispatch` commits**:
      - Per-run inputs are materialized **only after** `may_dispatch` commits, strictly from the already-pinned immutable `source_snapshot` bytes (requiring no further source grant read). Any partial per-run working directory is removed on the failure path and on startup recovery.
      - Dispatch is authorized and an external effect may already have occurred. A subsequent `Stop` requests process-tree or local socket teardown and settles `cancelled` (`stop_requested`). A subsequent grant or destination revocation also requests teardown and settles `failed` (`grant_revoked` or `destination_not_approved`). Local teardown cannot undo input bytes or spend already transmitted to a vendor.
+     - If the worker observes Stop or revocation before starting the external effect, skip the spawn or send and settle through the corresponding cancellation or failure path.
      - **No automatic repeat**: once `may_dispatch` is persisted for a `run_id`, Apollo MUST NEVER automatically spawn or send a second time.
      - **Optional `dispatch_aborted` refinement**: if the worker positively observes that no external effect started (e.g., pending cancel observed before process creation, definitive process-creation failure, or missing cloud credential before socket connect), it may commit `dispatch_aborted`, clean up any partial per-run files, and release the reservation (`released`). Without `dispatch_aborted`, recovery treats the attempt conservatively (Section 3.2).
      - **Publication cutoff remains separate**: Core's verified report publication cutoff (`outcomes.md#publication-and-recovery`) independently governs final report visibility.
@@ -206,7 +208,7 @@ Apollo separates **cloud metering** (`tokens_usd`) from **CLI subscription meter
 - **Serialized admission check**: Inside the single SQLite writer transaction, admission checks BOTH:
   1. `BudgetScope` active reservations + settled charges + new reservation <= scope cap (and active scope slots < scope `max_concurrency`); and
   2. If profile `sub_caps` are set, that profile's own active reservations + settled charges + new reservation within the same `(budget_scope, period_key)` <= profile sub-cap (and active profile slots < profile `max_concurrency`).
-- **Actual > estimate**: When a provider reports actual usage exceeding the conservative reservation, Apollo charges the **actual** reported measurement once (driving remaining headroom `<= 0`) and blocks all subsequent admissions in that `(budget_scope, period_key)` with `409 usage_cap_reached`.
+- **Actual > estimate**: When a provider reports actual usage exceeding the reservation, Apollo charges the actual measurement once. The next admission uses the updated balance and returns `409 usage_cap_reached` if its reservation would exceed an applicable cap.
 - **Strict receipt invariants**:
   - `status == "reconciled"` or `measurement_status == "reported"` MUST carry a non-null `actual` object with non-null `total_tokens` (`tokens_usd`) or non-null `requests` (`cli_requests`).
   - `status == "reserved"` or `status == "released"` MUST have `actual: null`.
@@ -241,7 +243,7 @@ Exact Windows APIs, Job Object flags, and grace/kill timing constants are owned 
 | --- | --- | --- | --- |
 | `EX-02` | Versioned negotiation (`1.0` vs `1.1`) & SSE continuity | `1.0` submit rejects `execution`; `1.1` omitted `execution` runs deterministic; `1.0` show returns v1.0 projection; `1.0` watch on selected run emits only the 6 v1.0 event types with contiguous `seq` through `settled` and reconnects cleanly from every boundary. | **C6.2** |
 | `EX-03` | Stop or revoke on both sides of `may_dispatch` (B1) | Fake adapter barriers at (a) pre-commit, (b) post-commit before input write, (c) post-materialization before spawn, injecting revoke-grant, revoke-destination, and Stop: (a) yields 0 spawns, 0 HTTP calls, 0 per-run files, `released` usage; (b)/(c) yield teardown, `cancelled`/`failed`, partial dir cleanup, 0 reports, and 0 re-dispatches on restart. | **C6.2** |
-| `EX-04` | Crash after durably recorded usage before `verifying` (B2) | Fake cloud adapter records `actual > reserved`, crashes while `running` before `verifying` (both with and without Stop): restart settles `interrupted` (or `cancelled`), 0 re-sends, ledger charges `actual` once, next admission rejects `usage_cap_reached`. | **C6.2 / C5.3a** |
+| `EX-04` | Crash after durably recorded usage before `verifying` (B2) | Fake cloud adapter records `actual > reserved`, crashes while `running` before `verifying` (both with and without Stop): restart settles `interrupted` (or `cancelled`), 0 re-sends, ledger charges `actual` once. The next admission rejects with `usage_cap_reached` when the resulting balance cannot cover its reservation and succeeds when it can. | **C6.2 / C5.3a** |
 | `EX-05` | Resolved vs unresolved post-dispatch process & `verifying` recovery (B3) | Simulated unknown process absence settles `interrupted` with `reconciliation_required: true`, holds `BudgetScope` concurrency slot, blocks retry (`409 reconciliation_required`); confirmed absence settles `reconciliation_required: false`, frees slot, allows retry. Crash in `verifying` with owned verified report settles `succeeded` per `outcomes.md` without overriding Stop cutoff. | **C6.2 / X1.2** |
 | `EX-06` | Shared `BudgetScope` aliases, sub-caps, concurrency & rollover (B4) | Profiles A (sub-cap 1M) and B (sub-cap 10M) share scope S (cap 2M, `max_concurrency: 1`); filling S to 2M via B blocks newly added alias C (sub-cap 50M) with `usage_cap_reached` (0 effects); concurrent admissions on S serialize; UTC rollover reconciles against pinned `period_key`; late/conflicting usage is audited without double-counting. | **C6.2 / C5.3a** |
 | `EX-07` | Cloud key rotation vs connection rebinding (B5) | Rotating credential within `connection_id` (`credential_revision` +1) preserves `budget_scope` ledger and allows unpinned retry; rebinding profile to a new `connection_id` fails retry with `409 execution_binding_changed`. | **C6.2 / C5.3a** |
