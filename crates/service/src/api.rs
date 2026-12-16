@@ -8,12 +8,18 @@ use apollo_core::admission::{
 };
 use apollo_core::comparison::parse_decision_response_json_strict;
 use apollo_core::protocol::{negotiate, NegotiationError, Version, PROTOCOL_RANGE};
+use apollo_core::provisioning::{
+    parse_strict_register_project_json, parse_strict_register_source_json, validate_opaque_id,
+    ProvisioningError, SemanticRegisterProjectPayload, SemanticRegisterSourcePayload,
+};
 use apollo_core::runs::{RunError, MAX_CURSOR};
 use apollo_core::sources::sha256_hex;
 use apollo_core::wire::{
     AdmissionEnvelope, Capabilities, CapabilitiesEnvelope, Content, ContentEnvelope,
-    DecisionReceiptEnvelope, ErrorBody, ErrorEnvelopeOuter, Event, Limits, ServiceState,
-    SnapshotEnvelope, Status, StatusEnvelope,
+    DecisionReceiptEnvelope, ErrorBody, ErrorEnvelopeOuter, Event, GrantRevocationEnvelope, Limits,
+    ProjectListEnvelope, ProjectRecordEnvelope, ProjectRegistrationEnvelope, ServiceState,
+    SnapshotEnvelope, SourceListEnvelope, SourceRecordEnvelope, SourceRegistrationEnvelope, Status,
+    StatusEnvelope,
 };
 use apollo_core::SERVICE_VERSION;
 use axum::body::{to_bytes, Body, Bytes};
@@ -112,6 +118,31 @@ pub fn router(ctx: ApiContext) -> Router {
         )
         .route("/v1/runs/{run_id}/artifacts/{ref_id}", get(get_artifact))
         .route("/v1/runs/{run_id}/evidence/{ref_id}", get(get_evidence))
+        .route(
+            "/v1/projects",
+            get(list_projects)
+                .post(register_project)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route("/v1/projects/{project_id}", get(get_project))
+        .route(
+            "/v1/projects/{project_id}/revoke",
+            post(revoke_project).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/v1/projects/{project_id}/sources",
+            get(list_sources)
+                .post(register_source)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/v1/projects/{project_id}/sources/{source_id}",
+            get(get_source),
+        )
+        .route(
+            "/v1/projects/{project_id}/sources/{source_id}/revoke",
+            post(revoke_source).layer(DefaultBodyLimit::disable()),
+        )
         .with_state(Arc::new(ctx))
 }
 
@@ -155,6 +186,7 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
             features.insert("watch".into(), true);
             features.insert("stop".into(), true);
             features.insert("retry".into(), true);
+            features.insert("projects".into(), true);
             let data = Capabilities {
                 protocol_version: version,
                 features,
@@ -1239,6 +1271,375 @@ fn parse_version(raw: &str) -> Option<Version> {
         major: major.parse().ok()?,
         minor: minor.parse().ok()?,
     })
+}
+
+async fn register_project(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    let idempotency_key = match extract_idempotency_key(&headers) {
+        Ok(key) => key,
+        Err(resp) => return resp,
+    };
+    let body_bytes = match to_bytes(body, MAX_REQUEST_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "request body exceeds max_request_bytes",
+                json!({}),
+                false,
+            );
+        }
+    };
+    let req = match parse_strict_register_project_json(&body_bytes) {
+        Ok(req) => req,
+        Err(err) => return provisioning_error_response(err),
+    };
+    let payload = match SemanticRegisterProjectPayload::from_request(&req) {
+        Ok(payload) => payload,
+        Err(err) => return provisioning_error_response(err),
+    };
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || {
+        store.register_project(caller, &idempotency_key, &payload)
+    })
+    .await
+    {
+        Ok(Ok(data)) => {
+            (StatusCode::OK, Json(ProjectRegistrationEnvelope { data })).into_response()
+        }
+        Ok(Err(err)) => provisioning_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("register_project join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+async fn list_projects(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || store.list_projects(caller)).await {
+        Ok(Ok(data)) => (StatusCode::OK, Json(ProjectListEnvelope { data })).into_response(),
+        Ok(Err(err)) => provisioning_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("list_projects join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+async fn get_project(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(project_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    if let Err(err) = validate_opaque_id("project_id", &project_id) {
+        return provisioning_error_response(err);
+    }
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || store.get_project(caller, &project_id)).await {
+        Ok(Ok(data)) => (StatusCode::OK, Json(ProjectRecordEnvelope { data })).into_response(),
+        Ok(Err(err)) => provisioning_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("get_project join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+async fn revoke_project(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(project_id): AxumPath<String>,
+    body: Body,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    if let Err(err) = validate_opaque_id("project_id", &project_id) {
+        return provisioning_error_response(err);
+    }
+    match to_bytes(body, 64).await {
+        Ok(bytes) if bytes.is_empty() => {}
+        _ => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "revoke takes no request body",
+                json!({}),
+                false,
+            );
+        }
+    }
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || store.revoke_project(caller, &project_id)).await {
+        Ok(Ok(data)) => (StatusCode::OK, Json(GrantRevocationEnvelope { data })).into_response(),
+        Ok(Err(err)) => provisioning_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("revoke_project join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+async fn register_source(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(project_id): AxumPath<String>,
+    body: Body,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    if let Err(err) = validate_opaque_id("project_id", &project_id) {
+        return provisioning_error_response(err);
+    }
+    let idempotency_key = match extract_idempotency_key(&headers) {
+        Ok(key) => key,
+        Err(resp) => return resp,
+    };
+    let body_bytes = match to_bytes(body, MAX_REQUEST_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "request body exceeds max_request_bytes",
+                json!({}),
+                false,
+            );
+        }
+    };
+    let req = match parse_strict_register_source_json(&body_bytes) {
+        Ok(req) => req,
+        Err(err) => return provisioning_error_response(err),
+    };
+    let payload = match SemanticRegisterSourcePayload::from_request(&project_id, &req) {
+        Ok(payload) => payload,
+        Err(err) => return provisioning_error_response(err),
+    };
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || {
+        store.register_source(caller, &idempotency_key, &payload)
+    })
+    .await
+    {
+        Ok(Ok(data)) => (StatusCode::OK, Json(SourceRegistrationEnvelope { data })).into_response(),
+        Ok(Err(err)) => provisioning_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("register_source join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+async fn list_sources(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(project_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    if let Err(err) = validate_opaque_id("project_id", &project_id) {
+        return provisioning_error_response(err);
+    }
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || store.list_sources(caller, &project_id)).await {
+        Ok(Ok(data)) => (StatusCode::OK, Json(SourceListEnvelope { data })).into_response(),
+        Ok(Err(err)) => provisioning_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("list_sources join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+async fn get_source(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath((project_id, source_id)): AxumPath<(String, String)>,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    if let Err(err) = validate_opaque_id("project_id", &project_id) {
+        return provisioning_error_response(err);
+    }
+    if let Err(err) = validate_opaque_id("source_id", &source_id) {
+        return provisioning_error_response(err);
+    }
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || store.get_source(caller, &project_id, &source_id))
+        .await
+    {
+        Ok(Ok(data)) => (StatusCode::OK, Json(SourceRecordEnvelope { data })).into_response(),
+        Ok(Err(err)) => provisioning_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("get_source join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+async fn revoke_source(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath((project_id, source_id)): AxumPath<(String, String)>,
+    body: Body,
+) -> Response {
+    if let Err(resp) = auth_and_version(&ctx, &headers, true) {
+        return resp;
+    }
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    if let Err(err) = validate_opaque_id("project_id", &project_id) {
+        return provisioning_error_response(err);
+    }
+    if let Err(err) = validate_opaque_id("source_id", &source_id) {
+        return provisioning_error_response(err);
+    }
+    match to_bytes(body, 64).await {
+        Ok(bytes) if bytes.is_empty() => {}
+        _ => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "revoke takes no request body",
+                json!({}),
+                false,
+            );
+        }
+    }
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || store.revoke_source(caller, &project_id, &source_id))
+        .await
+    {
+        Ok(Ok(data)) => (StatusCode::OK, Json(GrantRevocationEnvelope { data })).into_response(),
+        Ok(Err(err)) => provisioning_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("revoke_source join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+fn provisioning_error_response(err: ProvisioningError) -> Response {
+    let status = match &err {
+        ProvisioningError::InvalidRequest(_) => StatusCode::BAD_REQUEST,
+        ProvisioningError::GrantRevoked(_) | ProvisioningError::ScopeEscape(_) => {
+            StatusCode::FORBIDDEN
+        }
+        ProvisioningError::NotFound(_) => StatusCode::NOT_FOUND,
+        ProvisioningError::IdempotencyConflict | ProvisioningError::AlreadyExists(_) => {
+            StatusCode::CONFLICT
+        }
+        ProvisioningError::ServiceDraining => StatusCode::SERVICE_UNAVAILABLE,
+        ProvisioningError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    error_response(status, err.code(), &err.to_string(), json!({}), false)
 }
 
 fn error_response(

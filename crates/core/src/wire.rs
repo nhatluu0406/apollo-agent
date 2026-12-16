@@ -15,6 +15,13 @@ pub type AdmissionEnvelope = DataEnvelope<Admission>;
 pub type SnapshotEnvelope = DataEnvelope<Snapshot>;
 pub type DecisionReceiptEnvelope = DataEnvelope<DecisionReceipt>;
 pub type ContentEnvelope = DataEnvelope<Content>;
+pub type ProjectRegistrationEnvelope = DataEnvelope<ProjectRegistration>;
+pub type ProjectRecordEnvelope = DataEnvelope<ProjectRecord>;
+pub type ProjectListEnvelope = DataEnvelope<ProjectList>;
+pub type SourceRegistrationEnvelope = DataEnvelope<SourceRegistration>;
+pub type SourceRecordEnvelope = DataEnvelope<SourceRecord>;
+pub type SourceListEnvelope = DataEnvelope<SourceList>;
+pub type GrantRevocationEnvelope = DataEnvelope<GrantRevocation>;
 pub type ErrorEnvelope = DataEnvelope<ErrorBody>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -290,6 +297,91 @@ pub struct ErrorBody {
     pub details: Value,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RegisterProject {
+    pub project_id: String,
+    pub scope_root: String,
+    pub grant_read: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProjectRegistration {
+    pub project_id: String,
+    pub scope_root: String,
+    pub replayed: bool,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProjectRecord {
+    pub project_id: String,
+    pub scope_root: Option<String>,
+    pub grant_active: bool,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProjectList {
+    pub projects: Vec<ProjectRecord>,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RegisterSource {
+    pub source_id: String,
+    pub path: String,
+    pub grant_read: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SourceRegistration {
+    pub project_id: String,
+    pub source_id: String,
+    pub path: String,
+    pub registration_rev: i64,
+    pub replayed: bool,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SourceRecord {
+    pub project_id: String,
+    pub source_id: String,
+    pub path: Option<String>,
+    pub grant_active: bool,
+    pub registration_rev: i64,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SourceList {
+    pub project_id: String,
+    pub sources: Vec<SourceRecord>,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GrantRevocation {
+    pub project_id: String,
+    pub source_id: Option<String>,
+    pub grant_active: bool,
+    pub already_revoked: bool,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
 pub fn round_trip_definition(definition: &str, value: &Value) -> Result<Value, serde_json::Error> {
     let round = |t: Value| -> Result<Value, serde_json::Error> {
         let serialized = serde_json::to_value(t)?;
@@ -348,6 +440,42 @@ pub fn round_trip_definition(definition: &str, value: &Value) -> Result<Value, s
             let t: ErrorEnvelopeOuter = serde_json::from_value(value.clone())?;
             round(serde_json::to_value(t)?)
         }
+        "RegisterProject" => {
+            let t: RegisterProject = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "ProjectRegistrationEnvelope" => {
+            let t: ProjectRegistrationEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "ProjectRecordEnvelope" => {
+            let t: ProjectRecordEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "ProjectListEnvelope" => {
+            let t: ProjectListEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "RegisterSource" => {
+            let t: RegisterSource = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "SourceRegistrationEnvelope" => {
+            let t: SourceRegistrationEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "SourceRecordEnvelope" => {
+            let t: SourceRecordEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "SourceListEnvelope" => {
+            let t: SourceListEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "GrantRevocationEnvelope" => {
+            let t: GrantRevocationEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
         other => Err(serde_json::Error::io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!("unknown definition {other}"),
@@ -395,6 +523,33 @@ pub fn try_parse_definition(definition: &str, value: &Value) -> Result<(), serde
         }
         "ErrorEnvelope" => {
             let _: ErrorEnvelopeOuter = serde_json::from_value(value.clone())?;
+        }
+        "RegisterProject" => {
+            let _: RegisterProject = serde_json::from_value(value.clone())?;
+        }
+        "ProjectRegistrationEnvelope" => {
+            let _: ProjectRegistrationEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "ProjectRecordEnvelope" => {
+            let _: ProjectRecordEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "ProjectListEnvelope" => {
+            let _: ProjectListEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "RegisterSource" => {
+            let _: RegisterSource = serde_json::from_value(value.clone())?;
+        }
+        "SourceRegistrationEnvelope" => {
+            let _: SourceRegistrationEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "SourceRecordEnvelope" => {
+            let _: SourceRecordEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "SourceListEnvelope" => {
+            let _: SourceListEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "GrantRevocationEnvelope" => {
+            let _: GrantRevocationEnvelope = serde_json::from_value(value.clone())?;
         }
         other => {
             return Err(serde_json::Error::io(std::io::Error::new(

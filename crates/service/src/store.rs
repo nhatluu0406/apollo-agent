@@ -8,6 +8,10 @@ use apollo_core::admission::{
     LogicalCommand, SemanticSubmitPayload,
 };
 use apollo_core::comparison::ValidatedDecisionResponse;
+use apollo_core::provisioning::{
+    ProvisioningCommand, ProvisioningError, SemanticRegisterProjectPayload,
+    SemanticRegisterSourcePayload,
+};
 use apollo_core::runs::{
     build_event, check_retry_replay_equivalence, classify_restart_run, evaluate_stop,
     validate_cursor, validate_retry_target, validate_state_transition, EventKind, JournalPhase,
@@ -15,8 +19,9 @@ use apollo_core::runs::{
 };
 use apollo_core::sources::{SourceResolutionError, WindowsFileIdentity};
 use apollo_core::wire::{
-    Admission, ArtifactRef, Check, DecisionPrompt, DecisionReceipt, Event, EvidenceRef, Outcome,
-    RunState, Snapshot, TerminalOutcomeState,
+    Admission, ArtifactRef, Check, DecisionPrompt, DecisionReceipt, Event, EvidenceRef,
+    GrantRevocation, Outcome, ProjectList, ProjectRecord, ProjectRegistration, RunState, Snapshot,
+    SourceList, SourceRecord, SourceRegistration, TerminalOutcomeState,
 };
 use apollo_core::DB_SCHEMA_VERSION;
 use chrono::{DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
@@ -26,7 +31,10 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::runtime::{Clock, SystemClock};
-use crate::sources::{attest_owned_artifact, target_artifact_is_proven_absent, AttestedArtifact};
+use crate::sources::{
+    attest_owned_artifact, target_artifact_is_proven_absent, validate_scope_root_for_registration,
+    validate_scoped_markdown_for_registration, AttestedArtifact,
+};
 
 #[derive(Debug, Clone)]
 pub struct StoredBlobRecord {
@@ -1294,6 +1302,766 @@ impl StateStore {
             self.inner.event_notify.notify_waiters();
         }
         Ok(admission)
+    }
+
+    /// Registers an owner-selected local project folder under an explicit read grant.
+    /// Enforces idempotency, Windows handle-based scope validation, and atomic persistence.
+    pub fn register_project(
+        &self,
+        caller: CallerContext,
+        key: &IdempotencyKey,
+        payload: &SemanticRegisterProjectPayload,
+    ) -> Result<ProjectRegistration, ProvisioningError> {
+        check_caller_history_access(&caller, self.inner.profile_id)
+            .map_err(|e| ProvisioningError::GrantRevoked(e.to_string()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+
+        let profile_str = self.inner.profile_id.to_string();
+        let command = ProvisioningCommand::RegisterProject.as_str();
+
+        // Fast-path idempotency check before filesystem I/O (allows replay after revocation).
+        {
+            let guard =
+                self.inner.conn.lock().map_err(|_| {
+                    ProvisioningError::Internal("state store mutex poisoned".into())
+                })?;
+            if self.inner.closed.load(Ordering::SeqCst) {
+                return Err(ProvisioningError::ServiceDraining);
+            }
+            let conn = guard.as_ref().ok_or(ProvisioningError::ServiceDraining)?;
+            if let Some(replayed) =
+                lookup_project_registration_receipt(conn, &profile_str, command, key, payload)?
+            {
+                return Ok(replayed);
+            }
+        }
+
+        // Validate Windows directory authority boundary outside SQLite write lock.
+        let canonical_scope_root =
+            validate_scope_root_for_registration(Path::new(&payload.scope_root))
+                .map_err(map_source_resolution_to_provisioning)?;
+
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| ProvisioningError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(ProvisioningError::ServiceDraining)?;
+
+        run_immediate_tx_provisioning(conn, &self.inner.closed, |tx| {
+            if let Some(replayed) =
+                lookup_project_registration_receipt(tx, &profile_str, command, key, payload)?
+            {
+                return Ok(replayed);
+            }
+
+            let exists: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM fixture_projects WHERE profile_id = ?1 AND project_id = ?2",
+                    params![&profile_str, &payload.project_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| ProvisioningError::Internal(format!("query project exists: {e}")))?;
+            if exists.is_some() {
+                return Err(ProvisioningError::AlreadyExists(format!(
+                    "project already registered: {}",
+                    payload.project_id
+                )));
+            }
+
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            tx.execute(
+                "INSERT INTO fixture_projects (profile_id, project_id, scope_root, grant_active, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, 1, ?4, ?4)",
+                params![&profile_str, &payload.project_id, &canonical_scope_root, &now],
+            )
+            .map_err(|e| ProvisioningError::Internal(format!("insert project: {e}")))?;
+
+            let reg = ProjectRegistration {
+                project_id: payload.project_id.clone(),
+                scope_root: canonical_scope_root.clone(),
+                replayed: false,
+                extra: Default::default(),
+            };
+            let semantic_json = serde_json::to_string(payload).map_err(|e| {
+                ProvisioningError::Internal(format!("encode semantic payload: {e}"))
+            })?;
+            let response_json = serde_json::to_string(&reg).map_err(|e| {
+                ProvisioningError::Internal(format!("encode registration response: {e}"))
+            })?;
+
+            tx.execute(
+                "INSERT INTO provisioning_receipts (
+                     profile_id, command, idempotency_key, payload_version,
+                     semantic_payload_json, project_id, source_id, response_json, created_at
+                 )
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?8)",
+                params![
+                    &profile_str,
+                    command,
+                    key.as_str(),
+                    payload.version,
+                    &semantic_json,
+                    &payload.project_id,
+                    &response_json,
+                    &now,
+                ],
+            )
+            .map_err(|e| {
+                ProvisioningError::Internal(format!("insert provisioning receipt: {e}"))
+            })?;
+
+            Ok(reg)
+        })
+    }
+
+    /// Registers an owner-selected Markdown source inside an active project's scope root.
+    /// Enforces idempotency, Windows handle-based scope/content validation, and transactional
+    /// project grant recheck before committing.
+    pub fn register_source(
+        &self,
+        caller: CallerContext,
+        key: &IdempotencyKey,
+        payload: &SemanticRegisterSourcePayload,
+    ) -> Result<SourceRegistration, ProvisioningError> {
+        check_caller_history_access(&caller, self.inner.profile_id)
+            .map_err(|e| ProvisioningError::GrantRevoked(e.to_string()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+
+        let profile_str = self.inner.profile_id.to_string();
+        let command = ProvisioningCommand::RegisterSource.as_str();
+
+        // Fast-path idempotency check + project scope lookup before filesystem I/O.
+        let scope_root: String = {
+            let guard =
+                self.inner.conn.lock().map_err(|_| {
+                    ProvisioningError::Internal("state store mutex poisoned".into())
+                })?;
+            if self.inner.closed.load(Ordering::SeqCst) {
+                return Err(ProvisioningError::ServiceDraining);
+            }
+            let conn = guard.as_ref().ok_or(ProvisioningError::ServiceDraining)?;
+            if let Some(replayed) =
+                lookup_source_registration_receipt(conn, &profile_str, command, key, payload)?
+            {
+                return Ok(replayed);
+            }
+
+            let row: Option<(i64, Option<String>)> = conn
+                .query_row(
+                    "SELECT grant_active, scope_root FROM fixture_projects
+                     WHERE profile_id = ?1 AND project_id = ?2",
+                    params![&profile_str, &payload.project_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| ProvisioningError::Internal(format!("query project scope: {e}")))?;
+
+            let Some((grant_active, scope_root)) = row else {
+                return Err(ProvisioningError::NotFound(format!(
+                    "project not found: {}",
+                    payload.project_id
+                )));
+            };
+            if grant_active == 0 {
+                return Err(ProvisioningError::GrantRevoked(format!(
+                    "project grant revoked: {}",
+                    payload.project_id
+                )));
+            }
+            match scope_root.filter(|s| !s.is_empty()) {
+                Some(root) => root,
+                None => {
+                    return Err(ProvisioningError::ScopeEscape(format!(
+                        "project has no trusted scope root: {}",
+                        payload.project_id
+                    )));
+                }
+            }
+        };
+
+        // Validate source file inside scope_root using Windows handle-based boundary outside lock.
+        let rel_path = validate_scoped_markdown_for_registration(
+            Path::new(&scope_root),
+            Path::new(&payload.path),
+        )
+        .map_err(map_source_resolution_to_provisioning)?;
+
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| ProvisioningError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(ProvisioningError::ServiceDraining)?;
+
+        run_immediate_tx_provisioning(conn, &self.inner.closed, |tx| {
+            if let Some(replayed) =
+                lookup_source_registration_receipt(tx, &profile_str, command, key, payload)?
+            {
+                return Ok(replayed);
+            }
+
+            // Transactional grant & scope recheck.
+            let proj: Option<(i64, Option<String>)> = tx
+                .query_row(
+                    "SELECT grant_active, scope_root FROM fixture_projects
+                     WHERE profile_id = ?1 AND project_id = ?2",
+                    params![&profile_str, &payload.project_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| ProvisioningError::Internal(format!("recheck project: {e}")))?;
+            let Some((grant_active, current_scope)) = proj else {
+                return Err(ProvisioningError::NotFound(format!(
+                    "project not found: {}",
+                    payload.project_id
+                )));
+            };
+            if grant_active == 0 {
+                return Err(ProvisioningError::GrantRevoked(format!(
+                    "project grant revoked: {}",
+                    payload.project_id
+                )));
+            }
+            if current_scope.as_deref() != Some(scope_root.as_str()) {
+                return Err(ProvisioningError::ScopeEscape(format!(
+                    "project scope changed during registration: {}",
+                    payload.project_id
+                )));
+            }
+
+            let exists: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM fixture_sources
+                     WHERE profile_id = ?1 AND project_id = ?2 AND source_id = ?3",
+                    params![&profile_str, &payload.project_id, &payload.source_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| ProvisioningError::Internal(format!("query source exists: {e}")))?;
+            if exists.is_some() {
+                return Err(ProvisioningError::AlreadyExists(format!(
+                    "source already registered: {}/{}",
+                    payload.project_id, payload.source_id
+                )));
+            }
+
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            tx.execute(
+                "INSERT INTO fixture_sources (
+                     profile_id, project_id, source_id, source_path,
+                     grant_active, registration_rev, created_at, updated_at
+                 )
+                 VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, ?5)",
+                params![
+                    &profile_str,
+                    &payload.project_id,
+                    &payload.source_id,
+                    &rel_path,
+                    &now,
+                ],
+            )
+            .map_err(|e| ProvisioningError::Internal(format!("insert source: {e}")))?;
+
+            let reg = SourceRegistration {
+                project_id: payload.project_id.clone(),
+                source_id: payload.source_id.clone(),
+                path: rel_path.clone(),
+                registration_rev: 1,
+                replayed: false,
+                extra: Default::default(),
+            };
+            let semantic_json = serde_json::to_string(payload).map_err(|e| {
+                ProvisioningError::Internal(format!("encode semantic payload: {e}"))
+            })?;
+            let response_json = serde_json::to_string(&reg).map_err(|e| {
+                ProvisioningError::Internal(format!("encode registration response: {e}"))
+            })?;
+
+            tx.execute(
+                "INSERT INTO provisioning_receipts (
+                     profile_id, command, idempotency_key, payload_version,
+                     semantic_payload_json, project_id, source_id, response_json, created_at
+                 )
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    &profile_str,
+                    command,
+                    key.as_str(),
+                    payload.version,
+                    &semantic_json,
+                    &payload.project_id,
+                    &payload.source_id,
+                    &response_json,
+                    &now,
+                ],
+            )
+            .map_err(|e| {
+                ProvisioningError::Internal(format!("insert provisioning receipt: {e}"))
+            })?;
+
+            Ok(reg)
+        })
+    }
+
+    pub fn list_projects(&self, caller: CallerContext) -> Result<ProjectList, ProvisioningError> {
+        check_caller_history_access(&caller, self.inner.profile_id)
+            .map_err(|e| ProvisioningError::GrantRevoked(e.to_string()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| ProvisioningError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(ProvisioningError::ServiceDraining)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(|e| ProvisioningError::Internal(format!("begin read tx: {e}")))?;
+        let profile_str = self.inner.profile_id.to_string();
+        let mut stmt = tx
+            .prepare(
+                "SELECT project_id, scope_root, grant_active, created_at, updated_at
+                 FROM fixture_projects
+                 WHERE profile_id = ?1 AND grant_active = 1
+                 ORDER BY project_id ASC",
+            )
+            .map_err(|e| ProvisioningError::Internal(format!("prepare list projects: {e}")))?;
+        let rows = stmt
+            .query_map(params![&profile_str], |row| {
+                Ok(ProjectRecord {
+                    project_id: row.get(0)?,
+                    scope_root: row.get(1)?,
+                    grant_active: row.get::<_, i64>(2)? != 0,
+                    created_at: row.get(3)?,
+                    updated_at: row.get(4)?,
+                    extra: Default::default(),
+                })
+            })
+            .map_err(|e| ProvisioningError::Internal(format!("query list projects: {e}")))?;
+        let mut projects = Vec::new();
+        for item in rows {
+            projects.push(
+                item.map_err(|e| ProvisioningError::Internal(format!("read project row: {e}")))?,
+            );
+        }
+        Ok(ProjectList {
+            projects,
+            extra: Default::default(),
+        })
+    }
+
+    pub fn get_project(
+        &self,
+        caller: CallerContext,
+        project_id: &str,
+    ) -> Result<ProjectRecord, ProvisioningError> {
+        check_caller_history_access(&caller, self.inner.profile_id)
+            .map_err(|e| ProvisioningError::GrantRevoked(e.to_string()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| ProvisioningError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(ProvisioningError::ServiceDraining)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(|e| ProvisioningError::Internal(format!("begin read tx: {e}")))?;
+        let profile_str = self.inner.profile_id.to_string();
+        let row: Option<ProjectRecord> = tx
+            .query_row(
+                "SELECT project_id, scope_root, grant_active, created_at, updated_at
+                 FROM fixture_projects
+                 WHERE profile_id = ?1 AND project_id = ?2",
+                params![&profile_str, project_id],
+                |row| {
+                    Ok(ProjectRecord {
+                        project_id: row.get(0)?,
+                        scope_root: row.get(1)?,
+                        grant_active: row.get::<_, i64>(2)? != 0,
+                        created_at: row.get(3)?,
+                        updated_at: row.get(4)?,
+                        extra: Default::default(),
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| ProvisioningError::Internal(format!("query project: {e}")))?;
+        let Some(record) = row else {
+            return Err(ProvisioningError::NotFound(format!(
+                "project not found: {project_id}"
+            )));
+        };
+        if !record.grant_active {
+            return Err(ProvisioningError::GrantRevoked(format!(
+                "project grant revoked: {project_id}"
+            )));
+        }
+        Ok(record)
+    }
+
+    pub fn list_sources(
+        &self,
+        caller: CallerContext,
+        project_id: &str,
+    ) -> Result<SourceList, ProvisioningError> {
+        check_caller_history_access(&caller, self.inner.profile_id)
+            .map_err(|e| ProvisioningError::GrantRevoked(e.to_string()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| ProvisioningError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(ProvisioningError::ServiceDraining)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(|e| ProvisioningError::Internal(format!("begin read tx: {e}")))?;
+        let profile_str = self.inner.profile_id.to_string();
+
+        let proj_active: Option<i64> = tx
+            .query_row(
+                "SELECT grant_active FROM fixture_projects
+                 WHERE profile_id = ?1 AND project_id = ?2",
+                params![&profile_str, project_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ProvisioningError::Internal(format!("query project: {e}")))?;
+        match proj_active {
+            None => {
+                return Err(ProvisioningError::NotFound(format!(
+                    "project not found: {project_id}"
+                )));
+            }
+            Some(0) => {
+                return Err(ProvisioningError::GrantRevoked(format!(
+                    "project grant revoked: {project_id}"
+                )));
+            }
+            Some(_) => {}
+        }
+
+        let mut stmt = tx
+            .prepare(
+                "SELECT project_id, source_id, source_path, grant_active, registration_rev, created_at, updated_at
+                 FROM fixture_sources
+                 WHERE profile_id = ?1 AND project_id = ?2 AND grant_active = 1
+                 ORDER BY source_id ASC",
+            )
+            .map_err(|e| ProvisioningError::Internal(format!("prepare list sources: {e}")))?;
+        let rows = stmt
+            .query_map(params![&profile_str, project_id], |row| {
+                Ok(SourceRecord {
+                    project_id: row.get(0)?,
+                    source_id: row.get(1)?,
+                    path: row.get(2)?,
+                    grant_active: row.get::<_, i64>(3)? != 0,
+                    registration_rev: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                    extra: Default::default(),
+                })
+            })
+            .map_err(|e| ProvisioningError::Internal(format!("query list sources: {e}")))?;
+        let mut sources = Vec::new();
+        for item in rows {
+            sources.push(
+                item.map_err(|e| ProvisioningError::Internal(format!("read source row: {e}")))?,
+            );
+        }
+        Ok(SourceList {
+            project_id: project_id.to_string(),
+            sources,
+            extra: Default::default(),
+        })
+    }
+
+    pub fn get_source(
+        &self,
+        caller: CallerContext,
+        project_id: &str,
+        source_id: &str,
+    ) -> Result<SourceRecord, ProvisioningError> {
+        check_caller_history_access(&caller, self.inner.profile_id)
+            .map_err(|e| ProvisioningError::GrantRevoked(e.to_string()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| ProvisioningError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(ProvisioningError::ServiceDraining)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(|e| ProvisioningError::Internal(format!("begin read tx: {e}")))?;
+        let profile_str = self.inner.profile_id.to_string();
+
+        let proj_active: Option<i64> = tx
+            .query_row(
+                "SELECT grant_active FROM fixture_projects
+                 WHERE profile_id = ?1 AND project_id = ?2",
+                params![&profile_str, project_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ProvisioningError::Internal(format!("query project: {e}")))?;
+        match proj_active {
+            None => {
+                return Err(ProvisioningError::NotFound(format!(
+                    "project not found: {project_id}"
+                )));
+            }
+            Some(0) => {
+                return Err(ProvisioningError::GrantRevoked(format!(
+                    "project grant revoked: {project_id}"
+                )));
+            }
+            Some(_) => {}
+        }
+
+        let row: Option<SourceRecord> = tx
+            .query_row(
+                "SELECT project_id, source_id, source_path, grant_active, registration_rev, created_at, updated_at
+                 FROM fixture_sources
+                 WHERE profile_id = ?1 AND project_id = ?2 AND source_id = ?3",
+                params![&profile_str, project_id, source_id],
+                |row| {
+                    Ok(SourceRecord {
+                        project_id: row.get(0)?,
+                        source_id: row.get(1)?,
+                        path: row.get(2)?,
+                        grant_active: row.get::<_, i64>(3)? != 0,
+                        registration_rev: row.get(4)?,
+                        created_at: row.get(5)?,
+                        updated_at: row.get(6)?,
+                        extra: Default::default(),
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| ProvisioningError::Internal(format!("query source: {e}")))?;
+
+        let Some(record) = row else {
+            let elsewhere: Option<String> = tx
+                .query_row(
+                    "SELECT project_id FROM fixture_sources
+                     WHERE profile_id = ?1 AND source_id = ?2 LIMIT 1",
+                    params![&profile_str, source_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| {
+                    ProvisioningError::Internal(format!("query cross-project source: {e}"))
+                })?;
+            if elsewhere.is_some() {
+                return Err(ProvisioningError::GrantRevoked(format!(
+                    "cross-project source denied: {source_id}"
+                )));
+            }
+            return Err(ProvisioningError::NotFound(format!(
+                "source not found: {project_id}/{source_id}"
+            )));
+        };
+
+        if !record.grant_active {
+            return Err(ProvisioningError::GrantRevoked(format!(
+                "source grant revoked: {project_id}/{source_id}"
+            )));
+        }
+
+        Ok(record)
+    }
+
+    pub fn revoke_project(
+        &self,
+        caller: CallerContext,
+        project_id: &str,
+    ) -> Result<GrantRevocation, ProvisioningError> {
+        check_caller_history_access(&caller, self.inner.profile_id)
+            .map_err(|e| ProvisioningError::GrantRevoked(e.to_string()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| ProvisioningError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(ProvisioningError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+
+        run_immediate_tx_provisioning(conn, &self.inner.closed, |tx| {
+            let active: Option<i64> = tx
+                .query_row(
+                    "SELECT grant_active FROM fixture_projects
+                     WHERE profile_id = ?1 AND project_id = ?2",
+                    params![&profile_str, project_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| ProvisioningError::Internal(format!("query project grant: {e}")))?;
+            let Some(active) = active else {
+                return Err(ProvisioningError::NotFound(format!(
+                    "project not found: {project_id}"
+                )));
+            };
+            if active == 0 {
+                return Ok(GrantRevocation {
+                    project_id: project_id.to_string(),
+                    source_id: None,
+                    grant_active: false,
+                    already_revoked: true,
+                    extra: Default::default(),
+                });
+            }
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            tx.execute(
+                "UPDATE fixture_projects SET grant_active = 0, updated_at = ?3
+                 WHERE profile_id = ?1 AND project_id = ?2",
+                params![&profile_str, project_id, &now],
+            )
+            .map_err(|e| ProvisioningError::Internal(format!("revoke project: {e}")))?;
+            Ok(GrantRevocation {
+                project_id: project_id.to_string(),
+                source_id: None,
+                grant_active: false,
+                already_revoked: false,
+                extra: Default::default(),
+            })
+        })
+    }
+
+    pub fn revoke_source(
+        &self,
+        caller: CallerContext,
+        project_id: &str,
+        source_id: &str,
+    ) -> Result<GrantRevocation, ProvisioningError> {
+        check_caller_history_access(&caller, self.inner.profile_id)
+            .map_err(|e| ProvisioningError::GrantRevoked(e.to_string()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| ProvisioningError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(ProvisioningError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+
+        run_immediate_tx_provisioning(conn, &self.inner.closed, |tx| {
+            let proj: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM fixture_projects
+                     WHERE profile_id = ?1 AND project_id = ?2",
+                    params![&profile_str, project_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| ProvisioningError::Internal(format!("query project: {e}")))?;
+            if proj.is_none() {
+                return Err(ProvisioningError::NotFound(format!(
+                    "project not found: {project_id}"
+                )));
+            }
+
+            let active: Option<i64> = tx
+                .query_row(
+                    "SELECT grant_active FROM fixture_sources
+                     WHERE profile_id = ?1 AND project_id = ?2 AND source_id = ?3",
+                    params![&profile_str, project_id, source_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| ProvisioningError::Internal(format!("query source grant: {e}")))?;
+
+            let Some(active) = active else {
+                let elsewhere: Option<String> = tx
+                    .query_row(
+                        "SELECT project_id FROM fixture_sources
+                         WHERE profile_id = ?1 AND source_id = ?2 LIMIT 1",
+                        params![&profile_str, source_id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| {
+                        ProvisioningError::Internal(format!("query cross-project source: {e}"))
+                    })?;
+                if elsewhere.is_some() {
+                    return Err(ProvisioningError::GrantRevoked(format!(
+                        "cross-project source denied: {source_id}"
+                    )));
+                }
+                return Err(ProvisioningError::NotFound(format!(
+                    "source not found: {project_id}/{source_id}"
+                )));
+            };
+
+            if active == 0 {
+                return Ok(GrantRevocation {
+                    project_id: project_id.to_string(),
+                    source_id: Some(source_id.to_string()),
+                    grant_active: false,
+                    already_revoked: true,
+                    extra: Default::default(),
+                });
+            }
+
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            tx.execute(
+                "UPDATE fixture_sources
+                 SET grant_active = 0, registration_rev = registration_rev + 1, updated_at = ?4
+                 WHERE profile_id = ?1 AND project_id = ?2 AND source_id = ?3",
+                params![&profile_str, project_id, source_id, &now],
+            )
+            .map_err(|e| ProvisioningError::Internal(format!("revoke source: {e}")))?;
+            Ok(GrantRevocation {
+                project_id: project_id.to_string(),
+                source_id: Some(source_id.to_string()),
+                grant_active: false,
+                already_revoked: false,
+                extra: Default::default(),
+            })
+        })
     }
 
     /// Synthetic profile fixture helper: registers (or re-activates) a project grant.
@@ -3744,6 +4512,144 @@ fn run_immediate_tx<T>(
     }
 }
 
+fn map_source_resolution_to_provisioning(err: SourceResolutionError) -> ProvisioningError {
+    match err {
+        SourceResolutionError::ScopeEscape(m) => ProvisioningError::ScopeEscape(m),
+        SourceResolutionError::NotFound(m) => ProvisioningError::NotFound(m),
+        SourceResolutionError::InvalidInput(m) => ProvisioningError::InvalidRequest(m),
+        SourceResolutionError::GrantRevoked(m) | SourceResolutionError::CrossProjectDenied(m) => {
+            ProvisioningError::GrantRevoked(m)
+        }
+        SourceResolutionError::ServiceDraining => ProvisioningError::ServiceDraining,
+        other => ProvisioningError::Internal(other.to_string()),
+    }
+}
+
+fn lookup_project_registration_receipt(
+    conn: &Connection,
+    profile_id: &str,
+    command: &str,
+    key: &IdempotencyKey,
+    incoming: &SemanticRegisterProjectPayload,
+) -> Result<Option<ProjectRegistration>, ProvisioningError> {
+    let existing: Option<(i64, String, String)> = conn
+        .query_row(
+            "SELECT payload_version, semantic_payload_json, response_json
+             FROM provisioning_receipts
+             WHERE profile_id = ?1 AND command = ?2 AND idempotency_key = ?3",
+            params![profile_id, command, key.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| ProvisioningError::Internal(format!("query provisioning receipt: {e}")))?;
+
+    let Some((stored_version, stored_json, response_json)) = existing else {
+        return Ok(None);
+    };
+    let stored_payload: SemanticRegisterProjectPayload = serde_json::from_str(&stored_json)
+        .map_err(|e| {
+            ProvisioningError::Internal(format!("corrupt provisioning receipt payload: {e}"))
+        })?;
+    if stored_payload.version != stored_version {
+        return Err(ProvisioningError::Internal(
+            "provisioning receipt payload version mismatch".into(),
+        ));
+    }
+    if &stored_payload != incoming {
+        return Err(ProvisioningError::IdempotencyConflict);
+    }
+    let mut reg: ProjectRegistration = serde_json::from_str(&response_json).map_err(|e| {
+        ProvisioningError::Internal(format!("corrupt provisioning receipt response: {e}"))
+    })?;
+    reg.replayed = true;
+    Ok(Some(reg))
+}
+
+fn lookup_source_registration_receipt(
+    conn: &Connection,
+    profile_id: &str,
+    command: &str,
+    key: &IdempotencyKey,
+    incoming: &SemanticRegisterSourcePayload,
+) -> Result<Option<SourceRegistration>, ProvisioningError> {
+    let existing: Option<(i64, String, String)> = conn
+        .query_row(
+            "SELECT payload_version, semantic_payload_json, response_json
+             FROM provisioning_receipts
+             WHERE profile_id = ?1 AND command = ?2 AND idempotency_key = ?3",
+            params![profile_id, command, key.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| ProvisioningError::Internal(format!("query provisioning receipt: {e}")))?;
+
+    let Some((stored_version, stored_json, response_json)) = existing else {
+        return Ok(None);
+    };
+    let stored_payload: SemanticRegisterSourcePayload = serde_json::from_str(&stored_json)
+        .map_err(|e| {
+            ProvisioningError::Internal(format!("corrupt provisioning receipt payload: {e}"))
+        })?;
+    if stored_payload.version != stored_version {
+        return Err(ProvisioningError::Internal(
+            "provisioning receipt payload version mismatch".into(),
+        ));
+    }
+    if &stored_payload != incoming {
+        return Err(ProvisioningError::IdempotencyConflict);
+    }
+    let mut reg: SourceRegistration = serde_json::from_str(&response_json).map_err(|e| {
+        ProvisioningError::Internal(format!("corrupt provisioning receipt response: {e}"))
+    })?;
+    reg.replayed = true;
+    Ok(Some(reg))
+}
+
+fn run_immediate_tx_provisioning<T>(
+    conn: &mut Connection,
+    closed: &AtomicBool,
+    mut f: impl FnMut(&rusqlite::Transaction<'_>) -> Result<T, ProvisioningError>,
+) -> Result<T, ProvisioningError> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if closed.load(Ordering::SeqCst) {
+            return Err(ProvisioningError::ServiceDraining);
+        }
+        match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
+            Ok(tx) => {
+                if closed.load(Ordering::SeqCst) {
+                    return Err(ProvisioningError::ServiceDraining);
+                }
+                let result = f(&tx)?;
+                tx.commit().map_err(|e| {
+                    if closed.load(Ordering::SeqCst) {
+                        ProvisioningError::ServiceDraining
+                    } else {
+                        ProvisioningError::Internal(format!("commit provisioning tx: {e}"))
+                    }
+                })?;
+                return Ok(result);
+            }
+            Err(err) => {
+                if closed.load(Ordering::SeqCst) {
+                    return Err(ProvisioningError::ServiceDraining);
+                }
+                let is_busy = matches!(
+                    err.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+                );
+                if is_busy && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    continue;
+                }
+                return Err(ProvisioningError::Internal(format!(
+                    "begin provisioning tx: {err}"
+                )));
+            }
+        }
+    }
+}
+
 fn query_project_grant(
     tx: &rusqlite::Transaction<'_>,
     profile_id: &str,
@@ -3867,6 +4773,10 @@ pub fn migrate(db: &mut Connection, profile_id: Uuid) -> Result<()> {
 
     if current_version < 5 {
         apply_v5_migration(db)?;
+    }
+
+    if current_version < 6 {
+        apply_v6_migration(db)?;
     }
 
     Ok(())
@@ -4075,5 +4985,28 @@ fn apply_v5_migration(db: &mut Connection) -> Result<()> {
     )
     .context("apply v5 sqlite migration")?;
     tx.commit().context("commit v5 sqlite migration")?;
+    Ok(())
+}
+
+fn apply_v6_migration(db: &mut Connection) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS provisioning_receipts (
+             profile_id TEXT NOT NULL,
+             command TEXT NOT NULL CHECK (command IN ('register_project', 'register_source')),
+             idempotency_key TEXT NOT NULL,
+             payload_version INTEGER NOT NULL,
+             semantic_payload_json TEXT NOT NULL,
+             project_id TEXT NOT NULL,
+             source_id TEXT,
+             response_json TEXT NOT NULL,
+             created_at TEXT NOT NULL,
+             PRIMARY KEY (profile_id, command, idempotency_key)
+         );
+         INSERT INTO meta (key, value) VALUES ('db_schema_version', '6')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+    )
+    .context("apply v6 sqlite migration")?;
+    tx.commit().context("commit v6 sqlite migration")?;
     Ok(())
 }

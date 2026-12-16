@@ -164,26 +164,32 @@ pub fn validate_submit(submit: &Submit) -> Result<(), AdmissionError> {
 /// - rejects duplicate JSON object keys at any nesting level
 /// - rejects unknown fields via `Submit`'s `#[serde(deny_unknown_fields)]`
 /// - validates all schema field constraints
-pub fn parse_strict_submit_json(bytes: &[u8]) -> Result<Submit, AdmissionError> {
-    if bytes.len() > MAX_REQUEST_BYTES {
-        return Err(AdmissionError::InvalidRequest(
-            "request body exceeds max_request_bytes".into(),
-        ));
+pub(crate) fn parse_strict_json_object(
+    bytes: &[u8],
+    max_bytes: usize,
+    payload_label: &str,
+) -> Result<Value, String> {
+    if bytes.len() > max_bytes {
+        return Err("request body exceeds max_request_bytes".into());
     }
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| AdmissionError::InvalidRequest("request body must be valid UTF-8".into()))?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| "request body must be valid UTF-8".to_string())?;
     let mut deserializer = serde_json::Deserializer::from_str(text);
     let value = NoDuplicateKeysValue
         .deserialize(&mut deserializer)
-        .map_err(|err| AdmissionError::InvalidRequest(format!("invalid JSON body: {err}")))?;
+        .map_err(|err| format!("invalid JSON body: {err}"))?;
     deserializer
         .end()
-        .map_err(|err| AdmissionError::InvalidRequest(format!("trailing JSON content: {err}")))?;
+        .map_err(|err| format!("trailing JSON content: {err}"))?;
     if !value.is_object() {
-        return Err(AdmissionError::InvalidRequest(
-            "submit payload must be a JSON object".into(),
-        ));
+        return Err(format!("{payload_label} payload must be a JSON object"));
     }
+    Ok(value)
+}
+
+pub fn parse_strict_submit_json(bytes: &[u8]) -> Result<Submit, AdmissionError> {
+    let value = parse_strict_json_object(bytes, MAX_REQUEST_BYTES, "submit")
+        .map_err(AdmissionError::InvalidRequest)?;
     let submit: Submit = serde_json::from_value(value)
         .map_err(|err| AdmissionError::InvalidRequest(format!("invalid submit payload: {err}")))?;
     validate_submit(&submit)?;

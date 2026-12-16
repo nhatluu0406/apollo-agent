@@ -19,10 +19,18 @@ Run `python scripts/verify_core_contracts.py` with Python's `jsonschema` package
 | `POST /v1/runs/{run_id}/decisions/{decision_id}` | `apollo decide RUN DECISION (--option ID | --deny)` | DecisionReceipt |
 | `GET /v1/runs/{run_id}/artifacts/{ref_id}` | `apollo artifact RUN REF` | Content |
 | `GET /v1/runs/{run_id}/evidence/{ref_id}` | `apollo evidence RUN REF` | Content |
+| `POST /v1/projects` | `apollo project register --project ID --scope-root PATH --grant-read --key KEY` | ProjectRegistration |
+| `GET /v1/projects` | `apollo project list` | ProjectList |
+| `GET /v1/projects/{project_id}` | `apollo project show PROJECT` | ProjectRecord |
+| `POST /v1/projects/{project_id}/revoke` | `apollo project revoke PROJECT` | GrantRevocation |
+| `POST /v1/projects/{project_id}/sources` | `apollo source register --project ID --source ID --path PATH --grant-read --key KEY` | SourceRegistration |
+| `GET /v1/projects/{project_id}/sources` | `apollo source list --project ID` | SourceList |
+| `GET /v1/projects/{project_id}/sources/{source_id}` | `apollo source show --project ID SOURCE` | SourceRecord |
+| `POST /v1/projects/{project_id}/sources/{source_id}/revoke` | `apollo source revoke --project ID SOURCE` | GrantRevocation |
 
 All CLI operations accept the same explicit absolute `--data-dir PATH`. The service startup and CLI failures follow the bootstrap contract. The CLI emits one JSON envelope to stdout per request or one line per applied event during watch. `serve` runs in the foreground and sends diagnostics to stderr. Diagnostics redact credentials. CLI `wait` reads the snapshot and watches from its cursor, then returns the terminal snapshot or the waiting snapshot when a decision requires input. A caller may invoke it again after deciding. CLI reads never submit a replacement task.
 
-Bootstrapping uses the authenticated status endpoint to negotiate a version, then the capability endpoint for that version. Versioned operations send `X-Apollo-Protocol-Version`. Submit and retry use `Idempotency-Key`. Stop and retry take no JSON body. Submit accepts `Submit` and decision response accepts `DecisionResponse`. Explicit two-source inputs retain order. With one source, it is the first input and the decision fills the second. JSON request objects reject unknown and duplicate keys. Route IDs and cursors are validated before routing.
+Bootstrapping uses the authenticated status endpoint to negotiate a version, then the capability endpoint for that version. Versioned operations send `X-Apollo-Protocol-Version`. Project and source provisioning is additive under Core `1.0` and advertised by `features.projects: true` in `GET /v1/capabilities`, leaving existing v1.0 deterministic clients compatible and v1.1 execution selection to C6.2. Submit, retry, project registration and source registration use `Idempotency-Key`. Stop, retry and grant revocation take no JSON body. Submit accepts `Submit`, decision response accepts `DecisionResponse`, project registration accepts `RegisterProject` (requiring `grant_read: true`), and source registration accepts `RegisterSource` (requiring `grant_read: true`). Explicit two-source inputs retain order. With one source, it is the first input and the decision fills the second. JSON request objects reject unknown and duplicate keys. Route IDs and cursors are validated before routing.
 
 Successful JSON responses use `{"data":...}` and HTTP 200, including durable admission and equivalent replay. Error responses use `{"error":{"code":"...","message":"...","details":{...}}}`. Consumers branch on `code`. Stop on a terminal run returns `already_terminal` with the terminal snapshot in `details`. SSE sends each `Event` as JSON in `data`, with its sequence in `id` and event type in `event`. Watch admission failures use the normal JSON error envelope before the stream starts. The native client restores a valid stream using the run contract.
 
@@ -32,9 +40,9 @@ Successful JSON responses use `{"data":...}` and HTTP 200, including durable adm
 | --- | --- |
 | 400 | invalid_request, invalid_cursor, protocol_major_incompatible, protocol_minor_unsupported |
 | 401 | invalid_credential, instance_mismatch (include the Bearer challenge) |
-| 403 | invalid_host, origin_not_allowed, grant_revoked |
+| 403 | invalid_host, origin_not_allowed, grant_revoked, scope_escape |
 | 404 | not_found |
-| 409 | idempotency_conflict, capability_unavailable, stale_attempt, run_already_active, already_terminal, reconciliation_required, decision_conflict, decision_closed |
+| 409 | idempotency_conflict, already_exists, capability_unavailable, stale_attempt, run_already_active, already_terminal, reconciliation_required, decision_conflict, decision_closed |
 | 410 | cursor_expired, evidence_unavailable |
 | 500 | internal_error |
 | 503 | service_draining, service_unavailable |
@@ -56,4 +64,8 @@ Successful JSON responses use `{"data":...}` and HTTP 200, including durable adm
 | 9 | `wait` observes interrupted |
 | 10 | Other internal error |
 
-Core profiles use synthetic registered projects and sources. The fixture supplies their IDs. Grant/provisioning commands and external publication stay outside this API.
+## Project and source provisioning
+
+The authenticated owner explicitly registers a local folder (`RegisterProject`) and Markdown sources inside that folder (`RegisterSource`) with `grant_read: true` and an `Idempotency-Key`. Provisioned `project_id` and `source_id` values must match `OpaqueId` (`1..=128` ASCII `[A-Za-z0-9._:-]`, excluding URL dot-segments `.` and `..`; normal dotted IDs such as `policy.v1` remain valid). The service enforces the Windows local-drive boundary before any directory open or path expansion (accepting standard local fixed-drive paths including an explicitly authorized whole-drive root such as `C:\`, while rejecting remote/UNC/network drives and unsupported device/NT/verbatim namespaces), validates that the target directory/file and every ancestor are regular non-reparse paths on that local drive, and enforces component-boundary strict containment inside `scope_root` and bounded UTF-8 Markdown before persisting or exposing metadata. Replaying the same `Idempotency-Key` with an equivalent semantic payload returns the original registration receipt with `replayed: true` without mutating grants or restoring a revoked grant. Reusing a key with a changed payload returns `409 idempotency_conflict`. Registering an existing `project_id` or `source_id` under a new key returns `409 already_exists`.
+
+Scoped metadata reads enforce active authority before returning metadata: `GET /v1/projects` lists only active project grants, `GET /v1/projects/{project_id}` returns `403 grant_revoked` (CLI exit 4) for a revoked project, `GET /v1/projects/{project_id}/sources` lists only active source grants under an active project (returning `403 grant_revoked` if the project grant is revoked), and `GET /v1/projects/{project_id}/sources/{source_id}` returns `403 grant_revoked` for revoked project/source grants or cross-project source IDs. Neither list nor show exposes revoked paths. Unknown IDs return `404 not_found` (CLI exit 5). Grant revocation (`POST .../revoke`) is idempotent: revoking an already-revoked grant succeeds with `already_revoked: true` without incrementing `registration_rev`. External publication remains outside this API.

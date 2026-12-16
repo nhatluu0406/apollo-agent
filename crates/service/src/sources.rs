@@ -23,6 +23,197 @@ pub trait ResolutionHook: Send + Sync {
 struct NoopHook;
 impl ResolutionHook for NoopHook {}
 
+/// Classifies a candidate `scope_root` path string before any filesystem I/O.
+/// Accepts only standard local Windows drive-letter absolute paths (`C:\...` or `C:/...`,
+/// including an explicitly authorized whole-drive root such as `C:\`) with no `..` traversal
+/// or NUL bytes; rejects remote UNC paths, device namespaces (`\\.\`), NT object namespaces
+/// (`\??\`), verbatim/extended namespaces (`\\?\`), and relative or drive-relative paths.
+/// Returns the ASCII drive letter on success.
+pub fn classify_local_windows_scope_path(raw: &str) -> Result<char, SourceResolutionError> {
+    if raw.is_empty() || raw.contains('\0') {
+        return Err(SourceResolutionError::ScopeEscape(
+            "project scope_root must be a non-empty path without NUL bytes".into(),
+        ));
+    }
+    if raw.starts_with(r"\\.\") || raw.starts_with("//./") {
+        return Err(SourceResolutionError::ScopeEscape(
+            "device namespace path is not allowed for scope_root".into(),
+        ));
+    }
+    if raw.starts_with(r"\??\") {
+        return Err(SourceResolutionError::ScopeEscape(
+            "NT object namespace path is not allowed for scope_root".into(),
+        ));
+    }
+    if raw.starts_with(r"\\?\") || raw.starts_with("//?/") {
+        return Err(SourceResolutionError::ScopeEscape(
+            "verbatim or extended namespace path is not allowed for scope_root".into(),
+        ));
+    }
+    if raw.starts_with(r"\\") || raw.starts_with("//") {
+        return Err(SourceResolutionError::ScopeEscape(
+            "UNC or remote network path is not allowed for scope_root".into(),
+        ));
+    }
+    let bytes = raw.as_bytes();
+    let has_drive_prefix = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    if !has_drive_prefix {
+        return Err(SourceResolutionError::ScopeEscape(
+            "project scope_root must be an absolute local drive path".into(),
+        ));
+    }
+    for comp in Path::new(raw).components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err(SourceResolutionError::ScopeEscape(
+                "project scope_root must not contain '..'".into(),
+            ));
+        }
+    }
+    Ok((bytes[0] as char).to_ascii_uppercase())
+}
+
+/// Validates an owner-selected local project folder before persisting a project grant.
+/// Enforces lexical namespace classification and local-drive classification BEFORE any
+/// directory open/walk I/O, then validates ancestor and target handles against reparse points
+/// and verifies the resolved final path resides on a local fixed drive.
+pub fn validate_scope_root_for_registration(
+    scope_root: &Path,
+) -> Result<String, SourceResolutionError> {
+    #[cfg(windows)]
+    {
+        validate_scope_root_with_ops(
+            scope_root,
+            win::verify_drive_letter_is_local,
+            validate_scope_root_windows_handles,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        if !scope_root.is_absolute() {
+            return Err(SourceResolutionError::ScopeEscape(
+                "project scope_root must be an absolute path".into(),
+            ));
+        }
+        for comp in scope_root.components() {
+            if matches!(comp, Component::ParentDir) {
+                return Err(SourceResolutionError::ScopeEscape(
+                    "project scope_root must not contain '..'".into(),
+                ));
+            }
+        }
+        let meta = std::fs::symlink_metadata(scope_root)
+            .map_err(|e| SourceResolutionError::NotFound(format!("open scope_root: {e}")))?;
+        if meta.file_type().is_symlink() {
+            return Err(SourceResolutionError::ScopeEscape(
+                "scope_root is a symlink".into(),
+            ));
+        }
+        if !meta.is_dir() {
+            return Err(SourceResolutionError::InvalidInput(
+                "scope_root is not a directory".into(),
+            ));
+        }
+        let canonical = std::fs::canonicalize(scope_root).map_err(|e| {
+            SourceResolutionError::NotFound(format!("canonicalize scope_root: {e}"))
+        })?;
+        Ok(canonical.to_string_lossy().into_owned())
+    }
+}
+
+fn validate_scope_root_with_ops<FDrive, FOpen>(
+    scope_root: &Path,
+    check_drive: FDrive,
+    open_and_verify: FOpen,
+) -> Result<String, SourceResolutionError>
+where
+    FDrive: FnOnce(char) -> Result<(), SourceResolutionError>,
+    FOpen: FnOnce(&Path) -> Result<String, SourceResolutionError>,
+{
+    let raw = scope_root.to_str().ok_or_else(|| {
+        SourceResolutionError::ScopeEscape("project scope_root must be valid UTF-8".into())
+    })?;
+    let drive = classify_local_windows_scope_path(raw)?;
+    check_drive(drive)?;
+    open_and_verify(scope_root)
+}
+
+#[cfg(windows)]
+fn validate_scope_root_windows_handles(scope_root: &Path) -> Result<String, SourceResolutionError> {
+    // Validate every ancestor directory for reparse points (reusing handle-based checks
+    // without applying profile-private ACL restrictions to arbitrary workspace folders).
+    let mut current = scope_root.parent();
+    while let Some(dir) = current {
+        if dir.as_os_str().is_empty() {
+            break;
+        }
+        let anc_handle = win::open_dir_no_reparse(dir)?;
+        let _anc_guard = win::HandleGuard(anc_handle);
+        let anc_info = win::get_file_info(anc_handle)?;
+        if anc_info.dwFileAttributes & win::FILE_ATTR_REPARSE != 0 {
+            return Err(SourceResolutionError::ScopeEscape(format!(
+                "scope_root ancestor directory is a reparse point: {}",
+                dir.display()
+            )));
+        }
+        if anc_info.dwFileAttributes & win::FILE_ATTR_DIR == 0 {
+            return Err(SourceResolutionError::ScopeEscape(format!(
+                "scope_root ancestor is not a directory: {}",
+                dir.display()
+            )));
+        }
+        current = dir.parent();
+    }
+
+    let scope_handle = win::open_dir_no_reparse(scope_root)?;
+    let _scope_guard = win::HandleGuard(scope_handle);
+    let scope_info = win::get_file_info(scope_handle)?;
+    if scope_info.dwFileAttributes & win::FILE_ATTR_REPARSE != 0 {
+        return Err(SourceResolutionError::ScopeEscape(
+            "scope_root is a reparse point".into(),
+        ));
+    }
+    if scope_info.dwFileAttributes & win::FILE_ATTR_DIR == 0 {
+        return Err(SourceResolutionError::InvalidInput(
+            "scope_root is not a directory".into(),
+        ));
+    }
+    let canonical = win::final_path_by_handle(scope_handle)?;
+    win::verify_local_drive_canonical_path(&canonical)?;
+
+    let expected = win::long_path_name(scope_root).ok_or_else(|| {
+        SourceResolutionError::ScopeEscape("cannot resolve local long path for scope_root".into())
+    })?;
+    let canonical_norm = normalize_win_path(&canonical);
+    let expected_norm = normalize_win_path(&expected);
+    if !expected_norm.eq_ignore_ascii_case(&canonical_norm) {
+        return Err(SourceResolutionError::ScopeEscape(
+            "scope_root resolved to a different volume or aliased target".into(),
+        ));
+    }
+    Ok(canonical_norm)
+}
+
+/// Validates a candidate Markdown source file against a project's `scope_root` using the
+/// same Windows handle-based authority boundary as runtime resolution, returning the
+/// normalized relative path inside `scope_root` (forward-slash separated).
+pub fn validate_scoped_markdown_for_registration(
+    scope_root: &Path,
+    registered_path: &Path,
+) -> Result<String, SourceResolutionError> {
+    let (_candidate_path, rel_components) = resolve_candidate_path(scope_root, registered_path)?;
+    let (bytes, _identity) = read_scoped_markdown(scope_root, registered_path, &NoopHook)?;
+    let _ = validate_markdown_bytes(&bytes)?;
+    let rel_str = rel_components
+        .iter()
+        .map(|s| s.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    Ok(rel_str)
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedPin {
     pub record: PinnedEvidenceRecord,
@@ -332,6 +523,31 @@ fn resolve_candidate_path(
     scope_root: &Path,
     registered_path: &Path,
 ) -> Result<(PathBuf, Vec<std::ffi::OsString>), SourceResolutionError> {
+    #[cfg(windows)]
+    {
+        resolve_candidate_path_with_ops(
+            scope_root,
+            registered_path,
+            win::verify_drive_letter_is_local,
+            win::long_path_name,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        resolve_candidate_path_with_ops(scope_root, registered_path, |_| Ok(()), |_| None)
+    }
+}
+
+fn resolve_candidate_path_with_ops<FDrive, FExpand>(
+    scope_root: &Path,
+    registered_path: &Path,
+    check_drive: FDrive,
+    mut expand_long_path: FExpand,
+) -> Result<(PathBuf, Vec<std::ffi::OsString>), SourceResolutionError>
+where
+    FDrive: FnOnce(char) -> Result<(), SourceResolutionError>,
+    FExpand: FnMut(&Path) -> Option<PathBuf>,
+{
     if !scope_root.is_absolute() {
         return Err(SourceResolutionError::ScopeEscape(
             "project scope_root must be an absolute path".into(),
@@ -339,20 +555,35 @@ fn resolve_candidate_path(
     }
 
     let rel = if registered_path.is_absolute() {
-        // Check for any `..` components in an absolute path first.
-        for comp in registered_path.components() {
-            if matches!(comp, Component::ParentDir) {
-                return Err(SourceResolutionError::ScopeEscape(
-                    "parent directory traversal '..' is not allowed".into(),
-                ));
-            }
-        }
+        // Reject unsupported namespaces (UNC, device, NT, verbatim) and `..` traversal
+        // BEFORE any prefix matching or 8.3 long-path expansion.
+        let reg_str = registered_path.to_str().ok_or_else(|| {
+            SourceResolutionError::ScopeEscape("registered source path must be valid UTF-8".into())
+        })?;
+        let reg_drive = classify_local_windows_scope_path(reg_str)?;
+
         // Strip scope_root prefix (case-insensitive on Windows).
-        strip_prefix_case_insensitive(registered_path, scope_root).ok_or_else(|| {
-            SourceResolutionError::ScopeEscape(
-                "registered source path is outside project scope_root".into(),
-            )
-        })?
+        // If lexical prefix stripping fails on Windows (e.g., 8.3 short vs long ancestor
+        // directory names), expand 8.3 names via GetLongPathNameW ONLY when both paths are
+        // eligible standard local paths on the exact same verified local drive.
+        strip_strict_descendant(registered_path, scope_root)
+            .or_else(|| {
+                let scope_str = scope_root.to_str()?;
+                let scope_drive = classify_local_windows_scope_path(scope_str).ok()?;
+                if !reg_drive.eq_ignore_ascii_case(&scope_drive) {
+                    return None;
+                }
+                check_drive(reg_drive).ok()?;
+                let long_reg = expand_long_path(registered_path)?;
+                let long_scope =
+                    expand_long_path(scope_root).unwrap_or_else(|| scope_root.to_path_buf());
+                strip_strict_descendant(&long_reg, &long_scope)
+            })
+            .ok_or_else(|| {
+                SourceResolutionError::ScopeEscape(
+                    "registered source path is outside project scope_root".into(),
+                )
+            })?
     } else {
         let mut parts = Vec::new();
         for comp in registered_path.components() {
@@ -382,28 +613,43 @@ fn resolve_candidate_path(
     Ok((full, rel))
 }
 
-fn strip_prefix_case_insensitive(path: &Path, prefix: &Path) -> Option<Vec<std::ffi::OsString>> {
+/// Shared component-boundary containment check used for both lexical and canonical final-path
+/// scope verification. Supports both subdirectory scopes (`C:\scope`) and explicitly authorized
+/// whole-drive roots (`C:\`), rejecting self matches and sibling prefix collisions (`C:\scope-other`).
+fn strip_strict_descendant(path: &Path, scope: &Path) -> Option<Vec<std::ffi::OsString>> {
     let p_norm = normalize_win_path(path);
-    let pre_norm = normalize_win_path(prefix);
+    let s_norm = normalize_win_path(scope);
     let p_lower = p_norm.to_ascii_lowercase();
-    let pre_lower = pre_norm.to_ascii_lowercase();
+    let s_lower = s_norm.to_ascii_lowercase();
 
-    let rest = p_lower.strip_prefix(&pre_lower)?;
-    let rest_orig = &p_norm[pre_norm.len()..];
-    if !rest.starts_with('\\') {
+    let rest_lower = p_lower.strip_prefix(&s_lower)?;
+    let rest_orig = &p_norm[s_norm.len()..];
+
+    let tail = if s_norm.ends_with('\\') {
+        if rest_lower.is_empty() {
+            return None;
+        }
+        rest_orig.trim_start_matches('\\')
+    } else {
+        if !rest_lower.starts_with('\\') {
+            return None;
+        }
+        rest_orig.trim_start_matches('\\')
+    };
+
+    if tail.is_empty() {
         return None;
     }
-    let trimmed = rest_orig.trim_start_matches('\\');
-    if trimmed.is_empty() {
-        return None;
+    let parts: Vec<std::ffi::OsString> = tail
+        .split('\\')
+        .filter(|s| !s.is_empty())
+        .map(std::ffi::OsString::from)
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts)
     }
-    Some(
-        trimmed
-            .split('\\')
-            .filter(|s| !s.is_empty())
-            .map(std::ffi::OsString::from)
-            .collect(),
-    )
 }
 
 fn normalize_win_path(path: &Path) -> String {
@@ -418,13 +664,7 @@ fn normalize_win_path(path: &Path) -> String {
 }
 
 fn is_strictly_inside_scope(canonical_file: &Path, canonical_scope: &Path) -> bool {
-    let file_norm = normalize_win_path(canonical_file).to_ascii_lowercase();
-    let scope_norm = normalize_win_path(canonical_scope).to_ascii_lowercase();
-    if let Some(rest) = file_norm.strip_prefix(&scope_norm) {
-        rest.starts_with('\\') && rest.len() > 1
-    } else {
-        false
-    }
+    strip_strict_descendant(canonical_file, canonical_scope).is_some()
 }
 
 #[cfg(windows)]
@@ -628,15 +868,36 @@ mod win {
         CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, HANDLE,
     };
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, GetFileInformationByHandle, GetFinalPathNameByHandleW, ReadFile,
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS,
-        OPEN_EXISTING, VOLUME_NAME_DOS,
+        CreateFileW, GetDriveTypeW, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+        GetLongPathNameW, ReadFile, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_GENERIC_READ, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        GETFINALPATHNAMEBYHANDLE_FLAGS, OPEN_EXISTING, VOLUME_NAME_DOS,
     };
 
     pub const FILE_ATTR_REPARSE: u32 = FILE_ATTRIBUTE_REPARSE_POINT.0;
     pub const FILE_ATTR_DIR: u32 = FILE_ATTRIBUTE_DIRECTORY.0;
+
+    /// Expands Windows 8.3 short path components to their long names without
+    /// resolving reparse points / junctions.
+    pub fn long_path_name(path: &Path) -> Option<PathBuf> {
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let needed = unsafe { GetLongPathNameW(PCWSTR(wide.as_ptr()), None) };
+        if needed == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; needed as usize];
+        let written = unsafe { GetLongPathNameW(PCWSTR(wide.as_ptr()), Some(&mut buf)) };
+        if written == 0 || (written as usize) >= buf.len() {
+            return None;
+        }
+        let s = String::from_utf16_lossy(&buf[..written as usize]);
+        Some(PathBuf::from(s))
+    }
 
     pub struct HandleGuard(pub HANDLE);
 
@@ -812,6 +1073,48 @@ mod win {
         }
     }
 
+    /// Verifies that a Windows drive letter (`A`..=`Z`) refers to a local fixed (or RAM) drive
+    /// BEFORE any directory walk, file open, or 8.3 alias expansion touches the drive.
+    pub fn verify_drive_letter_is_local(drive: char) -> Result<(), SourceResolutionError> {
+        const DRIVE_FIXED: u32 = 3;
+        const DRIVE_RAMDISK: u32 = 6;
+
+        let root_str = format!("{}:\\", drive.to_ascii_uppercase());
+        let wide: Vec<u16> = root_str.encode_utf16().chain(std::iter::once(0)).collect();
+        let drive_type = unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) };
+        if drive_type != DRIVE_FIXED && drive_type != DRIVE_RAMDISK {
+            return Err(SourceResolutionError::ScopeEscape(format!(
+                "scope_root must reside on a local fixed drive (drive type {drive_type})"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Verifies that the canonical `GetFinalPathNameByHandleW` output resolves to a local
+    /// fixed (or RAM) drive rather than a UNC share, mapped network drive, or non-local device.
+    pub fn verify_local_drive_canonical_path(
+        canonical: &Path,
+    ) -> Result<(), SourceResolutionError> {
+        let text = canonical.to_string_lossy();
+        let after_prefix = text.strip_prefix(r"\\?\").unwrap_or(&text);
+        if after_prefix.to_ascii_uppercase().starts_with(r"UNC\") {
+            return Err(SourceResolutionError::ScopeEscape(
+                "scope_root resolves to a remote UNC share".into(),
+            ));
+        }
+        let bytes = after_prefix.as_bytes();
+        if bytes.len() < 3
+            || !bytes[0].is_ascii_alphabetic()
+            || bytes[1] != b':'
+            || bytes[2] != b'\\'
+        {
+            return Err(SourceResolutionError::ScopeEscape(
+                "scope_root does not resolve to a local drive path".into(),
+            ));
+        }
+        verify_drive_letter_is_local(bytes[0] as char)
+    }
+
     pub fn read_bounded_handle(
         handle: HANDLE,
         max_bytes: usize,
@@ -836,5 +1139,240 @@ mod win {
             out.extend_from_slice(&chunk[..read as usize]);
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_local_windows_scope_path_rejects_remote_and_unsupported_namespaces() {
+        for bad in [
+            "",
+            "relative\\dir",
+            "C:drive-relative",
+            "\\root-relative",
+            r"\\server\share\proj",
+            "//server/share/proj",
+            r"\\?\UNC\server\share\proj",
+            r"\\?\C:\Workspace\proj",
+            r"\\?\Volume{00000000-0000-0000-0000-000000000000}\proj",
+            r"\\.\C:\Workspace\proj",
+            r"\\.\pipe\apollo",
+            r"\??\C:\Workspace\proj",
+            r"C:\Workspace\..\escape",
+        ] {
+            assert!(
+                matches!(
+                    classify_local_windows_scope_path(bad),
+                    Err(SourceResolutionError::ScopeEscape(_))
+                ),
+                "expected ScopeEscape for {bad:?}"
+            );
+        }
+
+        for ok in [r"C:\", r"C:\Workspace\apollo-agent", "D:/Projects/policies"] {
+            assert!(
+                classify_local_windows_scope_path(ok).is_ok(),
+                "expected Ok for {ok:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejected_scope_and_remote_drive_never_reach_filesystem_open() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // Rejected namespaces must fail before drive check OR filesystem open.
+        for bad in [
+            r"\\server\share\proj",
+            r"\\?\C:\Workspace\proj",
+            r"\\.\C:\Workspace\proj",
+            r"\??\C:\Workspace\proj",
+        ] {
+            let opened = AtomicBool::new(false);
+            let err = validate_scope_root_with_ops(
+                Path::new(bad),
+                |_| {
+                    opened.store(true, Ordering::SeqCst);
+                    Ok(())
+                },
+                |_| {
+                    opened.store(true, Ordering::SeqCst);
+                    Ok(String::new())
+                },
+            );
+            assert!(matches!(err, Err(SourceResolutionError::ScopeEscape(_))));
+            assert!(
+                !opened.load(Ordering::SeqCst),
+                "namespace {bad:?} must not reach drive check or open"
+            );
+        }
+
+        // A drive letter classified as remote must fail before opening any directory handle.
+        let opened = AtomicBool::new(false);
+        let err = validate_scope_root_with_ops(
+            Path::new(r"Z:\mapped-share\proj"),
+            |drive| {
+                assert_eq!(drive, 'Z');
+                Err(SourceResolutionError::ScopeEscape("remote drive".into()))
+            },
+            |_| {
+                opened.store(true, Ordering::SeqCst);
+                Ok(String::new())
+            },
+        );
+        assert!(matches!(err, Err(SourceResolutionError::ScopeEscape(_))));
+        assert!(
+            !opened.load(Ordering::SeqCst),
+            "remote drive must not reach directory open"
+        );
+    }
+
+    #[test]
+    fn source_alias_expansion_skips_ineligible_or_cross_drive_paths() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let scope = Path::new(r"C:\Users\Nhat Luu\scope");
+        for bad in [
+            r"\\server\share\evil.md",
+            r"\\?\C:\Users\Nhat Luu\scope\evil.md",
+            r"\\.\C:\Users\Nhat Luu\scope\evil.md",
+            r"D:\Users\Nhat Luu\scope\evil.md",
+        ] {
+            let expanded = AtomicBool::new(false);
+            let err = resolve_candidate_path_with_ops(
+                scope,
+                Path::new(bad),
+                |_| Ok(()),
+                |_| {
+                    expanded.store(true, Ordering::SeqCst);
+                    None
+                },
+            );
+            assert!(matches!(err, Err(SourceResolutionError::ScopeEscape(_))));
+            assert!(
+                !expanded.load(Ordering::SeqCst),
+                "ineligible path {bad:?} must not invoke long-path expansion"
+            );
+        }
+
+        // Non-local drive on same letter also stops before expansion.
+        let expanded = AtomicBool::new(false);
+        let err = resolve_candidate_path_with_ops(
+            Path::new(r"Z:\Users\Nhat Luu\scope"),
+            Path::new(r"Z:\Users\NHATLU~1\scope\doc.md"),
+            |_| Err(SourceResolutionError::ScopeEscape("remote drive".into())),
+            |_| {
+                expanded.store(true, Ordering::SeqCst);
+                None
+            },
+        );
+        assert!(matches!(err, Err(SourceResolutionError::ScopeEscape(_))));
+        assert!(
+            !expanded.load(Ordering::SeqCst),
+            "non-local drive must not invoke long-path expansion"
+        );
+
+        // Eligible 8.3 alias on the registered local drive invokes expansion and resolves cleanly.
+        let expanded = AtomicBool::new(false);
+        let (full, rel) = resolve_candidate_path_with_ops(
+            scope,
+            Path::new(r"C:\Users\NHATLU~1\scope\sub\doc.md"),
+            |drive| {
+                assert_eq!(drive, 'C');
+                Ok(())
+            },
+            |p| {
+                expanded.store(true, Ordering::SeqCst);
+                let s = p.to_string_lossy().replace("NHATLU~1", "Nhat Luu");
+                Some(PathBuf::from(s))
+            },
+        )
+        .expect("eligible 8.3 alias on same local drive should resolve");
+        assert!(expanded.load(Ordering::SeqCst));
+        assert_eq!(full, PathBuf::from(r"C:\Users\Nhat Luu\scope\sub\doc.md"));
+        assert_eq!(
+            rel,
+            vec![
+                std::ffi::OsString::from("sub"),
+                std::ffi::OsString::from("doc.md")
+            ]
+        );
+    }
+
+    #[test]
+    fn containment_supports_whole_drive_roots_and_rejects_self_and_siblings() {
+        // Whole-drive root accepts absolute and relative descendants and canonical \\?\ forms.
+        let drive_root = Path::new(r"C:\");
+        let (abs_full, abs_rel) = resolve_candidate_path_with_ops(
+            drive_root,
+            Path::new(r"C:\docs\old.md"),
+            |_| Ok(()),
+            |_| None,
+        )
+        .expect("absolute path under drive root");
+        assert_eq!(abs_full, PathBuf::from(r"C:\docs\old.md"));
+        assert_eq!(
+            abs_rel,
+            vec![
+                std::ffi::OsString::from("docs"),
+                std::ffi::OsString::from("old.md")
+            ]
+        );
+
+        let (rel_full, rel_parts) =
+            resolve_candidate_path_with_ops(drive_root, Path::new(r"old.md"), |_| Ok(()), |_| None)
+                .expect("relative path under drive root");
+        assert_eq!(rel_full, PathBuf::from(r"C:\old.md"));
+        assert_eq!(rel_parts, vec![std::ffi::OsString::from("old.md")]);
+
+        assert!(is_strictly_inside_scope(
+            Path::new(r"\\?\C:\old.md"),
+            Path::new(r"\\?\C:\")
+        ));
+        assert!(is_strictly_inside_scope(
+            Path::new(r"\\?\C:\docs\old.md"),
+            Path::new(r"\\?\C:\")
+        ));
+
+        // Strict self rejection for both drive root and subdirectory scope.
+        assert!(!is_strictly_inside_scope(
+            Path::new(r"C:\"),
+            Path::new(r"C:\")
+        ));
+        assert!(!is_strictly_inside_scope(
+            Path::new(r"\\?\C:\"),
+            Path::new(r"\\?\C:\")
+        ));
+        assert!(!is_strictly_inside_scope(
+            Path::new(r"C:\scope"),
+            Path::new(r"C:\scope")
+        ));
+        assert!(resolve_candidate_path_with_ops(
+            drive_root,
+            Path::new(r"C:\"),
+            |_| Ok(()),
+            |_| None
+        )
+        .is_err());
+
+        // Strict sibling rejection for subdirectory scope (no broadened prefix match).
+        assert!(!is_strictly_inside_scope(
+            Path::new(r"C:\scope-other\old.md"),
+            Path::new(r"C:\scope")
+        ));
+        assert!(!is_strictly_inside_scope(
+            Path::new(r"D:\old.md"),
+            Path::new(r"C:\")
+        ));
+        assert!(resolve_candidate_path_with_ops(
+            Path::new(r"C:\scope"),
+            Path::new(r"C:\scope-other\old.md"),
+            |_| Ok(()),
+            |_| None
+        )
+        .is_err());
     }
 }

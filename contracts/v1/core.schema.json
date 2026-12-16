@@ -1006,6 +1006,374 @@
           "error"
         ]
       }
+    },
+    "OpaqueId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "not": {
+        "enum": [
+          ".",
+          ".."
+        ]
+      }
+    },
+    "RegisterProject": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "scope_root": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "grant_read": {
+          "const": true
+        }
+      },
+      "required": [
+        "project_id",
+        "scope_root",
+        "grant_read"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectRegistration": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "scope_root": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "replayed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project_id",
+        "scope_root",
+        "replayed"
+      ],
+      "additionalProperties": true
+    },
+    "ProjectRecord": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "scope_root": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4096
+        },
+        "grant_active": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "project_id",
+        "scope_root",
+        "grant_active",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": true
+    },
+    "ProjectList": {
+      "type": "object",
+      "properties": {
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectRecord"
+          }
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "additionalProperties": true
+    },
+    "RegisterSource": {
+      "type": "object",
+      "properties": {
+        "source_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "grant_read": {
+          "const": true
+        }
+      },
+      "required": [
+        "source_id",
+        "path",
+        "grant_read"
+      ],
+      "additionalProperties": false
+    },
+    "SourceRegistration": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "source_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "registration_rev": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "replayed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project_id",
+        "source_id",
+        "path",
+        "registration_rev",
+        "replayed"
+      ],
+      "additionalProperties": true
+    },
+    "SourceRecord": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "source_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4096
+        },
+        "grant_active": {
+          "type": "boolean"
+        },
+        "registration_rev": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "project_id",
+        "source_id",
+        "path",
+        "grant_active",
+        "registration_rev",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": true
+    },
+    "SourceList": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRecord"
+          }
+        }
+      },
+      "required": [
+        "project_id",
+        "sources"
+      ],
+      "additionalProperties": true
+    },
+    "GrantRevocation": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "source_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/OpaqueId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grant_active": {
+          "const": false
+        },
+        "already_revoked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project_id",
+        "source_id",
+        "grant_active",
+        "already_revoked"
+      ],
+      "additionalProperties": true
+    },
+    "ProjectRegistrationEnvelope": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/ProjectRegistration"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": true,
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "ProjectRecordEnvelope": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/ProjectRecord"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": true,
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "ProjectListEnvelope": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/ProjectList"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": true,
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "SourceRegistrationEnvelope": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/SourceRegistration"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": true,
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "SourceRecordEnvelope": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/SourceRecord"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": true,
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "SourceListEnvelope": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/SourceList"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": true,
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "GrantRevocationEnvelope": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/GrantRevocation"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": true,
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
     }
   }
 }

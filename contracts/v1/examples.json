@@ -538,5 +538,207 @@
         }
       }
     }
+  },
+  {
+    "name": "register-project-request",
+    "definition": "RegisterProject",
+    "valid": true,
+    "value": {
+      "project_id": "policies",
+      "scope_root": "C:\\Workspace\\policies",
+      "grant_read": true
+    }
+  },
+  {
+    "name": "register-project-without-grant",
+    "definition": "RegisterProject",
+    "valid": false,
+    "value": {
+      "project_id": "policies",
+      "scope_root": "C:\\Workspace\\policies",
+      "grant_read": false
+    }
+  },
+  {
+    "name": "register-project-unknown-field",
+    "definition": "RegisterProject",
+    "valid": false,
+    "value": {
+      "project_id": "policies",
+      "scope_root": "C:\\Workspace\\policies",
+      "grant_read": true,
+      "write": true
+    }
+  },
+  {
+    "name": "project-registration-envelope",
+    "definition": "ProjectRegistrationEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "project_id": "policies",
+        "scope_root": "C:\\Workspace\\policies",
+        "replayed": false
+      }
+    }
+  },
+  {
+    "name": "project-record-envelope",
+    "definition": "ProjectRecordEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "project_id": "policies",
+        "scope_root": "C:\\Workspace\\policies",
+        "grant_active": true,
+        "created_at": "2026-04-06T00:00:00Z",
+        "updated_at": "2026-04-06T00:00:00Z"
+      }
+    }
+  },
+  {
+    "name": "project-list-envelope",
+    "definition": "ProjectListEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "projects": [
+          {
+            "project_id": "policies",
+            "scope_root": "C:\\Workspace\\policies",
+            "grant_active": true,
+            "created_at": "2026-04-06T00:00:00Z",
+            "updated_at": "2026-04-06T00:00:00Z"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "register-source-request",
+    "definition": "RegisterSource",
+    "valid": true,
+    "value": {
+      "source_id": "policy-old",
+      "path": "old.md",
+      "grant_read": true
+    }
+  },
+  {
+    "name": "register-source-without-grant",
+    "definition": "RegisterSource",
+    "valid": false,
+    "value": {
+      "source_id": "policy-old",
+      "path": "old.md",
+      "grant_read": false
+    }
+  },
+  {
+    "name": "source-registration-envelope",
+    "definition": "SourceRegistrationEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "project_id": "policies",
+        "source_id": "policy-old",
+        "path": "old.md",
+        "registration_rev": 1,
+        "replayed": false
+      }
+    }
+  },
+  {
+    "name": "source-record-envelope",
+    "definition": "SourceRecordEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "project_id": "policies",
+        "source_id": "policy-old",
+        "path": "old.md",
+        "grant_active": true,
+        "registration_rev": 1,
+        "created_at": "2026-04-06T00:00:00Z",
+        "updated_at": "2026-04-06T00:00:00Z"
+      }
+    }
+  },
+  {
+    "name": "source-list-envelope",
+    "definition": "SourceListEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "project_id": "policies",
+        "sources": [
+          {
+            "project_id": "policies",
+            "source_id": "policy-old",
+            "path": "old.md",
+            "grant_active": true,
+            "registration_rev": 1,
+            "created_at": "2026-04-06T00:00:00Z",
+            "updated_at": "2026-04-06T00:00:00Z"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "grant-revocation-envelope",
+    "definition": "GrantRevocationEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "project_id": "policies",
+        "source_id": "policy-old",
+        "grant_active": false,
+        "already_revoked": false
+      }
+    }
+  },
+  {
+    "name": "grant-revocation-active-rejected",
+    "definition": "GrantRevocationEnvelope",
+    "valid": false,
+    "value": {
+      "data": {
+        "project_id": "policies",
+        "source_id": null,
+        "grant_active": true,
+        "already_revoked": false
+      }
+    }
+  },
+  {
+    "name": "register-project-dotted-id",
+    "definition": "RegisterProject",
+    "valid": true,
+    "value": {
+      "project_id": "policies.v1",
+      "scope_root": "C:\\Workspace\\policies",
+      "grant_read": true
+    }
+  },
+  {
+    "name": "register-project-dot-id-rejected",
+    "definition": "RegisterProject",
+    "valid": false,
+    "value": {
+      "project_id": ".",
+      "scope_root": "C:\\Workspace\\policies",
+      "grant_read": true
+    }
+  },
+  {
+    "name": "register-source-dotdot-id-rejected",
+    "definition": "RegisterSource",
+    "valid": false,
+    "value": {
+      "source_id": "..",
+      "path": "old.md",
+      "grant_read": true
+    }
   }
 ]

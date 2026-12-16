@@ -1,9 +1,13 @@
 use std::sync::{Arc, Mutex};
 
 use apollo_core::protocol::{negotiate_range, Version, PROTOCOL_RANGE};
+use apollo_core::provisioning::validate_opaque_id;
 use apollo_core::wire::{
     AdmissionEnvelope, CapabilitiesEnvelope, ContentEnvelope, DecisionReceiptEnvelope,
-    DecisionResponse, Discovery, RunState, Snapshot, SnapshotEnvelope, StatusEnvelope, Submit,
+    DecisionResponse, Discovery, GrantRevocationEnvelope, ProjectListEnvelope,
+    ProjectRecordEnvelope, ProjectRegistrationEnvelope, RegisterProject, RegisterSource, RunState,
+    Snapshot, SnapshotEnvelope, SourceListEnvelope, SourceRecordEnvelope,
+    SourceRegistrationEnvelope, StatusEnvelope, Submit,
 };
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
 use uuid::Uuid;
@@ -95,6 +99,118 @@ impl ApiClient {
             .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
         let state = self.state.lock().unwrap().clone_state();
         match post_json_with_state(&state, "/v1/tasks", idempotency_key, submit).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    pub async fn register_project(
+        &self,
+        idempotency_key: &str,
+        req: &RegisterProject,
+    ) -> Result<ProjectRegistrationEnvelope, ClientError> {
+        validate_opaque_id("project_id", &req.project_id)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        apollo_core::admission::IdempotencyKey::parse(idempotency_key)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        let state = self.state.lock().unwrap().clone_state();
+        match post_json_with_state(&state, "/v1/projects", idempotency_key, req).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    pub async fn list_projects(&self) -> Result<ProjectListEnvelope, ClientError> {
+        self.get_json("/v1/projects").await
+    }
+
+    pub async fn get_project(
+        &self,
+        project_id: &str,
+    ) -> Result<ProjectRecordEnvelope, ClientError> {
+        validate_opaque_id("project_id", project_id)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        self.get_json(&format!("/v1/projects/{project_id}")).await
+    }
+
+    pub async fn revoke_project(
+        &self,
+        project_id: &str,
+    ) -> Result<GrantRevocationEnvelope, ClientError> {
+        validate_opaque_id("project_id", project_id)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        let state = self.state.lock().unwrap().clone_state();
+        let path = format!("/v1/projects/{project_id}/revoke");
+        match post_empty_with_state(&state, &path, None).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    pub async fn register_source(
+        &self,
+        project_id: &str,
+        idempotency_key: &str,
+        req: &RegisterSource,
+    ) -> Result<SourceRegistrationEnvelope, ClientError> {
+        validate_opaque_id("project_id", project_id)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        validate_opaque_id("source_id", &req.source_id)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        apollo_core::admission::IdempotencyKey::parse(idempotency_key)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        let state = self.state.lock().unwrap().clone_state();
+        let path = format!("/v1/projects/{project_id}/sources");
+        match post_json_with_state(&state, &path, idempotency_key, req).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    pub async fn list_sources(&self, project_id: &str) -> Result<SourceListEnvelope, ClientError> {
+        validate_opaque_id("project_id", project_id)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        self.get_json(&format!("/v1/projects/{project_id}/sources"))
+            .await
+    }
+
+    pub async fn get_source(
+        &self,
+        project_id: &str,
+        source_id: &str,
+    ) -> Result<SourceRecordEnvelope, ClientError> {
+        validate_opaque_id("project_id", project_id)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        validate_opaque_id("source_id", source_id)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        self.get_json(&format!("/v1/projects/{project_id}/sources/{source_id}"))
+            .await
+    }
+
+    pub async fn revoke_source(
+        &self,
+        project_id: &str,
+        source_id: &str,
+    ) -> Result<GrantRevocationEnvelope, ClientError> {
+        validate_opaque_id("project_id", project_id)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        validate_opaque_id("source_id", source_id)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        let state = self.state.lock().unwrap().clone_state();
+        let path = format!("/v1/projects/{project_id}/sources/{source_id}/revoke");
+        match post_empty_with_state(&state, &path, None).await {
             Ok(env) => Ok(env),
             Err(err) if Self::rediscovery_eligible(&err) => {
                 Err(self.handle_mutation_transport_loss(err).await)

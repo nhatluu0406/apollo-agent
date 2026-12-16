@@ -4,7 +4,9 @@ use std::process::ExitCode;
 use apollo_client::connect::ApiClient;
 use apollo_client::profile;
 use apollo_client::watch::WatchItem;
-use apollo_core::wire::{DataEnvelope, DecisionResponse, RunState, Submit};
+use apollo_core::wire::{
+    DataEnvelope, DecisionResponse, RegisterProject, RegisterSource, RunState, Submit,
+};
 use clap::{Parser, Subcommand};
 use uuid::Uuid;
 
@@ -68,6 +70,65 @@ enum Commands {
         run: Uuid,
         reference: Uuid,
     },
+    Project {
+        #[command(subcommand)]
+        action: ProjectCommands,
+    },
+    Source {
+        #[command(subcommand)]
+        action: SourceCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProjectCommands {
+    Register {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        scope_root: String,
+        #[arg(long)]
+        grant_read: bool,
+        #[arg(long)]
+        key: String,
+    },
+    List,
+    Show {
+        project: String,
+    },
+    Revoke {
+        project: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum SourceCommands {
+    Register {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        source: String,
+        #[arg(long)]
+        path: String,
+        #[arg(long)]
+        grant_read: bool,
+        #[arg(long)]
+        key: String,
+    },
+    List {
+        #[arg(long)]
+        project: String,
+    },
+    Show {
+        #[arg(long)]
+        project: String,
+        source: String,
+    },
+    Revoke {
+        #[arg(long)]
+        project: String,
+        source: String,
+    },
 }
 
 #[tokio::main]
@@ -100,6 +161,58 @@ async fn main() -> ExitCode {
         Commands::Evidence { run, reference } => {
             run_evidence(cli.data_dir.as_deref(), run, reference).await
         }
+        Commands::Project { action } => match action {
+            ProjectCommands::Register {
+                project,
+                scope_root,
+                grant_read,
+                key,
+            } => {
+                run_project_register(
+                    cli.data_dir.as_deref(),
+                    &project,
+                    &scope_root,
+                    grant_read,
+                    &key,
+                )
+                .await
+            }
+            ProjectCommands::List => run_project_list(cli.data_dir.as_deref()).await,
+            ProjectCommands::Show { project } => {
+                run_project_show(cli.data_dir.as_deref(), &project).await
+            }
+            ProjectCommands::Revoke { project } => {
+                run_project_revoke(cli.data_dir.as_deref(), &project).await
+            }
+        },
+        Commands::Source { action } => match action {
+            SourceCommands::Register {
+                project,
+                source,
+                path,
+                grant_read,
+                key,
+            } => {
+                run_source_register(
+                    cli.data_dir.as_deref(),
+                    &project,
+                    &source,
+                    &path,
+                    grant_read,
+                    &key,
+                )
+                .await
+            }
+            SourceCommands::List { project } => {
+                run_source_list(cli.data_dir.as_deref(), &project).await
+            }
+            SourceCommands::Show { project, source } => {
+                run_source_show(cli.data_dir.as_deref(), &project, &source).await
+            }
+            SourceCommands::Revoke { project, source } => {
+                run_source_revoke(cli.data_dir.as_deref(), &project, &source).await
+            }
+        },
     };
     match result {
         Ok(code) => code,
@@ -353,6 +466,158 @@ async fn run_evidence(
     }
 }
 
+async fn run_project_register(
+    data_dir: Option<&std::path::Path>,
+    project: &str,
+    scope_root: &str,
+    grant_read: bool,
+    key: &str,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    let req = RegisterProject {
+        project_id: project.to_string(),
+        scope_root: scope_root.to_string(),
+        grant_read,
+    };
+    match client.register_project(key, &req).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_project_list(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.list_projects().await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_project_show(
+    data_dir: Option<&std::path::Path>,
+    project: &str,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.get_project(project).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_project_revoke(
+    data_dir: Option<&std::path::Path>,
+    project: &str,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.revoke_project(project).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_source_register(
+    data_dir: Option<&std::path::Path>,
+    project: &str,
+    source: &str,
+    path: &str,
+    grant_read: bool,
+    key: &str,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    let req = RegisterSource {
+        source_id: source.to_string(),
+        path: path.to_string(),
+        grant_read,
+    };
+    match client.register_source(project, key, &req).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_source_list(
+    data_dir: Option<&std::path::Path>,
+    project: &str,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.list_sources(project).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_source_show(
+    data_dir: Option<&std::path::Path>,
+    project: &str,
+    source: &str,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.get_source(project, source).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_source_revoke(
+    data_dir: Option<&std::path::Path>,
+    project: &str,
+    source: &str,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.revoke_source(project, source).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
 fn wait_exit_code(state: &RunState) -> ExitCode {
     match state {
         RunState::Succeeded => ExitCode::SUCCESS,
@@ -383,10 +648,12 @@ fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
         | "invalid_host"
         | "origin_not_allowed"
         | "grant_revoked"
+        | "scope_escape"
         | "protocol_major_incompatible"
         | "protocol_minor_unsupported" => ExitCode::from(4),
         "not_found"
         | "idempotency_conflict"
+        | "already_exists"
         | "cursor_expired"
         | "evidence_unavailable"
         | "stale_attempt"
