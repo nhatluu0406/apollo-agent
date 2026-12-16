@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C5.2 accepted offline on `dev/v1.0.0`. X1.1 is accepted and C4.4 is next. C6 qualifies provisioning and per-run selection before live adapter gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status: C4.4 and X1.1 are accepted on `dev/v1.0.0`. C5.2 is accepted offline. C6.1 is next, followed by per-run selection in C6.2 before live adapter gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -69,7 +69,7 @@ After C3. Owns fault injection, the actual CLI/service fixture harness and Windo
 - [x] **C4.1** Qualify abrupt termination, Stop ordering, retained evidence and blocked retry on ambiguous ownership with `effect_recovery`.
 - [x] **C4.2** Qualify headless CLI submission, one necessary decision, Stop, restart, exact reopening and replay without duplicate attempts or reports with `headless_core`.
 - [x] **C4.3** Qualify `0d923f3` with 116 local Windows workspace tests and a portable release smoke. The [first hosted Windows run](https://github.com/nhatluu0406/apollo-agent/actions/runs/49607877383/job/152768749768) failed LeanLoop doctor on checkout line endings. `e94c260` corrects the manifests for LF checkouts.
-- [ ] **C4.4** Recover the hosted Windows gate before live adapter acceptance. The [run on `3782c3e`](https://github.com/nhatluu0406/apollo-agent/actions/runs/49622647385/job/152821854568) passed fmt, clippy and release build, then failed `matrix_9_atomic_replace_under_concurrent_readers` with `Access is denied (0x80070005)`. Diagnose against the existing atomic discovery contract and verify the focused regression plus a complete hosted rerun, including LeanLoop doctor. Keep the separate standard-user portable check in R1.1.
+- [x] **C4.4** Qualify atomic discovery replacement under concurrent readers. The full [Core Windows gate](https://github.com/nhatluu0406/apollo-agent/actions/runs/49771239410/job/153330264399) passed at `e9e1fdf`, including all four Matrix 9 tests.
 
 ### C5. Cloud API qualification
 
@@ -94,7 +94,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **X1.1 → C4.4 → C6.1 → C6.2** freeze the shared execution contract, diagnose and repair the hosted Windows gate, then establish project provisioning and execution selection through the normal CLI/service path. Run the live adapters only after C4.4 passes.
+1. **C6.1 → C6.2** qualify project provisioning and execution selection through the normal CLI/service path.
 2. **X1.2 → C5.3a → C5.3** qualify the first CLI and cloud adapters. Finish offline evidence first. A pending live prerequisite leaves that gate open while the next independent step proceeds.
 3. **R0.1 → D1.0–D1.3** settle the features that affect navigation, then build Desktop Core on the qualified headless contracts. D1 can use deterministic execution while adapter live checks wait.
 4. **X1.3–X1.5 → selected C5.4/C5.5 → C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and qualify and expose the selected cloud connections. Each UI gate depends on its corresponding adapter acceptance.
@@ -110,7 +110,6 @@ Codex coordinates and accepts each deliverable. Cursor implementers include a Ge
 | Subtasks | Proposed lead |
 | --- | --- |
 | X1.1 | Gemini Neon for the shared execution contract, with a focused independent Opus review before freeze |
-| C4.4 | Cursor Composer 2.5 for the hosted Windows regression and Windows filesystem verification |
 | C6.1–C6.2, D1.0a | Gemini Neon for provisioning, execution selection and CLI evidence. Cursor Composer 2.5 is the Windows implementation backup |
 | X1.2–X1.4 | Cursor Composer 2.5 for Windows CLI adapters and process lifecycle |
 | D1.0, D1.2, X1.5 | Claude Sonnet in Cursor for screen mapping and frontend workflows |
