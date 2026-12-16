@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C6.1 and X1.1 are accepted on `dev/v1.0.0`. C5.2 is accepted offline. C6.2 is next and qualifies per-run selection before live adapter gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status: C6 and X1.1 are accepted on `dev/v1.0.0`. C5.2 is accepted offline. X1.2 is next and qualifies the Codex CLI adapter. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -90,16 +90,15 @@ Reuse one cloud execution path for scoped input, credentials, timeouts, cancella
 After X1.1. These headless prerequisites share Core contracts and migration ownership. Complete them before attempting live CLI or cloud runs.
 
 - [x] **C6.1** Qualify scoped project and source provisioning, revocation, exact evidence reopening, and v5-to-v6 profile upgrade with `project_provisioning`. Accepted at `ec7d4b8` with 137 local Windows workspace tests.
-- [ ] **C6.2** Implement the accepted X1.1 per-run execution selection through normal service startup and CLI submission. Bind the selected profile, adapter, destination, model/version and usage to the attempt, where reported. Keep the omitted-selection behavior compatible with the existing deterministic workflow and examples. Verify selection and idempotency, denial before spawn or network access, durable reservation/reconciliation, unknown usage, and exact reopening with offline adapters.
+- [x] **C6.2** Qualify offline CLI/API execution selection, v1.0 compatibility, atomic dispatch and Stop, usage caps and recovery, and exact evidence reopening. Accepted at `803a1a7` with 179 Windows workspace tests, including `execution_remediation`. Live adapters qualify in X1 and C5.
 
 ## Remaining delivery order
 
-1. **C6.2** qualify per-run execution selection through the normal CLI/service path.
-2. **X1.2 → C5.3a → C5.3** qualify the first CLI and cloud adapters. Finish offline evidence first. A pending live prerequisite leaves that gate open while the next independent step proceeds.
-3. **R0.1 → D1.0–D1.3** settle the features that affect navigation, then build Desktop Core on the qualified headless contracts. D1 can use deterministic execution while adapter live checks wait.
-4. **X1.3–X1.5 → selected C5.4/C5.5 → C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and qualify and expose the selected cloud connections. Each UI gate depends on its corresponding adapter acceptance.
-5. **Selected M1 and F1 → W1 → S1** deliver selected Manager and Files work, then qualify headless Wiki and schedules. Connect native Wiki and Schedules when selected.
-6. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
+1. **X1.2 → C5.3a → C5.3** qualify the first CLI and cloud adapters. Finish offline evidence first. A pending live prerequisite leaves that gate open while the next independent step proceeds.
+2. **R0.1 → D1.0–D1.3** settle the features that affect navigation, then build Desktop Core on the qualified headless contracts. D1 can use deterministic execution while adapter live checks wait.
+3. **X1.3–X1.5 → selected C5.4/C5.5 → C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and qualify and expose the selected cloud connections. Each UI gate depends on its corresponding adapter acceptance.
+4. **Selected M1 and F1 → W1 → S1** deliver selected Manager and Files work, then qualify headless Wiki and schedules. Connect native Wiki and Schedules when selected.
+5. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
 
 - [ ] **R0.1** Before D1.0, record the owner's disposition of features that affect navigation. Cover additional cloud providers, dedicated role workflows, Manager, Files, native Wiki and Schedules, team configuration, Labs, Skills/MCP, voice and channels. Verify the release scope and screen map agree on which routes are available.
 
@@ -109,7 +108,7 @@ Codex Sol 6.2 coordinates sequencing, reviews evidence and accepts each delivera
 
 | Subtasks | Proposed lead |
 | --- | --- |
-| C6.2, C5.3a, C5.3 | Cursor Sonnet 5.5 for execution selection, OpenAI HTTPS transport, and approved live qualification. Agy Gemini reviews the C6.2 and C5.3a candidates. Codex reviews the C5.3 smoke evidence |
+| C5.3a, C5.3 | Cursor Sonnet 5.5 for OpenAI HTTPS transport and approved live qualification. Agy Gemini reviews C5.3a. Codex reviews the C5.3 smoke evidence |
 | D1.0a | Agy Gemini for shared CLI reads. Cursor Composer backs up Windows implementation |
 | X1.2–X1.4 | Cursor Composer for Windows CLI adapters and process lifecycle |
 | D1.0 | Claude Code Sonnet 5.5 for the screen-to-API contract, permissions and acceptance journeys |
