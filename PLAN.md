@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C4.4 and X1.1 are accepted on `dev/v1.0.0`. C5.2 is accepted offline. C6.1 is next, followed by per-run selection in C6.2 before live adapter gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status: C6.1 and X1.1 are accepted on `dev/v1.0.0`. C5.2 is accepted offline. C6.2 is next and qualifies per-run selection before live adapter gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -89,12 +89,12 @@ Reuse one cloud execution path for scoped input, credentials, timeouts, cancella
 
 After X1.1. These headless prerequisites share Core contracts and migration ownership. Complete them before attempting live CLI or cloud runs.
 
-- [ ] **C6.1** Qualify service and CLI project provisioning. Register an owner-selected local folder and Markdown sources under an explicit read grant. Expose scoped project/source reads and grant revocation. Add a focused Windows verifier under `apollo-cli` for the fresh-profile CLI/API flow, idempotency and replay after revocation, cross-project and out-of-scope denial, and exact report and evidence reopening after restart. Verify upgrade of a disposable C4/C5-era profile with historical data and existing project/source records, preserving existing authority limits.
+- [x] **C6.1** Qualify scoped project and source provisioning, revocation, exact evidence reopening, and v5-to-v6 profile upgrade with `project_provisioning`. Accepted at `ec7d4b8` with 137 local Windows workspace tests.
 - [ ] **C6.2** Implement the accepted X1.1 per-run execution selection through normal service startup and CLI submission. Bind the selected profile, adapter, destination, model/version and usage to the attempt, where reported. Keep the omitted-selection behavior compatible with the existing deterministic workflow and examples. Verify selection and idempotency, denial before spawn or network access, durable reservation/reconciliation, unknown usage, and exact reopening with offline adapters.
 
 ## Remaining delivery order
 
-1. **C6.1 → C6.2** qualify project provisioning and execution selection through the normal CLI/service path.
+1. **C6.2** qualify per-run execution selection through the normal CLI/service path.
 2. **X1.2 → C5.3a → C5.3** qualify the first CLI and cloud adapters. Finish offline evidence first. A pending live prerequisite leaves that gate open while the next independent step proceeds.
 3. **R0.1 → D1.0–D1.3** settle the features that affect navigation, then build Desktop Core on the qualified headless contracts. D1 can use deterministic execution while adapter live checks wait.
 4. **X1.3–X1.5 → selected C5.4/C5.5 → C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and qualify and expose the selected cloud connections. Each UI gate depends on its corresponding adapter acceptance.
@@ -109,7 +109,7 @@ Codex Sol 6.2 coordinates sequencing, reviews evidence and accepts each delivera
 
 | Subtasks | Proposed lead |
 | --- | --- |
-| C6.1–C6.2, D1.0a | Agy Gemini for provisioning, execution selection and CLI evidence. Cursor Composer backs up Windows implementation |
+| C6.2, D1.0a | Agy Gemini for execution selection and shared CLI reads. Cursor Composer backs up Windows implementation |
 | X1.2–X1.4 | Cursor Composer for Windows CLI adapters and process lifecycle |
 | D1.0 | Claude Code Sonnet 5.5 for the screen-to-API contract, permissions and acceptance journeys |
 | D1.2, X1.5, C5.6, W1.3, S1.4 | Cursor Sonnet 5.5 for frontend implementation and visual iteration |
