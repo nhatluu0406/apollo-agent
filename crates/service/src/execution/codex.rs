@@ -1,0 +1,813 @@
+//! Service-owned Codex CLI adapter (`cli:codex`, X1.2).
+//!
+//! The executable comes from `APOLLO_CODEX_CLI_EXECUTABLE` or `codex.exe` on `PATH`. Probes run
+//! only `--version` and `login status` (plus `doctor --json` for a qualified build) in an empty
+//! scratch directory. A run starts only after `may_dispatch`: the CLI gets the per-run
+//! directory as `cwd`, a cleared environment, the goal and pinned sources on stdin, and lives
+//! in a per-run Job Object. Required controls stay `unverified` unless the exact build is
+//! qualified, so an unqualified Codex build is blocked with `control_unverified`.
+
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use apollo_core::comparison::parse_json_strict_no_duplicate_keys;
+use apollo_core::execution::{
+    AccountIdentity, AdapterKind, CapabilityState, ControlVerification, MeasurementStatus,
+    RequiredControls, ResolvedIdentity, SignInState, UsageAmounts, UsageObservation,
+};
+use apollo_core::sources::{sha256_hex, validate_markdown_bytes};
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::cli_supervision::{
+    named_job_state, run_in_job, run_job_name, tree_kill_supported, Captured, Ended, JobTree,
+    NamedJob, RunSpec,
+};
+use super::{
+    DispatchError, DispatchOutput, DispatchRequest, ExecutionAdapter, ProbeInput, ProbeObservation,
+};
+use crate::provider::{comparison_output_schema, render_structured_comparison};
+
+/// Service environment variable naming an explicit Codex CLI executable.
+pub const EXECUTABLE_ENV: &str = "APOLLO_CODEX_CLI_EXECUTABLE";
+/// Oldest Codex CLI whose `exec` flags match the contract hint table.
+pub const MIN_CODEX_VERSION: (u64, u64, u64) = (0, 172, 0);
+/// Synthetic offline fixture build. Its controls hold by construction; never a vendor binary.
+pub const FIXTURE_BUILD: &str = "apollo-codex-fixture";
+const QUALIFIED_FIXTURE_MAJOR: u64 = 1;
+/// The only environment variables a Codex child process can receive.
+pub const ALLOWED_ENV_KEYS: [&str; 9] = [
+    "SystemRoot",
+    "SystemDrive",
+    "windir",
+    "PATH",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "CODEX_HOME",
+];
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_PROBE_OUTPUT: usize = 64 * 1024;
+const MAX_EVENT_STREAM: usize = 4 * 1024 * 1024;
+const MAX_FINAL_MESSAGE: u64 = 256 * 1024;
+const SCHEMA_FILE: &str = "apollo-output-schema.json";
+const OUTPUT_FILE: &str = "apollo-last-message.json";
+const PROMPT_INSTRUCTIONS: &str = "Compare the two pinned Markdown revisions below for the goal. \
+Reply with exactly one JSON object conforming to the provided output schema (apollo_comparison_v1). \
+Do not run commands, read or write files, browse, or call any tool.";
+const ALLOWED_ITEM_TYPES: [&str; 2] = ["agent_message", "reasoning"];
+const TOOL_ITEM_TYPES: [&str; 6] = [
+    "command_execution",
+    "file_change",
+    "mcp_tool_call",
+    "web_search",
+    "todo_list",
+    "collab_tool_call",
+];
+
+/// Host configuration for the Codex child: the executable and read-only auth-home paths.
+#[derive(Debug, Clone, Default)]
+pub struct CodexCliConfig {
+    /// Explicit executable; `None` searches `PATH` for `codex.exe`.
+    pub executable: Option<PathBuf>,
+    /// Passed as `CODEX_HOME` when set.
+    pub codex_home: Option<PathBuf>,
+    /// Passed as `USERPROFILE` (Codex's default auth-home parent) when set.
+    pub user_profile: Option<PathBuf>,
+}
+
+impl CodexCliConfig {
+    pub fn from_env() -> Self {
+        let non_empty = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
+        Self {
+            executable: non_empty(EXECUTABLE_ENV).map(PathBuf::from),
+            codex_home: non_empty("CODEX_HOME").map(PathBuf::from),
+            user_profile: non_empty("USERPROFILE").map(PathBuf::from),
+        }
+    }
+
+    fn auth_home(&self) -> Option<PathBuf> {
+        self.codex_home
+            .clone()
+            .or_else(|| self.user_profile.as_ref().map(|p| p.join(".codex")))
+    }
+}
+
+pub struct CodexCliAdapter {
+    config: CodexCliConfig,
+    /// PIDs started per in-flight run (this service instance only).
+    active: Mutex<HashMap<Uuid, Vec<u32>>>,
+    dispatches: AtomicUsize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Build {
+    Codex((u64, u64, u64)),
+    Fixture((u64, u64, u64)),
+    Unrecognized,
+}
+
+enum Unresolved {
+    Missing,
+    Unsupported,
+}
+
+#[derive(Default)]
+struct EventSummary {
+    tool_call: bool,
+    failed: bool,
+    invalid: bool,
+    completed: bool,
+    usage: UsageAmounts,
+}
+
+impl CodexCliAdapter {
+    pub fn new(config: CodexCliConfig) -> Self {
+        Self {
+            config,
+            active: Mutex::new(HashMap::new()),
+            dispatches: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn from_env() -> Self {
+        Self::new(CodexCliConfig::from_env())
+    }
+
+    /// Number of attempts that reached `execute` (each one starts at most one `exec`).
+    pub fn dispatch_count(&self) -> usize {
+        self.dispatches.load(Ordering::SeqCst)
+    }
+
+    /// PIDs this instance started for an in-flight run.
+    pub fn active_pids(&self, run_id: Uuid) -> Vec<u32> {
+        self.active
+            .lock()
+            .unwrap()
+            .get(&run_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn resolve_executable(&self) -> Result<PathBuf, Unresolved> {
+        if let Some(path) = &self.config.executable {
+            if !path.is_absolute() || !path.is_file() {
+                return Err(Unresolved::Missing);
+            }
+            return if is_exe(path) {
+                Ok(path.clone())
+            } else {
+                Err(Unresolved::Unsupported)
+            };
+        }
+        let search = std::env::var_os("PATH").unwrap_or_default();
+        let mut launcher_only = false;
+        for dir in std::env::split_paths(&search) {
+            let exe = dir.join("codex.exe");
+            if exe.is_absolute() && exe.is_file() {
+                return Ok(exe);
+            }
+            launcher_only |= ["codex.cmd", "codex.ps1", "codex"]
+                .iter()
+                .any(|name| dir.join(name).is_file());
+        }
+        Err(if launcher_only {
+            Unresolved::Unsupported
+        } else {
+            Unresolved::Missing
+        })
+    }
+
+    fn child_env(&self, exe: &Path, temp: &Path) -> Vec<(OsString, OsString)> {
+        let mut env = Vec::new();
+        let system_root = std::env::var_os("SystemRoot");
+        for key in ["SystemRoot", "SystemDrive", "windir"] {
+            if let Some(value) = std::env::var_os(key) {
+                env.push((OsString::from(key), value));
+            }
+        }
+        let mut path_dirs = Vec::new();
+        if let Some(root) = &system_root {
+            path_dirs.push(Path::new(root).join("System32"));
+            path_dirs.push(PathBuf::from(root));
+        }
+        if let Some(dir) = exe.parent() {
+            path_dirs.push(dir.to_path_buf());
+        }
+        if let Ok(path) = std::env::join_paths(path_dirs) {
+            env.push((OsString::from("PATH"), path));
+        }
+        env.push((OsString::from("PATHEXT"), OsString::from(".EXE")));
+        env.push((OsString::from("TEMP"), temp.as_os_str().to_owned()));
+        env.push((OsString::from("TMP"), temp.as_os_str().to_owned()));
+        if let Some(profile) = &self.config.user_profile {
+            env.push((
+                OsString::from("USERPROFILE"),
+                profile.as_os_str().to_owned(),
+            ));
+        }
+        if let Some(home) = &self.config.codex_home {
+            env.push((OsString::from("CODEX_HOME"), home.as_os_str().to_owned()));
+        }
+        env
+    }
+
+    fn command(&self, exe: &Path, args: &[&OsStr], cwd: &Path) -> Command {
+        let mut cmd = Command::new(exe);
+        cmd.args(args)
+            .current_dir(cwd)
+            .env_clear()
+            .envs(self.child_env(exe, cwd));
+        cmd
+    }
+
+    fn run_probe(&self, exe: &Path, args: &[&str], cwd: &Path) -> Option<Captured> {
+        let job = JobTree::create(None).ok()?;
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        run_in_job(
+            &job,
+            self.command(exe, &args, cwd),
+            RunSpec {
+                stdin: None,
+                timeout: PROBE_TIMEOUT,
+                max_stdout: MAX_PROBE_OUTPUT,
+            },
+            &|| false,
+            &mut |_| {},
+        )
+        .ok()
+    }
+
+    fn config_fingerprint(&self) -> String {
+        let config = self
+            .config
+            .auth_home()
+            .map(|home| home.join("config.toml"))
+            .and_then(|path| std::fs::read(path).ok());
+        match config {
+            Some(bytes) => sha256_hex(&bytes),
+            None => sha256_hex(b"codex-config:absent"),
+        }
+    }
+
+    fn observation(
+        &self,
+        capability_state: CapabilityState,
+        unknown: &[&str],
+        tree_kill: ControlVerification,
+    ) -> ProbeObservation {
+        ProbeObservation {
+            adapter_version: None,
+            executable_path_hash: None,
+            config_fingerprint: None,
+            account_identity: AccountIdentity::unknown(),
+            capability_state,
+            sign_in_state: SignInState::AuthUnknown,
+            required_controls: controls(ControlVerification::Unverified, tree_kill),
+            unknown_fields: unknown.iter().map(|s| s.to_string()).collect(),
+            cost_rates: None,
+        }
+    }
+
+    fn track(&self, run_id: Uuid, pid: u32) {
+        self.active
+            .lock()
+            .unwrap()
+            .entry(run_id)
+            .or_default()
+            .push(pid);
+    }
+}
+
+impl ExecutionAdapter for CodexCliAdapter {
+    fn adapter_kind(&self) -> AdapterKind {
+        AdapterKind::CliCodex
+    }
+
+    fn probe(&self, _input: &ProbeInput) -> ProbeObservation {
+        let tree_kill = if tree_kill_supported() {
+            ControlVerification::Verified
+        } else {
+            ControlVerification::Unverified
+        };
+        let exe = match self.resolve_executable() {
+            Ok(exe) => exe,
+            Err(Unresolved::Missing) => {
+                return self.observation(CapabilityState::NotInstalled, &["executable"], tree_kill)
+            }
+            Err(Unresolved::Unsupported) => {
+                return self.observation(
+                    CapabilityState::UnsupportedVersion,
+                    &["executable_launcher"],
+                    tree_kill,
+                )
+            }
+        };
+        let Some(scratch) = ScratchDir::create() else {
+            return self.observation(CapabilityState::CapabilityUnknown, &["scratch"], tree_kill);
+        };
+
+        let version = self
+            .run_probe(&exe, &["--version"], scratch.path())
+            .filter(|c| c.ended == Ended::Exited(Some(0)))
+            .and_then(|c| parse_version_line(&c.stdout));
+        let Some(version) = version else {
+            let mut obs = self.observation(
+                CapabilityState::CapabilityUnknown,
+                &["adapter_version"],
+                tree_kill,
+            );
+            obs.executable_path_hash = Some(executable_fingerprint(&exe));
+            return obs;
+        };
+        let build = classify(&version);
+        let capability_state = match build {
+            Build::Codex(v) if v >= MIN_CODEX_VERSION => CapabilityState::Ready,
+            Build::Fixture(v) if v.0 == QUALIFIED_FIXTURE_MAJOR => CapabilityState::Ready,
+            _ => CapabilityState::UnsupportedVersion,
+        };
+        let sign_in_state = self
+            .run_probe(&exe, &["login", "status"], scratch.path())
+            .map(|c| sign_in_from(&c))
+            .unwrap_or(SignInState::AuthUnknown);
+
+        let mut unknown_fields = Vec::new();
+        let mut required_controls = controls(ControlVerification::Unverified, tree_kill);
+        let mut account_identity = AccountIdentity::unknown();
+        // Only a qualified build's self-report is trusted; other builds stay unverified.
+        if matches!(build, Build::Fixture(v) if v.0 == QUALIFIED_FIXTURE_MAJOR) {
+            match self
+                .run_probe(&exe, &["doctor", "--json"], scratch.path())
+                .filter(|c| c.ended == Ended::Exited(Some(0)))
+                .and_then(|c| parse_fixture_doctor(&c.stdout))
+            {
+                Some((reported, account)) => {
+                    required_controls = RequiredControls {
+                        process_tree_kill_verified: tree_kill,
+                        ..reported
+                    };
+                    if let Some(account) = account {
+                        account_identity =
+                            AccountIdentity::verified(sha256_hex(account.as_bytes()));
+                    }
+                }
+                None => unknown_fields.push("doctor".to_string()),
+            }
+        }
+        if account_identity.fingerprint.is_none() {
+            unknown_fields.push("account_identity".to_string());
+        }
+
+        ProbeObservation {
+            adapter_version: Some(version),
+            executable_path_hash: Some(executable_fingerprint(&exe)),
+            config_fingerprint: Some(self.config_fingerprint()),
+            account_identity,
+            capability_state,
+            sign_in_state,
+            required_controls,
+            unknown_fields,
+            cost_rates: None,
+        }
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn execute(
+        &self,
+        request: &DispatchRequest<'_>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<DispatchOutput, DispatchError> {
+        self.dispatches.fetch_add(1, Ordering::SeqCst);
+        let started = Instant::now();
+        let failed =
+            |reason: &'static str, resolved: Option<&ResolvedIdentity>| DispatchError::Failed {
+                reason,
+                usage: None,
+                resolved: resolved.cloned(),
+            };
+        if cancel() {
+            return Err(DispatchError::Cancelled { usage: None });
+        }
+        let exe = self
+            .resolve_executable()
+            .map_err(|_| failed("provider_error", None))?;
+        let work_dir = request.work_dir;
+        if !work_dir_is_isolated(work_dir, request.run_id) {
+            return Err(failed("provider_error", None));
+        }
+        let [left, right] = request.inputs;
+        let prompt =
+            build_prompt(request.goal, left, right).ok_or(failed("output_invalid", None))?;
+        let schema = serde_json::to_vec_pretty(&comparison_output_schema())
+            .map_err(|_| failed("provider_error", None))?;
+        std::fs::write(work_dir.join(SCHEMA_FILE), schema)
+            .map_err(|_| failed("provider_error", None))?;
+
+        let job = JobTree::create(Some(&run_job_name(request.run_id)))
+            .map_err(|_| failed("provider_error", None))?;
+        self.active
+            .lock()
+            .unwrap()
+            .insert(request.run_id, Vec::new());
+        let _active = ActiveRun {
+            adapter: self,
+            run_id: request.run_id,
+        };
+        let mut on_spawn = |pid| self.track(request.run_id, pid);
+
+        // Version evidence comes from the same binary, inside this run's job.
+        let remaining =
+            |limit: Duration| request.timeout.saturating_sub(started.elapsed()).min(limit);
+        let version_args = [OsStr::new("--version")];
+        let version = run_in_job(
+            &job,
+            self.command(&exe, &version_args, work_dir),
+            RunSpec {
+                stdin: None,
+                timeout: remaining(PROBE_TIMEOUT),
+                max_stdout: MAX_PROBE_OUTPUT,
+            },
+            cancel,
+            &mut on_spawn,
+        )
+        .map_err(|_| failed("provider_error", None))?;
+        match version.ended {
+            Ended::Cancelled => return Err(DispatchError::Cancelled { usage: None }),
+            Ended::TimedOut if request.timeout <= started.elapsed() => {
+                return Err(failed("execution_timeout", None))
+            }
+            _ => {}
+        }
+        let adapter_version = (version.ended == Ended::Exited(Some(0)))
+            .then(|| parse_version_line(&version.stdout))
+            .flatten();
+        let resolved = ResolvedIdentity::from_evidence(
+            AdapterKind::CliCodex,
+            request.profile.destination_id.as_str(),
+            adapter_version,
+            None,
+            None,
+            None,
+        );
+
+        let schema_path = work_dir.join(SCHEMA_FILE);
+        let output_path = work_dir.join(OUTPUT_FILE);
+        let exec_args: Vec<&OsStr> = vec![
+            OsStr::new("exec"),
+            OsStr::new("--json"),
+            OsStr::new("--output-schema"),
+            schema_path.as_os_str(),
+            OsStr::new("-o"),
+            output_path.as_os_str(),
+            OsStr::new("-s"),
+            OsStr::new("read-only"),
+            OsStr::new("-a"),
+            OsStr::new("never"),
+            OsStr::new("--ephemeral"),
+            OsStr::new("--ignore-user-config"),
+            OsStr::new("--ignore-rules"),
+            OsStr::new("--skip-git-repo-check"),
+            OsStr::new("-C"),
+            work_dir.as_os_str(),
+            OsStr::new("-"),
+        ];
+        let run = run_in_job(
+            &job,
+            self.command(&exe, &exec_args, work_dir),
+            RunSpec {
+                stdin: Some(prompt.as_bytes()),
+                timeout: remaining(Duration::MAX),
+                max_stdout: MAX_EVENT_STREAM,
+            },
+            cancel,
+            &mut on_spawn,
+        )
+        .map_err(|_| failed("provider_error", Some(&resolved)))?;
+        let exit_code = match run.ended {
+            Ended::Cancelled => return Err(DispatchError::Cancelled { usage: None }),
+            Ended::TimedOut => return Err(failed("execution_timeout", Some(&resolved))),
+            Ended::OutputOverflow => return Err(failed("output_invalid", Some(&resolved))),
+            Ended::Exited(code) => code,
+        };
+        if !run.tree_cleared {
+            return Err(failed("provider_error", Some(&resolved)));
+        }
+
+        let events = summarize_events(&run.stdout);
+        let usage = events.completed.then(|| UsageObservation {
+            measurement: MeasurementStatus::Reported,
+            amounts: UsageAmounts {
+                requests: Some(1),
+                ..events.usage.clone()
+            },
+        });
+        let fail_with = |reason: &'static str| DispatchError::Failed {
+            reason,
+            usage: usage.clone(),
+            resolved: Some(resolved.clone()),
+        };
+        if events.tool_call {
+            return Err(fail_with("tool_call_rejected"));
+        }
+        if exit_code != Some(0) || events.failed {
+            return Err(fail_with("provider_error"));
+        }
+        if events.invalid || !events.completed {
+            return Err(fail_with("output_invalid"));
+        }
+        let message = read_bounded_file(&output_path).ok_or_else(|| fail_with("output_invalid"))?;
+        let staged = render_structured_comparison(request.goal, left, right, &message)
+            .map_err(|_| fail_with("output_invalid"))?;
+        if cancel() {
+            return Err(DispatchError::Cancelled { usage });
+        }
+        Ok(DispatchOutput {
+            staged,
+            resolved,
+            usage: usage.unwrap_or(UsageObservation {
+                measurement: MeasurementStatus::Missing,
+                amounts: UsageAmounts::default(),
+            }),
+            provider_request_id: None,
+            working_dir_isolated: ControlVerification::Verified,
+            env_minimized: ControlVerification::Verified,
+        })
+    }
+
+    fn confirm_absent(&self, run_id: Uuid) -> bool {
+        if self.active.lock().unwrap().contains_key(&run_id) {
+            return false;
+        }
+        matches!(
+            named_job_state(&run_job_name(run_id)),
+            NamedJob::Absent
+                | NamedJob::Present {
+                    active_processes: 0
+                }
+        )
+    }
+}
+
+struct ActiveRun<'a> {
+    adapter: &'a CodexCliAdapter,
+    run_id: Uuid,
+}
+
+impl Drop for ActiveRun<'_> {
+    fn drop(&mut self) {
+        self.adapter.active.lock().unwrap().remove(&self.run_id);
+    }
+}
+
+/// Empty probe working directory outside any project; removed on drop.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn create() -> Option<Self> {
+        let dir = std::env::temp_dir().join(format!("apollo-codex-probe-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir).ok()?;
+        Some(Self(dir))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn controls(reported: ControlVerification, tree_kill: ControlVerification) -> RequiredControls {
+    RequiredControls {
+        non_interactive: reported,
+        structured_output: reported,
+        tool_disable_verified: reported,
+        skill_disable_verified: reported,
+        process_tree_kill_verified: tree_kill,
+        sign_in_probe_readonly: reported,
+    }
+}
+
+fn is_exe(path: &Path) -> bool {
+    path.extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+}
+
+/// Binds readiness to the binary's location and file identity, so replacing it is drift.
+fn executable_fingerprint(exe: &Path) -> String {
+    let canonical = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
+    let (len, modified) = std::fs::metadata(&canonical)
+        .map(|m| {
+            let modified = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            (m.len(), modified)
+        })
+        .unwrap_or((0, 0));
+    sha256_hex(format!("{}|{len}|{modified}", canonical.display()).as_bytes())
+}
+
+fn work_dir_is_isolated(work_dir: &Path, run_id: Uuid) -> bool {
+    let expected = format!("exec-{run_id}");
+    work_dir.is_absolute()
+        && work_dir.is_dir()
+        && work_dir.file_name() == Some(OsStr::new(&expected))
+        && work_dir.parent().and_then(Path::file_name) == Some(OsStr::new("tmp"))
+}
+
+fn build_prompt(
+    goal: &str,
+    left: &apollo_core::sources::PinnedSource,
+    right: &apollo_core::sources::PinnedSource,
+) -> Option<String> {
+    let left_text = validate_markdown_bytes(&left.bytes).ok()?;
+    let right_text = validate_markdown_bytes(&right.bytes).ok()?;
+    Some(format!(
+        "{PROMPT_INSTRUCTIONS}\n\nGoal: {goal}\n\nSource 1 ({}, sha256={}):\n{left_text}\nSource 2 ({}, sha256={}):\n{right_text}",
+        left.source_id, left.sha256, right.source_id, right.sha256
+    ))
+}
+
+fn parse_version_line(stdout: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(stdout).ok()?;
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    (line.len() <= 128 && line.chars().all(|c| c.is_ascii_graphic() || c == ' '))
+        .then(|| line.to_string())
+}
+
+fn classify(version: &str) -> Build {
+    let mut parts = version.split_whitespace();
+    let (Some(name), Some(raw), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Build::Unrecognized;
+    };
+    let Some(semver) = parse_semver(raw) else {
+        return Build::Unrecognized;
+    };
+    match name {
+        "codex-cli" => Build::Codex(semver),
+        FIXTURE_BUILD => Build::Fixture(semver),
+        _ => Build::Unrecognized,
+    }
+}
+
+fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let core = raw.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let parsed = (
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    );
+    parts.next().is_none().then_some(parsed)
+}
+
+fn sign_in_from(captured: &Captured) -> SignInState {
+    let mut text = String::from_utf8_lossy(&captured.stdout).to_string();
+    text.push_str(&String::from_utf8_lossy(&captured.stderr));
+    if text.contains("Not logged in") {
+        SignInState::NotSignedIn
+    } else if captured.ended == Ended::Exited(Some(0)) && text.contains("Logged in") {
+        SignInState::SignedIn
+    } else {
+        SignInState::AuthUnknown
+    }
+}
+
+/// Reads the qualified fixture's doctor report: proven controls and an optional account id.
+fn parse_fixture_doctor(stdout: &[u8]) -> Option<(RequiredControls, Option<String>)> {
+    let value = parse_json_strict_no_duplicate_keys(stdout).ok()?;
+    let object = value.as_object()?;
+    if object.get("fixture").and_then(Value::as_str) != Some(FIXTURE_BUILD) {
+        return None;
+    }
+    let reported = object.get("controls")?.as_object()?;
+    let flag = |key: &str| match reported.get(key).and_then(Value::as_bool) {
+        Some(true) => ControlVerification::Verified,
+        _ => ControlVerification::Unverified,
+    };
+    let required = RequiredControls {
+        non_interactive: flag("non_interactive"),
+        structured_output: flag("structured_output"),
+        tool_disable_verified: flag("tool_disable"),
+        skill_disable_verified: flag("skill_disable"),
+        process_tree_kill_verified: ControlVerification::Unverified,
+        sign_in_probe_readonly: flag("sign_in_probe_readonly"),
+    };
+    let account = match object.get("account_fingerprint") {
+        Some(Value::String(s)) if !s.is_empty() && s.len() <= 256 => Some(s.clone()),
+        Some(Value::Null) | None => None,
+        _ => return None,
+    };
+    Some((required, account))
+}
+
+/// Fail-closed reading of the `exec --json` event stream.
+fn summarize_events(stdout: &[u8]) -> EventSummary {
+    let mut summary = EventSummary::default();
+    for raw in stdout.split(|b| *b == b'\n') {
+        let line = String::from_utf8_lossy(raw);
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(event) = parse_json_strict_no_duplicate_keys(line.as_bytes()) else {
+            summary.invalid = true;
+            continue;
+        };
+        match event.get("type").and_then(Value::as_str) {
+            Some("thread.started" | "turn.started") => {}
+            Some("item.started" | "item.updated" | "item.completed") => {
+                match event
+                    .get("item")
+                    .and_then(|item| item.get("type"))
+                    .and_then(Value::as_str)
+                {
+                    Some(kind) if ALLOWED_ITEM_TYPES.contains(&kind) => {}
+                    Some(kind) if TOOL_ITEM_TYPES.contains(&kind) => summary.tool_call = true,
+                    _ => summary.invalid = true,
+                }
+            }
+            Some("turn.completed") => {
+                if summary.completed {
+                    summary.invalid = true;
+                }
+                summary.completed = true;
+                let count = |key: &str| {
+                    event
+                        .get("usage")
+                        .and_then(|u| u.get(key))
+                        .and_then(Value::as_i64)
+                        .filter(|n| *n >= 0)
+                };
+                let input = count("input_tokens");
+                let output = count("output_tokens");
+                summary.usage = UsageAmounts {
+                    input_tokens: input,
+                    output_tokens: output,
+                    cached_tokens: count("cached_input_tokens"),
+                    total_tokens: input.zip(output).map(|(i, o)| i + o),
+                    ..UsageAmounts::default()
+                };
+            }
+            Some("turn.failed" | "error") => summary.failed = true,
+            _ => summary.invalid = true,
+        }
+    }
+    summary
+}
+
+fn read_bounded_file(path: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_FINAL_MESSAGE {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_classify_and_gate() {
+        assert_eq!(classify("codex-cli 0.172.0"), Build::Codex((0, 172, 0)));
+        assert_eq!(
+            classify("apollo-codex-fixture 1.0.0"),
+            Build::Fixture((1, 0, 0))
+        );
+        assert_eq!(classify("codex-cli 0.172"), Build::Unrecognized);
+        assert_eq!(classify("something 1.0.0"), Build::Unrecognized);
+        assert!((0, 171, 9) < MIN_CODEX_VERSION);
+    }
+
+    #[test]
+    fn event_stream_fails_closed() {
+        let ok = br#"{"type":"thread.started","thread_id":"t"}
+{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"{}"}}
+{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":2,"output_tokens":5}}
+"#;
+        let s = summarize_events(ok);
+        assert!(s.completed && !s.invalid && !s.tool_call && !s.failed);
+        assert_eq!(s.usage.total_tokens, Some(15));
+
+        let tool = br#"{"type":"item.started","item":{"id":"i","type":"command_execution"}}"#;
+        assert!(summarize_events(tool).tool_call);
+        assert!(summarize_events(b"not json\n").invalid);
+        assert!(summarize_events(br#"{"type":"surprise"}"#).invalid);
+        let dup = br#"{"type":"turn.completed","type":"turn.completed"}"#;
+        assert!(summarize_events(dup).invalid);
+    }
+}

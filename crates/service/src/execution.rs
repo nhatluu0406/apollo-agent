@@ -20,33 +20,13 @@ use apollo_core::sources::PinnedSource;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use apollo_core::execution::{ProfileBounds, ProfileSubCaps};
+
+pub mod cli_supervision;
+pub mod codex;
+
 /// Readiness records are valid for this long after an explicit probe.
 pub const READINESS_TTL_SECS: i64 = 900;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProfileSubCaps {
-    pub max_concurrency: Option<i64>,
-    pub period_token_cap: Option<i64>,
-    pub period_cost_micros_usd_cap: Option<i64>,
-    pub period_request_cap: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProfileBounds {
-    pub timeout_ms: i64,
-    pub max_output_tokens: Option<i64>,
-    pub sub_caps: Option<ProfileSubCaps>,
-}
-
-impl Default for ProfileBounds {
-    fn default() -> Self {
-        Self {
-            timeout_ms: 120_000,
-            max_output_tokens: None,
-            sub_caps: None,
-        }
-    }
-}
 
 /// One immutable revision of a service-managed execution profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +166,15 @@ impl AdapterRegistry {
             .iter()
             .find(|adapter| adapter.adapter_kind() == kind)
             .cloned()
+    }
+}
+
+/// Registers the service's production adapters for every kind the registry does not already
+/// serve, so an explicitly configured adapter (e.g. an offline fixture) keeps precedence.
+pub fn register_production_adapters(registry: &mut AdapterRegistry) {
+    let codex: Arc<dyn ExecutionAdapter> = Arc::new(codex::CodexCliAdapter::from_env());
+    if registry.get(codex.adapter_kind()).is_none() {
+        registry.register(codex);
     }
 }
 

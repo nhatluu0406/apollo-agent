@@ -160,6 +160,53 @@ impl ApiClient {
         }
     }
 
+    /// Creates or updates an execution profile (`PUT /v1/execution/profiles/{profile_id}`, 1.1).
+    /// Re-putting identical settings returns the active revision unchanged.
+    pub async fn put_execution_profile(
+        &self,
+        profile_id: &str,
+        req: &apollo_core::execution::PutExecutionProfile,
+    ) -> Result<apollo_core::execution::ExecutionProfileEnvelope, ClientError> {
+        validate_opaque_id("profile_id", profile_id)
+            .map_err(|err| ClientError::api("invalid_request", err.to_string()))?;
+        let state = self.state.lock().unwrap().clone_state();
+        let path = format!("/v1/execution/profiles/{profile_id}");
+        match put_json_with_state(&state, &path, req).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Approves or revokes `(project_id, destination_id)`
+    /// (`PUT /v1/projects/{project_id}/destinations/{destination_id}`, 1.1).
+    pub async fn set_destination_approval(
+        &self,
+        project_id: &str,
+        destination_id: &str,
+        req: &apollo_core::execution::PutDestinationApproval,
+    ) -> Result<apollo_core::execution::DestinationApprovalEnvelope, ClientError> {
+        validate_opaque_id("project_id", project_id)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        if !apollo_core::execution::is_canonical_destination(destination_id) {
+            return Err(ClientError::api(
+                "invalid_request",
+                "unknown destination_id".to_string(),
+            ));
+        }
+        let state = self.state.lock().unwrap().clone_state();
+        let path = format!("/v1/projects/{project_id}/destinations/{destination_id}");
+        match put_json_with_state(&state, &path, req).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     /// Sends one request at an explicit protocol version and returns the raw status and JSON
     /// body (including error envelopes). Used to prove `1.0` and `1.1` wire behavior.
     pub async fn raw_at_version(
@@ -817,6 +864,47 @@ async fn post_json_with_state<B: serde::Serialize, T: serde::de::DeserializeOwne
             format!("{}.{}", version.major, version.minor),
         )
         .header("Idempotency-Key", idempotency_key)
+        .header(CONTENT_TYPE, "application/json")
+        .body(body_bytes)
+        .send()
+        .await
+        .map_err(ClientError::from)?;
+    if !resp.status().is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(ClientError::parse_api_body(&text));
+    }
+    resp.json().await.map_err(ClientError::from)
+}
+
+async fn put_json_with_state<B: serde::Serialize, T: serde::de::DeserializeOwned>(
+    state: &ClientState,
+    path: &str,
+    body: &B,
+) -> Result<T, ClientError> {
+    let version = state.negotiated;
+    let url = format!(
+        "https://{}:{}{}",
+        state.discovery.host, state.discovery.port, path
+    );
+    let host = format!("{}:{}", state.discovery.host, state.discovery.port);
+    let body_bytes = serde_json::to_vec(body)?;
+    let resp = state
+        .inner
+        .put(url)
+        .timeout(std::time::Duration::from_secs(15))
+        .header(HOST, host)
+        .header(
+            AUTHORIZATION,
+            format!("Bearer {}", state.discovery.bearer_token),
+        )
+        .header(
+            "X-Apollo-Instance-Id",
+            state.discovery.instance_id.to_string(),
+        )
+        .header(
+            "X-Apollo-Protocol-Version",
+            format!("{}.{}", version.major, version.minor),
+        )
         .header(CONTENT_TYPE, "application/json")
         .body(body_bytes)
         .send()

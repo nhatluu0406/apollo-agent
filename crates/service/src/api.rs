@@ -27,7 +27,7 @@ use axum::body::{to_bytes, Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use base64::Engine as _;
 use constant_time_eq::constant_time_eq;
@@ -123,8 +123,16 @@ pub fn router(ctx: ApiContext) -> Router {
             post(submit_task).layer(DefaultBodyLimit::disable()),
         )
         .route(
+            "/v1/execution/profiles/{profile_id}",
+            put(put_execution_profile).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
             "/v1/execution/profiles/{profile_id}/probe",
             post(probe_profile).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/v1/projects/{project_id}/destinations/{destination_id}",
+            put(put_destination_approval).layer(DefaultBodyLimit::disable()),
         )
         .route("/v1/runs/{run_id}", get(get_run))
         .route("/v1/runs/{run_id}/events", get(watch_run_events))
@@ -572,6 +580,221 @@ async fn probe_profile(
             false,
         ),
     }
+}
+
+/// Shared preamble for 1.1 operator mutations: auth, version, draining and a bounded body.
+async fn execution_admin_body(
+    ctx: &ApiContext,
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<Bytes, Response> {
+    let version = auth_and_version(ctx, headers, true)?;
+    if !execution_negotiated(version) {
+        return Err(error_response(
+            StatusCode::CONFLICT,
+            "capability_unavailable",
+            "execution administration requires protocol 1.1",
+            json!({}),
+            false,
+        ));
+    }
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return Err(error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        ));
+    }
+    to_bytes(body, MAX_REQUEST_BYTES).await.map_err(|_| {
+        error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "request body exceeds max_request_bytes",
+            json!({}),
+            false,
+        )
+    })
+}
+
+fn invalid_request(message: &str) -> Response {
+    error_response(
+        StatusCode::BAD_REQUEST,
+        "invalid_request",
+        message,
+        json!({}),
+        false,
+    )
+}
+
+fn profile_wire(
+    store: &StateStore,
+    record: crate::execution::ProfileRecord,
+) -> Result<apollo_core::execution::ExecutionProfile, RunError> {
+    let credential_configured = match &record.connection_id {
+        Some(id) => store
+            .exec_get_connection(id)?
+            .is_some_and(|c| c.credential_configured),
+        None => false,
+    };
+    Ok(apollo_core::execution::ExecutionProfile {
+        profile_id: record.profile_id,
+        profile_revision: record.profile_revision,
+        display_name: record.display_name,
+        role_label: record.role_label,
+        adapter_kind: record.adapter_kind,
+        destination_id: record.destination_id,
+        connection_id: record.connection_id,
+        requested_model: record.requested_model,
+        credential_configured,
+        budget_scope: record.budget_scope,
+        tool_policy: record.tool_policy,
+        bounds: record.bounds,
+        enabled: record.enabled,
+    })
+}
+
+fn profile_unchanged(
+    current: &crate::execution::ProfileRecord,
+    input: &crate::store::exec::ProfileInput,
+) -> bool {
+    let expected_scope = input.budget_scope.clone().or_else(|| {
+        input
+            .connection_id
+            .is_none()
+            .then(|| input.adapter_kind.cli_budget_scope().map(str::to_string))
+            .flatten()
+    });
+    current.adapter_kind == input.adapter_kind
+        && current.display_name == input.display_name
+        && current.role_label == input.role_label
+        && current.connection_id == input.connection_id
+        && current.requested_model == input.requested_model
+        && current.bounds == input.bounds
+        && current.enabled == input.enabled
+        && expected_scope.is_none_or(|scope| scope == current.budget_scope)
+}
+
+async fn put_execution_profile(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(profile_id): AxumPath<String>,
+    body: Body,
+) -> Response {
+    let bytes = match execution_admin_body(&ctx, &headers, body).await {
+        Ok(bytes) => bytes,
+        Err(resp) => return resp,
+    };
+    if validate_opaque_id("profile_id", &profile_id).is_err() {
+        return invalid_request("invalid profile_id");
+    }
+    let req = match apollo_core::execution::parse_strict_put_profile_json(&bytes) {
+        Ok(req) => req,
+        Err(message) => return invalid_request(&message),
+    };
+    let input = crate::store::exec::ProfileInput {
+        display_name: req.display_name.unwrap_or_else(|| profile_id.clone()),
+        role_label: req.role_label.unwrap_or_else(|| "general".to_string()),
+        adapter_kind: req.adapter_kind,
+        connection_id: req.connection_id,
+        requested_model: req.requested_model,
+        budget_scope: req.budget_scope,
+        bounds: req.bounds.unwrap_or_default(),
+        enabled: req.enabled.unwrap_or(true),
+        profile_id,
+    };
+    let store = ctx.store.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        // Re-putting the active revision unchanged is idempotent and keeps its revision.
+        if let Some(current) = store.exec_get_profile(&input.profile_id, None)? {
+            if profile_unchanged(&current, &input) {
+                return profile_wire(&store, current);
+            }
+        }
+        let record = store.exec_put_profile(&input)?;
+        profile_wire(&store, record)
+    })
+    .await;
+    match result {
+        Ok(Ok(data)) => (
+            StatusCode::OK,
+            Json(apollo_core::execution::ExecutionProfileEnvelope { data }),
+        )
+            .into_response(),
+        Ok(Err(err)) => run_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("profile task join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+async fn put_destination_approval(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath((project_id, destination_id)): AxumPath<(String, String)>,
+    body: Body,
+) -> Response {
+    let bytes = match execution_admin_body(&ctx, &headers, body).await {
+        Ok(bytes) => bytes,
+        Err(resp) => return resp,
+    };
+    if let Err(err) = validate_opaque_id("project_id", &project_id) {
+        return provisioning_error_response(err);
+    }
+    if !apollo_core::execution::is_canonical_destination(&destination_id) {
+        return invalid_request("unknown destination_id");
+    }
+    let req = match apollo_core::execution::parse_strict_put_destination_json(&bytes) {
+        Ok(req) => req,
+        Err(message) => return invalid_request(&message),
+    };
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        if let Err(err) = store.get_project(caller, &project_id) {
+            return provisioning_error_response(err);
+        }
+        match store.exec_set_destination_approval(
+            &project_id,
+            &destination_id,
+            req.approved,
+            req.data_controls_note.as_deref(),
+        ) {
+            Ok(record) => (
+                StatusCode::OK,
+                Json(apollo_core::execution::DestinationApprovalEnvelope {
+                    data: apollo_core::execution::DestinationApproval {
+                        project_id: record.project_id,
+                        destination_id: record.destination_id,
+                        approved: record.approved,
+                        approved_revision: record.approved_revision,
+                        updated_at: record.updated_at,
+                        data_controls_note: record.data_controls_note,
+                    },
+                }),
+            )
+                .into_response(),
+            Err(err) => run_error_response(err),
+        }
+    })
+    .await;
+    result.unwrap_or_else(|err| {
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("destination task join error: {err}"),
+            json!({}),
+            false,
+        )
+    })
 }
 
 async fn retry_run(

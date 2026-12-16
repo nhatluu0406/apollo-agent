@@ -1,0 +1,1051 @@
+#![cfg(windows)]
+//! X1.2 offline qualification of the service-owned Codex CLI adapter (`cli:codex`).
+//!
+//! The synthetic `apollo-codex-fixture` is copied into a per-test directory and launched on the
+//! production path (`CodexCliAdapter`, Job Object supervision, `may_dispatch` authority). It
+//! covers EX-05 (recovery with real process trees), EX-08 (account continuity), EX-09 (zero
+//! spawns before `may_dispatch`) and EX-10 (isolation, minimal environment, outcomes, cleanup).
+//! No real Codex binary, account or network is used.
+
+mod exec_support;
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use apollo_client::{ApiClient, ClientError};
+use apollo_core::execution::{
+    AccountIdentity, AdapterKind, CapabilityState, ControlVerification, ExecutionSelection,
+    MeasurementStatus, ProfileBounds, ProfileStatus, PutDestinationApproval, PutExecutionProfile,
+    ReadinessState, SignInState,
+};
+use apollo_core::sources::sha256_hex;
+use apollo_core::wire::{Admission, RunState, Snapshot, Submit};
+use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics, RunningService};
+use apollo_service::execution::codex::{CodexCliAdapter, CodexCliConfig, ALLOWED_ENV_KEYS};
+use apollo_service::execution::{
+    AdapterRegistry, DispatchPoint, ExecutionAdapter, ExecutionBarriers, ExecutionRuntime,
+    ProbeInput,
+};
+use apollo_service::executor::ExecutorConfig;
+use apollo_service::runtime::{Clock, ManualClock};
+use apollo_service::store::StateStore;
+use base64::Engine as _;
+use chrono::{Duration as ChronoDuration, Utc};
+use exec_support::{outcome_reason, receipt, wait_until, Barrier, NEW, OLD, PROJECT};
+use tempfile::TempDir;
+use uuid::Uuid;
+
+const CODEX: AdapterKind = AdapterKind::CliCodex;
+const PROFILE: &str = "codex";
+const ACCOUNT_A: &str = "fixture-account-a";
+const ACCOUNT_B: &str = "fixture-account-b";
+const FIXTURE_VERSION: &str = "apollo-codex-fixture 1.0.0";
+const OLD_MD: &[u8] = b"# Policy v1\n\nRetention: 30 days\nTransport: TLS 1.2\n";
+const NEW_MD: &[u8] = b"# Policy v2\n\nRetention: 90 days\nTransport: TLS 1.3\n";
+
+// ---------------------------------------------------------------------------------------------
+// Fixture installation and audit logs
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct Fixture {
+    bin: PathBuf,
+    exe: PathBuf,
+    codex_home: PathBuf,
+    user_profile: PathBuf,
+}
+
+#[derive(Debug, Default)]
+struct Invocation {
+    pid: u32,
+    cwd: String,
+    args: Vec<String>,
+    env: Vec<String>,
+    violations: Vec<String>,
+}
+
+impl Fixture {
+    fn install(base: &Path) -> Self {
+        let bin = base.join("codex-bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("codex.exe");
+        std::fs::copy(env!("CARGO_BIN_EXE_apollo-codex-fixture"), &exe).unwrap();
+        let codex_home = base.join("codex-home");
+        std::fs::create_dir_all(&codex_home).unwrap();
+        std::fs::write(codex_home.join("config.toml"), b"model = \"fixture\"\n").unwrap();
+        let user_profile = base.join("user-profile");
+        std::fs::create_dir_all(&user_profile).unwrap();
+        let fixture = Self {
+            bin,
+            exe,
+            codex_home,
+            user_profile,
+        };
+        fixture.scenario("ok");
+        fixture
+    }
+
+    fn configure(&self, scenario: &str, signed_in: bool, account: Option<&str>, version: &str) {
+        std::fs::write(
+            self.bin.join("fixture.conf"),
+            format!(
+                "scenario={scenario}\nsigned_in={signed_in}\naccount={}\nversion={version}\n",
+                account.unwrap_or("")
+            ),
+        )
+        .unwrap();
+    }
+
+    fn scenario(&self, scenario: &str) {
+        self.configure(scenario, true, Some(ACCOUNT_A), "");
+    }
+
+    fn config(&self) -> CodexCliConfig {
+        CodexCliConfig {
+            executable: Some(self.exe.clone()),
+            codex_home: Some(self.codex_home.clone()),
+            user_profile: Some(self.user_profile.clone()),
+        }
+    }
+
+    fn log_files(&self, prefix: &str) -> Vec<String> {
+        std::fs::read_dir(self.bin.join("log"))
+            .map(|rd| {
+                rd.filter_map(Result::ok)
+                    .filter(|e| e.file_name().to_string_lossy().starts_with(prefix))
+                    .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn invocations(&self, mode: &str) -> Vec<Invocation> {
+        self.log_files(&format!("{mode}-"))
+            .iter()
+            .filter_map(|text| parse_invocation(text))
+            .collect()
+    }
+
+    fn exec_for(&self, run_id: Uuid) -> Vec<Invocation> {
+        let dir = format!("exec-{run_id}");
+        self.invocations("exec")
+            .into_iter()
+            .filter(|i| i.cwd.ends_with(&dir))
+            .collect()
+    }
+
+    /// `(breakaway outcome, grandchild pid)` recorded by each `grandchild` scenario run.
+    fn grandchildren(&self) -> Vec<(String, u32)> {
+        self.log_files("spawn-")
+            .iter()
+            .filter_map(|text| {
+                let mut breakaway = None;
+                let mut pid = None;
+                for line in text.lines() {
+                    match line.split_once('=') {
+                        Some(("breakaway", v)) => breakaway = Some(v.to_string()),
+                        Some(("grandchild_pid", v)) => pid = v.parse().ok(),
+                        _ => {}
+                    }
+                }
+                Some((breakaway?, pid?))
+            })
+            .collect()
+    }
+
+    /// Digest of everything under the Codex auth home (must never change).
+    fn home_digest(&self) -> String {
+        tree_digest(&self.codex_home)
+    }
+}
+
+fn parse_invocation(text: &str) -> Option<Invocation> {
+    let mut inv = Invocation::default();
+    for line in text.lines() {
+        let (key, value) = line.split_once('=')?;
+        match key {
+            "pid" => inv.pid = value.parse().ok()?,
+            "cwd" => inv.cwd = value.to_string(),
+            "arg" => inv.args.push(value.to_string()),
+            "env" => inv.env.push(value.to_string()),
+            "violation" => inv.violations.push(value.to_string()),
+            _ => {}
+        }
+    }
+    (inv.pid != 0).then_some(inv)
+}
+
+fn tree_digest(root: &Path) -> String {
+    let mut entries = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().filter_map(Result::ok) {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().display().to_string();
+                entries.push(format!(
+                    "{rel}:{}",
+                    sha256_hex(&std::fs::read(&path).unwrap())
+                ));
+            }
+        }
+    }
+    entries.sort();
+    sha256_hex(entries.join("\n").as_bytes())
+}
+
+fn assert_minimal_env(inv: &Invocation) {
+    assert!(inv.violations.is_empty(), "fixture violations: {inv:?}");
+    for key in &inv.env {
+        assert!(
+            ALLOWED_ENV_KEYS
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(key)),
+            "unexpected child env key {key}"
+        );
+        assert!(!key.to_ascii_uppercase().starts_with("APOLLO_"));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Windows process helpers
+// ---------------------------------------------------------------------------------------------
+
+fn alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: plain Win32 calls on a handle owned and closed within this function.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code);
+        CloseHandle(handle);
+        ok != 0 && code == STILL_ACTIVE as u32
+    }
+}
+
+/// An extra handle to a run's Job Object: while it is open, kill-on-close cannot fire, which
+/// models a process tree whose absence cannot be proven after a service crash.
+struct HeldJob(windows_sys::Win32::Foundation::HANDLE);
+
+impl HeldJob {
+    fn open(run_id: Uuid) -> Option<Self> {
+        use windows_sys::Win32::System::JobObjects::OpenJobObjectW;
+        let name: Vec<u16> = format!("Local\\apollo-exec-{run_id}")
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `name` is a NUL-terminated UTF-16 string; 0x0004 is JOB_OBJECT_QUERY.
+        let handle = unsafe { OpenJobObjectW(0x0004, 0, name.as_ptr()) };
+        (!handle.is_null()).then_some(Self(handle))
+    }
+}
+
+impl Drop for HeldJob {
+    fn drop(&mut self) {
+        // SAFETY: closes the handle opened in `open` exactly once.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+async fn wait_all_dead(pids: &[u32]) {
+    wait_until("process tree gone", || pids.iter().all(|pid| !alive(*pid))).await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Service rig
+// ---------------------------------------------------------------------------------------------
+
+async fn start_service(
+    root: &Path,
+    adapter: &Arc<CodexCliAdapter>,
+    barrier: Option<Arc<Barrier>>,
+    clock: Option<ManualClock>,
+) -> RunningService {
+    let mut registry = AdapterRegistry::default();
+    registry.register(adapter.clone());
+    start_service_with_metrics(
+        root,
+        ListenerMetrics {
+            clock: clock.map(|c| Arc::new(c) as Arc<dyn Clock>),
+            executor_config: ExecutorConfig {
+                execution: ExecutionRuntime {
+                    adapters: registry,
+                    barriers: barrier.map(|b| b as Arc<dyn ExecutionBarriers>),
+                },
+                ..ExecutorConfig::default()
+            },
+            ..ListenerMetrics::default()
+        },
+    )
+    .await
+    .expect("start service")
+}
+
+fn codex_profile(timeout_ms: Option<i64>) -> PutExecutionProfile {
+    PutExecutionProfile {
+        adapter_kind: CODEX,
+        display_name: Some("Codex CLI".to_string()),
+        role_label: None,
+        connection_id: None,
+        requested_model: None,
+        budget_scope: None,
+        bounds: timeout_ms.map(|timeout_ms| ProfileBounds {
+            timeout_ms,
+            ..ProfileBounds::default()
+        }),
+        enabled: None,
+    }
+}
+
+fn approval(approved: bool) -> PutDestinationApproval {
+    PutDestinationApproval {
+        approved,
+        data_controls_note: Some("synthetic fixture only".to_string()),
+    }
+}
+
+struct CodexRig {
+    _dir: TempDir,
+    root: PathBuf,
+    scope: PathBuf,
+    fixture: Fixture,
+    adapter: Arc<CodexCliAdapter>,
+    barrier: Arc<Barrier>,
+    clock: Option<ManualClock>,
+    svc: Option<RunningService>,
+    client: ApiClient,
+}
+
+impl CodexRig {
+    async fn start(clock: Option<ManualClock>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        let scope = dir.path().join("scope");
+        std::fs::create_dir_all(&scope).unwrap();
+        std::fs::write(scope.join("old.md"), OLD_MD).unwrap();
+        std::fs::write(scope.join("new.md"), NEW_MD).unwrap();
+        let fixture = Fixture::install(dir.path());
+        let adapter = Arc::new(CodexCliAdapter::new(fixture.config()));
+        let barrier = Barrier::new();
+        let svc = start_service(&root, &adapter, Some(barrier.clone()), clock.clone()).await;
+        provision(&svc.store, &scope);
+        let client = ApiClient::connect(&root).await.expect("connect");
+        Self {
+            _dir: dir,
+            root,
+            scope,
+            fixture,
+            adapter,
+            barrier,
+            clock,
+            svc: Some(svc),
+            client,
+        }
+    }
+
+    fn store(&self) -> StateStore {
+        self.svc.as_ref().expect("service").store.clone()
+    }
+
+    async fn ready(&self, profile_id: &str, timeout_ms: Option<i64>) -> ProfileStatus {
+        self.client
+            .put_execution_profile(profile_id, &codex_profile(timeout_ms))
+            .await
+            .expect("put profile");
+        self.client
+            .set_destination_approval(PROJECT, CODEX.canonical_destination(), &approval(true))
+            .await
+            .expect("approve destination");
+        self.client
+            .probe_profile(profile_id)
+            .await
+            .expect("probe")
+            .data
+    }
+
+    async fn submit(&self, key: &str, profile_id: &str) -> Result<Admission, ClientError> {
+        self.client
+            .submit_task_selected(key, &submit_body(), &selection(profile_id))
+            .await
+            .map(|e| e.data)
+    }
+
+    async fn run(&self, key: &str, profile_id: &str) -> Snapshot {
+        let adm = self.submit(key, profile_id).await.expect("admit");
+        self.client.wait_for_run(adm.run_id).await.expect("wait")
+    }
+
+    async fn restart(&mut self) {
+        if let Some(svc) = self.svc.take() {
+            svc.shutdown().await.expect("shutdown");
+        }
+        self.barrier = Barrier::new();
+        let svc = start_service(
+            &self.root,
+            &self.adapter,
+            Some(self.barrier.clone()),
+            self.clock.clone(),
+        )
+        .await;
+        self.svc = Some(svc);
+        self.client = ApiClient::connect(&self.root).await.expect("reconnect");
+    }
+
+    async fn shutdown(mut self) {
+        if let Some(svc) = self.svc.take() {
+            svc.shutdown().await.expect("shutdown");
+        }
+    }
+
+    fn per_run_dirs(&self) -> Vec<String> {
+        per_run_dirs(&self.root)
+    }
+
+    fn task_count(&self) -> i64 {
+        self.store()
+            .with_connection(|c| Ok(c.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))?))
+            .unwrap()
+    }
+
+    fn artifact_count(&self) -> i64 {
+        self.store()
+            .with_connection(|c| {
+                Ok(c.query_row("SELECT COUNT(*) FROM run_artifacts", [], |r| r.get(0))?)
+            })
+            .unwrap()
+    }
+}
+
+fn provision(store: &StateStore, scope: &Path) {
+    store
+        .register_fixture_project_with_scope(PROJECT, scope)
+        .unwrap();
+    for (id, file) in [(OLD, "old.md"), (NEW, "new.md")] {
+        store
+            .register_fixture_source(PROJECT, id, Some(file))
+            .unwrap();
+    }
+}
+
+fn submit_body() -> Submit {
+    Submit {
+        project_id: PROJECT.to_string(),
+        goal: "Compare policy revisions".to_string(),
+        source_ids: vec![OLD.to_string(), NEW.to_string()],
+    }
+}
+
+fn selection(profile_id: &str) -> ExecutionSelection {
+    ExecutionSelection {
+        profile_id: profile_id.to_string(),
+        profile_revision: None,
+    }
+}
+
+fn per_run_dirs(root: &Path) -> Vec<String> {
+    std::fs::read_dir(root.join("tmp"))
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|n| n.starts_with("exec-"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn reconciliation_required(snapshot: &Snapshot) -> bool {
+    snapshot
+        .outcome
+        .as_ref()
+        .is_some_and(|o| o.reconciliation_required)
+}
+
+fn exec_pid(fixture: &Fixture, run_id: Uuid) -> u32 {
+    let runs = fixture.exec_for(run_id);
+    assert_eq!(runs.len(), 1, "exactly one exec for {run_id}");
+    runs[0].pid
+}
+
+// ---------------------------------------------------------------------------------------------
+// EX-10: success path, isolation, minimal environment and reconnect
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ex10_codex_fixture_publishes_verified_report_from_isolated_minimal_env() {
+    let mut rig = CodexRig::start(None).await;
+    let home_before = rig.fixture.home_digest();
+    let scope_before = tree_digest(&rig.scope);
+
+    // Operator API: profile PUT is idempotent for identical settings.
+    let first = rig
+        .client
+        .put_execution_profile(PROFILE, &codex_profile(None))
+        .await
+        .unwrap()
+        .data;
+    assert_eq!(first.profile_revision, 1);
+    assert_eq!(first.destination_id, CODEX.canonical_destination());
+    assert!(!first.credential_configured);
+    let again = rig
+        .client
+        .put_execution_profile(PROFILE, &codex_profile(None))
+        .await
+        .unwrap()
+        .data;
+    assert_eq!(again, first, "identical PUT keeps the active revision");
+    let err = rig
+        .client
+        .set_destination_approval("ghost", CODEX.canonical_destination(), &approval(true))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "not_found");
+
+    let status = rig.ready(PROFILE, None).await;
+    assert_eq!(status.readiness_state, ReadinessState::Fresh);
+    assert_eq!(status.capability_state, CapabilityState::Ready);
+    assert_eq!(status.sign_in_state, SignInState::SignedIn);
+    assert_eq!(status.adapter_version.as_deref(), Some(FIXTURE_VERSION));
+    assert_eq!(
+        status.account_identity,
+        AccountIdentity::verified(sha256_hex(ACCOUNT_A.as_bytes()))
+    );
+    assert_eq!(
+        status.required_controls.first_unproven(CODEX),
+        None,
+        "qualified fixture proves every required control"
+    );
+    assert_eq!(rig.adapter.dispatch_count(), 0, "probe never dispatches");
+    assert!(rig.fixture.invocations("exec").is_empty());
+    // Probes run only in an empty scratch directory, never in the project or data root.
+    for mode in ["version", "login", "doctor"] {
+        let probes = rig.fixture.invocations(mode);
+        assert!(!probes.is_empty(), "{mode} probe ran");
+        for probe in probes {
+            assert!(probe.cwd.contains("apollo-codex-probe-"), "{probe:?}");
+            assert_minimal_env(&probe);
+        }
+    }
+
+    let snap = rig.run("x12.ok", PROFILE).await;
+    assert_eq!(snap.state, RunState::Succeeded, "{snap:?}");
+    let run_id = snap.run_id;
+    let outcome = snap.outcome.as_ref().unwrap();
+    assert!(!outcome.checks.is_empty());
+    assert!(
+        outcome.checks.iter().all(|c| c.status == "passed"),
+        "{:?}",
+        outcome.checks
+    );
+    let report = outcome.report.clone().expect("verified report");
+    let content = rig
+        .client
+        .get_artifact(run_id, report.ref_id)
+        .await
+        .unwrap()
+        .data;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&content.bytes)
+        .unwrap();
+    assert_eq!(Some(sha256_hex(&bytes)), report.sha256);
+    let markdown = String::from_utf8(bytes).unwrap();
+    assert!(markdown.starts_with("# Comparison Report"));
+    assert!(markdown.contains("+ [L3] Retention: 90 days"));
+
+    let r = receipt(&snap).expect("execution receipt");
+    assert_eq!(r.profile_id, PROFILE);
+    assert_eq!(r.resolved.adapter_version.as_deref(), Some(FIXTURE_VERSION));
+    assert_eq!(
+        r.account_identity,
+        AccountIdentity::verified(sha256_hex(ACCOUNT_A.as_bytes()))
+    );
+    assert_eq!(
+        r.controls.working_dir_isolated,
+        ControlVerification::Verified
+    );
+    assert_eq!(r.controls.env_minimized, ControlVerification::Verified);
+    assert_eq!(r.usage.measurement_status, MeasurementStatus::Reported);
+
+    // Exactly one exec, in the per-run directory, with only allowlisted environment keys.
+    let exec = rig.fixture.exec_for(run_id);
+    assert_eq!(exec.len(), 1);
+    let expected_dir = rig.root.join("tmp").join(format!("exec-{run_id}"));
+    assert_eq!(
+        exec[0].cwd.to_ascii_lowercase(),
+        expected_dir.display().to_string().to_ascii_lowercase()
+    );
+    assert_minimal_env(&exec[0]);
+    for flag in [
+        "--json",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--ignore-rules",
+    ] {
+        assert!(exec[0].args.iter().any(|a| a == flag), "{flag}");
+    }
+    assert_eq!(rig.adapter.dispatch_count(), 1);
+    assert!(rig.adapter.active_pids(run_id).is_empty());
+    assert!(rig.adapter.confirm_absent(run_id));
+    wait_until("per-run dir removed", || rig.per_run_dirs().is_empty()).await;
+    assert!(!alive(exec[0].pid));
+    assert_eq!(
+        rig.fixture.home_digest(),
+        home_before,
+        "CODEX_HOME untouched"
+    );
+    assert_eq!(
+        tree_digest(&rig.scope),
+        scope_before,
+        "project scope untouched"
+    );
+
+    // Reconnect after restart shows the same receipt and reopens the same report.
+    rig.restart().await;
+    let shown = rig.client.get_run(run_id).await.unwrap().data;
+    assert_eq!(receipt(&shown), Some(r));
+    let reopened = rig
+        .client
+        .get_artifact(run_id, report.ref_id)
+        .await
+        .unwrap()
+        .data;
+    assert_eq!(reopened.bytes, content.bytes);
+    assert_eq!(
+        rig.adapter.dispatch_count(),
+        1,
+        "restart never redispatches"
+    );
+    rig.shutdown().await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// EX-10: fail-closed outcomes and whole-tree cleanup
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ex10_tool_calls_bad_output_failures_and_timeouts_fail_closed() {
+    let rig = CodexRig::start(None).await;
+    rig.ready(PROFILE, None).await;
+    rig.ready("codex-short", Some(1_000)).await;
+
+    for (scenario, profile, reason) in [
+        ("tool_call", PROFILE, "tool_call_rejected"),
+        ("bad_json", PROFILE, "output_invalid"),
+        ("fail", PROFILE, "provider_error"),
+        ("timeout", "codex-short", "execution_timeout"),
+    ] {
+        rig.fixture.scenario(scenario);
+        let snap = rig.run(&format!("x12.{scenario}"), profile).await;
+        assert_eq!(snap.state, RunState::Failed, "{scenario}: {snap:?}");
+        assert_eq!(outcome_reason(&snap).as_deref(), Some(reason), "{scenario}");
+        assert!(
+            snap.outcome.as_ref().unwrap().report.is_none(),
+            "{scenario}"
+        );
+        let pid = exec_pid(&rig.fixture, snap.run_id);
+        wait_all_dead(&[pid]).await;
+        assert!(rig.adapter.confirm_absent(snap.run_id), "{scenario}");
+    }
+    assert_eq!(rig.artifact_count(), 0, "no failed run publishes a report");
+    wait_until("per-run dirs removed", || rig.per_run_dirs().is_empty()).await;
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ex10_stop_kills_whole_tree_including_signal_ignoring_grandchild() {
+    let rig = CodexRig::start(None).await;
+    rig.ready(PROFILE, None).await;
+    rig.fixture.scenario("grandchild");
+    let adm = rig.submit("x12.stop", PROFILE).await.unwrap();
+    wait_until("grandchild spawned", || {
+        rig.fixture.grandchildren().len() == 1 && rig.fixture.exec_for(adm.run_id).len() == 1
+    })
+    .await;
+    let (breakaway, grandchild) = rig.fixture.grandchildren().remove(0);
+    assert_eq!(breakaway, "denied", "job forbids breakaway");
+    let pids = [exec_pid(&rig.fixture, adm.run_id), grandchild];
+    assert!(pids.iter().all(|pid| alive(*pid)));
+    let tracked = rig.adapter.active_pids(adm.run_id);
+    assert!(tracked.contains(&pids[0]), "adapter tracks the exec pid");
+    assert!(!rig.adapter.confirm_absent(adm.run_id));
+
+    rig.client.stop_run(adm.run_id).await.unwrap();
+    let snap = rig.client.wait_for_run(adm.run_id).await.unwrap();
+    assert_eq!(snap.state, RunState::Cancelled);
+    assert_eq!(outcome_reason(&snap).as_deref(), Some("stop_requested"));
+    wait_all_dead(&pids).await;
+    assert!(rig.adapter.active_pids(adm.run_id).is_empty());
+    assert!(rig.adapter.confirm_absent(adm.run_id));
+    assert_eq!(rig.artifact_count(), 0);
+    wait_until("per-run dir removed", || rig.per_run_dirs().is_empty()).await;
+    rig.shutdown().await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// EX-09: rejections before may_dispatch start nothing
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ex09_readiness_approval_sign_in_and_control_rejections_spawn_nothing() {
+    let clock = ManualClock::new(Utc::now());
+    let rig = CodexRig::start(Some(clock.clone())).await;
+    let dest = CODEX.canonical_destination();
+    rig.client
+        .put_execution_profile(PROFILE, &codex_profile(None))
+        .await
+        .unwrap();
+
+    let reject = |key: &'static str, code: &'static str| {
+        let rig = &rig;
+        async move {
+            let tasks = rig.task_count();
+            let err = rig.submit(key, PROFILE).await.unwrap_err();
+            assert_eq!(err.code(), code, "{key}");
+            assert_eq!(rig.task_count(), tasks, "{key}: no task or run");
+            assert_eq!(rig.adapter.dispatch_count(), 0, "{key}: zero dispatch");
+            assert!(rig.fixture.invocations("exec").is_empty(), "{key}: no exec");
+            assert!(rig.per_run_dirs().is_empty(), "{key}: no per-run files");
+        }
+    };
+
+    // Unapproved destination, including an approval that exists only for another project.
+    reject("x12.unapproved", "destination_not_approved").await;
+    let other_scope = rig.scope.join("other");
+    std::fs::create_dir_all(&other_scope).unwrap();
+    rig.store()
+        .register_fixture_project_with_scope("other", &other_scope)
+        .unwrap();
+    rig.client
+        .set_destination_approval("other", dest, &approval(true))
+        .await
+        .unwrap();
+    reject("x12.other_project", "destination_not_approved").await;
+    rig.client
+        .set_destination_approval(PROJECT, dest, &approval(true))
+        .await
+        .unwrap();
+
+    // Never probed.
+    reject("x12.cold", "readiness_unknown").await;
+
+    // Signed out.
+    rig.fixture.configure("ok", false, None, "");
+    rig.client.probe_profile(PROFILE).await.unwrap();
+    reject("x12.signed_out", "not_signed_in").await;
+
+    // A real-looking Codex build is never trusted: its controls stay unverified.
+    rig.fixture
+        .configure("ok", true, Some(ACCOUNT_A), "codex-cli 0.172.0");
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert_eq!(status.capability_state, CapabilityState::Ready);
+    assert_eq!(
+        status.required_controls.non_interactive,
+        ControlVerification::Unverified
+    );
+    reject("x12.unqualified", "control_unverified").await;
+
+    // Incompatible version.
+    rig.fixture
+        .configure("ok", true, Some(ACCOUNT_A), "codex-cli 0.100.0");
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert_eq!(status.capability_state, CapabilityState::UnsupportedVersion);
+    reject("x12.old_version", "capability_unavailable").await;
+
+    // Missing executable.
+    rig.fixture.scenario("ok");
+    let parked = rig.fixture.bin.join("codex.exe.parked");
+    std::fs::rename(&rig.fixture.exe, &parked).unwrap();
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert_eq!(status.capability_state, CapabilityState::NotInstalled);
+    reject("x12.missing", "capability_unavailable").await;
+    std::fs::rename(&parked, &rig.fixture.exe).unwrap();
+
+    // Stale readiness after the TTL.
+    rig.client.probe_profile(PROFILE).await.unwrap();
+    clock.advance(ChronoDuration::minutes(16));
+    reject("x12.stale", "readiness_stale").await;
+
+    // Revocation between admission and may_dispatch: failed, still zero spawns.
+    rig.client.probe_profile(PROFILE).await.unwrap();
+    {
+        let store = rig.store();
+        rig.barrier
+            .on(DispatchPoint::BeforeDispatchCommit, move |_| {
+                store
+                    .exec_set_destination_approval(PROJECT, dest, false, None)
+                    .unwrap();
+            });
+    }
+    let snap = rig.run("x12.revoked", PROFILE).await;
+    assert_eq!(snap.state, RunState::Failed);
+    assert_eq!(
+        outcome_reason(&snap).as_deref(),
+        Some("destination_not_approved")
+    );
+    assert_eq!(rig.adapter.dispatch_count(), 0);
+    assert!(rig.fixture.invocations("exec").is_empty());
+    rig.barrier.clear();
+
+    // Every probe ran outside the project and data root.
+    for mode in ["version", "login", "doctor"] {
+        for probe in rig.fixture.invocations(mode) {
+            assert!(probe.cwd.contains("apollo-codex-probe-"), "{probe:?}");
+        }
+    }
+
+    // Repaired, the same profile runs exactly once.
+    rig.client
+        .set_destination_approval(PROJECT, dest, &approval(true))
+        .await
+        .unwrap();
+    let snap = rig.run("x12.repaired", PROFILE).await;
+    assert_eq!(snap.state, RunState::Succeeded, "{snap:?}");
+    assert_eq!(rig.adapter.dispatch_count(), 1);
+    assert_eq!(rig.fixture.invocations("exec").len(), 1);
+    rig.shutdown().await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// EX-08: account continuity
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ex08_account_change_before_dispatch_fails_closed_without_spawn() {
+    let rig = CodexRig::start(None).await;
+    rig.ready(PROFILE, None).await;
+    let fp_a = AccountIdentity::verified(sha256_hex(ACCOUNT_A.as_bytes()));
+
+    // Signed in as A at admission; an explicit re-probe sees B before may_dispatch.
+    {
+        let store = rig.store();
+        let adapter = rig.adapter.clone();
+        let fixture = rig.fixture.clone();
+        rig.barrier
+            .on(DispatchPoint::BeforeDispatchCommit, move |_| {
+                fixture.configure("ok", true, Some(ACCOUNT_B), "");
+                let profile = store.exec_get_profile(PROFILE, None).unwrap().unwrap();
+                let observation = adapter.probe(&ProbeInput {
+                    profile,
+                    credential_configured: false,
+                });
+                store.exec_record_probe(PROFILE, &observation).unwrap();
+            });
+    }
+    let snap = rig.run("x12.account", PROFILE).await;
+    rig.barrier.clear();
+    assert_eq!(snap.state, RunState::Failed);
+    assert_eq!(
+        outcome_reason(&snap).as_deref(),
+        Some("execution_binding_changed")
+    );
+    assert_eq!(receipt(&snap).unwrap().account_identity, fp_a);
+    assert_eq!(rig.adapter.dispatch_count(), 0);
+    assert!(rig.fixture.invocations("exec").is_empty());
+
+    // Retry under B, or with the account no longer verifiable, is rejected at admission.
+    let err = rig
+        .client
+        .retry_run(snap.run_id, "x12.retry.b")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "execution_binding_changed");
+    rig.fixture.configure("ok", true, None, "");
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert_eq!(status.account_identity, AccountIdentity::unknown());
+    let err = rig
+        .client
+        .retry_run(snap.run_id, "x12.retry.unknown")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "execution_binding_changed");
+    assert_eq!(rig.adapter.dispatch_count(), 0);
+
+    // Back to A: the explicit retry runs once.
+    rig.fixture.scenario("ok");
+    rig.client.probe_profile(PROFILE).await.unwrap();
+    let retry = rig
+        .client
+        .retry_run(snap.run_id, "x12.retry.a")
+        .await
+        .unwrap()
+        .data;
+    let done = rig.client.wait_for_run(retry.run_id).await.unwrap();
+    assert_eq!(done.state, RunState::Succeeded, "{done:?}");
+    assert_eq!(receipt(&done).unwrap().account_identity, fp_a);
+    assert_eq!(rig.adapter.dispatch_count(), 1);
+    rig.shutdown().await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// EX-05: hard-killed service with a real process tree
+// ---------------------------------------------------------------------------------------------
+
+struct ServiceProcess(Child);
+
+impl ServiceProcess {
+    fn spawn(root: &Path, fixture: &Fixture) -> Self {
+        let endpoint = root.join("runtime").join("endpoint.json");
+        if endpoint.exists() {
+            std::fs::remove_file(&endpoint).unwrap();
+        }
+        let child = Command::new(env!("CARGO_BIN_EXE_apollo-service-bin"))
+            .arg("--data-dir")
+            .arg(root)
+            .env("APOLLO_CODEX_CLI_EXECUTABLE", &fixture.exe)
+            .env("CODEX_HOME", &fixture.codex_home)
+            .env("USERPROFILE", &fixture.user_profile)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn apollo-service-bin");
+        Self(child)
+    }
+
+    fn hard_kill(mut self) {
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+    }
+}
+
+impl Drop for ServiceProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+async fn connect_when_ready(root: &Path) -> ApiClient {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok(client) = ApiClient::connect(root).await {
+            if client.status().await.is_ok() {
+                return client;
+            }
+        }
+        assert!(Instant::now() < deadline, "service process did not start");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+async fn hard_kill_with_live_tree(hold_tree: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("data");
+    let scope = dir.path().join("scope");
+    std::fs::create_dir_all(&scope).unwrap();
+    std::fs::write(scope.join("old.md"), OLD_MD).unwrap();
+    std::fs::write(scope.join("new.md"), NEW_MD).unwrap();
+    let fixture = Fixture::install(dir.path());
+
+    // Provision in-process, then hand the data root to a real service process whose Codex
+    // adapter comes from the production registration and environment.
+    let adapter = Arc::new(CodexCliAdapter::new(fixture.config()));
+    let svc = start_service(&root, &adapter, None, None).await;
+    provision(&svc.store, &scope);
+    svc.shutdown().await.unwrap();
+
+    let service = ServiceProcess::spawn(&root, &fixture);
+    let client = connect_when_ready(&root).await;
+    client
+        .put_execution_profile(PROFILE, &codex_profile(None))
+        .await
+        .unwrap();
+    client
+        .set_destination_approval(PROJECT, CODEX.canonical_destination(), &approval(true))
+        .await
+        .unwrap();
+    let status = client.probe_profile(PROFILE).await.unwrap().data;
+    assert_eq!(status.adapter_version.as_deref(), Some(FIXTURE_VERSION));
+    fixture.scenario("grandchild");
+    let adm = client
+        .submit_task_selected("x12.crash", &submit_body(), &selection(PROFILE))
+        .await
+        .unwrap()
+        .data;
+    wait_until("tree started", || {
+        fixture.grandchildren().len() == 1 && fixture.exec_for(adm.run_id).len() == 1
+    })
+    .await;
+    let (breakaway, grandchild) = fixture.grandchildren().remove(0);
+    assert_eq!(breakaway, "denied");
+    let exec = fixture.exec_for(adm.run_id).remove(0);
+    assert_minimal_env(&exec);
+    let pids = [exec.pid, grandchild];
+    assert!(pids.iter().all(|pid| alive(*pid)));
+
+    let held = hold_tree.then(|| HeldJob::open(adm.run_id).expect("run job exists"));
+    service.hard_kill();
+    if hold_tree {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            pids.iter().all(|pid| alive(*pid)),
+            "held job keeps the tree"
+        );
+    } else {
+        wait_all_dead(&pids).await;
+    }
+
+    // Restart in-process: startup recovery asks the adapter to prove absence.
+    fixture.scenario("ok");
+    let adapter = Arc::new(CodexCliAdapter::new(fixture.config()));
+    let svc = start_service(&root, &adapter, None, None).await;
+    let client = ApiClient::connect(&root).await.unwrap();
+    let snap = client.get_run(adm.run_id).await.unwrap().data;
+    assert_eq!(snap.state, RunState::Interrupted);
+    assert_eq!(outcome_reason(&snap).as_deref(), Some("service_restarted"));
+    assert_eq!(reconciliation_required(&snap), hold_tree);
+    assert_eq!(adapter.dispatch_count(), 0, "recovery never resends");
+
+    if let Some(held) = held {
+        let err = client
+            .retry_run(adm.run_id, "x12.crash.retry.blocked")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "reconciliation_required");
+        assert!(!adapter.confirm_absent(adm.run_id));
+        assert!(pids.iter().all(|pid| alive(*pid)));
+
+        // Closing the last job handle kills the tree; absence is then provable.
+        drop(held);
+        wait_all_dead(&pids).await;
+        assert!(adapter.confirm_absent(adm.run_id));
+        svc.store.exec_resolve_effect(adm.run_id).unwrap();
+    } else {
+        wait_until("per-run dir removed", || per_run_dirs(&root).is_empty()).await;
+    }
+
+    let retry = client
+        .retry_run(adm.run_id, "x12.crash.retry")
+        .await
+        .unwrap()
+        .data;
+    let done = client.wait_for_run(retry.run_id).await.unwrap();
+    assert_eq!(done.state, RunState::Succeeded, "{done:?}");
+    assert_eq!(
+        adapter.dispatch_count(),
+        1,
+        "only the explicit retry dispatches"
+    );
+    svc.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ex05_hard_kill_with_dead_tree_recovers_without_reconciliation() {
+    hard_kill_with_live_tree(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ex05_hard_kill_with_unprovable_tree_requires_reconciliation_until_absent() {
+    hard_kill_with_live_tree(true).await;
+}

@@ -11,6 +11,11 @@ path = "src/lib.rs"
 name = "apollo-service-bin"
 path = "src/bin/serve.rs"
 
+# Synthetic offline Codex CLI used by the X1.2 qualification tests.
+[[bin]]
+name = "apollo-codex-fixture"
+path = "tests/bin/codex_fixture.rs"
+
 [dependencies]
 anyhow = { workspace = true }
 apollo-client = { path = "../client" }

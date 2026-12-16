@@ -610,6 +610,151 @@ pub struct ProfileStatus {
 
 pub type ProfileStatusEnvelope = crate::wire::DataEnvelope<ProfileStatus>;
 
+/// Optional tightening-only profile caps (contract 1.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileSubCaps {
+    #[serde(default)]
+    pub max_concurrency: Option<i64>,
+    #[serde(default)]
+    pub period_token_cap: Option<i64>,
+    #[serde(default)]
+    pub period_cost_micros_usd_cap: Option<i64>,
+    #[serde(default)]
+    pub period_request_cap: Option<i64>,
+}
+
+/// Per-attempt profile bounds (contract 1.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileBounds {
+    pub timeout_ms: i64,
+    #[serde(default)]
+    pub max_output_tokens: Option<i64>,
+    #[serde(default)]
+    pub sub_caps: Option<ProfileSubCaps>,
+}
+
+impl Default for ProfileBounds {
+    fn default() -> Self {
+        Self {
+            timeout_ms: 120_000,
+            max_output_tokens: None,
+            sub_caps: None,
+        }
+    }
+}
+
+/// Public `ExecutionProfile` record for one profile revision (contract 1.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionProfile {
+    pub profile_id: String,
+    pub profile_revision: i64,
+    pub display_name: String,
+    pub role_label: String,
+    pub adapter_kind: AdapterKind,
+    pub destination_id: String,
+    pub connection_id: Option<String>,
+    pub requested_model: Option<String>,
+    pub credential_configured: bool,
+    pub budget_scope: String,
+    pub tool_policy: String,
+    pub bounds: ProfileBounds,
+    pub enabled: bool,
+}
+
+pub type ExecutionProfileEnvelope = crate::wire::DataEnvelope<ExecutionProfile>;
+
+/// Operator request body for `PUT /v1/execution/profiles/{profile_id}` (1.1 additive).
+/// Omitted optional fields take service defaults; the destination follows `adapter_kind`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PutExecutionProfile {
+    pub adapter_kind: AdapterKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<ProfileBounds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// Public `DestinationApproval` record (contract 2.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DestinationApproval {
+    pub project_id: String,
+    pub destination_id: String,
+    pub approved: bool,
+    pub approved_revision: i64,
+    pub updated_at: String,
+    pub data_controls_note: Option<String>,
+}
+
+pub type DestinationApprovalEnvelope = crate::wire::DataEnvelope<DestinationApproval>;
+
+/// Operator request body for `PUT /v1/projects/{project_id}/destinations/{destination_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PutDestinationApproval {
+    pub approved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_controls_note: Option<String>,
+}
+
+fn parse_strict_body<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    label: &str,
+) -> Result<T, String> {
+    let value = parse_strict_json_object(bytes, MAX_REQUEST_BYTES, label)?;
+    serde_json::from_value(value).map_err(|err| format!("invalid {label} payload: {err}"))
+}
+
+/// Strictly parses a profile PUT body (no unknown or duplicate keys) and checks field bounds.
+pub fn parse_strict_put_profile_json(bytes: &[u8]) -> Result<PutExecutionProfile, String> {
+    let body: PutExecutionProfile = parse_strict_body(bytes, "execution profile")?;
+    let bounded = |field: &str, value: &Option<String>, max: usize| match value {
+        Some(v) if v.is_empty() || v.len() > max || v.chars().any(char::is_control) => {
+            Err(format!("{field} must be 1..={max} printable bytes"))
+        }
+        _ => Ok(()),
+    };
+    bounded("display_name", &body.display_name, 128)?;
+    bounded("role_label", &body.role_label, 64)?;
+    bounded("requested_model", &body.requested_model, 128)?;
+    for (field, id) in [
+        ("connection_id", &body.connection_id),
+        ("budget_scope", &body.budget_scope),
+    ] {
+        if let Some(id) = id {
+            validate_opaque_id(field, id).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(body)
+}
+
+/// Strictly parses a destination approval PUT body.
+pub fn parse_strict_put_destination_json(bytes: &[u8]) -> Result<PutDestinationApproval, String> {
+    let body: PutDestinationApproval = parse_strict_body(bytes, "destination approval")?;
+    if body
+        .data_controls_note
+        .as_ref()
+        .is_some_and(|note| note.len() > 512)
+    {
+        return Err("data_controls_note must be at most 512 bytes".into());
+    }
+    Ok(body)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Usage reservation, caps and settlement.
 // ---------------------------------------------------------------------------------------------

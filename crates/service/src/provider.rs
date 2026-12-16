@@ -340,7 +340,8 @@ struct StructuredCitationPayload {
     excerpt: String,
 }
 
-fn comparison_output_schema() -> Value {
+/// Strict `apollo_comparison_v1` JSON Schema shared by structured-output adapters.
+pub(crate) fn comparison_output_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
@@ -453,28 +454,40 @@ fn parse_and_render_response(
         .map_err(|_| ProviderError::InvalidOutput("malformed_or_duplicate_envelope_json"))?;
 
     let text = extract_validated_output_text(&envelope, expected_model)?;
-    let inner_value = parse_json_strict_no_duplicate_keys(text.as_bytes())
-        .map_err(|_| ProviderError::InvalidOutput("malformed_or_duplicate_structured_json"))?;
-    let parsed: StructuredComparisonPayload = serde_json::from_value(inner_value)
-        .map_err(|_| ProviderError::InvalidOutput("schema_or_unknown_field_violation"))?;
+    render_structured_comparison(goal, left, right, text.as_bytes())
+        .map_err(ProviderError::InvalidOutput)
+}
+
+/// Strictly parses an `apollo_comparison_v1` payload and renders the canonical report from the
+/// authoritative goal and pinned sources. Errors are redacted diagnostic codes.
+pub(crate) fn render_structured_comparison(
+    goal: &str,
+    left: &PinnedSource,
+    right: &PinnedSource,
+    structured_json: &[u8],
+) -> Result<StagedComparison, &'static str> {
+    let inner_value = parse_json_strict_no_duplicate_keys(structured_json)
+        .map_err(|_| "malformed_or_duplicate_structured_json")?;
+    let parsed: StructuredComparisonPayload =
+        serde_json::from_value(inner_value).map_err(|_| "schema_or_unknown_field_violation")?;
 
     for line in parsed.removed.iter().chain(parsed.added.iter()) {
         if line.line_number == 0 {
-            return Err(ProviderError::InvalidOutput("invalid_line_number_zero"));
+            return Err("invalid_line_number_zero");
         }
     }
 
     let mut citations = Vec::with_capacity(parsed.citations.len());
     for c in parsed.citations {
         if c.line_number == 0 {
-            return Err(ProviderError::InvalidOutput("invalid_citation_line_zero"));
+            return Err("invalid_citation_line_zero");
         }
         let ref_id = if c.source_id == left.source_id {
             left.ref_id
         } else if c.source_id == right.source_id {
             right.ref_id
         } else {
-            return Err(ProviderError::InvalidOutput("unknown_cited_source_id"));
+            return Err("unknown_cited_source_id");
         };
         citations.push(Citation {
             ref_id,

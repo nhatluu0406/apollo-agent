@@ -94,6 +94,59 @@ enum Commands {
 enum ExecutionCommands {
     /// Refresh local readiness for a profile (no project or source input).
     Probe { profile: String },
+    /// Manage execution profiles.
+    Profile {
+        #[command(subcommand)]
+        action: ProfileCommands,
+    },
+    /// Manage per-project destination approvals.
+    Destination {
+        #[command(subcommand)]
+        action: DestinationCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProfileCommands {
+    /// Create or update a profile; identical settings keep the active revision.
+    Put {
+        profile: String,
+        /// Adapter kind, for example `cli:codex`.
+        #[arg(long)]
+        adapter: String,
+        #[arg(long)]
+        display_name: Option<String>,
+        #[arg(long)]
+        role: Option<String>,
+        #[arg(long)]
+        connection: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        budget_scope: Option<String>,
+        /// Per-attempt timeout in milliseconds.
+        #[arg(long)]
+        timeout_ms: Option<i64>,
+        #[arg(long)]
+        disabled: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum DestinationCommands {
+    /// Approve or revoke one destination for one project.
+    Set {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        destination: String,
+        #[arg(long, conflicts_with = "revoke", required_unless_present = "revoke")]
+        approve: bool,
+        #[arg(long)]
+        revoke: bool,
+        #[arg(long)]
+        note: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -178,6 +231,59 @@ async fn main() -> ExitCode {
         Commands::Execution { action } => match action {
             ExecutionCommands::Probe { profile } => {
                 run_execution_probe(cli.data_dir.as_deref(), &profile).await
+            }
+            ExecutionCommands::Profile {
+                action:
+                    ProfileCommands::Put {
+                        profile,
+                        adapter,
+                        display_name,
+                        role,
+                        connection,
+                        model,
+                        budget_scope,
+                        timeout_ms,
+                        disabled,
+                    },
+            } => match apollo_core::execution::AdapterKind::parse(&adapter) {
+                None => {
+                    eprintln!("invalid_request: unknown adapter kind");
+                    Ok(ExitCode::from(2))
+                }
+                Some(adapter_kind) => {
+                    let req = apollo_core::execution::PutExecutionProfile {
+                        adapter_kind,
+                        display_name,
+                        role_label: role,
+                        connection_id: connection,
+                        requested_model: model,
+                        budget_scope,
+                        bounds: timeout_ms.map(|timeout_ms| {
+                            apollo_core::execution::ProfileBounds {
+                                timeout_ms,
+                                ..Default::default()
+                            }
+                        }),
+                        enabled: Some(!disabled),
+                    };
+                    run_profile_put(cli.data_dir.as_deref(), &profile, &req).await
+                }
+            },
+            ExecutionCommands::Destination {
+                action:
+                    DestinationCommands::Set {
+                        project,
+                        destination,
+                        approve,
+                        revoke: _,
+                        note,
+                    },
+            } => {
+                let req = apollo_core::execution::PutDestinationApproval {
+                    approved: approve,
+                    data_controls_note: note,
+                };
+                run_destination_set(cli.data_dir.as_deref(), &project, &destination, &req).await
             }
         },
         Commands::Show { run } => run_show(cli.data_dir.as_deref(), run).await,
@@ -350,6 +456,46 @@ async fn run_execution_probe(
         Err(code) => return Ok(code),
     };
     match client.probe_profile(profile).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_profile_put(
+    data_dir: Option<&std::path::Path>,
+    profile: &str,
+    req: &apollo_core::execution::PutExecutionProfile,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.put_execution_profile(profile, req).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_destination_set(
+    data_dir: Option<&std::path::Path>,
+    project: &str,
+    destination: &str,
+    req: &apollo_core::execution::PutDestinationApproval,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client
+        .set_destination_approval(project, destination, req)
+        .await
+    {
         Ok(env) => {
             println!("{}", serde_json::to_string(&env)?);
             Ok(ExitCode::SUCCESS)
