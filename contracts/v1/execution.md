@@ -1,16 +1,16 @@
 # Shared Execution Contract (v1.1 Draft — X1.1)
 
-Status: **Revised candidate for X1.1 freeze** (pending coordinator and independent Opus review).
+Status: **Freeze-ready candidate for X1.1** (revises `85007a0` to resolve Opus B1–B6 and coordinator schema findings).
 
 This contract defines one service-owned execution boundary for installed CLI agents (`cli:codex`, `cli:agy`, `cli:claude`) and cloud API adapters (`cloud:openai`, `cloud:gemini`, `cloud:deepseek`), while preserving full backward compatibility with the frozen Core v1.0 deterministic workflow ([api-cli.md](api-cli.md), [runs.md](runs.md), [outcomes.md](outcomes.md)).
 
-Draft wire schemas and positive/negative examples live in [execution.draft.schema.json](execution.draft.schema.json) and [execution.draft.examples.json](execution.draft.examples.json), verified independently by `scripts/verify_execution_contract.py` against both the draft schema and the frozen `contracts/v1/core.schema.json`. Active Core v1.0 schemas and Rust round-trips remain unchanged until C6.2 implementation.
+Draft wire schemas and positive/negative examples live in [execution.draft.schema.json](execution.draft.schema.json) and [execution.draft.examples.json](execution.draft.examples.json), verified independently by `scripts/verify_execution_contract.py` against both the strict v1.1 draft schema and v1.0 projections on frozen `contracts/v1/core.schema.json`. Active Core v1.0 schemas and Rust round-trips remain unchanged until C6.2 implementation.
 
-## 1. Execution Model, Protocol Negotiation, and Compatibility
+## 1. Execution Model, Protocol Negotiation, and Identity
 
 ### 1.1 Service Ownership and Adapter Boundaries
 
-- `apollo-service` owns execution profiles, project destination approvals, private credential resolution, readiness probes, usage reservation and reconciliation, Windows process supervision, cloud HTTPS transport, independent comparison verification, and report publication.
+- `apollo-service` owns execution profiles, cloud connections, budget scopes, project destination approvals, private credential resolution, readiness probes, usage reservation and reconciliation, Windows process supervision, cloud HTTPS transport, independent comparison verification, and report publication.
 - CLI and Desktop clients call the same authenticated loopback API.
 - Vendor-specific wire formats remain strictly inside their adapter implementations. Neither `apollo-core` domain types nor the Apollo HTTP/SSE wire expose raw vendor payloads.
 - Protocol evolution is additive under `protocol_version: { "major": 1, "minor": 1 }`.
@@ -21,15 +21,20 @@ Draft wire schemas and positive/negative examples live in [execution.draft.schem
 | --- | --- | --- |
 | `GET /v1/capabilities` | Retains frozen v1.0 feature map (`status`, `capabilities`). | Adds `execution_selection: true` and `execution_readiness: true`. |
 | `POST /v1/tasks` | Rejects `execution` (`400 invalid_request`). Omitted `execution` runs the deterministic workflow identically to C0–C5.2. | Accepts optional `execution: ExecutionSelection`. Omitted `execution` runs the deterministic workflow identically to v1.0. Explicit `execution: null` is rejected (`400 invalid_request`). |
-| `GET /v1/runs/{run_id}` & `POST /v1/runs/{run_id}/stop` | Returns the exact frozen v1.0 `Snapshot` shape (omitting v1.1-only fields) for both legacy and selected runs, satisfying `core.schema.json#/$defs/Snapshot`. | Returns `SnapshotV11` with one authoritative `execution: ExecutionReceipt \| null` field (`null` for legacy/deterministic runs). `Outcome` remains unchanged (`core.schema.json#/$defs/Outcome`). |
-| `GET /v1/runs/{run_id}/events?after=N` | **Unchanged durable vocabulary**: emits only the 6 frozen Core v1.0 `Event.type` values (`admitted`, `state_changed`, `cancel_requested`, `decision_requested`, `decision_resolved`, `settled`) with contiguous gapless `seq >= 1` through `settled`. | Same 6 durable `Event.type` values. No new durable event types are added in the initial v1.1 slice; execution binding and reconciled usage are read from versioned `SnapshotV11`. |
+| `GET /v1/runs/{run_id}` & `POST /v1/runs/{run_id}/stop` | Returns the **v1.0 projection** (exact frozen `core.schema.json#/$defs/Snapshot`, omitting v1.1-only `execution`) for both legacy and selected runs. | Returns `SnapshotV11` with **required** `execution: ExecutionReceipt \| null` (`null` for legacy or omitted-selection deterministic runs). `Outcome` remains unchanged (`core.schema.json#/$defs/Outcome`). |
+| `GET /v1/runs/{run_id}/events?after=N` | **Unchanged durable vocabulary**: emits only the 6 frozen Core v1.0 `Event.type` values (`admitted`, `state_changed`, `cancel_requested`, `decision_requested`, `decision_resolved`, `settled`) with contiguous gapless `seq >= 1` through `settled`. | Same 6 durable `Event.type` values. Execution binding and reconciled usage are read from versioned `SnapshotV11`. |
 | `POST /v1/runs/{run_id}/retry` | Allowed for legacy/deterministic runs. Rejects retry of a profile-selected run with `409 capability_unavailable` (requires `1.1`). | Allowed for both legacy and selected runs subject to Section 1.5 material-binding rules. |
 
-Keeping the durable `Event.type` vocabulary unchanged ensures a v1.0 `watch` stream on a selected run never encounters unknown event types, sequence holes, or broken resume/terminal cursors.
+### 1.3 Connections, Budget Scopes, Execution Profiles, and Revisions
 
-### 1.3 Execution Profiles, Revisions, and Attempt Pinning
+Apollo separates **budget ownership**, **cloud connection identity**, and **profile configuration**:
 
-An **ExecutionProfile** is a durable, service-managed configuration record:
+1. **BudgetScope** (durable, service-owned): `{ budget_scope, revision, max_concurrency, period_token_cap, period_cost_micros_usd_cap, period_request_cap }`. Owns the authoritative shared period caps and shared concurrency limit across all profiles/revisions targeting that scope.
+2. **Connection** (durable, operator-declared for `cloud:*`): `{ connection_id, destination_id, budget_scope, credential_revision, credential_configured }`.
+   - `connection_id` is a stable operator-declared identity representing one vendor account/billing relationship and owning its `budget_scope`.
+   - Private credential storage (`credential_binding_id`, secret payload) stays strictly service-private and is versioned under `credential_revision`.
+   - **Key rotation vs account rebinding**: Rotating a credential within the same `connection_id` increments `credential_revision` while preserving `connection_id` and `budget_scope` (no budget reset; unpinned retry remains allowed). Rebinding a profile to a different `connection_id` is a material change (`409 execution_binding_changed` on retry) and binds to the new connection's `budget_scope`. Because Apollo cannot prove offline that two rotated keys belong to the same vendor account, account sameness across rotation is the operator's assertion; provider-side account verification is deferred to `C5.3a`, `C5.4`, and `C5.5`.
+3. **ExecutionProfile** (durable, service-managed):
 
 | Field | Wire Visibility | Semantics |
 | --- | --- | --- |
@@ -39,13 +44,13 @@ An **ExecutionProfile** is a durable, service-managed configuration record:
 | `role_label` | Public | Informational label (`coder`, `researcher`, `reviewer`, `general`; non-material). Does not widen grants or alter the comparison verifier in v1.0.0. |
 | `adapter_kind` | Public (Material) | One of `cli:codex`, `cli:agy`, `cli:claude`, `cloud:openai`, `cloud:gemini`, `cloud:deepseek`. |
 | `destination_id` | Public (Material) | Canonical external vendor destination identifier (Section 2.1). |
+| `connection_id` | Public (Material) | Required stable `OpaqueId` for `cloud:*`; `null` for `cli:*`. |
 | `requested_model` | Public (Material) | Explicit model/snapshot for cloud adapters; nullable for CLI default. |
-| `credential_configured` | Public | Boolean indicating whether the service's private credential binding is present (always `false` for host-signed-in CLIs). |
-| `credential_binding_id` | **Service-private** | Internal opaque reference/hash to the secret store target. Never exposed on HTTP/SSE, CLI JSON, SQLite logs, or snapshots. |
+| `credential_configured` | Public | Boolean indicating whether the private credential for `connection_id` is present (`false` for host-signed-in CLIs). |
+| `budget_scope` | Public | Reference to the owning `BudgetScope` (`connection_id`'s scope for cloud; `cli:<adapter_kind>` for CLI). |
 | `tool_policy` | Public (Material) | Must be `"disabled"` for the v1.0.0 comparison workflow. |
-| `budget_scope` | Public | Immutable budget owner key shared across profiles/revisions targeting the same paid connection or CLI subscription (Section 3.3). |
-| `caps` | Public | Local admission bounds (`timeout_ms`, `max_concurrency`, optional token/cost/request caps). |
-| `enabled` | Public | Administrative toggle; disabled profiles reject new admissions. |
+| `bounds` | Public | Per-attempt bounds (`timeout_ms`, optional `max_output_tokens`) and optional **tightening-only** profile `sub_caps` (`max_concurrency`, `period_token_cap`, `period_cost_micros_usd_cap`, `period_request_cap`). Profile sub-caps can only tighten, never widen, the owning `BudgetScope`. |
+| `enabled` | Public | Administrative toggle; disabled profiles reject new admissions and pre-dispatch commits. |
 
 When submitting with selection under `1.1`, the caller passes:
 
@@ -59,182 +64,197 @@ When submitting with selection under `1.1`, the caller passes:
 - If `profile_revision` is supplied, admission requires the profile's current active revision to equal it (`409 profile_revision_mismatch` otherwise).
 - If `profile_revision` is omitted, admission resolves the profile's current active revision inside the admission transaction and pins it to the attempt.
 
-### 1.4 Requested vs Resolved Identity
+### 1.4 Attempt Receipt, Requested vs Resolved Identity, and CLI Account Identity
 
-Each selected attempt (`run_id`) immutably pins one authoritative `ExecutionReceipt` on `SnapshotV11.execution`:
+Each selected attempt (`run_id`) immutably pins one authoritative, strict (`additionalProperties: false`) `ExecutionReceipt` at `SnapshotV11.execution`:
 
-1. **`requested`**: Captured atomically at admission from the resolved profile revision: `{ profile_id, profile_revision, adapter_kind, destination_id, model }`.
-2. **`resolved`**: Captured from actual adapter execution evidence: `{ adapter_kind, adapter_version, destination_id, endpoint, model, model_version, unknown_fields[] }`.
+- **Top-level receipt fields**: `profile_id`, `profile_revision`, `budget_scope`, `account_identity`, `requested`, `resolved`, `pinned_inputs[]`, `controls`, `usage`, `provider_request_id`.
+- **`requested`**: Captured atomically at admission from the resolved profile revision: `{ adapter_kind, destination_id, connection_id, model }`.
+- **`resolved`**: Captured from actual adapter execution evidence: `{ adapter_kind, adapter_version, destination_id, endpoint, model, model_version, unknown_fields[] }`.
+- **`account_identity`**: `{ status: "verified" | "unknown", fingerprint: string | null }` (for `verified`, `fingerprint` is a non-null opaque non-secret hash; for `unknown`, `fingerprint` is `null`).
+  - For CLI adapters, populated from the `ReadinessRecord` at admission and rechecked at dispatch and retry.
+  - For cloud adapters, `status: "unknown"` until a provider gate qualifies verified account identity (cloud continuity relies on operator-declared `connection_id`).
+  - **Account continuity rule**: If an attempt's pinned `account_identity.status == "verified"`, both the `may_dispatch` commit and `retry` MUST fail closed with `execution_binding_changed` on a `fingerprint` mismatch **or** on a drop from `"verified"` to `"unknown"` (loss of a previously verified binding). When `status == "unknown"`, the receipt records it as unknown; an unknown identity does **not** establish account continuity. Actual read-only CLI account-fingerprint probes are deferred to `X1.2–X1.4`.
 
-**No-fabrication rule**: The runtime MUST NOT copy `requested.model` into `resolved.model` or invent `model_version` / `adapter_version`. Any unreported field MUST be `null` with its field name recorded in `unknown_fields`.
+**No-fabrication rule**: The runtime MUST NOT copy `requested.model` into `resolved.model` or invent `model_version`, `adapter_version`, or `account_identity.fingerprint`. Unreported fields MUST be `null` and listed in `unknown_fields` (or `status: "unknown"` for account identity).
 
 ### 1.5 Idempotency, Retry, Restart, and Reconnect
 
 - **Submit idempotency**: Canonical semantic payload for `POST /v1/tasks` is `(project_id, goal, source_ids[], execution)` where `execution` is canonicalized as `null` when omitted or `{ profile_id, profile_revision: <explicit integer or null> }`.
   - Replaying the same `Idempotency-Key` with an equivalent semantic payload **after** a profile edit returns the original `Admission` receipt (`replayed: true`) pointing to the original `task_id` and `run_id` (which stays pinned to its original `profile_revision`).
   - Reusing an `Idempotency-Key` with a different `profile_id`, a different explicit `profile_revision`, or switching between omitted and explicit `execution` returns `409 idempotency_conflict`.
-- **Reconnect**: Always reopens the exact `run_id` and its immutable pinned `ExecutionReceipt` (or v1.0 `Snapshot` when negotiated at `1.0`).
+- **Reconnect**: Always reopens the exact `run_id` and its immutable pinned `ExecutionReceipt` (or the v1.0 projection when negotiated at `1.0`).
 - **Retry (`POST /v1/runs/{run_id}/retry`)**:
-  - Preserves the task's original execution binding; a profile edit MUST NOT silently retarget a retry to a different vendor, destination, credential binding, model, or tool policy.
-  - **Material binding fields**: `(adapter_kind, destination_id, requested_model, credential_binding_id, tool_policy)`.
+  - Preserves the task's original execution binding; a profile edit or CLI account switch MUST NOT silently retarget a retry.
+  - **Material binding**: `(adapter_kind, destination_id, connection_id, requested_model, tool_policy)` plus verified `account_identity.fingerprint` when previously `"verified"`.
+  - Routine key rotation within the same `connection_id` (incrementing `credential_revision`) does **not** alter the material binding.
   - If the original submit pinned an explicit `profile_revision`, retry requires `active_revision == pinned_revision` (else `409 profile_revision_mismatch`).
-  - If the original submit omitted `profile_revision`, retry compares the profile's current active revision against the prior attempt's pinned material binding:
-    - If materially equivalent (e.g., only `display_name`, `role_label`, or `caps` changed): retry rechecks current grants, destination approval, readiness, and caps, and pins the active `profile_revision` to the new attempt.
-    - If ANY material field changed: retry fails closed with `409 execution_binding_changed`, requiring a new explicit `submit`.
+  - If the original submit omitted `profile_revision`, retry checks material binding equality against the prior attempt:
+    - If materially equivalent (e.g., only `display_name`, `role_label`, `bounds`, or `credential_revision` within the same `connection_id` changed): retry rechecks current grants, destination approval, readiness, account identity, and budget-scope/sub-cap headroom, and pins the active `profile_revision` to the new attempt.
+    - If ANY material field changed (including `connection_id` rebinding, CLI `account_identity` mismatch, or loss of a previously verified CLI account identity): retry fails closed with `409 execution_binding_changed` and requires a new explicit `submit`.
   - Idempotent replay of an already-committed `retry` with its original `Idempotency-Key` returns the original `Admission` receipt (`replayed: true`) per [runs.md](runs.md#identity-and-admission).
 
 ### 1.6 Shared Cloud Behavior and Provider-Specific Evidence
 
-All cloud adapters share one service-owned HTTPS execution pipeline:
-- Direct TLS 1.2+ with proxies, redirects, and automatic transport retries disabled.
-- Run-scoped credential lookup immediately before request send; zero persistence to SQLite, discovery, events, artifacts, or logs.
-- Bounded request payload containing only the authorized goal and pinned source snapshots, bounded output limit, wall-clock timeout, and immediate transport teardown on `Stop`.
-- Fail-closed parsing: non-2xx responses, tool calls, refusals, malformed or duplicate-key JSON, schema violations, or failed independent comparison checks publish zero reports.
+All cloud adapters share one service-owned HTTPS execution pipeline: direct TLS 1.2+ with proxies, redirects, and automatic transport retries disabled; run-scoped credential lookup immediately before send with zero secret persistence; bounded payload containing only the authorized goal and pinned source snapshots; bounded output limit and wall-clock timeout; immediate local socket teardown on `Stop`; and fail-closed parsing (non-2xx, tool calls, refusals, malformed or duplicate-key JSON, schema violations, or failed independent checks publish zero reports).
 
-Exact request/response transport payloads, credential store integration, and live smoke tuning are owned by their implementation gates (`C5.3a`, `C5.4`, `C5.5`). Each cloud adapter MUST record its provider-specific evidence:
+Exact request/response transport payloads, credential-store integration, rate-table versioning, and provider account verification are owned by `C5.3a`, `C5.4`, and `C5.5`. Provider evidence requirements:
+- **`cloud:openai`** (`openai.api.responses`): Dated immutable snapshot pinning, strict JSON Schema output, provider tools disabled; record response ID, confirmed model snapshot, and token usage breakdown.
+- **`cloud:gemini`** (`google.gemini.api`): Distinct from `agy` CLI and `gemini` CLI; API-key header auth (never URL query string); record returned `modelVersion` (or mark `model_version` unknown for rolling aliases) and `usageMetadata` token counts.
+- **`cloud:deepseek`** (`deepseek.api.chat`): Prompt-guided JSON mode requires strict local JSON Schema validation and rejection of whitespace-only fallback responses; record response ID, returned `model`, optional `system_fingerprint`, and prompt/completion/cache token counts.
 
-| Adapter | Canonical Destination | Required Evidence & Caveats |
-| --- | --- | --- |
-| `cloud:openai` | `openai.api.responses` | Dated immutable snapshot pinning (e.g. `gpt-5.4-mini-2026-03-17`); strict JSON Schema output and provider tools disabled; record response ID, confirmed model snapshot, and token usage breakdown. |
-| `cloud:gemini` | `google.gemini.api` | Distinct from `agy` CLI and `gemini` CLI. Uses API-key header auth (never URL query string); record returned `modelVersion` (or mark `model_version` unknown for rolling aliases) and `usageMetadata` token counts. |
-| `cloud:deepseek` | `deepseek.api.chat` | Prompt-guided JSON mode requires strict local JSON Schema validation and rejection of whitespace-only fallback responses; record response ID, returned `model`, optional `system_fingerprint`, and prompt/completion/cache token counts. |
-
-## 2. Authority, Readiness, Destinations, and Rejections
+## 2. Authority, Readiness, Dispatch Linearization, and Rejections
 
 ### 2.1 Project Grants and Approved Destinations
 
 - Both cloud APIs and CLI agents transmit prompt and pinned source bytes to external vendor infrastructure. Every non-deterministic adapter requires an explicit per-project destination approval `(project_id, destination_id)`.
 - Canonical `destination_id` values: `local.deterministic`, `openai.api.responses`, `openai.codex.cloud`, `google.antigravity.cloudcode`, `google.gemini.api`, `anthropic.claude.code`, `deepseek.api.chat`.
-- Destination approval records carry `{ project_id, destination_id, approved, approved_revision, updated_at, data_controls_note }`. Revoking an approval blocks new admissions, retries, and queued dispatches immediately.
+- Destination approval records carry `{ project_id, destination_id, approved, approved_revision, updated_at, data_controls_note }`. Revoking an approval blocks new admissions, retries, and pre-`may_dispatch` dispatches immediately.
 
-### 2.2 Readiness Probing vs Admission and Dispatch Boundaries
+### 2.2 Readiness Probing, Admission, and Single-Transaction Dispatch Linearization
 
-Apollo separates **readiness probing**, **admission**, and **execution dispatch** into three strict boundaries:
+Apollo enforces three strictly separated boundaries:
 
 1. **Authorized Readiness Refresh (Explicit Probe)**:
-   - Triggered separately from run submission (e.g. `POST /v1/execution/profiles/{profile_id}/probe` / `apollo execution probe PROFILE`).
-   - Receives **zero** project IDs, **zero** source IDs, and **zero** user inputs.
-   - For CLIs, runs read-only version/capability/sign-in probes against the verified executable and records a durable **ReadinessRecord** bound to `{ profile_id, executable_path_hash, executable_version, config_fingerprint, capability_state, sign_in_state, required_controls, checked_at, expires_at }`.
-   - For cloud profiles, checks local private credential presence without making a live provider prompt or network call.
+   - Triggered separately from run submission (`POST /v1/execution/profiles/{profile_id}/probe` / `apollo execution probe PROFILE`).
+   - Takes **zero** project IDs, **zero** source IDs, and **zero** user inputs.
+   - Records a durable `ReadinessRecord` bound to `{ profile_id, executable_path_hash, executable_version, config_fingerprint, account_identity, capability_state, sign_in_state, required_controls, checked_at, expires_at }`. Cloud probes check local private credential presence only (zero live provider calls).
 2. **Admission (`POST /v1/tasks` / `POST /v1/runs/{run_id}/retry`)**:
-   - **Never spawns a CLI process and never opens an outbound network connection**, even for sign-in or capability checks.
-   - Consumes the service's current local `ReadinessRecord`. If missing (`readiness_unknown`) or expired / executable fingerprint drifted (`readiness_stale`), admission fails closed immediately with zero side effects.
-   - Validates in strict order: (1) loopback auth & protocol version, (2) strict JSON & idempotency lookup, (3) active project & source read grants, (4) profile existence, enabled state, and revision/material-binding check, (5) project destination approval, (6) local `ReadinessRecord` freshness, capability readiness, required control verification, and sign-in state, (7) local concurrency & durable usage reservation.
-3. **Dispatch (Worker Transition from `queued` to External Effect)**:
-   - Immediately before materializing per-run inputs or persisting `may_dispatch`, the service rechecks: active project/source grants, active `(project_id, destination_id)` approval, and current `ReadinessRecord` validity (still fresh, executable fingerprint unchanged).
-   - If any check fails before `may_dispatch`, the run settles as `failed` (`grant_revoked`, `destination_not_approved`, `readiness_stale`, or `not_signed_in`), releases its usage reservation (`status: "released"`), and executes **zero** spawns, **zero** temp-dir/input handoffs, and **zero** outbound requests.
-
-**Zero-effect invariant**: Any rejection at admission (steps 1–7) or pre-dispatch MUST execute **0 execution subprocess spawns**, **0 per-run working directory or prompt-file writes**, **0 source byte handoffs**, **0 outbound network requests**, and **0 usage charges**.
+   - **Never spawns a CLI process and never opens an outbound network connection.**
+   - Consumes the service's current local `ReadinessRecord`. Cold (`readiness_unknown`) or expired/drifted (`readiness_stale`) readiness fails closed with zero side effects.
+   - Validates in strict order: (1) loopback auth & protocol version, (2) strict JSON & idempotency lookup, (3) active project & source read grants, (4) profile existence, `enabled == true`, and revision/material-binding check, (5) project destination approval, (6) local `ReadinessRecord` freshness, capability readiness, required control verification, and sign-in state, (7) `BudgetScope` (and optional profile `sub_caps`) concurrency and usage reservation.
+3. **Single-Transaction Pre-Dispatch Linearization (`may_dispatch`)**:
+   - Grant revocation, destination revocation, Stop, profile disablement, and readiness invalidation are all serialized SQLite writer transactions.
+   - The pre-dispatch authority check and the durable `may_dispatch` journal marker MUST commit in **one single SQLite writer transaction**. Inside that transaction, re-read: `cancel_requested` (Stop flag), active project & source read grants, active `(project_id, destination_id)` approval, profile `enabled == true`, and `ReadinessRecord` validity (fresh, same executable fingerprint, and matching verified `account_identity` if previously verified).
+   - That transaction commits **exactly one** of two mutually exclusive outcomes:
+     - **Authorize dispatch**: write `may_dispatch`, transition to `running`, and keep the usage reservation `reserved`; OR
+     - **Deny before dispatch**: settle the run immediately as `cancelled` (`stop_requested`) or `failed` (`grant_revoked`, `destination_not_approved`, `profile_disabled`, `readiness_stale`, `not_signed_in`, or `execution_binding_changed`) and mark the reservation `released`.
+   - **Before `may_dispatch` commits**: strict zero-effect guarantee — **0** subprocess spawns, **0** outbound network requests, **0** per-run working directory or prompt-file writes, and **0** usage charges.
+   - **After `may_dispatch` commits**:
+     - Per-run inputs are materialized **only after** `may_dispatch` commits, strictly from the already-pinned immutable `source_snapshot` bytes (requiring no further source grant read). Any partial per-run working directory is removed on the failure path and on startup recovery.
+     - Dispatch is authorized and an external effect may already have occurred. A subsequent `Stop` requests process-tree or local socket teardown and settles `cancelled` (`stop_requested`). A subsequent grant or destination revocation also requests teardown and settles `failed` (`grant_revoked` or `destination_not_approved`). Local teardown cannot undo input bytes or spend already transmitted to a vendor.
+     - **No automatic repeat**: once `may_dispatch` is persisted for a `run_id`, Apollo MUST NEVER automatically spawn or send a second time.
+     - **Optional `dispatch_aborted` refinement**: if the worker positively observes that no external effect started (e.g., pending cancel observed before process creation, definitive process-creation failure, or missing cloud credential before socket connect), it may commit `dispatch_aborted`, clean up any partial per-run files, and release the reservation (`released`). Without `dispatch_aborted`, recovery treats the attempt conservatively (Section 3.2).
+     - **Publication cutoff remains separate**: Core's verified report publication cutoff (`outcomes.md#publication-and-recovery`) independently governs final report visibility.
 
 ### 2.3 Typed Rejection Mapping (HTTP, Run Outcome, and CLI Exit Codes)
 
-Active Core v1.0 error codes and CLI exits ([api-cli.md](api-cli.md#cli-exits)) remain unchanged. C6.2 MUST map all new v1.1 codes explicitly in the CLI so policy denials never fall through to exit `3` (transport/service unavailable):
+Active Core v1.0 error codes and CLI exits ([api-cli.md](api-cli.md#cli-exits)) remain unchanged. C6.2 MUST map every new v1.1 code explicitly in `apps/cli/src/main.rs::map_client_error` so policy denials never fall through to exit `3`:
 
 | Condition | Phase | HTTP Status & Code (or Run Outcome) | CLI Exit | Decision? | Effects Permitted |
 | --- | --- | --- | --- | --- | --- |
 | Unknown field / `execution: null` / bad ID | Pre-admission | `400 invalid_request` | `2` | No | None |
 | Same key, changed `execution` or inputs | Pre-admission | `409 idempotency_conflict` | `5` | No | None |
-| Project/source grant missing or revoked | Pre-admission / Pre-dispatch | `403 grant_revoked` (or `failed: grant_revoked`) | `4` (or `7` on `wait`) | No | None before admission; no publication after revocation |
-| `(project_id, destination_id)` not approved | Pre-admission / Pre-dispatch | `403 destination_not_approved` (or `failed: destination_not_approved`) | `4` (or `7` on `wait`) | No | **Zero** |
-| CLI signed out or cloud credential missing | Pre-admission / Pre-dispatch | `409 not_signed_in` (or `failed: not_signed_in`) | `4` (or `7` on `wait`) | No | **Zero** |
-| CLI sign-in status unknown | Pre-admission | `409 auth_status_unknown` | `4` | No | **Zero** |
-| Profile does not exist | Pre-admission | `404 profile_not_found` | `5` | No | **Zero** |
-| Profile disabled | Pre-admission | `409 profile_disabled` | `5` | No | **Zero** |
-| Pinned `profile_revision` mismatch | Pre-admission | `409 profile_revision_mismatch` | `5` | No | **Zero** |
-| Retry profile material binding changed | Pre-admission | `409 execution_binding_changed` | `5` | No | **Zero** |
-| Readiness never probed | Pre-admission | `409 readiness_unknown` | `5` | No | **Zero** |
-| Readiness expired or binary/config drifted | Pre-admission / Pre-dispatch | `409 readiness_stale` (or `failed: readiness_stale`) | `5` (or `7` on `wait`) | No | **Zero** |
-| Adapter missing, incompatible, or degraded | Pre-admission | `409 capability_unavailable` | `5` | No | **Zero** |
-| Required safety control unproven/unsupported | Pre-admission | `409 control_unverified` | `5` | No | **Zero** |
-| Local usage cap exceeded | Pre-admission | `409 usage_cap_reached` | `5` | No | **Zero** |
-| Concurrency limit reached | Pre-admission | `409 concurrency_limit_reached` | `5` | No | **Zero** |
+| Project/source grant missing or revoked | Pre-admission / `may_dispatch` | `403 grant_revoked` (or `failed: grant_revoked`) | `4` (or `7` on `wait`) | No | Zero before `may_dispatch`; teardown after; no publication |
+| `(project_id, destination_id)` not approved | Pre-admission / `may_dispatch` | `403 destination_not_approved` (or `failed: destination_not_approved`) | `4` (or `7` on `wait`) | No | Zero before `may_dispatch`; teardown after |
+| CLI signed out or cloud credential missing | Pre-admission / `may_dispatch` | `409 not_signed_in` (or `failed: not_signed_in`) | `4` (or `7` on `wait`) | No | Zero |
+| CLI sign-in status unknown | Pre-admission | `409 auth_status_unknown` | `4` | No | Zero |
+| Profile does not exist | Pre-admission | `404 profile_not_found` | `5` | No | Zero |
+| Profile disabled | Pre-admission / `may_dispatch` | `409 profile_disabled` (or `failed: profile_disabled`) | `5` (or `7` on `wait`) | No | Zero |
+| Pinned `profile_revision` mismatch | Pre-admission | `409 profile_revision_mismatch` | `5` | No | Zero |
+| Material binding or CLI account changed | Pre-admission / `may_dispatch` | `409 execution_binding_changed` (or `failed: execution_binding_changed`) | `5` (or `7` on `wait`) | No | Zero |
+| Readiness never probed | Pre-admission | `409 readiness_unknown` | `5` | No | Zero |
+| Readiness expired or binary/config drifted | Pre-admission / `may_dispatch` | `409 readiness_stale` (or `failed: readiness_stale`) | `5` (or `7` on `wait`) | No | Zero |
+| Adapter missing, incompatible, or degraded | Pre-admission | `409 capability_unavailable` | `5` | No | Zero |
+| Required safety control unproven/unsupported | Pre-admission | `409 control_unverified` | `5` | No | Zero |
+| Local budget-scope or sub-cap exceeded | Pre-admission | `409 usage_cap_reached` | `5` | No | Zero |
+| Budget-scope or sub-cap concurrency reached | Pre-admission | `409 concurrency_limit_reached` | `5` | No | Zero |
 | Wall-clock execution timeout exceeded | Post-dispatch | Run `failed`, `reason: "execution_timeout"` | `7` (`wait`) | No | Tree/socket torn down; 0 reports |
 | Caller `Stop` wins before receipt commit | Post-admission | Run `cancelled`, `reason: "stop_requested"` | `8` (`wait`) | No | Tree/socket torn down; 0 reports |
 | Tool call / refusal / malformed output | Post-dispatch | Run `failed`, `reason: "tool_call_rejected"` or `"output_invalid"` | `7` (`wait`) | No | 0 reports; redacted failure evidence |
 | Upstream provider/transport error | Post-dispatch | Run `failed`, `reason: "provider_error"` | `7` (`wait`) | No | 0 reports; redacted error code |
 | Independent comparison check failed | Verifying | Run `failed`, `reason: "check_failed"` | `7` (`wait`) | No | 0 reports; exact check evidence |
-| Crash after `may_dispatch` or ambiguous effect | Recovery | Run `interrupted`, `reason: "service_restarted"` or `"reconciliation_required"` | `9` (`wait`) | No | Orphan check; conservative usage; 0 reports |
+| Crash after `may_dispatch` (effect resolved) | Recovery | Run `interrupted`, `reason: "service_restarted"`, `reconciliation_required: false` | `9` (`wait`) | No | Process/socket absent; slot freed; retry allowed |
+| Crash after `may_dispatch` (effect unresolved) | Recovery | Run `interrupted`, `reason: "service_restarted"`, `reconciliation_required: true` | `9` (`wait`) | No | Slot held; retry blocked (`409 reconciliation_required`) |
 
 ### 2.4 Client Visibility and Redaction
 
-- **Observable by CLI and Desktop**: `profile_id`, `profile_revision`, `display_name`, `role_label`, `adapter_kind`, `adapter_version`, `destination_id`, `budget_scope`, `requested` and `resolved` identity (with `unknown_fields`), `credential_configured` (boolean only), `capability_state`, `sign_in_state`, `required_controls`, readiness freshness timestamps, `UsageReceipt`, `Check` outcomes, `ArtifactRef`, `EvidenceRef`, and redacted diagnostic codes.
+- **Observable by CLI and Desktop**: `profile_id`, `profile_revision`, `display_name`, `role_label`, `adapter_kind`, `adapter_version`, `destination_id`, `connection_id`, `budget_scope`, `account_identity` (non-secret status/fingerprint), `requested` and `resolved` identity (with `unknown_fields`), `credential_configured` (boolean only), `capability_state`, `sign_in_state`, `required_controls`, readiness freshness timestamps, `UsageReceipt`, `Check` outcomes, `ArtifactRef`, `EvidenceRef`, and redacted diagnostic codes.
 - **Strictly private / redacted (never exposed on API, SSE, SQLite logs, or diagnostics)**: private credential store identifiers/paths (`credential_binding_id`), API keys, OAuth tokens, bearer credentials, cookies, auth headers, raw environment dumps, host paths outside authorized project scope, and global CLI config file contents.
 
-## 3. Receipts, Dispatch Recovery, and Usage Accounting
+## 3. Receipts, Recovery, and Usage Accounting
 
-### 3.1 Single Authoritative Attempt Receipt
+### 3.1 Single Authoritative Strict Receipt
 
-- `SnapshotV11.execution` is the **sole authoritative** location for `ExecutionReceipt` (never duplicated inside `Outcome`).
-- `ExecutionReceipt` binds `profile_id`, `profile_revision`, `budget_scope`, `requested`, `resolved` (with `unknown_fields[]`), `pinned_inputs[]` (matching the immutable `source_snapshot` `EvidenceRef`s), `controls`, `usage` (`UsageReceipt`), and nullable `provider_request_id`.
-- Verified reports (`ArtifactRef`) and evidence (`EvidenceRef`) remain immutable, content-addressed by SHA-256, and gated by `verify_staged_comparison` before publication.
+- `SnapshotV11.execution` is **required** on v1.1 snapshots (`null` when no profile was selected) and is the **sole authoritative** location for `ExecutionReceipt` (never duplicated on `Outcome`).
+- Both `ExecutionReceipt` and `UsageReceipt` enforce `additionalProperties: false` so internal or undeclared fields (such as `credential_binding_id`) cannot leak into public receipts.
 
-### 3.2 Dispatch Boundary and Restart Recovery (Aligned with Core Settlement)
+### 3.2 Restart Recovery, Durable Usage Observations, and Unresolved Effects
 
-External execution adds a durable **`may_dispatch`** journal marker committed in SQLite **immediately before** the first possible external effect (CLI process spawn or cloud socket send). Once `may_dispatch` is persisted for a `run_id`, restart recovery **MUST NEVER** automatically re-spawn the CLI or re-send the cloud request.
+On startup, before accepting mutations, recovery reconciles **usage** and **run state** cleanly without overriding Core's Stop/publication cutoff ([runs.md](runs.md#lifecycle-and-stop), [outcomes.md](outcomes.md#publication-and-recovery)):
 
-On startup, before accepting mutations, recovery classifies each nonterminal run by its durable boundary without overriding Core's Stop/publication cutoff ([runs.md](runs.md#lifecycle-and-stop), [outcomes.md](outcomes.md#publication-and-recovery)):
+1. **Usage settlement rule (independent of run state)**:
+   - If a durable usage observation exists for `(run_id, reservation_id)`, settle the ledger from that observation (`reconciled` or `reconciled_estimated`, charging the actual measured amount once) regardless of whether the run settles `running -> interrupted`, `verifying`, `cancelled`, or `succeeded`.
+   - If `dispatch_aborted` was committed (or `may_dispatch` was never committed and the run terminates before dispatch), mark the reservation `released` (0 charge).
+   - Otherwise (post-`may_dispatch` with no durable usage observation), settle as `reconciled_unknown` retaining the conservative reservation.
+2. **Run and concurrency-slot settlement by durable boundary**:
 
-| Durable Boundary at Crash | Run Settlement | Usage Ledger Settlement |
+| Durable Boundary at Crash | Process / Socket Classification | Run & Concurrency-Slot Settlement |
 | --- | --- | --- |
-| `queued` or `waiting_for_input` (no `may_dispatch`) | Preserved and recovered per `runs.md` (check decision expiry and persisted Stop; never blindly marked `interrupted`). | Reservation stays `reserved` if run continues; transitions to `released` if Stop/expiry settles the run before dispatch. |
-| `running` **before** `may_dispatch` | Guaranteed zero external effect. Settle as `cancelled` (if Stop won), `failed` (if authority gone), or `interrupted (service_restarted)`. | `released` (0 usage charged; concurrency slot freed). |
-| `running` **at/after** `may_dispatch`, before verified output | Confirm zero surviving CLI processes; forbid automatic repeat. Settle as `cancelled` (if Stop won) or `interrupted (service_restarted)`. | `reconciled_unknown` (conservative reservation retained; concurrency slot freed once process absence is confirmed). |
-| `verifying` / publication intent persisted | Follow `outcomes.md#publication-and-recovery` verbatim: if owned verified report bytes and passed checks are proven, grants hold, and Stop did not win → settle **`succeeded`** with the verified report; if ownership is ambiguous → `interrupted` (`reconciliation_required: true`); if Stop won → `cancelled`. | Reconcile from recorded adapter output (`reconciled` or `reconciled_estimated`), or `reconciled_unknown` if output usage was missing. External accounting NEVER overrides Core's publication/Stop cutoff. |
+| `queued` or `waiting_for_input` (no `may_dispatch`) | No external effect | Preserved and recovered per `runs.md` (check decision expiry and Stop; never blindly marked `interrupted`). Partial per-run dir does not exist. |
+| `running` before `may_dispatch` (or with `dispatch_aborted`) | Guaranteed zero external effect | Clean up any partial per-run dir; free concurrency slot; settle `cancelled` (Stop), `failed` (authority), or `interrupted (service_restarted, reconciliation_required: false)`. |
+| `running` at/after `may_dispatch`, **effect resolved** | CLI process absence positively confirmed; OR cloud local socket closed by crash/teardown (note: local socket closure does not prove remote provider did not complete, so usage stays conservative if unobserved) | Clean up partial per-run dir; **free concurrency slot**; forbid automatic repeat; settle `cancelled` (Stop) or `interrupted` (`reason: "service_restarted"`, `reconciliation_required: false`). Explicit `retry` is **allowed** with a fresh reservation. Recorded pre-`verifying` output stays evidence and is never published or re-dispatched automatically. |
+| `running` at/after `may_dispatch`, **effect unresolved** | CLI process absence **cannot** be confirmed (e.g., cleanup failure or escaped grandchild) | **Keep the `BudgetScope` concurrency slot**; settle `interrupted` (`reason: "service_restarted"`, `reconciliation_required: true`); **block retry** (`409 reconciliation_required`) until operator or later recovery proves process absence. |
+| `verifying` / publication intent persisted | Follow `outcomes.md#publication-and-recovery` verbatim | Proven owned verified report + active grants + no winning Stop → **`succeeded`**; ambiguous publication ownership → `interrupted` (`reconciliation_required: true`, retry blocked); Stop won → `cancelled`. External accounting never overrides Core's publication/Stop cutoff. |
 
 ### 3.3 Durable Usage Reservation, Budget Ownership, Caps, and Reconciliation
 
-Apollo separates **cloud metering** (`tokens_usd`) from **CLI subscription metering** (`cli_requests`) and defines usage caps as **local admission-control estimates**, not hard vendor-side enforcement guarantees:
+Apollo separates **cloud metering** (`tokens_usd`) from **CLI subscription metering** (`cli_requests`). Caps are **local admission-control estimates** that bound only usage originating from Apollo; they are not a provider billing limit, and other clients sharing the same API key or subscription are invisible to Apollo's ledger.
 
-| Accounting Dimension | Cloud APIs (`cloud:*`) | CLI Agents (`cli:*`) |
-| --- | --- | --- |
-| Budget owner (`budget_scope`) | Immutable key bound to `(destination_id, credential_binding_hash)` (or explicit shared `budget_id`), shared across profile revisions and aliases using the same paid account. | Immutable key `cli:<adapter_kind>` representing the host CLI subscription. |
-| Metered units | `tokens` (`input`, `output`, `cached`, `reasoning`, `total`) + `cost_micros_usd` (local rate table or provider-reported). | `requests` (`1` per attempt) + optional `tokens` / `quota_window_percent` when reported. |
-| Period pinning & rollover | `period_key` (UTC `YYYY-MM`) is pinned at reservation commit time. An in-flight attempt crossing UTC midnight/month rollover always reconciles against its pinned `period_key`. | Same: pinned `period_key` at reservation commit time. |
-| Pre-flight reservation | Conservative estimate (input token floor + `max_output_tokens`, and estimated `cost_micros_usd`). | `reserved.requests: 1` + 1 concurrency slot. |
-
-**Ledger invariants** (serialized inside the single SQLite writer):
-1. **Reserve**: Prior to admission/dispatch, verify `sum(active_reservations) + sum(settled_charges) + new_reservation <= cap` for `(budget_scope, period_key)`. Two concurrent attempts serialize in SQLite; the second sees the first's reservation and fails closed with `409 usage_cap_reached` or `409 concurrency_limit_reached`.
-2. **Actual measurement exceeds estimate**: When a cloud provider reports actual usage exceeding the conservative reservation, Apollo charges the **actual** reported measurement once (driving remaining headroom `<= 0`) and blocks all subsequent admissions for that `(budget_scope, period_key)` with `409 usage_cap_reached`.
-3. **Strict receipt invariants** (enforced in schema and runtime):
-   - `status == "reconciled"` or `measurement_status == "reported"` MUST carry a non-null `actual` object with non-null `total_tokens` (for `tokens_usd`) or non-null `requests` (for `cli_requests`).
-   - `status == "reserved"` or `status == "released"` MUST have `actual: null`.
-4. **Missing or partial usage**: Never treated as zero for cloud calls; settles as `reconciled_estimated` retaining the conservative reserved amount (`measurement_status: "missing" | "partial"`). For CLIs that omit token/quota data, settles `requests: 1` with `measurement_status: "unknown"` without blocking completion.
-5. **Duplicate or conflicting usage observations**: Keyed by `(run_id, reservation_id)`. Identical repeats are idempotent. Late or conflicting observations after settlement are appended to an audit log without double-counting or mutating the settled ledger total.
+- **Authoritative scope owner**: Shared period caps (`period_token_cap`, `period_cost_micros_usd_cap`, `period_request_cap`) and shared `max_concurrency` live on the durable `BudgetScope` record (`connection_id`'s scope for cloud; `cli:<adapter_kind>` for CLI). Profile `sub_caps` may only tighten, never widen, the owning `BudgetScope`. Lowering a cap affects only subsequent admissions and never revokes existing reservations.
+- **Period pinning & rollover**: `period_key` (UTC `YYYY-MM`) is pinned at reservation commit time. An in-flight attempt crossing a UTC period rollover always reconciles against its pinned `period_key`.
+- **Serialized admission check**: Inside the single SQLite writer transaction, admission checks BOTH:
+  1. `BudgetScope` active reservations + settled charges + new reservation <= scope cap (and active scope slots < scope `max_concurrency`); and
+  2. If profile `sub_caps` are set, that profile's own active reservations + settled charges + new reservation within the same `(budget_scope, period_key)` <= profile sub-cap (and active profile slots < profile `max_concurrency`).
+- **Actual > estimate**: When a provider reports actual usage exceeding the conservative reservation, Apollo charges the **actual** reported measurement once (driving remaining headroom `<= 0`) and blocks all subsequent admissions in that `(budget_scope, period_key)` with `409 usage_cap_reached`.
+- **Strict receipt invariants**:
+  - `status == "reconciled"` or `measurement_status == "reported"` MUST carry a non-null `actual` object with non-null `total_tokens` (`tokens_usd`) or non-null `requests` (`cli_requests`).
+  - `status == "reserved"` or `status == "released"` MUST have `actual: null`.
+- **Missing, partial, duplicate, or conflicting observations**: Missing/partial cloud usage settles as `reconciled_estimated` retaining the conservative reservation; CLI unknown token/quota settles `requests: 1` with `measurement_status: "unknown"` without blocking. Observations are keyed by `(run_id, reservation_id)`: identical repeats are idempotent, and late or conflicting observations after settlement are logged in an audit trail without double-counting or mutating settled totals.
 
 ## 4. Observable Windows CLI Supervision and Offline Acceptance Plan
 
 ### 4.1 Observable Isolation, Cleanup, and Boundary Honesty
 
-Exact Windows APIs, Job Object flags, and grace/kill timing constants are owned by `X1.2–X1.4` implementation gates. This contract freezes the **observable behavioral requirements** every Windows CLI adapter MUST prove before live qualification:
+Exact Windows APIs, Job Object flags, and grace/kill timing constants are owned by `X1.2–X1.4`. This contract freezes the **observable behavioral requirements** every Windows CLI adapter MUST prove before live qualification:
 
-1. **Per-run isolated working directory**: Each CLI attempt runs in a fresh, empty, owner-only per-run directory beneath `<data_root>\tmp\`. Never use the real project folder, repository root, or `<data_root>` as `cwd`.
+1. **Per-run isolated working directory**: Fresh, empty, owner-only directory beneath `<data_root>\tmp\`, created only after `may_dispatch` commits and cleaned up on failure/recovery. Never use the project folder, repo root, or `<data_root>` as `cwd`.
 2. **Scoped pinned inputs**: Pass only the goal and immutable pinned source bytes via stdin or read-only files in the per-run working directory. Never pass original project host paths.
-3. **Minimal environment**: Clear inherited environment and pass only the minimal OS variables required for execution plus any adapter-documented read-only auth-home variable. Never expose `APOLLO_*`, bearer tokens, TLS material, or foreign provider keys.
-4. **Global configuration preservation**: Before/after SHA-256 tree snapshots of project roots and global CLI config directories (`~/.codex`, `~/.claude`, `~/.gemini`, Antigravity config dir) MUST be identical.
-5. **Whole-process-tree cleanup**: Graceful `Stop`, execution timeout escalation, and **abrupt service termination** (hard kill of `apollo-service`) MUST terminate the entire CLI process tree — including signal-ignoring grandchildren spawned via shells or Node wrappers — leaving zero surviving child PIDs and preventing orphaned processes on restart.
-6. **Enforcement boundary honesty**: Locally observed CLI `--help` / `--version` flags are **capability hints**, not proven OS enforcement boundaries. On Windows as a standard user, a CLI process holds the user's token unless externally sandboxed. Each CLI adapter MUST demonstrate tool/skill/MCP disablement and non-mutation in `X1.2–X1.4`; any unproven required control marks that adapter **blocked for live qualification** (`control_unverified`).
+3. **Minimal environment**: Cleared environment with only minimal OS variables and adapter-documented read-only auth-home variables. Zero `APOLLO_*`, bearer tokens, TLS material, or foreign provider keys.
+4. **Global configuration preservation**: Before/after SHA-256 tree snapshots of project roots and global CLI config directories MUST be identical.
+5. **Whole-process-tree cleanup**: Graceful `Stop`, timeout escalation, and abrupt service termination MUST terminate the entire CLI process tree (including signal-ignoring grandchildren) leaving zero surviving child PIDs.
+6. **Enforcement boundary honesty**: Locally probed CLI `--help` / `--version` outputs are **capability hints**, not proven OS enforcement boundaries. Any unproven required control marks that adapter **blocked for live qualification** (`control_unverified`).
 
-### 4.2 Offline Acceptance Matrix and Implementation Staging
+### 4.2 Offline Acceptance Matrix (Schema-Executable Now vs Runtime Gates)
 
-| Case ID | Scenario | Observable Pass Condition | Stage |
+#### Executable Now (X1.1 Schema & Compatibility Verifiers)
+
+| Case ID | Verifier & Scope | Observable Pass Condition |
+| --- | --- | --- |
+| `EX-01a` | `scripts/verify_core_contracts.py` & `cargo test -p apollo-core --test contract_examples` | All 23 valid and 9 rejected frozen Core v1.0 examples pass and Rust round-trips remain intact. |
+| `EX-01b` | `scripts/verify_execution_contract.py` (draft schema & negative fixtures) | All positive v1.1 fixtures pass (`SubmitV11`, `BudgetScope`, `ExecutionProfile`, `DestinationApproval`, `ProfileStatus`, `SnapshotV11`, `Event`, `ErrorEnvelopeV11`); all negative fixtures fail (missing `execution` on `SnapshotV11`, undeclared internal `credential_binding_id` in `ExecutionReceipt` or `UsageReceipt`, `credential_ref` on `ExecutionProfile`, `reported` with `actual: null`, `verified` account without `fingerprint`, unknown SSE event type). |
+| `EX-01c` | `scripts/verify_execution_contract.py` (bidirectional v1.0/v1.1 projection) | Frozen v1.0 examples validate against v1.1 (`SubmitV11`, `SnapshotV11` with `execution: null`, `Event`), AND v1.0 projections of selected `SnapshotV11` (omitting `execution`), watch `Event`, and `ErrorEnvelopeV11` validate against frozen `core.schema.json`. |
+
+#### Runtime Acceptance Cases (Fake-Adapter C6.2 / C5.3a and Windows Supervision X1.2–X1.4)
+
+| Case ID | Scenario | Observable Pass Condition | Target Gate |
 | --- | --- | --- | --- |
-| `EX-01` | Bidirectional draft & v1.0 schema compatibility | Draft positive examples pass, draft negative examples fail (including `reported` with `actual: null`), frozen v1.0 examples validate against v1.1, AND v1.0 projected reads/events of selected runs validate against frozen `core.schema.json`. | **Now (X1.1)** via `verify_execution_contract.py` + `verify_core_contracts.py` + `contract_examples` |
-| `EX-02` | Versioned negotiation (`1.0` vs `1.1`) & SSE continuity | `1.0` submit rejects `execution`; `1.1` omitted `execution` runs deterministic; `1.0` watch on a selected run emits only v1.0 event types with contiguous `seq` through `settled` and reconnects cleanly from every boundary. | **C6.2** |
-| `EX-03` | Profile revision pin, idempotency & retry binding | Editing a non-material label allows unpinned retry; editing destination, model, or credential binding rejects retry with `409 execution_binding_changed`; pinned-revision retry after any edit returns `409 profile_revision_mismatch`; idempotent replay of prior `submit` or `retry` returns original receipt (`replayed: true`). | **C6.2** |
-| `EX-04` | Cold/stale readiness & zero-spawn admission | Cold or expired readiness returns `409 readiness_unknown` / `readiness_stale` (CLI exit `5`) with 0 spawns and 0 network calls; explicit probe refreshes readiness with 0 project inputs. | **C6.2 / X1.2** |
-| `EX-05` | Unapproved destination & mid-queue revocation | Unapproved destination at admission returns `403 destination_not_approved` (CLI exit `4`), 0 spawns, 0 temp files, 0 HTTP calls; revoking destination or grant while `queued` fails before `may_dispatch` with 0 spawns/HTTP and `released` usage. | **C6.2 / X1.2 / C5.3a** |
-| `EX-06` | Missing login / missing credential / unverified control | Returns `409 not_signed_in` (exit `4`) or `409 control_unverified` (exit `5`) with 0 spawns, 0 HTTP calls, and 0 secret material in API/logs/SQLite. | **C6.2 / X1.2–X1.4 / C5.3a** |
-| `EX-07` | Budget owner, cap race, rollover & late usage | Editing profile revision or adding alias on same `budget_scope` cannot bypass cap; concurrent admissions serialize (`usage_cap_reached`); in-flight rollover reconciles to pinned `period_key`; actual > estimate charges actual once and blocks next admission; duplicate/late usage is audited without double-counting. | **C6.2 / C5.3a** |
-| `EX-08` | Crash recovery at all four dispatch boundaries | Restart preserves `queued`/`waiting_for_input`; releases usage before `may_dispatch`; never repeats after `may_dispatch` and settles `interrupted` + `reconciled_unknown`; recovers owned verified report in `verifying` as `succeeded` per `outcomes.md` without overriding Stop cutoff. | **C6.2 / X1.2 / C5.3a** |
-| `EX-09` | Timeout, Stop & abrupt service termination (Windows) | Timeout escalates to whole-tree kill (`failed: execution_timeout`); Stop kills signal-ignoring grandchild (`cancelled: stop_requested`); hard kill of `apollo-service` kills entire CLI tree and restart finds 0 surviving PIDs. | **X1.2–X1.4** |
-| `EX-10` | Minimal env, temp cwd, config preservation & fail-closed output | Fixture CLI sees per-run temp cwd and 0 `APOLLO_*`/foreign keys; project root & global CLI config SHA-256 unchanged; tool-call or malformed output settles `failed` with 0 published reports and exact evidence on reconnect. | **X1.2–X1.4 / C5.3a** |
+| `EX-02` | Versioned negotiation (`1.0` vs `1.1`) & SSE continuity | `1.0` submit rejects `execution`; `1.1` omitted `execution` runs deterministic; `1.0` show returns v1.0 projection; `1.0` watch on selected run emits only the 6 v1.0 event types with contiguous `seq` through `settled` and reconnects cleanly from every boundary. | **C6.2** |
+| `EX-03` | Stop or revoke on both sides of `may_dispatch` (B1) | Fake adapter barriers at (a) pre-commit, (b) post-commit before input write, (c) post-materialization before spawn, injecting revoke-grant, revoke-destination, and Stop: (a) yields 0 spawns, 0 HTTP calls, 0 per-run files, `released` usage; (b)/(c) yield teardown, `cancelled`/`failed`, partial dir cleanup, 0 reports, and 0 re-dispatches on restart. | **C6.2** |
+| `EX-04` | Crash after durably recorded usage before `verifying` (B2) | Fake cloud adapter records `actual > reserved`, crashes while `running` before `verifying` (both with and without Stop): restart settles `interrupted` (or `cancelled`), 0 re-sends, ledger charges `actual` once, next admission rejects `usage_cap_reached`. | **C6.2 / C5.3a** |
+| `EX-05` | Resolved vs unresolved post-dispatch process & `verifying` recovery (B3) | Simulated unknown process absence settles `interrupted` with `reconciliation_required: true`, holds `BudgetScope` concurrency slot, blocks retry (`409 reconciliation_required`); confirmed absence settles `reconciliation_required: false`, frees slot, allows retry. Crash in `verifying` with owned verified report settles `succeeded` per `outcomes.md` without overriding Stop cutoff. | **C6.2 / X1.2** |
+| `EX-06` | Shared `BudgetScope` aliases, sub-caps, concurrency & rollover (B4) | Profiles A (sub-cap 1M) and B (sub-cap 10M) share scope S (cap 2M, `max_concurrency: 1`); filling S to 2M via B blocks newly added alias C (sub-cap 50M) with `usage_cap_reached` (0 effects); concurrent admissions on S serialize; UTC rollover reconciles against pinned `period_key`; late/conflicting usage is audited without double-counting. | **C6.2 / C5.3a** |
+| `EX-07` | Cloud key rotation vs connection rebinding (B5) | Rotating credential within `connection_id` (`credential_revision` +1) preserves `budget_scope` ledger and allows unpinned retry; rebinding profile to a new `connection_id` fails retry with `409 execution_binding_changed`. | **C6.2 / C5.3a** |
+| `EX-08` | CLI `account_identity` mismatch & loss of verified binding (B6) | Fake CLI readiness reports verified fingerprint `X` at admission and `Y` (or `unknown`) at `may_dispatch` or `retry`: fails closed (`execution_binding_changed`), 0 spawns, `released` usage. Unverified CLI adapter records `account_identity: { status: "unknown", fingerprint: null }` without claiming continuity. | **C6.2 / X1.2–X1.4** |
+| `EX-09` | Cold/stale readiness, unapproved destination & CLI exit codes | Cold/stale readiness (`409`, exit `5`), unapproved destination (`403`, exit `4`), missing sign-in (`409`, exit `4`), and unverified control (`409`, exit `5`) execute 0 spawns/HTTP/files; explicit probe refreshes readiness with 0 project inputs. | **C6.2 / X1.2–X1.4 / C5.3a** |
+| `EX-10` | Windows process-tree cleanup, minimal env, config preservation & fail-closed output | Timeout escalates to whole-tree kill (`failed: execution_timeout`); Stop kills signal-ignoring grandchild (`cancelled: stop_requested`); hard kill of `apollo-service` kills entire CLI tree (0 surviving PIDs on restart); fixture CLI sees per-run temp cwd and 0 `APOLLO_*`/foreign keys; project & global CLI config SHA-256 unchanged; tool-call/malformed output publishes 0 reports. | **X1.2–X1.4 / C5.3a** |
 
 ## 5. Read-Only CLI Capability Hints (Observed 2026-12-16)
 
-Locally probed `--version` / `--help` surfaces provide **capability hints only** (zero prompts, zero account access; full command logs in `state/reports/gemini.md`). Every required control must still be qualified behaviorally in `X1.2–X1.4`:
+Locally probed `--version` / `--help` surfaces provide **capability hints only** (zero prompts, zero account access; full logs in `state/reports/gemini.md`). Every required control and read-only account-identity probe must still be qualified in `X1.2–X1.4`:
 
 | Adapter | Observed Binary & Version | Non-Interactive & Structured Output Hints | Tool/Config/Sandbox Hints | Read-Only Sign-In / Usage Hints | Blocking Unknowns for Live Qualification |
 | --- | --- | --- | --- | --- | --- |
-| `cli:codex` | `codex.exe` (`codex-cli 0.172.0`) | `codex exec --json --output-schema <FILE> -o <FILE>` | `-s read-only`, `-a never`, `--ephemeral`, `--ignore-user-config`, `--ignore-rules`, `--skip-git-repo-check`, `-C <DIR>` | `codex login status`, `codex doctor --json` | Exact JSONL schema/usage; whether flags disable all MCP/plugins/skills/network; `--no-daemon` in `exec`. |
-| `cli:agy` | `agy.exe` (`1.5.31`); distinct from `gemini` CLI (not installed) and Gemini Cloud API | `agy -p --input-format stream-json --output-format stream-json --json-schema <SCHEMA> --print-timeout <DUR>` or `agy acp --stdio` | `--sandbox`, `--mode plan`, `--disable-slash-commands`, `--settings <JSON>` | `agy login --status`, `agy usage --json` | **No `--tools ""` or `--no-session-persistence` flag observed**; must prove tool disablement & config non-mutation. |
-| `cli:claude` | `claude.cmd` (`2.0.75 (Claude Code)`) | `claude -p --input-format stream-json --output-format stream-json --json-schema <SCHEMA>` | `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`, `--setting-sources`, `--no-chrome`, `--max-budget-usd` | **No read-only `auth status` / `login status` subcommand observed in `2.0.75`** | Read-only sign-in probe without API call/credential read; `stream-json` usage/cost semantics; `cmd.exe`/`node.exe` tree cleanup. |
+| `cli:codex` | `codex.exe` (`codex-cli 0.172.0`) | `codex exec --json --output-schema <FILE> -o <FILE>` | `-s read-only`, `-a never`, `--ephemeral`, `--ignore-user-config`, `--ignore-rules`, `--skip-git-repo-check`, `-C <DIR>` | `codex login status`, `codex doctor --json` | Exact JSONL schema/usage; full MCP/plugin/skill/network disablement on Windows; `--no-daemon` in `exec`; read-only account fingerprint. |
+| `cli:agy` | `agy.exe` (`1.5.31`); distinct from `gemini` CLI (not installed) and Gemini Cloud API | `agy -p --input-format stream-json --output-format stream-json --json-schema <SCHEMA> --print-timeout <DUR>` or `agy acp --stdio` | `--sandbox`, `--mode plan`, `--disable-slash-commands`, `--settings <JSON>` | `agy login --status`, `agy usage --json` | **No `--tools ""` or `--no-session-persistence` flag observed**; must prove tool disablement, config non-mutation, and account fingerprint. |
+| `cli:claude` | `claude.cmd` (`2.0.75 (Claude Code)`) | `claude -p --input-format stream-json --output-format stream-json --json-schema <SCHEMA>` | `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`, `--setting-sources`, `--no-chrome`, `--max-budget-usd` | **No read-only `auth status` / `login status` subcommand observed in `2.0.75`** | Read-only sign-in & account-fingerprint probe without API call/credential read; `stream-json` usage/cost semantics; `cmd.exe`/`node.exe` tree cleanup. |

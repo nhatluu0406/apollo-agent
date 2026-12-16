@@ -1,4 +1,4 @@
-"""Validate the X1.1 draft shared execution schema, examples, and bidirectional v1.0 compatibility."""
+"""Validate the X1.1 draft shared execution schema, examples, and bidirectional v1.0/v1.1 projections."""
 
 import json
 from pathlib import Path
@@ -52,7 +52,7 @@ def main():
     definitions = exec_schema["$defs"]
     seen_names = set()
     counts = {True: 0, False: 0}
-    forward_compat_checked = 0
+    v10_projection_checked = 0
 
     for case in exec_examples:
         name = case["name"]
@@ -69,33 +69,32 @@ def main():
             raise ValueError(f"{name}: {reason}")
         counts[expected] += 1
 
-        # Direction 2 (v1.1 -> v1.0): verify selected-run reads/events/errors satisfy frozen Core v1.0.
+        # Direction 2 (v1.1 -> v1.0): validate ONLY the v1.0 projection against frozen Core v1.0.
         if expected:
             if definition == "SnapshotV11":
                 core_snap = make_validator(core_schema, "Snapshot", registry)
                 projected = {k: v for k, v in value.items() if k != "execution"}
-                for label, payload in (("raw", value), ("v1.0-projected", projected)):
-                    err = next(core_snap.iter_errors(payload), None)
-                    if err is not None:
-                        raise ValueError(f"v1.0 read compat Snapshot/{name} ({label}): {err.message}")
-                    forward_compat_checked += 1
+                err = next(core_snap.iter_errors(projected), None)
+                if err is not None:
+                    raise ValueError(f"v1.0 projection compat Snapshot/{name}: {err.message}")
+                v10_projection_checked += 1
             elif definition == "Event":
                 core_evt = make_validator(core_schema, "Event", registry)
                 err = next(core_evt.iter_errors(value), None)
                 if err is not None:
                     raise ValueError(f"v1.0 watch compat Event/{name}: {err.message}")
-                forward_compat_checked += 1
+                v10_projection_checked += 1
             elif definition == "ErrorEnvelopeV11":
                 core_err = make_validator(core_schema, "ErrorEnvelope", registry)
                 err = next(core_err.iter_errors(value), None)
                 if err is not None:
                     raise ValueError(f"v1.0 error compat ErrorEnvelope/{name}: {err.message}")
-                forward_compat_checked += 1
+                v10_projection_checked += 1
 
     if not all(counts.values()):
         raise ValueError("expected both positive and negative draft examples")
 
-    # Direction 1 (v1.0 -> v1.1): verify frozen v1.0 examples validate against v1.1 draft definitions.
+    # Direction 1 (v1.0 -> v1.1): validate frozen v1.0 examples against strict v1.1 draft definitions.
     legacy_compat_checked = 0
     for case in core_examples:
         if not case["valid"]:
@@ -109,7 +108,8 @@ def main():
             legacy_compat_checked += 1
         elif defn == "SnapshotEnvelope":
             v = make_validator(exec_schema, "SnapshotV11", registry)
-            err = next(v.iter_errors(case["value"]["data"]), None)
+            upgraded = {**case["value"]["data"], "execution": None}
+            err = next(v.iter_errors(upgraded), None)
             if err is not None:
                 raise ValueError(f"legacy compat Snapshot/{case['name']}: {err.message}")
             legacy_compat_checked += 1
@@ -120,12 +120,12 @@ def main():
                 raise ValueError(f"legacy compat Event/{case['name']}: {err.message}")
             legacy_compat_checked += 1
 
-    if legacy_compat_checked == 0 or forward_compat_checked == 0:
+    if legacy_compat_checked == 0 or v10_projection_checked == 0:
         raise ValueError("bidirectional compatibility checks did not execute")
 
     print(
         f"Execution draft contract: {counts[True]} valid, {counts[False]} rejected, "
-        f"{legacy_compat_checked} v1.0->v1.1 and {forward_compat_checked} v1.1->v1.0 checks passed"
+        f"{legacy_compat_checked} v1.0->v1.1 and {v10_projection_checked} v1.1->v1.0 projection checks passed"
     )
 
 

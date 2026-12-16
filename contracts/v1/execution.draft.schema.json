@@ -40,6 +40,55 @@
         "not_applicable"
       ]
     },
+    "AccountIdentity": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "verified",
+            "unknown"
+          ]
+        },
+        "fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+        }
+      },
+      "required": [
+        "status",
+        "fingerprint"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "verified"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "fingerprint": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "fingerprint": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
     "ExecutionSelection": {
       "type": "object",
       "properties": {
@@ -92,26 +141,21 @@
       ],
       "additionalProperties": false
     },
-    "ExecutionCaps": {
+    "BudgetScope": {
       "type": "object",
       "properties": {
-        "timeout_ms": {
+        "budget_scope": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "revision": {
           "type": "integer",
-          "minimum": 1000,
-          "maximum": 3600000
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "max_concurrency": {
           "type": "integer",
           "minimum": 1,
           "maximum": 16
-        },
-        "max_output_tokens": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 1,
-          "maximum": 1000000
         },
         "period_token_cap": {
           "type": [
@@ -139,8 +183,84 @@
         }
       },
       "required": [
+        "budget_scope",
+        "revision",
+        "max_concurrency",
+        "period_token_cap",
+        "period_cost_micros_usd_cap",
+        "period_request_cap"
+      ],
+      "additionalProperties": false
+    },
+    "ProfileSubCaps": {
+      "type": "object",
+      "properties": {
+        "max_concurrency": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 16
+        },
+        "period_token_cap": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "period_cost_micros_usd_cap": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "period_request_cap": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProfileBounds": {
+      "type": "object",
+      "properties": {
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 3600000
+        },
+        "max_output_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "sub_caps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileSubCaps"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
         "timeout_ms",
-        "max_concurrency"
+        "max_output_tokens",
+        "sub_caps"
       ],
       "additionalProperties": false
     },
@@ -171,6 +291,16 @@
         "destination_id": {
           "$ref": "#/$defs/DestinationId"
         },
+        "connection_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpaqueId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "requested_model": {
           "type": [
             "string",
@@ -188,8 +318,8 @@
         "tool_policy": {
           "const": "disabled"
         },
-        "caps": {
-          "$ref": "#/$defs/ExecutionCaps"
+        "bounds": {
+          "$ref": "#/$defs/ProfileBounds"
         },
         "enabled": {
           "type": "boolean"
@@ -202,11 +332,12 @@
         "role_label",
         "adapter_kind",
         "destination_id",
+        "connection_id",
         "requested_model",
         "credential_configured",
         "budget_scope",
         "tool_policy",
-        "caps",
+        "bounds",
         "enabled"
       ],
       "additionalProperties": false,
@@ -225,6 +356,9 @@
           },
           "then": {
             "properties": {
+              "connection_id": {
+                "$ref": "#/$defs/OpaqueId"
+              },
               "requested_model": {
                 "type": "string",
                 "minLength": 1,
@@ -234,6 +368,9 @@
           },
           "else": {
             "properties": {
+              "connection_id": {
+                "type": "null"
+              },
               "credential_configured": {
                 "const": false
               }
@@ -327,6 +464,9 @@
           ],
           "format": "date-time"
         },
+        "account_identity": {
+          "$ref": "#/$defs/AccountIdentity"
+        },
         "capability_state": {
           "enum": [
             "ready",
@@ -398,6 +538,7 @@
         "readiness_state",
         "checked_at",
         "expires_at",
+        "account_identity",
         "capability_state",
         "sign_in_state",
         "credential_configured",
@@ -531,7 +672,7 @@
         "reserved",
         "actual"
       ],
-      "additionalProperties": true,
+      "additionalProperties": false,
       "allOf": [
         {
           "if": {
@@ -711,6 +852,9 @@
         "budget_scope": {
           "$ref": "#/$defs/OpaqueId"
         },
+        "account_identity": {
+          "$ref": "#/$defs/AccountIdentity"
+        },
         "requested": {
           "type": "object",
           "properties": {
@@ -719,6 +863,16 @@
             },
             "destination_id": {
               "$ref": "#/$defs/DestinationId"
+            },
+            "connection_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OpaqueId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "model": {
               "type": [
@@ -732,6 +886,7 @@
           "required": [
             "adapter_kind",
             "destination_id",
+            "connection_id",
             "model"
           ],
           "additionalProperties": false
@@ -846,6 +1001,7 @@
         "profile_id",
         "profile_revision",
         "budget_scope",
+        "account_identity",
         "requested",
         "resolved",
         "pinned_inputs",
@@ -853,7 +1009,7 @@
         "usage",
         "provider_request_id"
       ],
-      "additionalProperties": true
+      "additionalProperties": false
     },
     "SnapshotV11": {
       "allOf": [
@@ -873,7 +1029,10 @@
                 }
               ]
             }
-          }
+          },
+          "required": [
+            "execution"
+          ]
         }
       ]
     },
