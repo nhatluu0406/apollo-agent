@@ -12,7 +12,7 @@ The checklists below are the release progress record. Use the subtask ID in hand
 
 ### Handoff and closeout
 
-1. The implementing agent records the candidate SHA, exact verifier results and any blocker in its current `state/reports/<agent>.md`. Send a short verdict and the report path in chat. For Cursor handoffs, run the [Gemini review script](AGENTS.md#work-in-this-repository) against the committed SHA. Codex reviews Gemini's implementation directly and accepts each candidate against the plan.
+1. The implementing agent records the candidate SHA, exact verifier results and any blocker in its current `state/reports/<agent>.md`. Send a short verdict and the report path in chat. For Cursor handoffs, run the [Gemini review script](AGENTS.md#work-in-this-repository) against the committed SHA. Agy Gemini and Claude Code hand candidates directly to Codex for acceptance against the plan.
 2. After each accepted subtask, add the result to `PLAN.md`, keep binding decisions in the relevant contract or docs, and update the current checkpoint. The coordinator clears superseded task briefs, reports, debug logs and disposable fixtures after confirming that their needed evidence is recorded. Retain active evidence, reusable fixtures and research. Keep disposable reports and debug data out of Git.
 3. At stage close, condense the completed steps in the style of C1 and C2. Keep the accepted SHA, verifier and unresolved limits visible. Review the exact staged paths for scratch output or unrelated files. Refresh the single `artifacts/apollo-v1.0.0/` preview when an accepted stage changes runnable behavior and its smoke gate passes. Preserve its `data/` root.
 
@@ -89,7 +89,7 @@ Reuse one cloud execution path for scoped input, credentials, timeouts, cancella
 
 After X1.1. These headless prerequisites share Core contracts and migration ownership. Complete them before attempting live CLI or cloud runs.
 
-- [ ] **C6.1** Qualify service and CLI project provisioning. Register an owner-selected local folder and Markdown sources under an explicit read grant. Expose scoped project/source reads and grant revocation. Verify idempotency, cross-project and out-of-scope denial, restart and a verified comparison from a fresh data root launched from another working directory. Verify upgrade of a disposable C4/C5-era profile with historical data and existing project/source records. Preserve existing authority limits during migration.
+- [ ] **C6.1** Qualify service and CLI project provisioning. Register an owner-selected local folder and Markdown sources under an explicit read grant. Expose scoped project/source reads and grant revocation. Add a focused Windows verifier under `apollo-cli` for the fresh-profile CLI/API flow, idempotency and replay after revocation, cross-project and out-of-scope denial, and exact report and evidence reopening after restart. Verify upgrade of a disposable C4/C5-era profile with historical data and existing project/source records, preserving existing authority limits.
 - [ ] **C6.2** Implement the accepted X1.1 per-run execution selection through normal service startup and CLI submission. Bind the selected profile, adapter, destination, model/version and usage to the attempt, where reported. Keep the omitted-selection behavior compatible with the existing deterministic workflow and examples. Verify selection and idempotency, denial before spawn or network access, durable reservation/reconciliation, unknown usage, and exact reopening with offline adapters.
 
 ## Remaining delivery order
@@ -103,25 +103,23 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 - [ ] **R0.1** Before D1.0, record the owner's disposition of features that affect navigation. Cover additional cloud providers, dedicated role workflows, Manager, Files, native Wiki and Schedules, team configuration, Labs, Skills/MCP, voice and channels. Verify the release scope and screen map agree on which routes are available.
 
-### Proposed agent assignments
+### Agent assignments
 
-Codex coordinates and accepts each deliverable. Cursor implementers include a Gemini review using the repository script. Gemini Neon implementers hand their candidates directly to Codex. A brief may group consecutive subtasks for one agent. Execute and verify one named subtask at a time.
+Codex Sol 6.2 coordinates sequencing, reviews evidence and accepts each deliverable. A brief may group consecutive subtasks for one agent. Execute and verify one named subtask at a time.
 
 | Subtasks | Proposed lead |
 | --- | --- |
-| X1.1 | Gemini Neon for the shared execution contract, with a focused independent Opus review before freeze |
-| C6.1–C6.2, D1.0a | Gemini Neon for provisioning, execution selection and CLI evidence. Cursor Composer 2.5 is the Windows implementation backup |
-| X1.2–X1.4 | Cursor Composer 2.5 for Windows CLI adapters and process lifecycle |
-| D1.0, D1.2, X1.5 | Claude Sonnet in Cursor for screen mapping and frontend workflows |
-| D1.1, D1.3 | Cursor Composer 2.5 for the native bridge and Windows WebView2 acceptance |
-| C5.3a–C5.5 | Gemini Neon for transport, protocol compatibility and cloud qualification |
-| C5.6 | Claude Sonnet in Cursor for cloud connection and model selection in Desktop |
-| R0.1, M1.0, M1.1 | Codex with the owner for scope and destination decisions. Gemini Neon for the bounded Manager implementation if selected |
-| F1.1, W1.1–W1.2, S1.1–S1.3 | Gemini Neon for versioned files, Wiki integrity and durable scheduling |
-| W1.3, S1.4 | Claude Sonnet in Cursor for the selected native workflows |
-| R1.0–R1.2 | Cursor Composer 2.5 for packaging and Windows verification. Codex for candidate acceptance and release coordination |
+| C6.1–C6.2, D1.0a | Agy Gemini for provisioning, execution selection and CLI evidence. Cursor Composer backs up Windows implementation |
+| X1.2–X1.4 | Cursor Composer for Windows CLI adapters and process lifecycle |
+| D1.0 | Claude Code Sonnet 5.5 for the screen-to-API contract, permissions and acceptance journeys |
+| D1.2, X1.5, C5.6, W1.3, S1.4 | Cursor Sonnet 5.5 for frontend implementation and visual iteration |
+| D1.1, D1.3 | Cursor Composer for the native bridge and Windows WebView2 acceptance |
+| C5.3a–C5.5 | Agy Gemini for cloud transport, protocol compatibility and provider qualification |
+| R0.1, M1.0, M1.1 | Codex Sol 6.2 with the owner for scope and destination decisions. Agy Gemini for the bounded Manager implementation if selected |
+| F1.1, W1.1–W1.2, S1.1–S1.3 | Agy Gemini for versioned files, Wiki integrity and durable scheduling |
+| R1.0–R1.2 | Cursor Composer for packaging and Windows verification. Codex Sol 6.2 for release coordination |
 
-Record the actual model, execution environment and tools used in handoffs. Use external Opus for plan and contract review. Windows, WebView2 and live provider evidence comes from an environment with the relevant access. Validate backup models on a bounded task when their fit or access is uncertain.
+Use Claude Code Opus 5.5 for focused second reviews when contract compatibility, authorization, migration or recovery remains unresolved. Use Cursor Grok 4.7 for an independent diagnosis of a stuck regression and Cursor Grok 4.6 for bounded fixture, verifier or log triage. Qualify either backup on a bounded task before assigning it shared Core changes. Record the actual model, execution environment and tools used in handoffs. Windows, WebView2 and live provider evidence comes from an environment with the relevant access.
 
 ### X1. CLI agents
 
