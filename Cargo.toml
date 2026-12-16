@@ -5,6 +5,7 @@ members = [
     "crates/client",
     "crates/service",
     "apps/cli",
+    "apps/c53-smoke-setup",
 ]
 
 [workspace.package]

@@ -20,6 +20,7 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 apollo-service = { path = "../../crates/service", features = ["qualification-fixture"] }
+c53-smoke-setup = { path = "../c53-smoke-setup" }
 base64 = { workspace = true }
 rcgen = { workspace = true }
 rusqlite = { workspace = true }

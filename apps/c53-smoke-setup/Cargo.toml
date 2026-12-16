@@ -1,0 +1,26 @@
+[package]
+name = "c53-smoke-setup"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+name = "c53_smoke_setup"
+path = "src/lib.rs"
+
+[[bin]]
+name = "c53-smoke-setup"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+apollo-core = { path = "../../crates/core" }
+apollo-service = { path = "../../crates/service" }
+clap = { workspace = true }
+tokio = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+apollo-service = { path = "../../crates/service" }
+tempfile = "3.14"
+tokio = { workspace = true }
