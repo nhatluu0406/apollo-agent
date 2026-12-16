@@ -109,12 +109,13 @@ Codex Sol 6.2 coordinates sequencing, reviews evidence and accepts each delivera
 
 | Subtasks | Proposed lead |
 | --- | --- |
-| C6.2, D1.0a | Agy Gemini for execution selection and shared CLI reads. Cursor Composer backs up Windows implementation |
+| C6.2, C5.3a, C5.3 | Cursor Sonnet 5.5 for execution selection, OpenAI HTTPS transport, and approved live qualification. Agy Gemini reviews the C6.2 and C5.3a candidates. Codex reviews the C5.3 smoke evidence |
+| D1.0a | Agy Gemini for shared CLI reads. Cursor Composer backs up Windows implementation |
 | X1.2–X1.4 | Cursor Composer for Windows CLI adapters and process lifecycle |
 | D1.0 | Claude Code Sonnet 5.5 for the screen-to-API contract, permissions and acceptance journeys |
 | D1.2, X1.5, C5.6, W1.3, S1.4 | Cursor Sonnet 5.5 for frontend implementation and visual iteration |
 | D1.1, D1.3 | Cursor Composer for the native bridge and Windows WebView2 acceptance |
-| C5.3a–C5.5 | Agy Gemini for cloud transport, protocol compatibility and provider qualification |
+| C5.4–C5.5 | Agy Gemini for provider qualification and protocol compatibility |
 | R0.1, M1.0, M1.1 | Codex Sol 6.2 with the owner for scope and destination decisions. Agy Gemini for the bounded Manager implementation if selected |
 | F1.1, W1.1–W1.2, S1.1–S1.3 | Agy Gemini for versioned files, Wiki integrity and durable scheduling |
 | R1.0–R1.2 | Cursor Composer for packaging and Windows verification. Codex Sol 6.2 for release coordination |
