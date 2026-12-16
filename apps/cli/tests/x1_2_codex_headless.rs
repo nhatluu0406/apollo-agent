@@ -2,7 +2,8 @@
 
 //! X1.2 — headless Codex CLI qualification through the real `apollo` binary and a foreground
 //! `apollo serve`. The service resolves the synthetic `apollo-codex-fixture` from
-//! `APOLLO_CODEX_CLI_EXECUTABLE`; no real Codex binary, account or network is used.
+//! `APOLLO_CODEX_CLI_EXECUTABLE` and trusts it only through the test-only image pin; no real
+//! Codex binary, account or network is used.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -12,6 +13,7 @@ use apollo_client::profile;
 use apollo_core::execution::AdapterKind;
 use apollo_core::sources::sha256_hex;
 use apollo_service::bootstrap::start_service;
+use apollo_service::execution::codex::FIXTURE_PIN_ENV;
 use base64::Engine as _;
 use tempfile::tempdir;
 use tokio::process::Command as AsyncCommand;
@@ -101,6 +103,7 @@ impl ForegroundServe {
             .args(["serve", "--data-dir"])
             .arg(root)
             .env("APOLLO_CODEX_CLI_EXECUTABLE", exe)
+            .env(FIXTURE_PIN_ENV, sha256_hex(&std::fs::read(exe).unwrap()))
             .env("CODEX_HOME", codex_home)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

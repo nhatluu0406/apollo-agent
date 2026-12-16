@@ -24,7 +24,7 @@ use apollo_core::sources::sha256_hex;
 use apollo_core::wire::{Admission, RunState, Snapshot, Submit};
 use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics, RunningService};
 use apollo_service::execution::codex::{
-    CodexCliAdapter, CodexCliConfig, ALLOWED_ENV_KEYS, FIXTURE_MARKER,
+    CodexCliAdapter, CodexCliConfig, ALLOWED_ENV_KEYS, FIXTURE_PIN_ENV,
 };
 use apollo_service::execution::{
     AdapterRegistry, DispatchPoint, ExecutionAdapter, ExecutionBarriers, ExecutionRuntime,
@@ -57,6 +57,8 @@ struct Fixture {
     exe: PathBuf,
     codex_home: PathBuf,
     user_profile: PathBuf,
+    /// Test-only pin: SHA-256 of the installed fixture image.
+    pin: String,
 }
 
 #[derive(Debug, Default)]
@@ -79,11 +81,13 @@ impl Fixture {
         std::fs::write(codex_home.join("config.toml"), b"model = \"fixture\"\n").unwrap();
         let user_profile = base.join("user-profile");
         std::fs::create_dir_all(&user_profile).unwrap();
+        let pin = sha256_hex(&std::fs::read(&exe).unwrap());
         let fixture = Self {
             bin,
             exe,
             codex_home,
             user_profile,
+            pin,
         };
         fixture.scenario("ok");
         fixture
@@ -109,7 +113,21 @@ impl Fixture {
             executable: Some(self.exe.clone()),
             codex_home: Some(self.codex_home.clone()),
             user_profile: Some(self.user_profile.clone()),
+            qualified_fixture_image_sha256: Some(self.pin.clone()),
         }
+    }
+
+    /// Makes `--version` answer only after `ms`, so a probe holds the image meanwhile.
+    fn slow_version(&self, ms: u64) {
+        let conf = self.bin.join("fixture.conf");
+        let mut text = std::fs::read_to_string(&conf).unwrap();
+        text.push_str(&format!("version_delay_ms={ms}\n"));
+        std::fs::write(conf, text).unwrap();
+    }
+
+    /// Every fixture process started so far, whatever its mode.
+    fn invocation_count(&self) -> usize {
+        self.log_files("").len()
     }
 
     fn log_files(&self, prefix: &str) -> Vec<String> {
@@ -260,9 +278,9 @@ impl HeldJob {
     }
 }
 
-/// Joins a suspended process to a run's job after teardown terminated it, so the job keeps a
-/// live member whose absence cannot be proven until the returned handle closes.
-fn join_late_member(run_id: Uuid) -> (HeldJob, Child) {
+/// Joins a suspended process to a run's job after teardown terminated it. The test's own job
+/// handle closes before returning, so only the adapter's handle keeps the member's job alive.
+fn join_late_member(run_id: Uuid) -> Child {
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
@@ -282,7 +300,8 @@ fn join_late_member(run_id: Uuid) -> (HeldJob, Child) {
     // SAFETY: both handles are valid for the duration of the call.
     let assigned = unsafe { AssignProcessToJobObject(held.0, child.as_raw_handle() as _) };
     assert_ne!(assigned, 0, "late member joins the run job");
-    (held, child)
+    drop(held);
+    child
 }
 
 impl Drop for HeldJob {
@@ -365,6 +384,13 @@ struct CodexRig {
 
 impl CodexRig {
     async fn start(clock: Option<ManualClock>) -> Self {
+        Self::start_with(clock, |_, _| {}).await
+    }
+
+    async fn start_with(
+        clock: Option<ManualClock>,
+        configure: impl FnOnce(&Fixture, &mut CodexCliConfig),
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("data");
         let scope = dir.path().join("scope");
@@ -372,7 +398,9 @@ impl CodexRig {
         std::fs::write(scope.join("old.md"), OLD_MD).unwrap();
         std::fs::write(scope.join("new.md"), NEW_MD).unwrap();
         let fixture = Fixture::install(dir.path());
-        let adapter = Arc::new(CodexCliAdapter::new(fixture.config()));
+        let mut config = fixture.config();
+        configure(&fixture, &mut config);
+        let adapter = Arc::new(CodexCliAdapter::new(config));
         let barrier = Barrier::new();
         let svc = start_service(&root, &adapter, Some(barrier.clone()), clock.clone()).await;
         provision(&svc.store, &scope);
@@ -976,6 +1004,7 @@ impl ServiceProcess {
             .env("APOLLO_CODEX_CLI_EXECUTABLE", &fixture.exe)
             .env("CODEX_HOME", &fixture.codex_home)
             .env("USERPROFILE", &fixture.user_profile)
+            .env(FIXTURE_PIN_ENV, &fixture.pin)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1087,10 +1116,16 @@ async fn hard_kill_with_live_tree(hold_tree: bool) {
         assert!(!adapter.confirm_absent(adm.run_id));
         assert!(pids.iter().all(|pid| alive(*pid)));
 
-        // Closing the last job handle kills the tree; absence is then provable.
+        // Closing the last job handle kills the tree, but a missing job name never resolves a
+        // known unresolved effect: the slot stays held until the operator resolves it.
         drop(held);
         wait_all_dead(&pids).await;
-        assert!(adapter.confirm_absent(adm.run_id));
+        assert!(!adapter.confirm_unresolved_absent(adm.run_id));
+        let err = client
+            .retry_run(adm.run_id, "x12.crash.retry.still_blocked")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "reconciliation_required");
         svc.store.exec_resolve_effect(adm.run_id).unwrap();
     } else {
         wait_until("per-run dir removed", || per_run_dirs(&root).is_empty()).await;
@@ -1125,10 +1160,22 @@ async fn ex05_hard_kill_with_unprovable_tree_requires_reconciliation_until_absen
 // Dispatch-boundary identity and unconfirmed teardown
 // ---------------------------------------------------------------------------------------------
 
-/// A run refused at the dispatch boundary: no `exec`, no input, no report, usage released.
-async fn assert_refused_before_exec(rig: &CodexRig, key: &str) {
-    let before = rig.adapter.dispatch_count();
+/// A run refused at the dispatch gate: no child of any kind, no per-run input, no report and
+/// usage released.
+async fn assert_refused_at_gate(rig: &CodexRig, key: &str) {
+    let dispatches = rig.adapter.dispatch_count();
+    let children = rig.fixture.invocation_count();
+    let artifacts = rig.artifact_count();
+    let materialized: Arc<Mutex<Vec<Uuid>>> = Arc::default();
+    {
+        let materialized = materialized.clone();
+        rig.barrier
+            .on(DispatchPoint::AfterMaterialization, move |run_id| {
+                materialized.lock().unwrap().push(run_id);
+            });
+    }
     let snap = rig.run(key, PROFILE).await;
+    rig.barrier.clear();
     assert_eq!(snap.state, RunState::Failed, "{key}: {snap:?}");
     assert_eq!(
         outcome_reason(&snap).as_deref(),
@@ -1138,30 +1185,25 @@ async fn assert_refused_before_exec(rig: &CodexRig, key: &str) {
     assert!(snap.outcome.as_ref().unwrap().report.is_none(), "{key}");
     assert_eq!(
         rig.adapter.dispatch_count(),
-        before + 1,
-        "{key}: boundary reached"
+        dispatches,
+        "{key}: execute never reached"
+    );
+    assert_eq!(
+        rig.fixture.invocation_count(),
+        children,
+        "{key}: zero child processes, diagnostics included"
     );
     assert!(
-        rig.fixture.invocations("exec").is_empty(),
+        materialized.lock().unwrap().is_empty(),
         "{key}: zero input handoff"
     );
-    for probe in rig.fixture.invocations("version") {
-        assert!(
-            probe.cwd.contains("apollo-codex-probe-"),
-            "{key}: {probe:?}"
-        );
-        assert!(
-            probe.args.iter().all(|a| a == "--version"),
-            "{key}: {probe:?}"
-        );
-    }
     assert_eq!(receipt(&snap).unwrap().usage.status, UsageStatus::Released);
-    assert_eq!(rig.artifact_count(), 0, "{key}: zero publication");
-    wait_until("per-run dir removed", || rig.per_run_dirs().is_empty()).await;
+    assert_eq!(rig.artifact_count(), artifacts, "{key}: zero publication");
+    assert!(rig.per_run_dirs().is_empty(), "{key}: no per-run files");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn x12_executable_and_config_drift_after_readiness_refuse_input_handoff() {
+async fn x12_executable_and_config_drift_refuse_at_the_gate_without_any_child() {
     let mut rig = CodexRig::start(None).await;
     let status = rig.ready(PROFILE, None).await;
     assert_eq!(status.capability_state, CapabilityState::Ready);
@@ -1172,14 +1214,14 @@ async fn x12_executable_and_config_drift_after_readiness_refuse_input_handoff() 
     replaced.extend_from_slice(b"drift");
     std::fs::write(&rig.fixture.exe, &replaced).unwrap();
     rig.restart().await;
-    assert_refused_before_exec(&rig, "x12.drift.exe").await;
+    assert_refused_at_gate(&rig, "x12.drift.exe").await;
 
     // Config drift after a fresh probe of the restored executable.
     std::fs::write(&rig.fixture.exe, &original).unwrap();
     rig.client.probe_profile(PROFILE).await.unwrap();
     let config = rig.fixture.codex_home.join("config.toml");
     std::fs::write(&config, b"model = \"drifted\"\n").unwrap();
-    assert_refused_before_exec(&rig, "x12.drift.config").await;
+    assert_refused_at_gate(&rig, "x12.drift.config").await;
 
     // Re-probed, the same profile dispatches exactly once.
     rig.client.probe_profile(PROFILE).await.unwrap();
@@ -1189,51 +1231,168 @@ async fn x12_executable_and_config_drift_after_readiness_refuse_input_handoff() 
     rig.shutdown().await;
 }
 
+/// Creates or retargets a directory junction (no elevation needed).
+fn junction(link: &Path, target: &Path) {
+    if std::fs::symlink_metadata(link).is_ok() {
+        std::fs::remove_dir(link).unwrap();
+    }
+    let system_root = std::env::var_os("SystemRoot").expect("SystemRoot");
+    let status = Command::new(Path::new(&system_root).join(r"System32\cmd.exe"))
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .stdout(Stdio::null())
+        .status()
+        .expect("run mklink");
+    assert!(status.success(), "junction {link:?} -> {target:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn x12_fixture_self_report_without_embedded_marker_is_not_trusted() {
-    let rig = CodexRig::start(None).await;
-    rig.client
-        .put_execution_profile(PROFILE, &codex_profile(None))
-        .await
-        .unwrap();
-    rig.client
-        .set_destination_approval(PROJECT, CODEX.canonical_destination(), &approval(true))
-        .await
-        .unwrap();
+async fn x12_link_retargeted_after_the_gate_cannot_change_the_launched_image() {
+    // The configured path goes through `codex-link`, a junction to the pinned fixture. A decoy
+    // with different bytes sits next to it.
+    let rig = CodexRig::start_with(None, |fixture, config| {
+        let base = fixture.bin.parent().unwrap();
+        let decoy = base.join("codex-decoy");
+        std::fs::create_dir_all(&decoy).unwrap();
+        let mut image = std::fs::read(&fixture.exe).unwrap();
+        image.extend_from_slice(b"decoy");
+        std::fs::write(decoy.join("codex.exe"), image).unwrap();
+        std::fs::copy(fixture.bin.join("fixture.conf"), decoy.join("fixture.conf")).unwrap();
+        let link = base.join("codex-link");
+        junction(&link, &fixture.bin);
+        config.executable = Some(link.join("codex.exe"));
+    })
+    .await;
+    let base = rig.fixture.bin.parent().unwrap().to_path_buf();
+    let decoy = Fixture {
+        bin: base.join("codex-decoy"),
+        exe: base.join("codex-decoy").join("codex.exe"),
+        ..rig.fixture.clone()
+    };
+    let link = base.join("codex-link");
+    let status = rig.ready(PROFILE, None).await;
+    assert_eq!(status.capability_state, CapabilityState::Ready);
 
-    // Identical behavior and self-report, but the image no longer links the marker.
-    let mut image = std::fs::read(&rig.fixture.exe).unwrap();
-    let at = image
-        .windows(FIXTURE_MARKER.len())
-        .position(|w| w == FIXTURE_MARKER)
-        .expect("fixture image links the marker");
-    image[at] ^= 0xFF;
-    assert!(!image
-        .windows(FIXTURE_MARKER.len())
-        .any(|w| w == FIXTURE_MARKER));
-    std::fs::write(&rig.fixture.exe, &image).unwrap();
-
-    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
-    assert_eq!(status.adapter_version.as_deref(), Some(FIXTURE_VERSION));
-    assert_eq!(status.capability_state, CapabilityState::UnsupportedVersion);
+    // Retarget the link after the gate locked the image and before `exec` starts.
+    {
+        let (link, decoy_bin) = (link.clone(), decoy.bin.clone());
+        rig.barrier
+            .on(DispatchPoint::AfterMaterialization, move |_| {
+                junction(&link, &decoy_bin)
+            });
+    }
+    let snap = rig.run("x12.link.retargeted", PROFILE).await;
+    rig.barrier.clear();
+    assert_eq!(snap.state, RunState::Succeeded, "{snap:?}");
     assert_eq!(
-        status.required_controls.non_interactive,
-        ControlVerification::Unverified
+        rig.fixture.exec_for(snap.run_id).len(),
+        1,
+        "pinned image ran"
     );
-    assert_eq!(status.account_identity, AccountIdentity::unknown());
-    assert!(
-        rig.fixture.invocations("doctor").is_empty(),
-        "unmarked self-report is never consulted"
-    );
-    let err = rig.submit("x12.spoof", PROFILE).await.unwrap_err();
-    assert_eq!(err.code(), "capability_unavailable");
-    assert_eq!(rig.adapter.dispatch_count(), 0);
-    assert!(rig.fixture.invocations("exec").is_empty());
+    assert_eq!(decoy.invocation_count(), 0, "decoy never started");
+
+    // The next dispatch resolves the decoy through the link and is refused at the gate.
+    assert_refused_at_gate(&rig, "x12.link.decoy").await;
+    assert_eq!(decoy.invocation_count(), 0, "decoy never started");
     rig.shutdown().await;
 }
 
-async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_probe_holds_one_image_and_discards_config_drift() {
     let rig = CodexRig::start(None).await;
+    let status = rig.ready(PROFILE, None).await;
+    assert_eq!(status.capability_state, CapabilityState::Ready);
+
+    rig.fixture.slow_version(1_500);
+    let versions = rig.fixture.invocations("version").len();
+    let exe = rig.fixture.exe.clone();
+    let tamper = async {
+        wait_until("version probe running", || {
+            rig.fixture.invocations("version").len() > versions
+        })
+        .await;
+        let write = std::fs::OpenOptions::new().write(true).open(&exe);
+        let rename = std::fs::rename(&exe, exe.with_file_name("codex-swapped.exe"));
+        let config = rig.fixture.codex_home.join("config.toml");
+        std::fs::write(config, b"model = \"drifted mid-probe\"\n").unwrap();
+        (write.is_err(), rename.is_err())
+    };
+    let (status, (write_denied, rename_denied)) = tokio::join!(
+        async { rig.client.probe_profile(PROFILE).await.unwrap().data },
+        tamper
+    );
+    assert!(write_denied, "the probed image cannot be rewritten");
+    assert!(rename_denied, "the probed image cannot be renamed away");
+    assert_eq!(
+        status.capability_state,
+        CapabilityState::CapabilityUnknown,
+        "config drift during the probe discards the observation"
+    );
+    let err = rig.submit("x12.probe.drifted", PROFILE).await.unwrap_err();
+    assert_eq!(err.code(), "capability_unavailable");
+    assert_eq!(rig.adapter.dispatch_count(), 0);
+
+    rig.fixture.scenario("ok");
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert_eq!(status.capability_state, CapabilityState::Ready);
+    let snap = rig.run("x12.probe.reprobed", PROFILE).await;
+    assert_eq!(snap.state, RunState::Succeeded, "{snap:?}");
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_fixture_self_report_without_the_test_pin_is_not_trusted() {
+    // Production configuration has no pin; a pin for other bytes is no better.
+    for (case, pin) in [("production", None), ("other_image", Some("0".repeat(64)))] {
+        let rig = CodexRig::start_with(None, move |_, config| {
+            config.qualified_fixture_image_sha256 = pin;
+        })
+        .await;
+        rig.client
+            .put_execution_profile(PROFILE, &codex_profile(None))
+            .await
+            .unwrap();
+        rig.client
+            .set_destination_approval(PROJECT, CODEX.canonical_destination(), &approval(true))
+            .await
+            .unwrap();
+
+        let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+        assert_eq!(
+            status.adapter_version.as_deref(),
+            Some(FIXTURE_VERSION),
+            "{case}"
+        );
+        assert_eq!(
+            status.capability_state,
+            CapabilityState::UnsupportedVersion,
+            "{case}"
+        );
+        assert_eq!(
+            status.required_controls.non_interactive,
+            ControlVerification::Unverified,
+            "{case}"
+        );
+        assert_eq!(
+            status.account_identity,
+            AccountIdentity::unknown(),
+            "{case}"
+        );
+        assert!(
+            rig.fixture.invocations("doctor").is_empty(),
+            "{case}: unpinned self-report is never consulted"
+        );
+        let err = rig.submit("x12.spoof", PROFILE).await.unwrap_err();
+        assert_eq!(err.code(), "capability_unavailable", "{case}");
+        assert_eq!(rig.adapter.dispatch_count(), 0, "{case}");
+        assert!(rig.fixture.invocations("exec").is_empty(), "{case}");
+        rig.shutdown().await;
+    }
+}
+
+async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
+    let mut rig = CodexRig::start(None).await;
     let (profile, timeout_ms) = if stop {
         (PROFILE, None)
     } else {
@@ -1241,7 +1400,7 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
     };
     rig.ready(profile, timeout_ms).await;
     rig.fixture.scenario("hold");
-    let late: Arc<Mutex<Option<(HeldJob, Child)>>> = Arc::default();
+    let late: Arc<Mutex<Option<Child>>> = Arc::default();
     {
         let late = late.clone();
         rig.adapter
@@ -1265,6 +1424,7 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
         rig.client.stop_run(adm.run_id).await.unwrap();
     }
     let snap = rig.client.wait_for_run(adm.run_id).await.unwrap();
+    rig.adapter.set_teardown_observer(None);
     assert_eq!(snap.state, RunState::Interrupted, "{key}: {snap:?}");
     assert_eq!(
         outcome_reason(&snap).as_deref(),
@@ -1278,10 +1438,18 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
         .lock()
         .unwrap()
         .as_ref()
-        .map(|(_, child)| child.id())
+        .map(Child::id)
         .expect("observer ran after termination");
+
+    // The test holds no job handle: the adapter's retained handle alone keeps the job and its
+    // member observable.
+    assert!(
+        HeldJob::open(adm.run_id).is_some(),
+        "the adapter keeps the run job open"
+    );
     assert!(alive(member), "unproven member outlives teardown");
     assert!(!rig.adapter.confirm_absent(adm.run_id));
+    assert!(!rig.adapter.confirm_unresolved_absent(adm.run_id));
     assert_eq!(slot_held(&rig.store(), adm.run_id), 1, "slot stays held");
     let err = rig
         .client
@@ -1290,14 +1458,34 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
         .unwrap_err();
     assert_eq!(err.code(), "reconciliation_required");
 
-    // Closing the last job handle kills the member; absence is then provable.
-    rig.adapter.set_teardown_observer(None);
-    drop(late.lock().unwrap().take());
-    wait_all_dead(&[member]).await;
-    assert!(rig.adapter.confirm_absent(adm.run_id));
-    rig.store().exec_resolve_effect(adm.run_id).unwrap();
-    assert_eq!(slot_held(&rig.store(), adm.run_id), 0);
+    // A restart with the member still alive proves nothing: the effect stays held.
+    rig.restart().await;
+    let shown = rig.client.get_run(adm.run_id).await.unwrap().data;
+    assert_eq!(shown.state, RunState::Interrupted);
+    assert!(reconciliation_required(&shown));
+    assert_eq!(
+        slot_held(&rig.store(), adm.run_id),
+        1,
+        "slot held across restart"
+    );
+    let err = rig
+        .client
+        .retry_run(adm.run_id, &format!("{key}.after_restart"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "reconciliation_required");
 
+    // Once the member is gone, only the adapter holding the job can prove absence; a new
+    // instance that merely finds no members by name cannot.
+    let mut child = late.lock().unwrap().take().unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    wait_all_dead(&[member]).await;
+    let fresh = CodexCliAdapter::new(rig.fixture.config());
+    assert!(!fresh.confirm_unresolved_absent(adm.run_id));
+    assert_eq!(slot_held(&rig.store(), adm.run_id), 1);
+
+    // The explicit retry reconciles on the same service, releases the slot and runs once.
     rig.fixture.scenario("ok");
     let retry = rig
         .client
@@ -1305,6 +1493,11 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
         .await
         .unwrap()
         .data;
+    assert_eq!(slot_held(&rig.store(), adm.run_id), 0, "slot released");
+    assert!(
+        HeldJob::open(adm.run_id).is_none(),
+        "the proven job handle was released"
+    );
     let done = rig.client.wait_for_run(retry.run_id).await.unwrap();
     assert_eq!(done.state, RunState::Succeeded, "{key}: {done:?}");
     assert_eq!(rig.adapter.dispatch_count(), 2);

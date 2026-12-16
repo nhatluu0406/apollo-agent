@@ -287,8 +287,12 @@ pub struct ExecDispatchInfo {
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum DispatchDecision {
-    /// `may_dispatch` committed; `profile` is the revision pinned at admission.
-    Authorized { profile: ProfileRecord },
+    /// `may_dispatch` committed; `profile` is the revision pinned at admission and
+    /// `pinned_adapter_version` the version of the readiness record that matched it.
+    Authorized {
+        profile: ProfileRecord,
+        pinned_adapter_version: Option<String>,
+    },
     /// The run was settled in the same transaction; reservation released.
     Denied {
         state: RunState,
@@ -1158,20 +1162,33 @@ pub(super) fn cleanup_stale_run_dirs(data_root: &Path) {
     }
 }
 
+fn effect_state_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    run_id: &str,
+) -> Result<Option<String>, RunError> {
+    tx.query_row(
+        "SELECT effect_state FROM run_executions WHERE run_id = ?1",
+        params![run_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| internal("load effect state", e))
+}
+
 /// True when a recovered effect on `run_id` was later positively proven absent.
 pub(super) fn effect_cleared_in_tx(
     tx: &rusqlite::Transaction<'_>,
     run_id: &str,
 ) -> Result<bool, RunError> {
-    let state: Option<String> = tx
-        .query_row(
-            "SELECT effect_state FROM run_executions WHERE run_id = ?1",
-            params![run_id],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|e| internal("load effect state", e))?;
-    Ok(state.as_deref() == Some("resolved"))
+    Ok(effect_state_in_tx(tx, run_id)?.as_deref() == Some("resolved"))
+}
+
+/// True while a post-dispatch effect on `run_id` is held unresolved, however it was settled.
+pub(super) fn effect_unresolved_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    run_id: &str,
+) -> Result<bool, RunError> {
+    Ok(effect_state_in_tx(tx, run_id)?.as_deref() == Some("unresolved"))
 }
 
 impl StateStore {
@@ -1759,8 +1776,11 @@ impl StateStore {
                 params![&now_str, &run_id_str],
             )
             .map_err(|e| internal("write may_dispatch marker", e))?;
+            let pinned_adapter_version = load_readiness_in_tx(tx, &profile_id)?
+                .and_then(|readiness| readiness.observation.adapter_version);
             Ok(DispatchDecision::Authorized {
                 profile: pinned.clone(),
+                pinned_adapter_version,
             })
         })
     }
@@ -1926,6 +1946,48 @@ impl StateStore {
             .map_err(|e| internal("release held slot", e))?;
             Ok(())
         })
+    }
+
+    /// Releases held unresolved effects that the owning adapter now positively proves absent.
+    /// `task_of` limits the scan to that run's task. Returns how many were released.
+    pub fn exec_reconcile_unresolved(
+        &self,
+        probe: &dyn EffectProbe,
+        task_of: Option<Uuid>,
+    ) -> Result<usize, RunError> {
+        let profile_str = self.inner.profile_id.to_string();
+        let task_of = task_of.map(|run_id| run_id.to_string());
+        let held: Vec<(String, String)> = self.exec_read(|tx| {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT e.run_id, e.adapter_kind FROM run_executions e
+                     JOIN runs r ON r.run_id = e.run_id
+                     WHERE e.effect_state = 'unresolved' AND r.profile_id = ?1
+                       AND (?2 IS NULL
+                            OR r.task_id = (SELECT task_id FROM runs WHERE run_id = ?2))",
+                )
+                .map_err(|e| internal("prepare unresolved effects", e))?;
+            let rows = stmt
+                .query_map(params![&profile_str, &task_of], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .map_err(|e| internal("query unresolved effects", e))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| internal("collect unresolved effects", e))?;
+            Ok(rows)
+        })?;
+        let mut released = 0;
+        for (run_id, kind) in held {
+            let (Ok(run_id), Some(kind)) = (Uuid::parse_str(&run_id), AdapterKind::parse(&kind))
+            else {
+                continue;
+            };
+            if probe.confirm_unresolved_absent(kind, run_id) {
+                self.exec_resolve_effect(run_id)?;
+                released += 1;
+            }
+        }
+        Ok(released)
     }
 }
 

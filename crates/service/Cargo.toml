@@ -16,6 +16,11 @@ path = "src/bin/serve.rs"
 name = "apollo-codex-fixture"
 path = "tests/bin/codex_fixture.rs"
 
+[features]
+# Test-only: lets the service read a pinned fixture image digest from its environment.
+# Enabled through dev-dependencies only, so shipped builds never trust a fixture.
+qualification-fixture = []
+
 [dependencies]
 anyhow = { workspace = true }
 apollo-client = { path = "../client" }
@@ -48,6 +53,7 @@ windows = { workspace = true }
 windows-sys = { workspace = true }
 
 [dev-dependencies]
+apollo-service = { path = ".", features = ["qualification-fixture"] }
 apollo-client = { path = "../client" }
 apollo-core = { path = "../core" }
 rcgen = { workspace = true }

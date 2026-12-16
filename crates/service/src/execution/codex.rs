@@ -1,14 +1,17 @@
 //! Service-owned Codex CLI adapter (`cli:codex`, X1.2).
 //!
 //! The executable comes from `APOLLO_CODEX_CLI_EXECUTABLE` or `codex.exe` on `PATH`. Probes run
-//! only `--version` and `login status` (plus `doctor --json` for a qualified build) in an empty
-//! scratch directory. A run starts only after `may_dispatch`: the CLI gets the per-run
-//! directory as `cwd`, a cleared environment, the goal and pinned sources on stdin, and lives
-//! in a per-run Job Object. Required controls stay `unverified` unless the exact build is
-//! qualified, so an unqualified Codex build is blocked with `control_unverified`.
+//! only `--version` and `login status` (plus `doctor --json` for a pinned fixture) in an empty
+//! scratch directory, all against one locked image. Dispatch runs no diagnostic: before any
+//! per-run input exists, the dispatch gate locks the image, re-derives the pinned readiness
+//! binding from its bytes and the current config, and the lock is held until `exec` exits. The
+//! CLI gets the per-run directory as `cwd`, a cleared environment, the goal and pinned sources
+//! on stdin, and lives in a per-run Job Object. Required controls stay `unverified` unless the
+//! exact build is qualified, so an unqualified Codex build is blocked with `control_unverified`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -30,8 +33,8 @@ use super::cli_supervision::{
     NamedJob, RunSpec,
 };
 use super::{
-    binding_fingerprint, DispatchError, DispatchOutput, DispatchRequest, ExecutionAdapter,
-    ProbeInput, ProbeObservation,
+    binding_fingerprint, DispatchError, DispatchGate, DispatchGateRequest, DispatchOutput,
+    DispatchRequest, ExecutionAdapter, ProbeInput, ProbeObservation,
 };
 use crate::provider::{comparison_output_schema, render_structured_comparison};
 
@@ -41,24 +44,13 @@ pub const EXECUTABLE_ENV: &str = "APOLLO_CODEX_CLI_EXECUTABLE";
 pub const MIN_CODEX_VERSION: (u64, u64, u64) = (0, 172, 0);
 /// Synthetic offline fixture build. Its controls hold by construction; never a vendor binary.
 pub const FIXTURE_BUILD: &str = "apollo-codex-fixture";
-/// Marker linked into the `apollo-codex-fixture` image. Fixture self-report is trusted only for
-/// an image that contains it; matching uses a masked copy so Apollo images never do.
-pub const FIXTURE_MARKER: &[u8] = b"APOLLO_QUALIFIED_CODEX_FIXTURE_V1\0";
-const MARKER_MASK: u8 = 0xA5;
-const FIXTURE_MARKER_MASKED: [u8; FIXTURE_MARKER.len()] = {
-    let mut out = [0u8; FIXTURE_MARKER.len()];
-    let mut i = 0;
-    while i < out.len() {
-        out[i] = FIXTURE_MARKER[i] ^ MARKER_MASK;
-        i += 1;
-    }
-    out
-};
-/// Largest image scanned for the marker; only fixture-shaped self-reports are scanned.
-const MAX_MARKER_SCAN: u64 = 64 * 1024 * 1024;
+/// Test-only service variable carrying the SHA-256 of the one fixture image whose self-report
+/// may be trusted. Only builds with the `qualification-fixture` feature read it.
+#[cfg(feature = "qualification-fixture")]
+pub const FIXTURE_PIN_ENV: &str = "APOLLO_CODEX_QUALIFIED_FIXTURE_SHA256";
 /// Largest executable image whose bytes readiness can bind.
 const MAX_IMAGE_HASH: u64 = 1024 * 1024 * 1024;
-/// Identity the qualified fixture's `doctor --json` must report in addition to the marker.
+/// Identity the pinned fixture's `doctor --json` must report in addition to the image pin.
 pub const FIXTURE_IDENTITY: &str =
     "d2dab5b4e3567ad69fb476000f3c38fb9fa5e9f0634a51672af2c710cbf5fe5c";
 const QUALIFIED_FIXTURE_MAJOR: u64 = 1;
@@ -103,6 +95,10 @@ pub struct CodexCliConfig {
     pub codex_home: Option<PathBuf>,
     /// Passed as `USERPROFILE` (Codex's default auth-home parent) when set.
     pub user_profile: Option<PathBuf>,
+    /// SHA-256 of the exact offline fixture image whose `doctor` self-report is trusted. Only
+    /// test wiring sets it; without it no fixture build is ever qualified.
+    #[doc(hidden)]
+    pub qualified_fixture_image_sha256: Option<String>,
 }
 
 impl CodexCliConfig {
@@ -112,6 +108,7 @@ impl CodexCliConfig {
             executable: non_empty(EXECUTABLE_ENV).map(PathBuf::from),
             codex_home: non_empty("CODEX_HOME").map(PathBuf::from),
             user_profile: non_empty("USERPROFILE").map(PathBuf::from),
+            qualified_fixture_image_sha256: fixture_pin_from_env(),
         }
     }
 
@@ -122,6 +119,19 @@ impl CodexCliConfig {
     }
 }
 
+#[cfg(feature = "qualification-fixture")]
+fn fixture_pin_from_env() -> Option<String> {
+    std::env::var(FIXTURE_PIN_ENV)
+        .ok()
+        .filter(|pin| pin.len() == 64 && pin.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|pin| pin.to_ascii_lowercase())
+}
+
+#[cfg(not(feature = "qualification-fixture"))]
+fn fixture_pin_from_env() -> Option<String> {
+    None
+}
+
 /// Called with the run id after the exec job is terminated and before absence is checked.
 pub type TeardownObserver = Arc<dyn Fn(Uuid) + Send + Sync>;
 
@@ -129,6 +139,11 @@ pub struct CodexCliAdapter {
     config: CodexCliConfig,
     /// PIDs started per in-flight run (this service instance only).
     active: Mutex<HashMap<Uuid, Vec<u32>>>,
+    /// Per-run jobs whose teardown was not proven. They stay open: closing the last handle
+    /// would remove the job's name and hide any member that survived.
+    unresolved: Mutex<HashMap<Uuid, JobTree>>,
+    /// Runs whose retained job later reported zero members.
+    proven_absent: Mutex<HashSet<Uuid>>,
     dispatches: AtomicUsize,
     teardown_observer: Mutex<Option<TeardownObserver>>,
 }
@@ -159,6 +174,8 @@ impl CodexCliAdapter {
         Self {
             config,
             active: Mutex::new(HashMap::new()),
+            unresolved: Mutex::new(HashMap::new()),
+            proven_absent: Mutex::new(HashSet::new()),
             dispatches: AtomicUsize::new(0),
             teardown_observer: Mutex::new(None),
         }
@@ -262,19 +279,8 @@ impl CodexCliAdapter {
         cmd
     }
 
+    /// Input-free probe in its own unnamed job: no stdin, no per-run paths.
     fn run_probe(&self, exe: &Path, args: &[&str], cwd: &Path) -> Option<Captured> {
-        self.run_diagnostic(exe, args, cwd, PROBE_TIMEOUT, &|| false)
-    }
-
-    /// Input-free diagnostic run in its own unnamed job: no stdin, no per-run paths.
-    fn run_diagnostic(
-        &self,
-        exe: &Path,
-        args: &[&str],
-        cwd: &Path,
-        timeout: Duration,
-        cancel: &dyn Fn() -> bool,
-    ) -> Option<Captured> {
         let job = JobTree::create(None).ok()?;
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
         run_in_job(
@@ -282,66 +288,30 @@ impl CodexCliAdapter {
             self.command(exe, &args, cwd),
             RunSpec {
                 stdin: None,
-                timeout,
+                timeout: PROBE_TIMEOUT,
                 max_stdout: MAX_PROBE_OUTPUT,
                 after_terminate: None,
             },
-            cancel,
+            &|| false,
             &mut |_| {},
         )
         .ok()
     }
 
-    /// Re-derives the readiness binding at the dispatch boundary and requires it to equal the
-    /// digest pinned at admission. The `--version` run uses an empty scratch directory, so it
-    /// never sees per-run inputs through its cwd, arguments, environment or stdin.
-    #[allow(clippy::result_large_err)]
-    fn verify_dispatch_boundary(
-        &self,
-        exe: &Path,
-        request: &DispatchRequest<'_>,
-        deadline: Instant,
-        cancel: &dyn Fn() -> bool,
-    ) -> Result<ResolvedIdentity, DispatchError> {
-        let refused = |reason: &'static str| DispatchError::Refused { reason };
-        let scratch = ScratchDir::create().ok_or(refused("provider_error"))?;
-        let timeout = deadline
-            .saturating_duration_since(Instant::now())
-            .min(PROBE_TIMEOUT);
-        let captured = self
-            .run_diagnostic(exe, &["--version"], scratch.path(), timeout, cancel)
-            .ok_or(refused("readiness_stale"))?;
-        match captured.ended {
-            Ended::Cancelled => return Err(DispatchError::Cancelled { usage: None }),
-            Ended::TimedOut if Instant::now() >= deadline => {
-                return Err(refused("execution_timeout"))
-            }
-            Ended::Exited(Some(0)) if captured.tree_cleared => {}
-            _ => return Err(refused("readiness_stale")),
+    /// The build `version` names on this exact image. A fixture build is recognized only when
+    /// the image bytes match the test-only pin; its self-report alone never qualifies it.
+    fn build_of(&self, image: &LockedImage, version: &str) -> Build {
+        match classify(version) {
+            Build::Fixture(_) if !self.fixture_pinned(image) => Build::Unrecognized,
+            other => other,
         }
-        let version = parse_version_line(&captured.stdout).ok_or(refused("readiness_stale"))?;
-        let qualified = match classify_build(exe, &version) {
-            Build::Codex(v) => v >= MIN_CODEX_VERSION,
-            Build::Fixture(v) => v.0 == QUALIFIED_FIXTURE_MAJOR,
-            Build::Unrecognized => false,
-        };
-        let image = executable_fingerprint(exe).ok_or(refused("readiness_stale"))?;
-        let observed = binding_fingerprint(
-            Some(&image),
-            Some(&version),
-            Some(&self.config_fingerprint()),
-        );
-        if !qualified || observed != request.pinned_readiness_fingerprint {
-            return Err(refused("readiness_stale"));
-        }
-        Ok(ResolvedIdentity::from_evidence(
-            AdapterKind::CliCodex,
-            request.profile.destination_id.as_str(),
-            Some(version),
-            None,
-            None,
-            None,
-        ))
+    }
+
+    fn fixture_pinned(&self, image: &LockedImage) -> bool {
+        self.config
+            .qualified_fixture_image_sha256
+            .as_deref()
+            .is_some_and(|pin| pin.eq_ignore_ascii_case(&image.image_sha256))
     }
 
     fn config_fingerprint(&self) -> String {
@@ -373,6 +343,22 @@ impl CodexCliAdapter {
             unknown_fields: unknown.iter().map(|s| s.to_string()).collect(),
             cost_rates: None,
         }
+    }
+
+    /// `Some` when this instance retained the run's job after unproven teardown: absence is
+    /// proven only once that job reports zero members.
+    fn retained_absence(&self, run_id: Uuid) -> Option<bool> {
+        if self.proven_absent.lock().unwrap().contains(&run_id) {
+            return Some(true);
+        }
+        let mut jobs = self.unresolved.lock().unwrap();
+        let job = jobs.get(&run_id)?;
+        if job.active_processes().ok() != Some(0) {
+            return Some(false);
+        }
+        jobs.remove(&run_id);
+        self.proven_absent.lock().unwrap().insert(run_id);
+        Some(true)
     }
 
     fn track(&self, run_id: Uuid, pid: u32) {
@@ -409,12 +395,22 @@ impl ExecutionAdapter for CodexCliAdapter {
                 )
             }
         };
+        // Every sub-probe and the recorded binding use this one locked image.
+        let Some(image) = LockedImage::open(&exe) else {
+            return self.observation(
+                CapabilityState::CapabilityUnknown,
+                &["executable_image"],
+                tree_kill,
+            );
+        };
         let Some(scratch) = ScratchDir::create() else {
             return self.observation(CapabilityState::CapabilityUnknown, &["scratch"], tree_kill);
         };
+        let launch = image.launch_path.as_path();
+        let config_fingerprint = self.config_fingerprint();
 
         let version = self
-            .run_probe(&exe, &["--version"], scratch.path())
+            .run_probe(launch, &["--version"], scratch.path())
             .filter(|c| c.ended == Ended::Exited(Some(0)))
             .and_then(|c| parse_version_line(&c.stdout));
         let Some(version) = version else {
@@ -423,27 +419,27 @@ impl ExecutionAdapter for CodexCliAdapter {
                 &["adapter_version"],
                 tree_kill,
             );
-            obs.executable_path_hash = executable_fingerprint(&exe);
+            obs.executable_path_hash = Some(image.fingerprint.clone());
             return obs;
         };
-        let build = classify_build(&exe, &version);
-        let capability_state = match build {
-            Build::Codex(v) if v >= MIN_CODEX_VERSION => CapabilityState::Ready,
-            Build::Fixture(v) if v.0 == QUALIFIED_FIXTURE_MAJOR => CapabilityState::Ready,
-            _ => CapabilityState::UnsupportedVersion,
+        let build = self.build_of(&image, &version);
+        let capability_state = if qualified(build) {
+            CapabilityState::Ready
+        } else {
+            CapabilityState::UnsupportedVersion
         };
         let sign_in_state = self
-            .run_probe(&exe, &["login", "status"], scratch.path())
+            .run_probe(launch, &["login", "status"], scratch.path())
             .map(|c| sign_in_from(&c))
             .unwrap_or(SignInState::AuthUnknown);
 
         let mut unknown_fields = Vec::new();
         let mut required_controls = controls(ControlVerification::Unverified, tree_kill);
         let mut account_identity = AccountIdentity::unknown();
-        // Only the marked fixture image's self-report is trusted; other builds stay unverified.
-        if matches!(build, Build::Fixture(v) if v.0 == QUALIFIED_FIXTURE_MAJOR) {
+        // Only the pinned fixture image's self-report is trusted; other builds stay unverified.
+        if matches!(build, Build::Fixture(_)) && qualified(build) {
             match self
-                .run_probe(&exe, &["doctor", "--json"], scratch.path())
+                .run_probe(launch, &["doctor", "--json"], scratch.path())
                 .filter(|c| c.ended == Ended::Exited(Some(0)))
                 .and_then(|c| parse_fixture_doctor(&c.stdout))
             {
@@ -463,11 +459,19 @@ impl ExecutionAdapter for CodexCliAdapter {
         if account_identity.fingerprint.is_none() {
             unknown_fields.push("account_identity".to_string());
         }
+        // Observations bind only the image and config they were taken against.
+        if !image.launch_path_intact() || self.config_fingerprint() != config_fingerprint {
+            return self.observation(
+                CapabilityState::CapabilityUnknown,
+                &["readiness_binding"],
+                tree_kill,
+            );
+        }
 
         ProbeObservation {
             adapter_version: Some(version),
-            executable_path_hash: executable_fingerprint(&exe),
-            config_fingerprint: Some(self.config_fingerprint()),
+            executable_path_hash: Some(image.fingerprint.clone()),
+            config_fingerprint: Some(config_fingerprint),
             account_identity,
             capability_state,
             sign_in_state,
@@ -477,6 +481,34 @@ impl ExecutionAdapter for CodexCliAdapter {
         }
     }
 
+    fn verify_dispatch_gate(
+        &self,
+        request: &DispatchGateRequest<'_>,
+    ) -> Result<DispatchGate, &'static str> {
+        let stale = "readiness_stale";
+        let exe = self.resolve_executable().map_err(|_| stale)?;
+        let image = LockedImage::open(&exe).ok_or(stale)?;
+        let version = request.pinned_adapter_version.ok_or(stale)?;
+        if !qualified(self.build_of(&image, version)) {
+            return Err(stale);
+        }
+        let config_fingerprint = self.config_fingerprint();
+        let observed = binding_fingerprint(
+            Some(&image.fingerprint),
+            Some(version),
+            Some(&config_fingerprint),
+        );
+        if observed != request.pinned_readiness_fingerprint {
+            return Err(stale);
+        }
+        Ok(Box::new(GatedImage {
+            run_id: request.run_id,
+            version: version.to_string(),
+            config_fingerprint,
+            image,
+        }))
+    }
+
     #[allow(clippy::result_large_err)]
     fn execute(
         &self,
@@ -484,22 +516,35 @@ impl ExecutionAdapter for CodexCliAdapter {
         cancel: &dyn Fn() -> bool,
     ) -> Result<DispatchOutput, DispatchError> {
         self.dispatches.fetch_add(1, Ordering::SeqCst);
-        let started = Instant::now();
-        let deadline = started + request.timeout;
+        let deadline = Instant::now() + request.timeout;
         let refused = |reason: &'static str| DispatchError::Refused { reason };
         if cancel() {
             return Err(DispatchError::Cancelled { usage: None });
         }
-        let exe = self
-            .resolve_executable()
-            .map_err(|_| refused("readiness_stale"))?;
+        let gate = request
+            .gate
+            .downcast_ref::<GatedImage>()
+            .filter(|gate| gate.run_id == request.run_id)
+            .ok_or(refused("readiness_stale"))?;
         let work_dir = request.work_dir;
         if !work_dir_is_isolated(work_dir, request.run_id) {
             return Err(refused("provider_error"));
         }
-        // Held until `exec` exits, so the verified image cannot be replaced before launch.
-        let _image = ExecutableLock::acquire(&exe).ok_or(refused("readiness_stale"))?;
-        let resolved = self.verify_dispatch_boundary(&exe, request, deadline, cancel)?;
+        // The gate's handle still locks the image; neither the config nor the launch path may
+        // drift before the child starts.
+        if self.config_fingerprint() != gate.config_fingerprint || !gate.image.launch_path_intact()
+        {
+            return Err(refused("readiness_stale"));
+        }
+        let resolved = ResolvedIdentity::from_evidence(
+            AdapterKind::CliCodex,
+            request.profile.destination_id.as_str(),
+            Some(gate.version.clone()),
+            None,
+            None,
+            None,
+        );
+        let exe = gate.image.launch_path.as_path();
 
         let [left, right] = request.inputs;
         let prompt = build_prompt(request.goal, left, right).ok_or(refused("output_invalid"))?;
@@ -545,7 +590,7 @@ impl ExecutionAdapter for CodexCliAdapter {
         ];
         let run = run_in_job(
             &job,
-            self.command(&exe, &exec_args, work_dir),
+            self.command(exe, &exec_args, work_dir),
             RunSpec {
                 stdin: Some(prompt.as_bytes()),
                 timeout: deadline.saturating_duration_since(Instant::now()),
@@ -556,6 +601,9 @@ impl ExecutionAdapter for CodexCliAdapter {
             &mut on_spawn,
         )
         .map_err(|_| refused("provider_error"))?;
+        if !run.tree_cleared {
+            self.unresolved.lock().unwrap().insert(request.run_id, job);
+        }
 
         let events = summarize_events(&run.stdout);
         let usage = events.completed.then(|| UsageObservation {
@@ -607,6 +655,9 @@ impl ExecutionAdapter for CodexCliAdapter {
         if self.active.lock().unwrap().contains_key(&run_id) {
             return false;
         }
+        if let Some(proven) = self.retained_absence(run_id) {
+            return proven;
+        }
         matches!(
             named_job_state(&run_job_name(run_id)),
             NamedJob::Absent
@@ -615,6 +666,21 @@ impl ExecutionAdapter for CodexCliAdapter {
                 }
         )
     }
+
+    fn confirm_unresolved_absent(&self, run_id: Uuid) -> bool {
+        !self.active.lock().unwrap().contains_key(&run_id)
+            && self.retained_absence(run_id).unwrap_or(false)
+    }
+}
+
+/// Dispatch gate evidence: the locked image, the pinned version and the config digest it
+/// matched. The service holds it until `execute` returns, so the image stays locked through
+/// process creation.
+struct GatedImage {
+    run_id: Uuid,
+    version: String,
+    config_fingerprint: String,
+    image: LockedImage,
 }
 
 struct ActiveRun<'a> {
@@ -666,50 +732,156 @@ fn is_exe(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
 }
 
-/// Read handle that denies writers and rename/delete of the verified image while held.
-struct ExecutableLock {
-    _file: std::fs::File,
-}
-
-impl ExecutableLock {
-    fn acquire(exe: &Path) -> Option<Self> {
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            const FILE_SHARE_READ: u32 = 0x1;
-            options.share_mode(FILE_SHARE_READ);
-        }
-        options.open(exe).ok().map(|file| Self { _file: file })
+/// Builds Apollo may dispatch: a supported Codex CLI or the pinned fixture's major version.
+fn qualified(build: Build) -> bool {
+    match build {
+        Build::Codex(v) => v >= MIN_CODEX_VERSION,
+        Build::Fixture(v) => v.0 == QUALIFIED_FIXTURE_MAJOR,
+        Build::Unrecognized => false,
     }
 }
 
-/// True only for an image that links the qualified fixture marker.
-fn has_qualified_fixture_marker(exe: &Path) -> bool {
-    let mask = std::hint::black_box(MARKER_MASK);
-    let marker: Vec<u8> = FIXTURE_MARKER_MASKED.iter().map(|b| b ^ mask).collect();
-    let Ok(file) = std::fs::File::open(exe) else {
+/// The selected executable, opened once with writers and rename/delete denied. Its bytes are
+/// hashed through this handle and it launches from the handle's final path, which must still
+/// name the same file, so neither a replaced file nor a retargeted link changes the image.
+struct LockedImage {
+    file: File,
+    launch_path: PathBuf,
+    image_sha256: String,
+    /// Readiness binding of the launch path and the exact image bytes.
+    fingerprint: String,
+}
+
+impl LockedImage {
+    fn open(exe: &Path) -> Option<Self> {
+        let file = open_locked(exe)?;
+        let launch_path = final_path(&file)?;
+        if !same_file(&file, &launch_path) {
+            return None;
+        }
+        let mut image = Vec::new();
+        (&file)
+            .take(MAX_IMAGE_HASH + 1)
+            .read_to_end(&mut image)
+            .ok()?;
+        if image.len() as u64 > MAX_IMAGE_HASH {
+            return None;
+        }
+        let image_sha256 = sha256_hex(&image);
+        let fingerprint = sha256_hex(
+            format!("{}|{}|{}", launch_path.display(), image.len(), image_sha256).as_bytes(),
+        );
+        Some(Self {
+            file,
+            launch_path,
+            image_sha256,
+            fingerprint,
+        })
+    }
+
+    /// The launch path still resolves to the locked file.
+    fn launch_path_intact(&self) -> bool {
+        same_file(&self.file, &self.launch_path)
+    }
+}
+
+#[cfg(windows)]
+fn open_locked(exe: &Path) -> Option<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(exe)
+        .ok()
+}
+
+/// The handle's normalized final path, every link resolved, as a launchable DOS path.
+#[cfg(windows)]
+fn final_path(file: &File) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFinalPathNameByHandleW, FILE_NAME_NORMALIZED, VOLUME_NAME_DOS,
+    };
+    let mut buf = vec![0u16; 512];
+    loop {
+        // SAFETY: `buf` is writable for its full length and the handle is open for the call.
+        let len = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+            )
+        } as usize;
+        if len == 0 {
+            return None;
+        }
+        if len < buf.len() {
+            buf.truncate(len);
+            break;
+        }
+        buf.resize(len, 0);
+    }
+    let path = OsString::from_wide(&buf).into_string().ok()?;
+    Some(PathBuf::from(dos_path(&path)))
+}
+
+/// Drops the `\\?\` prefix that `GetFinalPathNameByHandleW` adds.
+fn dos_path(path: &str) -> String {
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(unc) => format!(r"\\{unc}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_string(),
+    }
+}
+
+#[cfg(windows)]
+fn file_id(file: &File) -> Option<(u32, u32, u32)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    // SAFETY: plain-old-data out-buffer; zero is a valid initial value.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is open for the call and `info` outlives it.
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    (ok != 0).then_some((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    ))
+}
+
+/// True when `path` currently resolves to the same file as `locked`.
+#[cfg(windows)]
+fn same_file(locked: &File, path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    const FILE_SHARE_ALL: u32 = 0x7;
+    let Ok(other) = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_ALL)
+        .open(path)
+    else {
         return false;
     };
-    let mut bytes = Vec::new();
-    if file
-        .take(MAX_MARKER_SCAN + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-        || bytes.len() as u64 > MAX_MARKER_SCAN
-    {
-        return false;
-    }
-    bytes.windows(marker.len()).any(|window| window == marker)
+    matches!((file_id(locked), file_id(&other)), (Some(a), Some(b)) if a == b)
 }
 
-/// A fixture-shaped self-report without the embedded marker is unrecognized.
-fn classify_build(exe: &Path, version: &str) -> Build {
-    match classify(version) {
-        Build::Fixture(_) if !has_qualified_fixture_marker(exe) => Build::Unrecognized,
-        other => other,
-    }
+#[cfg(not(windows))]
+fn open_locked(exe: &Path) -> Option<File> {
+    File::open(exe).ok()
+}
+
+#[cfg(not(windows))]
+fn final_path(_file: &File) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(not(windows))]
+fn same_file(_locked: &File, _path: &Path) -> bool {
+    false
 }
 
 /// Maps how `exec` stopped. Without proof that the whole tree exited, the effect is unresolved
@@ -741,29 +913,6 @@ fn dispatch_ended(
         usage,
         resolved: Some(resolved.clone()),
     })
-}
-
-/// Binds readiness to the binary's location and exact image bytes, so any replacement is drift.
-fn executable_fingerprint(exe: &Path) -> Option<String> {
-    let canonical = exe.canonicalize().ok()?;
-    let mut image = Vec::new();
-    std::fs::File::open(&canonical)
-        .ok()?
-        .take(MAX_IMAGE_HASH + 1)
-        .read_to_end(&mut image)
-        .ok()?;
-    if image.len() as u64 > MAX_IMAGE_HASH {
-        return None;
-    }
-    Some(sha256_hex(
-        format!(
-            "{}|{}|{}",
-            canonical.display(),
-            image.len(),
-            sha256_hex(&image)
-        )
-        .as_bytes(),
-    ))
 }
 
 fn work_dir_is_isolated(work_dir: &Path, run_id: Uuid) -> bool {
@@ -955,12 +1104,17 @@ mod tests {
     }
 
     #[test]
-    fn fixture_marker_halves_and_teardown_outcomes() {
-        let unmasked: Vec<u8> = FIXTURE_MARKER_MASKED
-            .iter()
-            .map(|b| b ^ MARKER_MASK)
-            .collect();
-        assert_eq!(unmasked, FIXTURE_MARKER);
+    fn final_paths_launch_without_verbatim_prefix() {
+        assert_eq!(dos_path(r"\\?\C:\Tools\codex.exe"), r"C:\Tools\codex.exe");
+        assert_eq!(
+            dos_path(r"\\?\UNC\host\share\codex.exe"),
+            r"\\host\share\codex.exe"
+        );
+        assert_eq!(dos_path(r"C:\codex.exe"), r"C:\codex.exe");
+    }
+
+    #[test]
+    fn unproven_teardown_is_always_unresolved() {
         let resolved = ResolvedIdentity::from_evidence(
             AdapterKind::CliCodex,
             "codex",

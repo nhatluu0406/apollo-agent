@@ -106,6 +106,10 @@ pub fn acquire_session_with_probe(
     migrate(&mut db, profile_id)?;
     let store = StateStore::new_with_root_and_clock(db, profile_id, data_root.clone(), clock);
     store.recover_on_startup_with_probe(probe.as_deref())?;
+    if let Some(probe) = probe.as_deref() {
+        // Later recovery: held effects the adapter can now prove absent release their slots.
+        let _ = store.exec_reconcile_unresolved(probe, None);
+    }
 
     Ok(ProfileSession {
         data_root,

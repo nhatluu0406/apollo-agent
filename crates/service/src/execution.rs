@@ -5,6 +5,7 @@
 //! never carry raw vendor payloads. The service drives adapters only after the durable
 //! `may_dispatch` marker commits; probes are explicit, local-only and take no project input.
 
+use std::any::Any;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -108,6 +109,20 @@ pub fn binding_fingerprint(
     )
 }
 
+/// The readiness an attempt was admitted under, checked at the dispatch gate.
+pub struct DispatchGateRequest<'a> {
+    pub run_id: Uuid,
+    pub profile: &'a ProfileRecord,
+    /// Readiness digest pinned at admission.
+    pub pinned_readiness_fingerprint: &'a str,
+    /// Adapter version of the readiness record that matched the pinned digest.
+    pub pinned_adapter_version: Option<&'a str>,
+}
+
+/// Adapter-owned evidence from the dispatch gate. The service holds it until `execute`
+/// returns; dropping it releases whatever the adapter locked.
+pub type DispatchGate = Box<dyn Any + Send + Sync>;
+
 pub struct DispatchRequest<'a> {
     pub run_id: Uuid,
     pub profile: &'a ProfileRecord,
@@ -116,8 +131,8 @@ pub struct DispatchRequest<'a> {
     /// Fresh per-run directory materialized only after `may_dispatch` committed.
     pub work_dir: &'a Path,
     pub timeout: Duration,
-    /// Readiness digest pinned at admission; must match before any `exec` receives input.
-    pub pinned_readiness_fingerprint: &'a str,
+    /// This attempt's dispatch gate evidence.
+    pub gate: &'a (dyn Any + Send + Sync),
 }
 
 #[derive(Debug, Clone)]
@@ -157,6 +172,15 @@ pub trait ExecutionAdapter: Send + Sync {
     fn adapter_kind(&self) -> AdapterKind;
     /// Explicit local readiness refresh. Never receives project or source data.
     fn probe(&self, input: &ProbeInput) -> ProbeObservation;
+    /// Re-checks the pinned readiness binding after `may_dispatch` and before any per-run input
+    /// exists. Starts no process and opens no connection. A refusal is a contract outcome
+    /// reason; the service then aborts the dispatch with zero effect.
+    fn verify_dispatch_gate(
+        &self,
+        _request: &DispatchGateRequest<'_>,
+    ) -> Result<DispatchGate, &'static str> {
+        Ok(Box::new(()))
+    }
     /// Runs one attempt. Called at most once per `run_id`, only after `may_dispatch` commits.
     /// Must poll `cancel` and tear down promptly when it returns `true`.
     #[allow(clippy::result_large_err)]
@@ -167,11 +191,18 @@ pub trait ExecutionAdapter: Send + Sync {
     ) -> Result<DispatchOutput, DispatchError>;
     /// Positive proof that no process or socket for `run_id` survives (restart recovery).
     fn confirm_absent(&self, run_id: Uuid) -> bool;
+    /// Proof for a run whose teardown already failed to prove absence. Only evidence the
+    /// adapter still holds counts; a missing name or record does not.
+    fn confirm_unresolved_absent(&self, _run_id: Uuid) -> bool {
+        false
+    }
 }
 
-/// Restart-recovery proof that a post-`may_dispatch` effect no longer exists.
+/// Recovery proof that a post-`may_dispatch` effect no longer exists.
 pub trait EffectProbe: Send + Sync {
     fn confirm_absent(&self, adapter_kind: AdapterKind, run_id: Uuid) -> bool;
+    /// See [`ExecutionAdapter::confirm_unresolved_absent`].
+    fn confirm_unresolved_absent(&self, adapter_kind: AdapterKind, run_id: Uuid) -> bool;
 }
 
 #[derive(Clone, Default)]
@@ -207,6 +238,11 @@ impl EffectProbe for AdapterRegistry {
     fn confirm_absent(&self, adapter_kind: AdapterKind, run_id: Uuid) -> bool {
         self.get(adapter_kind)
             .is_some_and(|adapter| adapter.confirm_absent(run_id))
+    }
+
+    fn confirm_unresolved_absent(&self, adapter_kind: AdapterKind, run_id: Uuid) -> bool {
+        self.get(adapter_kind)
+            .is_some_and(|adapter| adapter.confirm_unresolved_absent(run_id))
     }
 }
 

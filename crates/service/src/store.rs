@@ -1305,6 +1305,7 @@ impl StateStore {
                     .is_some_and(|o| o.reconciliation_required);
                 if journal.effective_phase().is_ambiguous_on_restart()
                     || (flagged && !exec::effect_cleared_in_tx(tx, rid)?)
+                    || exec::effect_unresolved_in_tx(tx, rid)?
                 {
                     any_unresolved_effect = true;
                 }

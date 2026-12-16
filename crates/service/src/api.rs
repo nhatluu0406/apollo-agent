@@ -862,8 +862,11 @@ async fn retry_run(
         can_read_history: true,
     };
     let store = ctx.store.clone();
+    let adapters = ctx.execution.adapters.clone();
     let execution_enabled = execution_negotiated(version);
     let result = tokio::task::spawn_blocking(move || {
+        // A held effect this service can now prove absent no longer blocks the retry.
+        let _ = store.exec_reconcile_unresolved(&adapters, Some(run_id));
         store.retry_run_with_protocol(caller, run_id, &idempotency_key, execution_enabled)
     })
     .await;

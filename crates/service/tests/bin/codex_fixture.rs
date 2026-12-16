@@ -14,8 +14,6 @@ use std::time::Duration;
 
 const BUILD: &str = "apollo-codex-fixture";
 const VERSION: &str = "1.0.0";
-/// Embedded offline identity; production adapters require this in the executable image.
-static QUALIFIED_FIXTURE_MARKER: &[u8] = b"APOLLO_QUALIFIED_CODEX_FIXTURE_V1\0";
 /// Independent of `--version` self-report; must match `codex.rs` `FIXTURE_IDENTITY`.
 const FIXTURE_IDENTITY: &str = "d2dab5b4e3567ad69fb476000f3c38fb9fa5e9f0634a51672af2c710cbf5fe5c";
 const SCENARIO_ENV: &str = "APOLLO_CODEX_FIXTURE_SCENARIO";
@@ -36,6 +34,8 @@ struct Conf {
     signed_in: bool,
     account: Option<String>,
     version: Option<String>,
+    /// Delay before `--version` answers, so tests can act while a probe holds the image.
+    version_delay_ms: u64,
 }
 
 fn load_conf(dir: &Path) -> Conf {
@@ -44,6 +44,7 @@ fn load_conf(dir: &Path) -> Conf {
         signed_in: true,
         account: Some("fixture-account-a".to_string()),
         version: None,
+        version_delay_ms: 0,
     };
     if let Ok(text) = std::fs::read_to_string(dir.join("fixture.conf")) {
         for line in text.lines() {
@@ -57,6 +58,7 @@ fn load_conf(dir: &Path) -> Conf {
                 "signed_in" => conf.signed_in = value == "true",
                 "account" => conf.account = optional,
                 "version" => conf.version = optional,
+                "version_delay_ms" => conf.version_delay_ms = value.parse().unwrap_or(0),
                 _ => {}
             }
         }
@@ -68,8 +70,6 @@ fn load_conf(dir: &Path) -> Conf {
 }
 
 fn main() -> ExitCode {
-    // Keeps the marker in the linked image even when the linker discards unreferenced data.
-    std::hint::black_box(QUALIFIED_FIXTURE_MARKER);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let exe = std::env::current_exe().expect("fixture executable path");
     let dir = exe.parent().expect("fixture directory").to_path_buf();
@@ -94,6 +94,7 @@ fn main() -> ExitCode {
     }
     match mode {
         "version" => {
+            std::thread::sleep(Duration::from_millis(conf.version_delay_ms));
             let line = conf
                 .version
                 .clone()

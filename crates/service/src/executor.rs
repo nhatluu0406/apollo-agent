@@ -13,7 +13,9 @@ use chrono::Duration as ChronoDuration;
 use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
-use crate::execution::{DispatchError, DispatchPoint, DispatchRequest, ExecutionRuntime};
+use crate::execution::{
+    DispatchError, DispatchGateRequest, DispatchPoint, DispatchRequest, ExecutionRuntime,
+};
 use crate::provider::{OpenAiResponsesAdapter, ProviderError};
 use crate::sources::{read_retained_blob, resolve_and_pin_source};
 use crate::store::exec::{AuthorityLoss, DispatchDecision, ExecDispatchInfo};
@@ -565,9 +567,12 @@ fn dispatch_selected(
         Ok(decision) => decision,
         Err(_) => return None,
     };
-    let profile = match decision {
+    let (profile, pinned_adapter_version) = match decision {
         DispatchDecision::Denied { .. } => return None,
-        DispatchDecision::Authorized { profile } => profile,
+        DispatchDecision::Authorized {
+            profile,
+            pinned_adapter_version,
+        } => (profile, pinned_adapter_version),
     };
 
     // Post-commit, before any per-run input is written.
@@ -590,6 +595,21 @@ fn dispatch_selected(
             Vec::new(),
         );
         return None;
+    };
+
+    // The adapter re-checks the pinned readiness binding before any per-run input exists. Its
+    // evidence (such as a locked executable image) is held until `execute` returns.
+    let gate = match adapter.verify_dispatch_gate(&DispatchGateRequest {
+        run_id,
+        profile: &profile,
+        pinned_readiness_fingerprint: &info.readiness_fingerprint,
+        pinned_adapter_version: pinned_adapter_version.as_deref(),
+    }) {
+        Ok(gate) => gate,
+        Err(reason) => {
+            settle_refused(store, run_id, reason);
+            return None;
+        }
     };
 
     // Materialize per-run inputs only now: the marker is durable and authority was just re-read.
@@ -627,9 +647,10 @@ fn dispatch_selected(
         inputs,
         work_dir: &work_dir,
         timeout: Duration::from_millis(profile.bounds.timeout_ms.max(1) as u64),
-        pinned_readiness_fingerprint: &info.readiness_fingerprint,
+        gate: gate.as_ref(),
     };
     let result = adapter.execute(&request, &cancel);
+    drop(gate);
     let _ = std::fs::remove_dir_all(&work_dir);
 
     let record_failure_side_effects =
@@ -706,16 +727,7 @@ fn dispatch_selected(
             None
         }
         Err(DispatchError::Refused { reason }) => {
-            if store.is_closed() {
-                return None;
-            }
-            let _ = store.abort_dispatch(run_id);
-            match store.authority_loss(run_id) {
-                Some(loss) => settle_authority_loss(store, run_id, loss),
-                None => {
-                    let _ = store.settle_run_terminal(run_id, RunState::Failed, reason, Vec::new());
-                }
-            }
+            settle_refused(store, run_id, reason);
             None
         }
         // Unproven absence outranks Stop and authority loss: the slot stays held and retry is
@@ -728,6 +740,21 @@ fn dispatch_selected(
                 let _ = store.exec_settle_effect_unresolved(run_id);
             }
             None
+        }
+    }
+}
+
+/// Settles an attempt refused before any per-run input reached a process: the dispatch is
+/// aborted (usage released) and the run fails with `reason` unless authority was lost first.
+fn settle_refused(store: &StateStore, run_id: Uuid, reason: &'static str) {
+    if store.is_closed() {
+        return;
+    }
+    let _ = store.abort_dispatch(run_id);
+    match store.authority_loss(run_id) {
+        Some(loss) => settle_authority_loss(store, run_id, loss),
+        None => {
+            let _ = store.settle_run_terminal(run_id, RunState::Failed, reason, Vec::new());
         }
     }
 }

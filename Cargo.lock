@@ -156,6 +156,7 @@ dependencies = [
  "anyhow",
  "apollo-client",
  "apollo-core",
+ "apollo-service",
  "axum",
  "base64 0.22.1",
  "chrono",
