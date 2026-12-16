@@ -1,5 +1,6 @@
 pub mod api;
 pub mod bootstrap;
+pub mod credentials;
 pub mod discovery;
 pub mod execution;
 pub mod executor;

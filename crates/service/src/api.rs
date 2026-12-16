@@ -563,8 +563,11 @@ async fn probe_profile(
     }
     let store = ctx.store.clone();
     let execution = ctx.execution.clone();
-    let result =
-        tokio::task::spawn_blocking(move || execution.probe_profile(&store, &profile_id)).await;
+    let data_root = ctx.data_root.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        execution.probe_profile(&store, &data_root, &profile_id)
+    })
+    .await;
     match result {
         Ok(Ok(status)) => (
             StatusCode::OK,

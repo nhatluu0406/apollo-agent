@@ -17,7 +17,8 @@ name = "apollo-codex-fixture"
 path = "tests/bin/codex_fixture.rs"
 
 [features]
-# Test-only: lets the service read a pinned fixture image digest from its environment.
+# Test-only: lets the service read a pinned fixture image digest and the OpenAI replay
+# address and trust roots from its environment.
 # Enabled through dev-dependencies only, so shipped builds never trust a fixture.
 qualification-fixture = []
 
@@ -46,6 +47,8 @@ tower-http = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 uuid = { workspace = true }
+webpki-roots = { workspace = true }
+zeroize = { workspace = true }
 getrandom = { workspace = true }
 clap = { workspace = true }
 rustls-pemfile = "2.2"

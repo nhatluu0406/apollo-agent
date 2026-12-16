@@ -18,6 +18,8 @@ use tokio::net::TcpStream;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
+pub mod https;
+
 pub const ADAPTER_ID: &str = "api:openai-responses";
 pub const PINNED_OPENAI_RESPONSES_ENDPOINT: &str = "https://api.openai.com/v1/responses";
 pub const PINNED_OPENAI_MODEL_SNAPSHOT: &str = "gpt-5.4-mini-2026-03-17";
@@ -398,11 +400,24 @@ pub(crate) fn comparison_output_schema() -> Value {
     })
 }
 
-fn build_request_body(
+pub(crate) fn build_request_body(
     model: &str,
     goal: &str,
     left: &PinnedSource,
     right: &PinnedSource,
+) -> Result<Vec<u8>, ProviderError> {
+    build_request_body_bounded(model, goal, left, right, MAX_OUTPUT_TOKENS)
+}
+
+/// Upper bound for `max_output_tokens` on every request.
+pub(crate) const MAX_REQUEST_OUTPUT_TOKENS: u32 = MAX_OUTPUT_TOKENS;
+
+pub(crate) fn build_request_body_bounded(
+    model: &str,
+    goal: &str,
+    left: &PinnedSource,
+    right: &PinnedSource,
+    max_output_tokens: u32,
 ) -> Result<Vec<u8>, ProviderError> {
     let left_text = validate_markdown_bytes(&left.bytes)
         .map_err(|_| ProviderError::InvalidOutput("invalid_left_pinned_source"))?;
@@ -436,7 +451,7 @@ fn build_request_body(
         parallel_tool_calls: false,
         store: false,
         service_tier: "default",
-        max_output_tokens: MAX_OUTPUT_TOKENS,
+        max_output_tokens: max_output_tokens.min(MAX_OUTPUT_TOKENS),
         reasoning: ResponsesReasoningConfig { effort: "none" },
     };
 
@@ -456,6 +471,80 @@ fn parse_and_render_response(
     let text = extract_validated_output_text(&envelope, expected_model)?;
     render_structured_comparison(goal, left, right, text.as_bytes())
         .map_err(ProviderError::InvalidOutput)
+}
+
+/// Non-secret evidence read from a Responses envelope before its output is validated.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ResponseEvidence {
+    pub id: Option<String>,
+    pub model: Option<String>,
+    pub usage: Option<ResponseUsage>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ResponseUsage {
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub total_tokens: Option<i64>,
+    pub cached_tokens: Option<i64>,
+    pub reasoning_tokens: Option<i64>,
+}
+
+const MAX_RESPONSE_ID_LEN: usize = 128;
+
+/// Strictly parses a 200 Responses body. Evidence (response ID, returned model, usage) is
+/// returned whenever the envelope itself parses, even if the output is then rejected.
+pub(crate) fn parse_response_with_evidence(
+    expected_model: &str,
+    goal: &str,
+    left: &PinnedSource,
+    right: &PinnedSource,
+    raw_bytes: &[u8],
+) -> (
+    Option<ResponseEvidence>,
+    Result<StagedComparison, ProviderError>,
+) {
+    let Ok(envelope) = parse_json_strict_no_duplicate_keys(raw_bytes) else {
+        return (
+            None,
+            Err(ProviderError::InvalidOutput(
+                "malformed_or_duplicate_envelope_json",
+            )),
+        );
+    };
+    let token = |v: Option<&Value>| v.and_then(Value::as_i64).filter(|n| *n >= 0);
+    let usage = envelope
+        .get("usage")
+        .filter(|u| u.is_object())
+        .map(|u| ResponseUsage {
+            input_tokens: token(u.get("input_tokens")),
+            output_tokens: token(u.get("output_tokens")),
+            total_tokens: token(u.get("total_tokens")),
+            cached_tokens: token(u.pointer("/input_tokens_details/cached_tokens")),
+            reasoning_tokens: token(u.pointer("/output_tokens_details/reasoning_tokens")),
+        });
+    let opaque = |key: &str| {
+        envelope
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= MAX_RESPONSE_ID_LEN
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+            })
+            .map(str::to_string)
+    };
+    let evidence = ResponseEvidence {
+        id: opaque("id"),
+        model: opaque("model"),
+        usage,
+    };
+    let staged = extract_validated_output_text(&envelope, expected_model).and_then(|text| {
+        render_structured_comparison(goal, left, right, text.as_bytes())
+            .map_err(ProviderError::InvalidOutput)
+    });
+    (Some(evidence), staged)
 }
 
 /// Strictly parses an `apollo_comparison_v1` payload and renders the canonical report from the

@@ -183,8 +183,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "webpki-roots",
  "windows",
  "windows-sys 0.59.0",
+ "zeroize",
 ]
 
 [[package]]

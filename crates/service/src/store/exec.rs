@@ -1371,6 +1371,63 @@ impl StateStore {
         self.exec_read(|tx| load_connection_in_tx(tx, connection_id))
     }
 
+    /// The connection's private credential binding. The binding ID never leaves the service.
+    pub(crate) fn exec_credential_binding(
+        &self,
+        connection_id: &str,
+    ) -> Result<Option<crate::credentials::CredentialBinding>, RunError> {
+        self.exec_read(|tx| {
+            tx.query_row(
+                "SELECT credential_binding_id, credential_revision, credential_configured
+                 FROM exec_connections WHERE connection_id = ?1",
+                params![connection_id],
+                |r| {
+                    Ok(crate::credentials::CredentialBinding {
+                        connection_id: connection_id.to_string(),
+                        binding_id: r.get(0)?,
+                        revision: r.get(1)?,
+                        configured: r.get::<_, i64>(2)? != 0,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| internal("load credential binding", e))
+        })
+    }
+
+    /// Points the connection at a newly stored credential blob: a fresh binding ID, the next
+    /// `credential_revision` and `credential_configured`. Returns the previous binding ID.
+    pub(crate) fn exec_bind_credential(
+        &self,
+        connection_id: &str,
+        binding_id: &str,
+    ) -> Result<(ConnectionRecord, String), RunError> {
+        self.exec_write(|tx| {
+            let previous: Option<String> = tx
+                .query_row(
+                    "SELECT credential_binding_id FROM exec_connections WHERE connection_id = ?1",
+                    params![connection_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| internal("load credential binding", e))?;
+            let Some(previous) = previous else {
+                return Err(RunError::NotFound("connection not found".into()));
+            };
+            tx.execute(
+                "UPDATE exec_connections
+                 SET credential_revision = credential_revision + 1,
+                     credential_configured = 1, credential_binding_id = ?2
+                 WHERE connection_id = ?1",
+                params![connection_id, binding_id],
+            )
+            .map_err(|e| internal("bind credential", e))?;
+            let record = load_connection_in_tx(tx, connection_id)?
+                .ok_or_else(|| RunError::Internal("connection vanished".into()))?;
+            Ok((record, previous))
+        })
+    }
+
     /// Appends a new immutable profile revision (every mutation increments the revision).
     pub fn exec_put_profile(&self, input: &ProfileInput) -> Result<ProfileRecord, RunError> {
         apollo_core::provisioning::validate_opaque_id("profile_id", &input.profile_id)

@@ -147,3 +147,38 @@ Before C5.3 opt-in smoke may run, the owner must approve:
 - **C5.2**: Implement the service-owned OpenAI Responses adapter behind a narrow internal boundary, qualified with replayable local HTTP responses covering authorized pinned input only, unavailability, timeouts, malformed/tool-call/refusal output, redaction, and `Stop` during the call.
 - **C5.3a**: Add the live HTTPS transport and run-scoped credential handling, with offline transport tests.
 - **C5.3**: After owner approval of the destination in Section 7, run one opt-in Windows smoke with synthetic inputs and record exact report, evidence, checks, and redacted diagnostics.
+
+## 9. C5.3a Transport and Credential Decision
+
+Date: 2026-12-17. Applies to the `cloud:openai` execution adapter selected through a profile. The wire contract is unchanged. The unselected C5.2 replay adapter remains as-is.
+
+### 9.1 Credential source
+
+- **Store**: one Windows DPAPI blob per connection credential at `<data_root>\credentials\<credential_binding_id>.dpapi`. It is protected for the current Windows user (`CryptProtectData`, UI forbidden). The optional entropy binds the blob to its `connection_id` and `credential_binding_id`, so a blob copied to another connection does not decrypt.
+- **SQLite** holds only the private `credential_binding_id`, `credential_revision` and `credential_configured`. The secret never enters SQLite, discovery, API or CLI output, events, evidence, artifacts or logs. The binding ID and the blob path stay service-private.
+- **Install and rotate**: `apollo_service::credentials::install_connection_credential` runs while the caller owns the profile. It writes the new blob, then atomically assigns a fresh binding ID, increments `credential_revision` and sets `credential_configured`, then deletes the old blob. The connection ID and budget scope stay the same. `remove_connection_credential` clears the flag and deletes the blob. C5.3a adds no loopback route. Fixtures and the C5.3 smoke harness install through this library call and read the key only inside the harness process, never from argv.
+- **Resolution**: after `may_dispatch` commits and the adapter's dispatch gate passes, the executor decrypts the credential for the attempt's pinned `connection_id`. This happens before any per-run input is written or any socket is opened. The plaintext lives in a zeroizing buffer for that attempt only and is sent as one `Authorization: Bearer` header, which is marked sensitive.
+
+### 9.2 Missing or unusable credential
+
+- If the flag is clear or the blob is absent, the probe reports `sign_in_state: not_signed_in`. Admission then rejects with `409 not_signed_in` (CLI exit `4`) without any side effects. The probe checks presence only and never decrypts.
+- If the blob is deleted, unreadable or fails to decrypt after admission, the executor commits `dispatch_aborted` at resolution and settles `failed: not_signed_in`. The reservation is `released`, and there are zero per-run files and zero outbound connections.
+
+### 9.3 Portable profile lifecycle
+
+The data root carries the connection, its revision and ledger, and the encrypted blob. DPAPI decrypts only for the same Windows user on the same machine, or for a roaming profile. On another machine or account, the probe still sees a configured credential, but dispatch fails closed with `not_signed_in` as in Section 9.2. The operator reinstalls the key, which is a rotation and preserves the budget. Backups and exports (R1.0) treat `credentials\` as machine-bound secret material.
+
+### 9.4 Destination enforcement and transport
+
+- Fixed destination `api.openai.com:443`, `POST /v1/responses`, model `gpt-5.4-mini-2026-03-17`. The profile must name `openai.api.responses` and the pinned model. The project approval is re-read inside the `may_dispatch` transaction. A drift in readiness configuration (endpoint, model or rates) fails the dispatch gate with `readiness_stale`.
+- Apollo opens its own TCP connection to the system-DNS addresses of the fixed host. It never reads `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` or `NO_PROXY`. Connection uses `rustls` with TLS 1.2 or 1.3, ALPN `http/1.1`, and SNI and certificate name verification for `api.openai.com`. Trust comes from the compiled Mozilla root set (`webpki-roots`), not the Windows store, so TLS-intercepting proxies are rejected.
+- Each attempt makes one request with no redirects (`3xx` maps to `provider_error`), retries or replay. Connect and handshake are bounded by 10 s, capped by the profile timeout. The whole exchange is bounded by `bounds.timeout_ms` and responses by 256 KiB. Stop drops the TLS connection.
+- Failures before any request byte is written, such as DNS, connect, TLS identity or handshake timeout, commit `dispatch_aborted` and release usage. After the request starts, the outcome reasons are: `provider_error` for non-2xx or transport failure, `execution_timeout`, `tool_call_rejected`, `output_invalid` for malformed, refused, wrong-model or oversized output, and `check_failed`. Diagnostics carry category codes only, never bodies or headers.
+
+### 9.5 Usage
+
+OpenAI reports tokens but not billed cost. The receipt records input, output, cached, reasoning and total tokens and the response ID. If the operator sets `APOLLO_OPENAI_COST_RATES=<input>:<output>` (micro-USD per million tokens) for the service, the probe declares those rates as admission estimates and settlement charges reported tokens at the same rates. Without rates, cost stays `null`, settlement charges the reserved cost, and a scope with a cost cap rejects admission with `usage_cap_reached`.
+
+### 9.6 Test-only replay
+
+Only builds with the `qualification-fixture` feature, which is enabled through dev-dependencies, read `APOLLO_OPENAI_QUALIFICATION_REPLAY_ADDR` (loopback `ip:port` only) and `APOLLO_OPENAI_QUALIFICATION_REPLAY_CA` (PEM path). Together they replace the connect address and the trust roots. The TLS name stays `api.openai.com`. A non-loopback replay address makes the adapter unavailable. Release binaries contain neither name.

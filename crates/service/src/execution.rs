@@ -25,6 +25,7 @@ pub use apollo_core::execution::{ProfileBounds, ProfileSubCaps};
 
 pub mod cli_supervision;
 pub mod codex;
+pub mod openai;
 
 /// Readiness records are valid for this long after an explicit probe.
 pub const READINESS_TTL_SECS: i64 = 900;
@@ -133,6 +134,8 @@ pub struct DispatchRequest<'a> {
     pub timeout: Duration,
     /// This attempt's dispatch gate evidence.
     pub gate: &'a (dyn Any + Send + Sync),
+    /// Credential resolved for the pinned connection, only for adapters that require one.
+    pub credential: Option<&'a crate::credentials::Credential>,
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +173,12 @@ pub enum DispatchError {
 
 pub trait ExecutionAdapter: Send + Sync {
     fn adapter_kind(&self) -> AdapterKind;
+    /// Whether dispatch needs the pinned connection's private credential. When true, the probe
+    /// sees the stored credential's local presence and the executor resolves it after
+    /// `may_dispatch`, refusing with `not_signed_in` before any per-run input exists.
+    fn requires_credential(&self) -> bool {
+        false
+    }
     /// Explicit local readiness refresh. Never receives project or source data.
     fn probe(&self, input: &ProbeInput) -> ProbeObservation;
     /// Re-checks the pinned readiness binding after `may_dispatch` and before any per-run input
@@ -232,6 +241,10 @@ pub fn register_production_adapters(registry: &mut AdapterRegistry) {
     if registry.get(codex.adapter_kind()).is_none() {
         registry.register(codex);
     }
+    let openai: Arc<dyn ExecutionAdapter> = Arc::new(openai::OpenAiHttpsAdapter::from_env());
+    if registry.get(openai.adapter_kind()).is_none() {
+        registry.register(openai);
+    }
 }
 
 impl EffectProbe for AdapterRegistry {
@@ -284,6 +297,7 @@ impl ExecutionRuntime {
     pub fn probe_profile(
         &self,
         store: &crate::store::StateStore,
+        data_root: &Path,
         profile_id: &str,
     ) -> Result<apollo_core::execution::ProfileStatus, apollo_core::runs::RunError> {
         use apollo_core::execution::ExecutionError;
@@ -292,13 +306,18 @@ impl ExecutionRuntime {
                 profile_id.to_string(),
             ))
         })?;
+        let adapter = self.adapters.get(profile.adapter_kind);
         let credential_configured = match &profile.connection_id {
-            Some(id) => store
-                .exec_get_connection(id)?
-                .is_some_and(|c| c.credential_configured),
+            Some(id) => match store.exec_credential_binding(id)? {
+                Some(binding) if adapter.as_ref().is_some_and(|a| a.requires_credential()) => {
+                    crate::credentials::credential_present(data_root, &binding)
+                }
+                Some(binding) => binding.configured,
+                None => false,
+            },
             None => false,
         };
-        let observation = match self.adapters.get(profile.adapter_kind) {
+        let observation = match adapter {
             Some(adapter) => adapter.probe(&ProbeInput {
                 profile,
                 credential_configured,

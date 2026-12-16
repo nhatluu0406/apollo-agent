@@ -612,6 +612,21 @@ fn dispatch_selected(
         }
     };
 
+    // The private credential is resolved only for the pinned connection of an authorized
+    // attempt, before any per-run input or socket exists.
+    let credential = if adapter.requires_credential() {
+        match resolve_pinned_credential(store, data_root, run_id, &profile) {
+            Some(credential) => Some(credential),
+            None => {
+                drop(gate);
+                settle_refused(store, run_id, "not_signed_in");
+                return None;
+            }
+        }
+    } else {
+        None
+    };
+
     // Materialize per-run inputs only now: the marker is durable and authority was just re-read.
     let work_dir = data_root.join("tmp").join(format!("exec-{run_id}"));
     let materialized = std::fs::create_dir_all(&work_dir)
@@ -648,8 +663,10 @@ fn dispatch_selected(
         work_dir: &work_dir,
         timeout: Duration::from_millis(profile.bounds.timeout_ms.max(1) as u64),
         gate: gate.as_ref(),
+        credential: credential.as_ref(),
     };
     let result = adapter.execute(&request, &cancel);
+    drop(credential);
     drop(gate);
     let _ = std::fs::remove_dir_all(&work_dir);
 
@@ -739,6 +756,29 @@ fn dispatch_selected(
             if !store.is_closed() {
                 let _ = store.exec_settle_effect_unresolved(run_id);
             }
+            None
+        }
+    }
+}
+
+fn resolve_pinned_credential(
+    store: &StateStore,
+    data_root: &Path,
+    run_id: Uuid,
+    profile: &crate::execution::ProfileRecord,
+) -> Option<crate::credentials::Credential> {
+    let binding = profile
+        .connection_id
+        .as_deref()
+        .and_then(|id| store.exec_credential_binding(id).ok().flatten());
+    let result = match &binding {
+        Some(binding) => crate::credentials::resolve_credential(data_root, binding),
+        None => Err(crate::credentials::CredentialError::NotConfigured),
+    };
+    match result {
+        Ok(credential) => Some(credential),
+        Err(err) => {
+            tracing::warn!(%run_id, reason = "not_signed_in", category = ?err, "credential unavailable at dispatch");
             None
         }
     }
