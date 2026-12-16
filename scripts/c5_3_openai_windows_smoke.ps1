@@ -50,8 +50,28 @@ $LiveGateEnv = 'APOLLO_C53_LIVE_APPROVED'
 $ReplayAddrEnv = 'APOLLO_OPENAI_QUALIFICATION_REPLAY_ADDR'
 $ReplayCaEnv = 'APOLLO_OPENAI_QUALIFICATION_REPLAY_CA'
 
+function Assert-DisposableProfileRoot {
+    param([string] $Root)
+    if (Test-Path (Join-Path $Root 'state.sqlite')) {
+        throw "ProfileRoot must be empty; found existing state under $Root"
+    }
+}
+
+function Assert-SyntheticScopeRoot {
+    param([string] $Candidate)
+    $expected = (Resolve-Path (Join-Path $RepoRoot 'tests\fixtures\c5_3_smoke\scope')).Path
+    $actual = (Resolve-Path $Candidate).Path
+    if ($actual -ne $expected) {
+        throw "ScopeRoot must be the repo synthetic fixture: $expected"
+    }
+}
+
 function Resolve-ProfileRoot {
-    if ($ProfileRoot) { return (Resolve-Path $ProfileRoot).Path }
+    if ($ProfileRoot) {
+        $resolved = (Resolve-Path $ProfileRoot).Path
+        Assert-DisposableProfileRoot $resolved
+        return $resolved
+    }
     return (Join-Path ([System.IO.Path]::GetTempPath()) ("apollo-c53-smoke-" + [guid]::NewGuid().ToString('n')))
 }
 
@@ -129,30 +149,13 @@ switch ($Mode) {
         $logs = Join-Path $root 'smoke-logs'
         New-Item -ItemType Directory -Force -Path $logs | Out-Null
 
+        Assert-SyntheticScopeRoot $ScopeRoot
         $scopeAbs = Join-Path $root 'synthetic-scope'
         New-Item -ItemType Directory -Force -Path $scopeAbs | Out-Null
         foreach ($name in @('v1.md', 'v2.md')) {
             Copy-Item (Join-Path (Resolve-Path $ScopeRoot) $name) (Join-Path $scopeAbs $name) -Force
         }
         Invoke-SetupProvision -Root $root -CredPath $CredentialFile -FixtureScope $scopeAbs
-
-        $put = Invoke-Apollo $root $ApolloExe @(
-            'execution', 'profile', 'put', $Profile,
-            '--adapter', 'cloud:openai',
-            '--connection', 'openai-main',
-            '--model', $Model,
-            '--timeout-ms', '120000'
-        )
-        if ($put.Code -ne 0) { throw "profile put failed: $($put.Text)" }
-
-        $dest = Invoke-Apollo $root $ApolloExe @(
-            'execution', 'destination', 'set',
-            '--project', $Project,
-            '--destination', $Destination,
-            '--approve',
-            '--note', 'C5.3 synthetic smoke; store false; OpenAI API data controls apply'
-        )
-        if ($dest.Code -ne 0) { throw "destination approve failed: $($dest.Text)" }
 
         $endpoint = Join-Path $root 'runtime\endpoint.json'
         if (Test-Path $endpoint) { Remove-Item $endpoint -Force }
@@ -170,6 +173,24 @@ switch ($Mode) {
                 if ((Get-Date) -gt $deadline) { throw 'service not ready' }
                 Start-Sleep -Milliseconds 200
             }
+
+            $put = Invoke-Apollo $root $ApolloExe @(
+                'execution', 'profile', 'put', $Profile,
+                '--adapter', 'cloud:openai',
+                '--connection', 'openai-main',
+                '--model', $Model,
+                '--timeout-ms', '120000'
+            )
+            if ($put.Code -ne 0) { throw "profile put failed: $($put.Text)" }
+
+            $dest = Invoke-Apollo $root $ApolloExe @(
+                'execution', 'destination', 'set',
+                '--project', $Project,
+                '--destination', $Destination,
+                '--approve',
+                '--note', 'C5.3 synthetic smoke; store false; OpenAI API data controls apply'
+            )
+            if ($dest.Code -ne 0) { throw "destination approve failed: $($dest.Text)" }
 
             $probe = Invoke-Apollo $root $ApolloExe @('execution', 'probe', $Profile)
             if ($probe.Code -ne 0) { throw "probe failed: $($probe.Text)" }

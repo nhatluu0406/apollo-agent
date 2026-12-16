@@ -23,10 +23,10 @@ enum Command {
         credential_file: Option<PathBuf>,
         #[arg(long, default_value_t = 1)]
         max_concurrency: i64,
-        #[arg(long)]
-        period_token_cap: Option<i64>,
-        #[arg(long)]
-        period_request_cap: Option<i64>,
+        #[arg(long, default_value_t = 500_000)]
+        period_token_cap: i64,
+        #[arg(long, default_value_t = 2)]
+        period_request_cap: i64,
         #[arg(long)]
         period_cost_micros_usd_cap: Option<i64>,
         /// Copies are not made; the path must stay inside the disposable profile tree for live smoke.
@@ -53,8 +53,8 @@ async fn main() -> anyhow::Result<()> {
                 credential_file.as_deref(),
                 c53_smoke_setup::ProvisionLimits {
                     max_concurrency,
-                    period_token_cap,
-                    period_request_cap,
+                    period_token_cap: Some(period_token_cap),
+                    period_request_cap: Some(period_request_cap),
                     period_cost_micros_usd_cap,
                 },
                 fixture_scope.as_deref(),
