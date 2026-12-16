@@ -16,8 +16,10 @@ use std::time::{Duration, Instant};
 
 use apollo_client::ApiClient;
 use apollo_core::execution::{
-    AdapterKind, CapabilityState, CostRates, ExecutionReceipt, ExecutionSelection, SignInState,
+    AdapterKind, CapabilityState, CostRates, ExecutionReceipt, ExecutionSelection, ProfileBounds,
+    SignInState,
 };
+use apollo_core::runs::RunError;
 use apollo_core::wire::{RunState, Snapshot, Submit};
 use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics, RunningService};
 use apollo_service::credentials::{install_connection_credential, remove_connection_credential};
@@ -214,12 +216,82 @@ fn has_report(snapshot: &Snapshot) -> bool {
         .is_some_and(|o| o.report.is_some())
 }
 
+fn patch_stored_max_output_tokens(
+    root: &std::path::Path,
+    profile_id: &str,
+    max_output_tokens: i64,
+) {
+    let conn = rusqlite::Connection::open(root.join("state.sqlite")).unwrap();
+    let bounds = serde_json::json!({
+        "timeout_ms": 30_000,
+        "max_output_tokens": max_output_tokens
+    });
+    conn.execute(
+        "UPDATE exec_profiles SET bounds_json = ?1
+         WHERE profile_id = ?2 AND profile_revision = (
+             SELECT MAX(profile_revision) FROM exec_profiles WHERE profile_id = ?2
+         )",
+        rusqlite::params![bounds.to_string(), profile_id],
+    )
+    .unwrap();
+}
+
 async fn wait_until(what: &str, mut f: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !f() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+#[tokio::test]
+async fn c53a_openai_max_output_token_bounds() {
+    let replay = Replay::start(Scenario::Ok).await;
+    let rig = Rig::start(replay_config(&replay, None), Caps::default(), 30_000).await;
+
+    let mut bad = ProfileInput::new("openai-submin", AdapterKind::CloudOpenai);
+    bad.connection_id = Some(CONNECTION.to_string());
+    bad.requested_model = Some(MODEL.to_string());
+    bad.bounds.timeout_ms = 30_000;
+    bad.bounds.max_output_tokens = Some(15);
+    let err = rig.store().exec_put_profile(&bad).unwrap_err();
+    assert!(matches!(err, RunError::InvalidRequest(_)), "{err:?}");
+
+    rig.probe().await;
+    patch_stored_max_output_tokens(&rig.root, PROFILE, 15);
+    let status = rig.probe().await;
+    assert_eq!(status.capability_state, CapabilityState::Ready);
+    let err = rig.submit("c53a.submin.stored").await.unwrap_err();
+    assert_eq!(err.code(), "capability_unavailable");
+    assert_eq!(
+        replay.accepts(),
+        0,
+        "sub-minimum bound opened no connection"
+    );
+
+    let mut at_min = ProfileInput::new(PROFILE, AdapterKind::CloudOpenai);
+    at_min.connection_id = Some(CONNECTION.to_string());
+    at_min.requested_model = Some(MODEL.to_string());
+    at_min.bounds = ProfileBounds {
+        timeout_ms: 30_000,
+        max_output_tokens: Some(16),
+        ..ProfileBounds::default()
+    };
+    rig.store().exec_put_profile(&at_min).unwrap();
+    rig.probe().await;
+
+    let (snapshot, receipt) = rig.run("c53a.submin.sixteen").await;
+    assert_eq!(
+        snapshot.state,
+        RunState::Succeeded,
+        "{:?}",
+        reason(&snapshot)
+    );
+    assert_eq!(receipt.usage.reserved.output_tokens, Some(16));
+    let body: serde_json::Value =
+        serde_json::from_slice(&replay.requests().last().unwrap().body).unwrap();
+    assert_eq!(body["max_output_tokens"], 16);
+    rig.shutdown().await;
 }
 
 #[tokio::test]

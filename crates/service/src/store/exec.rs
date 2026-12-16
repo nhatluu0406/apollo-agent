@@ -629,6 +629,16 @@ pub(super) fn admit_selected_in_tx(
     if !profile.enabled {
         return Err(ExecutionError::ProfileDisabled(profile_id).into());
     }
+    if !crate::execution::openai::openai_profile_bounds_supported(
+        profile.adapter_kind,
+        &profile.bounds,
+    ) {
+        return Err(ExecutionError::CapabilityUnavailable(format!(
+            "max_output_tokens below the OpenAI Responses minimum of {}",
+            crate::execution::openai::MIN_OPENAI_MAX_OUTPUT_TOKENS
+        ))
+        .into());
+    }
     if let Some(rev) = pinned_revision {
         if profile.profile_revision != rev {
             return Err(ExecutionError::ProfileRevisionMismatch(format!(
@@ -1449,6 +1459,10 @@ impl StateStore {
             ));
         }
         validate_optional_bounds(&input.bounds)?;
+        crate::execution::openai::validate_openai_profile_bounds(
+            input.adapter_kind,
+            &input.bounds,
+        )?;
         self.exec_write(|tx| {
             let budget_scope = match &input.connection_id {
                 Some(connection_id) => {
@@ -1766,6 +1780,12 @@ impl StateStore {
                 }
                 if live.material_binding() != pinned.material_binding() {
                     return Ok(Some((RunState::Failed, "execution_binding_changed")));
+                }
+                if !crate::execution::openai::openai_profile_bounds_supported(
+                    pinned.adapter_kind,
+                    &pinned.bounds,
+                ) {
+                    return Ok(Some((RunState::Failed, "capability_unavailable")));
                 }
                 let readiness = load_readiness_in_tx(tx, &profile_id)?;
                 let Some(readiness) = readiness else {

@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use apollo_core::execution::{
     AccountIdentity, AdapterKind, CapabilityState, ControlVerification, CostRates,
-    MeasurementStatus, RequiredControls, ResolvedIdentity, SignInState, UsageAmounts,
-    UsageObservation,
+    MeasurementStatus, ProfileBounds, RequiredControls, ResolvedIdentity, SignInState,
+    UsageAmounts, UsageObservation,
 };
+use apollo_core::runs::RunError;
 use hyper::StatusCode;
 use uuid::Uuid;
 
@@ -36,7 +37,36 @@ pub const REPLAY_ADDR_ENV: &str = "APOLLO_OPENAI_QUALIFICATION_REPLAY_ADDR";
 #[cfg(feature = "qualification-fixture")]
 pub const REPLAY_CA_ENV: &str = "APOLLO_OPENAI_QUALIFICATION_REPLAY_CA";
 
+/// OpenAI Responses API minimum documented for `max_output_tokens`.
+pub const MIN_OPENAI_MAX_OUTPUT_TOKENS: i64 = 16;
+
 const CANCEL_POLL: Duration = Duration::from_millis(15);
+
+/// Rejects explicit `cloud:openai` profile bounds below the Responses API minimum.
+pub fn validate_openai_profile_bounds(
+    adapter_kind: AdapterKind,
+    bounds: &ProfileBounds,
+) -> Result<(), RunError> {
+    if adapter_kind != AdapterKind::CloudOpenai {
+        return Ok(());
+    }
+    if let Some(v) = bounds.max_output_tokens {
+        if v < MIN_OPENAI_MAX_OUTPUT_TOKENS {
+            return Err(RunError::InvalidRequest(format!(
+                "max_output_tokens must be in {MIN_OPENAI_MAX_OUTPUT_TOKENS}..=1000000 for cloud:openai profiles"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a stored profile may admit or dispatch without raising the per-attempt output limit.
+pub fn openai_profile_bounds_supported(adapter_kind: AdapterKind, bounds: &ProfileBounds) -> bool {
+    adapter_kind != AdapterKind::CloudOpenai
+        || bounds
+            .max_output_tokens
+            .is_none_or(|v| v >= MIN_OPENAI_MAX_OUTPUT_TOKENS)
+}
 
 #[derive(Debug, Clone)]
 pub struct OpenAiHttpsConfig {
@@ -216,6 +246,9 @@ impl ExecutionAdapter for OpenAiHttpsAdapter {
         if self.readiness_fingerprint() != request.pinned_readiness_fingerprint {
             return Err("readiness_stale");
         }
+        if !openai_profile_bounds_supported(request.profile.adapter_kind, &request.profile.bounds) {
+            return Err("capability_unavailable");
+        }
         Ok(Box::new(()))
     }
 
@@ -236,14 +269,15 @@ impl ExecutionAdapter for OpenAiHttpsAdapter {
                 reason: "capability_unavailable",
             });
         };
-        // OpenAI's documented minimum is 16; the request never exceeds Apollo's bound.
-        let max_output_tokens = request
-            .profile
-            .bounds
-            .max_output_tokens
-            .map_or(MAX_REQUEST_OUTPUT_TOKENS, |v| {
-                v.clamp(16, i64::from(MAX_REQUEST_OUTPUT_TOKENS)) as u32
-            });
+        let max_output_tokens = match request.profile.bounds.max_output_tokens {
+            None => MAX_REQUEST_OUTPUT_TOKENS,
+            Some(v) if v < MIN_OPENAI_MAX_OUTPUT_TOKENS => {
+                return Err(DispatchError::Refused {
+                    reason: "capability_unavailable",
+                });
+            }
+            Some(v) => v.min(i64::from(MAX_REQUEST_OUTPUT_TOKENS)) as u32,
+        };
         let Ok(body) = build_request_body_bounded(
             PINNED_OPENAI_MODEL_SNAPSHOT,
             request.goal,
