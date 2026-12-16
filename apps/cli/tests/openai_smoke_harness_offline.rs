@@ -1,4 +1,4 @@
-//! C5.3 offline harness: production CLI + service path against TLS replay only.
+//! OpenAI Windows smoke offline harness: production CLI + service path against TLS replay only.
 
 #[path = "../../../crates/service/tests/openai_replay/mod.rs"]
 mod openai_replay;
@@ -8,18 +8,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use apollo_core::execution::AdapterKind;
-use apollo_service::bootstrap::start_service;
 use apollo_service::execution::openai::{REPLAY_ADDR_ENV, REPLAY_CA_ENV};
-use c53_smoke_setup::{CONNECTION, DEST, PROFILE, PROJECT, SRC_V1, SRC_V2};
+use base64::Engine;
 use openai_replay::*;
+use openai_smoke_setup::{
+    provision_profile, ProvisionLimits, CONNECTION, DEST, PROFILE, PROJECT, SRC_V1, SRC_V2,
+};
 use tempfile::tempdir;
 
 fn repo_fixture_scope() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/c5_3_smoke/scope")
+        .join("../../tests/fixtures/openai-smoke")
         .canonicalize()
-        .expect("c5_3 smoke scope fixture")
+        .expect("openai smoke fixture scope")
 }
 
 fn apollo(root: &Path, args: &[&str]) -> (i32, String) {
@@ -53,8 +54,16 @@ fn spawn_serve(root: &Path, replay: &Replay, ca: &Path, logs: &Path) -> std::pro
         .expect("serve")
 }
 
+fn wait_ready(root: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while apollo(root, &["status"]).0 != 0 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn c53_smoke_harness_offline_replay_journey() {
+async fn openai_smoke_harness_offline_replay_journey() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("data");
     let logs = dir.path().join("logs");
@@ -68,39 +77,23 @@ async fn c53_smoke_harness_offline_replay_journey() {
         }
         dest
     };
+    let key = dir.path().join("key");
+    std::fs::write(&key, SYNTHETIC_KEY).unwrap();
+    provision_profile(
+        &root,
+        Some(&key),
+        ProvisionLimits::default(),
+        Some(scope.as_path()),
+    )
+    .await
+    .expect("provision_profile");
+
     let replay = Replay::start(Scenario::Ok).await;
     let ca = dir.path().join("replay-ca.pem");
     std::fs::write(&ca, &replay.ca_pem).unwrap();
 
-    let bootstrap = start_service(&root).await.expect("bootstrap");
-    use apollo_service::credentials::install_connection_credential;
-    bootstrap
-        .store
-        .exec_put_budget_scope("openai-scope", 2, None, None, None)
-        .unwrap();
-    bootstrap
-        .store
-        .exec_put_connection(CONNECTION, DEST, "openai-scope", false)
-        .unwrap();
-    install_connection_credential(&bootstrap.store, &root, CONNECTION, SYNTHETIC_KEY).unwrap();
-    bootstrap
-        .store
-        .register_fixture_project_with_scope(PROJECT, scope.as_path())
-        .unwrap();
-    for (id, file) in [(SRC_V1, "v1.md"), (SRC_V2, "v2.md")] {
-        bootstrap
-            .store
-            .register_fixture_source(PROJECT, id, Some(file))
-            .unwrap();
-    }
-    bootstrap.shutdown().await.unwrap();
-
     let mut serve = spawn_serve(&root, &replay, &ca, &logs);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while apollo(&root, &["status"]).0 != 0 {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    wait_ready(&root);
 
     let (dest_code, dest_out) = apollo(
         &root,
@@ -141,30 +134,26 @@ async fn c53_smoke_harness_offline_replay_journey() {
     assert_eq!(apollo(&root, &["execution", "probe", PROFILE]).0, 0);
     assert_eq!(replay.accepts(), 0, "probe must not open outbound TCP");
 
-    let (_, adm) = {
-        let (code, text) = apollo(
-            &root,
-            &[
-                "submit",
-                "--project",
-                PROJECT,
-                "--goal",
-                "Compare release notes",
-                "--source",
-                SRC_V1,
-                "--source",
-                SRC_V2,
-                "--key",
-                "c53.harness.ok",
-                "--profile",
-                PROFILE,
-            ],
-        );
-        assert_eq!(code, 0, "{text}");
-        let json: serde_json::Value =
-            serde_json::from_str(text.lines().next().unwrap_or("null")).unwrap();
-        (code, json)
-    };
+    let (_, adm_text) = apollo(
+        &root,
+        &[
+            "submit",
+            "--project",
+            PROJECT,
+            "--goal",
+            "Compare release notes",
+            "--source",
+            SRC_V1,
+            "--source",
+            SRC_V2,
+            "--key",
+            "openai.smoke.harness.ok",
+            "--profile",
+            PROFILE,
+        ],
+    );
+    let adm: serde_json::Value =
+        serde_json::from_str(adm_text.lines().next().unwrap_or("null")).unwrap();
     let run_id = adm["data"]["run_id"].as_str().unwrap();
     let (wait_code, wait_text) = apollo(&root, &["wait", run_id]);
     if wait_code != 0 {
@@ -178,17 +167,52 @@ async fn c53_smoke_harness_offline_replay_journey() {
     let done: serde_json::Value =
         serde_json::from_str(wait_text.lines().next().unwrap_or("null")).unwrap();
     assert_eq!(done["data"]["state"], "succeeded");
-    assert!(done["data"]["outcome"]["report"].is_object());
+    let report = done["data"]["outcome"]["report"]
+        .as_object()
+        .expect("report");
+    let report_ref = report["ref_id"].as_str().expect("report ref_id");
+    let report_sha = report["sha256"].as_str().expect("report sha256");
 
     let (show_code, show_text) = apollo(&root, &["show", run_id]);
     assert_eq!(show_code, 0);
     let show: serde_json::Value =
         serde_json::from_str(show_text.lines().next().unwrap_or("null")).unwrap();
-    let execution = &show["data"]["execution"];
-    assert_eq!(execution["resolved"]["model"], MODEL);
-    assert_eq!(execution["usage"]["status"], "reconciled");
+    let execution_snapshot = show["data"]["execution"].clone();
+    assert_eq!(execution_snapshot["resolved"]["model"], MODEL);
+    assert_eq!(execution_snapshot["usage"]["status"], "reconciled");
     assert_eq!(replay.request_count(), 1);
-    assert_eq!(AdapterKind::CloudOpenai.canonical_destination(), DEST);
+
+    let _ = serve.kill();
+    let _ = serve.wait();
+
+    serve = spawn_serve(&root, &replay, &ca, &logs);
+    wait_ready(&root);
+    assert_eq!(replay.request_count(), 1, "restart must not resubmit");
+
+    let (show2_code, show2_text) = apollo(&root, &["show", run_id]);
+    assert_eq!(show2_code, 0);
+    let show2: serde_json::Value =
+        serde_json::from_str(show2_text.lines().next().unwrap_or("null")).unwrap();
+    assert_eq!(show2["data"]["execution"], execution_snapshot);
+
+    let (art_code, art_text) = apollo(&root, &["artifact", run_id, report_ref]);
+    assert_eq!(art_code, 0, "{art_text}");
+    let art: serde_json::Value =
+        serde_json::from_str(art_text.lines().next().unwrap_or("null")).unwrap();
+    assert_eq!(art["data"]["sha256"].as_str(), Some(report_sha));
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(art["data"]["bytes"].as_str().expect("artifact bytes"))
+        .expect("base64 artifact");
+    let artifact_body = String::from_utf8_lossy(&bytes);
+    assert!(
+        artifact_body.contains("Status: Draft") && artifact_body.contains("Gate: Offline"),
+        "artifact must match synthetic comparison"
+    );
+    let reopened_report = show2["data"]["outcome"]["report"]
+        .as_object()
+        .expect("report");
+    assert_eq!(reopened_report["ref_id"].as_str(), Some(report_ref));
+    assert_eq!(reopened_report["sha256"].as_str(), Some(report_sha));
 
     let requests = replay.requests();
     let body = String::from_utf8_lossy(&requests[0].body);
@@ -199,27 +223,4 @@ async fn c53_smoke_harness_offline_replay_journey() {
 
     let _ = serve.kill();
     let _ = serve.wait();
-}
-
-/// Exercises `c53-smoke-setup` library provision (DPAPI + execution rows) under Tokio.
-#[tokio::test]
-async fn c53_harness_setup_library_matches_service_bootstrap() {
-    let dir = tempdir().unwrap();
-    let root = dir.path().join("data");
-    let key = dir.path().join("key");
-    std::fs::write(&key, SYNTHETIC_KEY).unwrap();
-    let scope = repo_fixture_scope();
-    c53_smoke_setup::provision_profile(
-        &root,
-        Some(&key),
-        c53_smoke_setup::ProvisionLimits {
-            max_concurrency: 2,
-            period_token_cap: None,
-            period_request_cap: None,
-            period_cost_micros_usd_cap: None,
-        },
-        Some(scope.as_path()),
-    )
-    .await
-    .expect("provision_profile");
 }

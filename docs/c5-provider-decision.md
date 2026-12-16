@@ -146,7 +146,7 @@ Before C5.3 opt-in smoke may run, the owner must approve:
 
 - **C5.2**: Implement the service-owned OpenAI Responses adapter behind a narrow internal boundary, qualified with replayable local HTTP responses covering authorized pinned input only, unavailability, timeouts, malformed/tool-call/refusal output, redaction, and `Stop` during the call.
 - **C5.3a**: Add the live HTTPS transport and run-scoped credential handling, with offline transport tests.
-- **C5.3**: After owner approval of the destination in Section 7, run one opt-in Windows smoke with synthetic inputs and record exact report, evidence, checks, and redacted diagnostics. Operator steps: [c5-3-windows-smoke.md](c5-3-windows-smoke.md).
+- **C5.3**: After owner approval of the destination in Section 7, run one opt-in Windows smoke with synthetic inputs and record exact report, evidence, checks, and redacted diagnostics. Operator steps: [openai-windows-smoke.md](openai-windows-smoke.md).
 
 ## 9. C5.3a Transport and Credential Decision
 

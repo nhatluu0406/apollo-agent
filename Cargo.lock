@@ -99,8 +99,8 @@ dependencies = [
  "apollo-core",
  "apollo-service",
  "base64 0.22.1",
- "c53-smoke-setup",
  "clap",
+ "openai-smoke-setup",
  "rcgen",
  "reqwest",
  "rusqlite",
@@ -389,19 +389,6 @@ name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
-
-[[package]]
-name = "c53-smoke-setup"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "apollo-core",
- "apollo-service",
- "clap",
- "tempfile",
- "tokio",
- "zeroize",
-]
 
 [[package]]
 name = "cc"
@@ -1382,6 +1369,24 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
+
+[[package]]
+name = "openai-smoke-setup"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "apollo-core",
+ "apollo-service",
+ "clap",
+ "rcgen",
+ "rusqlite",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "zeroize",
+]
 
 [[package]]
 name = "outref"

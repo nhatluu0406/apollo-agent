@@ -1,4 +1,4 @@
-//! C5.3 smoke profile bootstrap (budget, connection, profile, optional credential).
+//! OpenAI Windows smoke profile bootstrap (budget, connection, optional credential).
 
 use std::path::Path;
 
@@ -34,6 +34,16 @@ impl Default for ProvisionLimits {
             period_token_cap: Some(500_000),
             period_request_cap: Some(2),
             period_cost_micros_usd_cap: None,
+        }
+    }
+}
+
+struct ZeroizingSecret(Option<String>);
+
+impl Drop for ZeroizingSecret {
+    fn drop(&mut self) {
+        if let Some(ref mut s) = self.0 {
+            s.zeroize();
         }
     }
 }
@@ -96,20 +106,19 @@ pub async fn provision_profile(
     limits: ProvisionLimits,
     fixture_scope: Option<&Path>,
 ) -> anyhow::Result<()> {
-    let mut secret = credential_file.map(read_secret_file).transpose()?;
+    let secret = ZeroizingSecret(credential_file.map(read_secret_file).transpose()?);
     let svc = start_service(data_dir).await?;
-    provision_store(
+    let result = provision_store(
         &svc.store,
         data_dir,
         limits,
         fixture_scope,
-        secret.as_deref(),
+        secret.0.as_deref(),
         true,
     )
-    .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    if let Some(mut s) = secret.take() {
-        s.zeroize();
-    }
-    svc.shutdown().await?;
+    .map_err(|e| anyhow::anyhow!(e.to_string()));
+    let shutdown = svc.shutdown().await;
+    result?;
+    shutdown?;
     Ok(())
 }

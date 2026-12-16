@@ -1,4 +1,4 @@
-//! CLI wrapper for [`c53_smoke_setup::provision_profile`].
+//! CLI wrapper for [`openai_smoke_setup::provision_profile`].
 
 use std::path::PathBuf;
 
@@ -6,8 +6,8 @@ use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
-    name = "c53-smoke-setup",
-    about = "C5.3 OpenAI smoke profile bootstrap"
+    name = "openai-smoke-setup",
+    about = "OpenAI Windows smoke profile bootstrap (developer-only)"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -29,7 +29,6 @@ enum Command {
         period_request_cap: i64,
         #[arg(long)]
         period_cost_micros_usd_cap: Option<i64>,
-        /// Copies are not made; the path must stay inside the disposable profile tree for live smoke.
         #[arg(long)]
         fixture_scope: Option<PathBuf>,
     },
@@ -48,10 +47,10 @@ async fn main() -> anyhow::Result<()> {
             period_cost_micros_usd_cap,
             fixture_scope,
         } => {
-            c53_smoke_setup::provision_profile(
+            openai_smoke_setup::provision_profile(
                 &data_dir,
                 credential_file.as_deref(),
-                c53_smoke_setup::ProvisionLimits {
+                openai_smoke_setup::ProvisionLimits {
                     max_concurrency,
                     period_token_cap: Some(period_token_cap),
                     period_request_cap: Some(period_request_cap),
@@ -62,10 +61,10 @@ async fn main() -> anyhow::Result<()> {
             .await?;
             println!(
                 "provisioned connection={} scope={} profile={} destination={}",
-                c53_smoke_setup::CONNECTION,
-                c53_smoke_setup::BUDGET_SCOPE,
-                c53_smoke_setup::PROFILE,
-                c53_smoke_setup::DEST
+                openai_smoke_setup::CONNECTION,
+                openai_smoke_setup::BUDGET_SCOPE,
+                openai_smoke_setup::PROFILE,
+                openai_smoke_setup::DEST
             );
         }
     }

@@ -1,26 +1,35 @@
 [package]
-name = "c53-smoke-setup"
+name = "openai-smoke-setup"
 version.workspace = true
 edition.workspace = true
 publish = false
 
 [lib]
-name = "c53_smoke_setup"
+name = "openai_smoke_setup"
 path = "src/lib.rs"
 
 [[bin]]
-name = "c53-smoke-setup"
+name = "openai-smoke-setup"
 path = "src/main.rs"
+
+[[bin]]
+name = "openai-smoke-replay"
+path = "src/bin/openai_smoke_replay.rs"
 
 [dependencies]
 anyhow = { workspace = true }
 apollo-core = { path = "../../crates/core" }
 apollo-service = { path = "../../crates/service" }
 clap = { workspace = true }
+rcgen = { workspace = true }
+rustls = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true }
+tokio-rustls = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
 apollo-service = { path = "../../crates/service" }
+rusqlite = { workspace = true }
 tempfile = "3.14"
 tokio = { workspace = true }

@@ -18,9 +18,13 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 uuid = { workspace = true }
 
+[features]
+# Developer-only: enables TLS replay overrides for offline smoke orchestration.
+qualification-fixture = ["apollo-service/qualification-fixture"]
+
 [dev-dependencies]
 apollo-service = { path = "../../crates/service", features = ["qualification-fixture"] }
-c53-smoke-setup = { path = "../c53-smoke-setup" }
+openai-smoke-setup = { path = "../../scripts/openai-smoke-setup" }
 base64 = { workspace = true }
 rcgen = { workspace = true }
 rusqlite = { workspace = true }
