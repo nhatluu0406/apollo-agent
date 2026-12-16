@@ -464,9 +464,11 @@ async fn stop_run(
         can_read_history: true,
     };
     let store = ctx.store.clone();
-    let result = tokio::task::spawn_blocking(move || store.stop_run(caller, run_id)).await;
-    let snapshot = match result {
-        Ok(Ok(snapshot)) => snapshot,
+    let with_receipt = execution_negotiated(version);
+    let result =
+        tokio::task::spawn_blocking(move || store.stop_run_with_receipt(caller, run_id)).await;
+    let (snapshot, execution) = match result {
+        Ok(Ok(pair)) => pair,
         Ok(Err(err)) => return run_error_response(err),
         Err(err) => {
             return error_response(
@@ -487,29 +489,17 @@ async fn stop_run(
         }
     }
 
-    if execution_negotiated(version) {
-        let store = ctx.store.clone();
-        let receipt = tokio::task::spawn_blocking(move || store.exec_receipt(run_id)).await;
-        return match receipt {
-            Ok(Ok(execution)) => (
-                StatusCode::OK,
-                Json(SnapshotV11Envelope {
-                    data: SnapshotV11 {
-                        snapshot,
-                        execution,
-                    },
-                }),
-            )
-                .into_response(),
-            Ok(Err(err)) => run_error_response(err),
-            Err(err) => error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal_error",
-                &format!("receipt task join error: {err}"),
-                json!({}),
-                false,
-            ),
-        };
+    if with_receipt {
+        return (
+            StatusCode::OK,
+            Json(SnapshotV11Envelope {
+                data: SnapshotV11 {
+                    snapshot,
+                    execution,
+                },
+            }),
+        )
+            .into_response();
     }
     (StatusCode::OK, Json(SnapshotEnvelope { data: snapshot })).into_response()
 }

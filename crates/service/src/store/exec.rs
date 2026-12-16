@@ -670,7 +670,12 @@ pub(super) fn admit_selected_in_tx(
     let scope = load_scope_in_tx(tx, &profile.budget_scope)?
         .ok_or_else(|| AdmitFailure::Internal("budget scope missing".into()))?;
     let meter = profile.adapter_kind.meter_unit();
-    let reservation = estimate_reservation(meter, ctx.goal_chars, profile.bounds.max_output_tokens);
+    let reservation = estimate_reservation(
+        meter,
+        ctx.goal_chars,
+        profile.bounds.max_output_tokens,
+        observation.cost_rates.as_ref(),
+    );
     let period = period_key(ctx.now);
     check_caps(
         "budget scope",
@@ -1667,6 +1672,17 @@ impl StateStore {
                 {
                     return Ok(Some((RunState::Failed, "readiness_stale")));
                 }
+                if readiness.observation.capability_state != CapabilityState::Ready {
+                    return Ok(Some((RunState::Failed, "capability_unavailable")));
+                }
+                if readiness
+                    .observation
+                    .required_controls
+                    .first_unproven(pinned.adapter_kind)
+                    .is_some()
+                {
+                    return Ok(Some((RunState::Failed, "control_unverified")));
+                }
                 match readiness.observation.sign_in_state {
                     SignInState::NotSignedIn => {
                         return Ok(Some((RunState::Failed, "not_signed_in")))
@@ -1998,4 +2014,13 @@ fn profile_status_in_tx(
             }
         }
     })
+}
+
+/// Receipt read for callers outside this module that already hold a transaction.
+pub(crate) fn read_receipt_for_run(
+    tx: &rusqlite::Transaction<'_>,
+    profile_id: &str,
+    run_id: &str,
+) -> Result<Option<ExecutionReceipt>, RunError> {
+    read_receipt_in_tx(tx, profile_id, run_id)
 }

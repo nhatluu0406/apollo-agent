@@ -630,11 +630,31 @@ pub fn period_key(at: DateTime<Utc>) -> String {
     format!("{:04}-{:02}", at.year(), at.month())
 }
 
+/// Adapter-declared USD estimate rates in micro-USD per million tokens. They feed admission
+/// caps only; Apollo never embeds live provider prices. An adapter that cannot declare rates
+/// leaves the cost of a token reservation unknown, and an applicable cost cap then fails closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CostRates {
+    pub input_micros_per_mtok: i64,
+    pub output_micros_per_mtok: i64,
+}
+
+impl CostRates {
+    /// Deterministic ceiling of `input * rate_in + output * rate_out` in micro-USD.
+    pub fn estimate_micros(&self, input_tokens: i64, output_tokens: i64) -> i64 {
+        let total = (input_tokens.max(0) as i128) * (self.input_micros_per_mtok.max(0) as i128)
+            + (output_tokens.max(0) as i128) * (self.output_micros_per_mtok.max(0) as i128);
+        let micros = (total + 999_999) / 1_000_000;
+        i64::try_from(micros).unwrap_or(i64::MAX)
+    }
+}
+
 /// Conservative local reservation for one attempt. Caps are admission-control estimates only.
 pub fn estimate_reservation(
     meter: MeterUnit,
     goal_chars: usize,
     max_output_tokens: Option<i64>,
+    rates: Option<&CostRates>,
 ) -> UsageAmounts {
     match meter {
         MeterUnit::CliRequests => UsageAmounts {
@@ -649,6 +669,7 @@ pub fn estimate_reservation(
                 input_tokens: Some(input),
                 output_tokens: Some(output),
                 total_tokens: Some(input + output),
+                cost_micros_usd: rates.map(|r| r.estimate_micros(input, output)),
                 ..UsageAmounts::default()
             }
         }
@@ -693,11 +714,22 @@ pub fn check_caps(
             )));
         }
     }
-    if let (Some(cap), Some(res)) = (limits.cost_cap, reservation.cost_micros_usd) {
-        if totals.cost_micros_usd.saturating_add(res) > cap {
-            return Err(ExecutionError::UsageCapReached(format!(
-                "{label} cost cap {cap} would be exceeded"
-            )));
+    if let Some(cap) = limits.cost_cap {
+        match reservation.cost_micros_usd {
+            Some(res) if totals.cost_micros_usd.saturating_add(res) > cap => {
+                return Err(ExecutionError::UsageCapReached(format!(
+                    "{label} cost cap {cap} would be exceeded"
+                )));
+            }
+            Some(_) => {}
+            // Token-metered reservation without a known estimate: never treat cost as zero.
+            None if reservation.total_tokens.is_some() => {
+                return Err(ExecutionError::UsageCapReached(format!(
+                    "{label} cost cap {cap} cannot be evaluated without a cost estimate"
+                )));
+            }
+            // Request-metered reservations carry no USD meter, so a USD cap is not applicable.
+            None => {}
         }
     }
     if let (Some(cap), Some(res)) = (limits.request_cap, reservation.requests) {
@@ -766,6 +798,7 @@ pub fn settle_usage(
         };
     }
     let reserved_requests = reserved.requests.unwrap_or(1);
+    let reserved_cost = reserved.cost_micros_usd.unwrap_or(0);
     match observation {
         Some(obs)
             if obs.measurement == MeasurementStatus::Reported && obs.is_complete_for(meter) =>
@@ -774,7 +807,10 @@ pub fn settle_usage(
             let charge = UsageAmounts {
                 requests: Some(actual.requests.unwrap_or(reserved_requests)),
                 total_tokens: Some(actual.total_tokens.unwrap_or(0)),
-                cost_micros_usd: Some(actual.cost_micros_usd.unwrap_or(0)),
+                cost_micros_usd: Some(match actual.cost_micros_usd {
+                    Some(cost) => cost,
+                    None => reserved_cost,
+                }),
                 ..UsageAmounts::default()
             };
             SettledUsage {
@@ -810,7 +846,9 @@ pub fn settle_usage(
                 charge: UsageAmounts {
                     requests: Some(obs.amounts.requests.unwrap_or(reserved_requests)),
                     total_tokens: Some(reserved_tokens.max(known_tokens)),
-                    cost_micros_usd: Some(obs.amounts.cost_micros_usd.unwrap_or(0)),
+                    cost_micros_usd: Some(
+                        obs.amounts.cost_micros_usd.unwrap_or(0).max(reserved_cost),
+                    ),
                     ..UsageAmounts::default()
                 },
             }
@@ -829,7 +867,7 @@ pub fn settle_usage(
             charge: UsageAmounts {
                 requests: Some(reserved_requests),
                 total_tokens: Some(reserved.total_tokens.unwrap_or(0)),
-                cost_micros_usd: Some(0),
+                cost_micros_usd: Some(reserved_cost),
                 ..UsageAmounts::default()
             },
         },
@@ -842,7 +880,7 @@ mod tests {
     use chrono::TimeZone;
 
     fn reserved_tokens() -> UsageAmounts {
-        estimate_reservation(MeterUnit::TokensUsd, 40, Some(100))
+        estimate_reservation(MeterUnit::TokensUsd, 40, Some(100), None)
     }
 
     #[test]
@@ -889,6 +927,108 @@ mod tests {
             fingerprint: None
         }
         .is_well_formed());
+    }
+
+    #[test]
+    fn cost_estimate_is_a_deterministic_ceiling_and_unknown_without_rates() {
+        let rates = CostRates {
+            input_micros_per_mtok: 1_000_000,
+            output_micros_per_mtok: 4_000_000,
+        };
+        assert_eq!(rates.estimate_micros(1, 0), 1);
+        assert_eq!(rates.estimate_micros(1_000_000, 1_000_000), 5_000_000);
+        let known = estimate_reservation(MeterUnit::TokensUsd, 40, Some(100), Some(&rates));
+        let again = estimate_reservation(MeterUnit::TokensUsd, 40, Some(100), Some(&rates));
+        assert_eq!(known, again);
+        assert!(known.cost_micros_usd.unwrap() > 0);
+        assert_eq!(reserved_tokens().cost_micros_usd, None);
+        let cli = estimate_reservation(MeterUnit::CliRequests, 10, None, Some(&rates));
+        assert_eq!(cli.cost_micros_usd, None);
+    }
+
+    #[test]
+    fn cost_cap_boundary_and_fail_closed_on_unknown_estimate() {
+        let totals = LedgerTotals {
+            cost_micros_usd: 90,
+            ..LedgerTotals::default()
+        };
+        let limits = CapLimits {
+            cost_cap: Some(100),
+            ..CapLimits::default()
+        };
+        let est = |cost| UsageAmounts {
+            requests: Some(1),
+            total_tokens: Some(10),
+            cost_micros_usd: cost,
+            ..UsageAmounts::default()
+        };
+        assert!(check_caps("scope", totals, limits, &est(Some(10))).is_ok());
+        assert!(matches!(
+            check_caps("scope", totals, limits, &est(Some(11))),
+            Err(ExecutionError::UsageCapReached(_))
+        ));
+        assert!(matches!(
+            check_caps("scope", totals, limits, &est(None)),
+            Err(ExecutionError::UsageCapReached(_))
+        ));
+        let cli = UsageAmounts {
+            requests: Some(1),
+            ..UsageAmounts::default()
+        };
+        assert!(check_caps("scope", totals, limits, &cli).is_ok());
+    }
+
+    #[test]
+    fn settlement_cost_rules() {
+        let rates = CostRates {
+            input_micros_per_mtok: 1_000_000,
+            output_micros_per_mtok: 1_000_000,
+        };
+        let reserved = estimate_reservation(MeterUnit::TokensUsd, 40, Some(100), Some(&rates));
+        let est = reserved.cost_micros_usd.unwrap();
+        let obs = |measurement, tokens: Option<i64>, cost: Option<i64>| UsageObservation {
+            measurement,
+            amounts: UsageAmounts {
+                total_tokens: tokens,
+                cost_micros_usd: cost,
+                ..UsageAmounts::default()
+            },
+        };
+        let settle = |o: Option<&UsageObservation>| {
+            settle_usage(
+                MeterUnit::TokensUsd,
+                &reserved,
+                o,
+                DispatchEvidence::Dispatched,
+            )
+        };
+        // Reported tokens, unreported cost: keep the reservation, actual cost stays unknown.
+        let s = settle(Some(&obs(MeasurementStatus::Reported, Some(5), None)));
+        assert_eq!(s.charge.cost_micros_usd, Some(est));
+        assert_eq!(s.actual.unwrap().cost_micros_usd, None);
+        // Authoritative actual cost is charged exactly, above or below the estimate.
+        let s = settle(Some(&obs(
+            MeasurementStatus::Reported,
+            Some(5),
+            Some(est * 3),
+        )));
+        assert_eq!(s.charge.cost_micros_usd, Some(est * 3));
+        let s = settle(Some(&obs(MeasurementStatus::Reported, Some(5), Some(1))));
+        assert_eq!(s.charge.cost_micros_usd, Some(1));
+        // Partial: the higher of reservation and known cost.
+        let s = settle(Some(&obs(MeasurementStatus::Partial, None, Some(1))));
+        assert_eq!(s.charge.cost_micros_usd, Some(est));
+        let s = settle(Some(&obs(MeasurementStatus::Partial, None, Some(est + 7))));
+        assert_eq!(s.charge.cost_micros_usd, Some(est + 7));
+        // No observation keeps the reservation; never dispatched releases it.
+        assert_eq!(settle(None).charge.cost_micros_usd, Some(est));
+        let released = settle_usage(
+            MeterUnit::TokensUsd,
+            &reserved,
+            None,
+            DispatchEvidence::NeverDispatched,
+        );
+        assert_eq!(released.charge.cost_micros_usd, Some(0));
     }
 
     #[test]
@@ -956,7 +1096,7 @@ mod tests {
         assert_eq!(s.measurement, MeasurementStatus::Unknown);
         assert_eq!(s.charge.total_tokens, reserved.total_tokens);
 
-        let cli_reserved = estimate_reservation(MeterUnit::CliRequests, 10, None);
+        let cli_reserved = estimate_reservation(MeterUnit::CliRequests, 10, None, None);
         let s = settle_usage(
             MeterUnit::CliRequests,
             &cli_reserved,

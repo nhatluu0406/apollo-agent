@@ -95,6 +95,9 @@ pub struct ProbeObservation {
     pub sign_in_state: SignInState,
     pub required_controls: RequiredControls,
     pub unknown_fields: Vec<String>,
+    /// Adapter-declared USD estimate rates for admission caps; `None` means cost is unknown.
+    #[serde(default)]
+    pub cost_rates: Option<apollo_core::execution::CostRates>,
 }
 
 impl ProbeObservation {
@@ -266,6 +269,7 @@ impl ExecutionRuntime {
                     sign_in_probe_readonly: ControlVerification::Unverified,
                 },
                 unknown_fields: vec!["adapter".to_string()],
+                cost_rates: None,
             },
         };
         store.exec_record_probe(profile_id, &observation)
@@ -299,9 +303,24 @@ pub enum FakeOutput {
 
 #[derive(Debug, Clone)]
 pub enum FakeUsage {
-    Reported { total_tokens: i64 },
-    ReportedRequests { requests: i64 },
-    Partial { input_tokens: i64 },
+    Reported {
+        total_tokens: i64,
+    },
+    /// Reported tokens plus an authoritative actual cost.
+    ReportedCost {
+        total_tokens: i64,
+        cost_micros_usd: i64,
+    },
+    /// Partial observation that knows a cost but not the full token count.
+    PartialCost {
+        cost_micros_usd: i64,
+    },
+    ReportedRequests {
+        requests: i64,
+    },
+    Partial {
+        input_tokens: i64,
+    },
     Missing,
 }
 
@@ -352,6 +371,13 @@ impl FakeAdapter {
                     sign_in_state,
                     required_controls: all_verified_controls(),
                     unknown_fields: Vec::new(),
+                    // Synthetic offline rates; never a live provider price.
+                    cost_rates: kind
+                        .is_cloud()
+                        .then_some(apollo_core::execution::CostRates {
+                            input_micros_per_mtok: 1_000_000,
+                            output_micros_per_mtok: 4_000_000,
+                        }),
                 },
                 output: FakeOutput::Valid,
                 usage: if kind.is_cloud() {
@@ -420,6 +446,28 @@ impl FakeAdapter {
                     input_tokens: Some(total_tokens / 2),
                     output_tokens: Some(total_tokens - total_tokens / 2),
                     total_tokens: Some(*total_tokens),
+                    ..UsageAmounts::default()
+                },
+            },
+            FakeUsage::ReportedCost {
+                total_tokens,
+                cost_micros_usd,
+            } => UsageObservation {
+                measurement: MeasurementStatus::Reported,
+                amounts: UsageAmounts {
+                    requests: Some(1),
+                    input_tokens: Some(total_tokens / 2),
+                    output_tokens: Some(total_tokens - total_tokens / 2),
+                    total_tokens: Some(*total_tokens),
+                    cost_micros_usd: Some(*cost_micros_usd),
+                    ..UsageAmounts::default()
+                },
+            },
+            FakeUsage::PartialCost { cost_micros_usd } => UsageObservation {
+                measurement: MeasurementStatus::Partial,
+                amounts: UsageAmounts {
+                    requests: Some(1),
+                    cost_micros_usd: Some(*cost_micros_usd),
                     ..UsageAmounts::default()
                 },
             },

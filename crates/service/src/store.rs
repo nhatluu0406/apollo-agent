@@ -1046,6 +1046,26 @@ impl StateStore {
     /// Idempotent Stop by exact `run_id`. Remains available to the authenticated profile
     /// even after source or project grants have been revoked.
     pub fn stop_run(&self, caller: CallerContext, run_id: Uuid) -> Result<Snapshot, RunError> {
+        self.stop_run_inner(caller, run_id, false)
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    /// Stop that also returns the execution receipt read in the same writer transaction (after
+    /// terminal usage settlement), so a v1.1 response carries exactly one committed state.
+    pub fn stop_run_with_receipt(
+        &self,
+        caller: CallerContext,
+        run_id: Uuid,
+    ) -> Result<(Snapshot, Option<apollo_core::execution::ExecutionReceipt>), RunError> {
+        self.stop_run_inner(caller, run_id, true)
+    }
+
+    fn stop_run_inner(
+        &self,
+        caller: CallerContext,
+        run_id: Uuid,
+        with_receipt: bool,
+    ) -> Result<(Snapshot, Option<apollo_core::execution::ExecutionReceipt>), RunError> {
         check_caller_history_access(&caller, self.inner.profile_id)?;
         if self.inner.closed.load(Ordering::SeqCst) {
             return Err(RunError::ServiceDraining);
@@ -1062,28 +1082,34 @@ impl StateStore {
         let profile_str = self.inner.profile_id.to_string();
         let run_id_str = run_id.to_string();
 
-        let (snapshot, changed) = run_immediate_run_tx(conn, &self.inner.closed, |tx| {
-            let current = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
-            match evaluate_stop(&current)? {
-                StopAction::AlreadyCancelledInFlight => Ok((current, false)),
-                StopAction::MarkCancelRequested => {
-                    let next_seq = current.cursor_seq + 1;
-                    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
-                    let event = build_event(
-                        run_id,
-                        next_seq,
-                        EventKind::CancelRequested,
-                        current.state,
-                        now.clone(),
-                    );
-                    tx.execute(
-                        "UPDATE runs
+        let ((snapshot, changed), receipt) = run_immediate_run_tx(
+            conn,
+            &self.inner.closed,
+            |tx| {
+                let current = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+                let stopped = (|| -> Result<(Snapshot, bool), RunError> {
+                    match evaluate_stop(&current)? {
+                        StopAction::AlreadyCancelledInFlight => Ok((current, false)),
+                        StopAction::MarkCancelRequested => {
+                            let next_seq = current.cursor_seq + 1;
+                            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+                            let event = build_event(
+                                run_id,
+                                next_seq,
+                                EventKind::CancelRequested,
+                                current.state,
+                                now.clone(),
+                            );
+                            tx.execute(
+                                "UPDATE runs
                          SET cancel_requested = 1, cursor_seq = ?1, updated_at = ?2
                          WHERE run_id = ?3 AND profile_id = ?4",
-                        params![next_seq, &now, &run_id_str, &profile_str],
-                    )
-                    .map_err(|e| RunError::Internal(format!("mark cancel_requested: {e}")))?;
-                    tx.execute(
+                                params![next_seq, &now, &run_id_str, &profile_str],
+                            )
+                            .map_err(|e| {
+                                RunError::Internal(format!("mark cancel_requested: {e}"))
+                            })?;
+                            tx.execute(
                         "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
                          VALUES (?1, ?2, ?3, ?4, ?5, '{}')",
                         params![
@@ -1095,45 +1121,50 @@ impl StateStore {
                         ],
                     )
                     .map_err(|e| RunError::Internal(format!("insert cancel_requested event: {e}")))?;
-                    let updated = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
-                    Ok((updated, true))
-                }
-                StopAction::SettleCancelled(mut outcome) => {
-                    if outcome.evidence.is_empty() {
-                        outcome.evidence =
-                            read_run_evidence_refs_in_tx(tx, &profile_str, &run_id_str)?;
-                    }
-                    let next_seq = current.cursor_seq + 1;
-                    let now = self
-                        .inner
-                        .clock
-                        .now()
-                        .to_rfc3339_opts(SecondsFormat::Secs, true);
-                    let outcome_json = serde_json::to_string(&outcome)
-                        .map_err(|e| RunError::Internal(format!("encode stop outcome: {e}")))?;
-                    let event = build_event(
-                        run_id,
-                        next_seq,
-                        EventKind::Settled,
-                        RunState::Cancelled,
-                        now.clone(),
-                    );
-                    tx.execute(
-                        "UPDATE runs
+                            let updated = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+                            Ok((updated, true))
+                        }
+                        StopAction::SettleCancelled(mut outcome) => {
+                            if outcome.evidence.is_empty() {
+                                outcome.evidence =
+                                    read_run_evidence_refs_in_tx(tx, &profile_str, &run_id_str)?;
+                            }
+                            let next_seq = current.cursor_seq + 1;
+                            let now = self
+                                .inner
+                                .clock
+                                .now()
+                                .to_rfc3339_opts(SecondsFormat::Secs, true);
+                            let outcome_json = serde_json::to_string(&outcome).map_err(|e| {
+                                RunError::Internal(format!("encode stop outcome: {e}"))
+                            })?;
+                            let event = build_event(
+                                run_id,
+                                next_seq,
+                                EventKind::Settled,
+                                RunState::Cancelled,
+                                now.clone(),
+                            );
+                            tx.execute(
+                                "UPDATE runs
                          SET cancel_requested = 1, state = 'cancelled', cursor_seq = ?1,
                              decision_json = NULL, outcome_json = ?2, updated_at = ?3
                          WHERE run_id = ?4 AND profile_id = ?5",
-                        params![next_seq, &outcome_json, &now, &run_id_str, &profile_str],
-                    )
-                    .map_err(|e| RunError::Internal(format!("settle cancelled run: {e}")))?;
-                    tx.execute(
-                        "UPDATE run_decisions
+                                params![next_seq, &outcome_json, &now, &run_id_str, &profile_str],
+                            )
+                            .map_err(|e| {
+                                RunError::Internal(format!("settle cancelled run: {e}"))
+                            })?;
+                            tx.execute(
+                                "UPDATE run_decisions
                          SET status = 'closed', resolved_at = ?1
                          WHERE run_id = ?2 AND status = 'open'",
-                        params![&now, &run_id_str],
-                    )
-                    .map_err(|e| RunError::Internal(format!("close open decision on stop: {e}")))?;
-                    tx.execute(
+                                params![&now, &run_id_str],
+                            )
+                            .map_err(|e| {
+                                RunError::Internal(format!("close open decision on stop: {e}"))
+                            })?;
+                            tx.execute(
                         "INSERT INTO run_events (run_id, seq, event_type, state, occurred_at, payload_json)
                          VALUES (?1, ?2, ?3, ?4, ?5, '{}')",
                         params![
@@ -1145,16 +1176,26 @@ impl StateStore {
                         ],
                     )
                     .map_err(|e| RunError::Internal(format!("insert cancelled event: {e}")))?;
-                    let updated = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
-                    Ok((updated, true))
-                }
-            }
-        })?;
+                            let updated = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+                            Ok((updated, true))
+                        }
+                    }
+                })()?;
+                let receipt = if with_receipt {
+                    // Settle terminal usage first so the receipt matches what this tx commits.
+                    exec::sweep_terminal_usage(tx)?;
+                    exec::read_receipt_for_run(tx, &profile_str, &run_id_str)?
+                } else {
+                    None
+                };
+                Ok((stopped, receipt))
+            },
+        )?;
 
         if changed {
             self.inner.event_notify.notify_waiters();
         }
-        Ok(snapshot)
+        Ok((snapshot, receipt))
     }
 
     /// Explicit idempotent retry of the latest eligible failed/cancelled/interrupted run.

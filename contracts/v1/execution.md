@@ -157,9 +157,9 @@ Active Core v1.0 error codes and CLI exits ([api-cli.md](api-cli.md#cli-exits)) 
 | Material binding or CLI account changed | Pre-admission / `may_dispatch` | `409 execution_binding_changed` (or `failed: execution_binding_changed`) | `5` (or `7` on `wait`) | No | Zero |
 | Readiness never probed | Pre-admission | `409 readiness_unknown` | `5` | No | Zero |
 | Readiness expired or binary/config drifted | Pre-admission / `may_dispatch` | `409 readiness_stale` (or `failed: readiness_stale`) | `5` (or `7` on `wait`) | No | Zero |
-| Adapter missing, incompatible, or degraded | Pre-admission | `409 capability_unavailable` | `5` | No | Zero |
-| Required safety control unproven/unsupported | Pre-admission | `409 control_unverified` | `5` | No | Zero |
-| Local budget-scope or sub-cap exceeded | Pre-admission | `409 usage_cap_reached` | `5` | No | Zero |
+| Adapter missing, incompatible, or degraded | Pre-admission / `may_dispatch` | `409 capability_unavailable` (or `failed: capability_unavailable`) | `5` (or `7` on `wait`) | No | Zero before `may_dispatch` |
+| Required safety control unproven/unsupported | Pre-admission / `may_dispatch` | `409 control_unverified` (or `failed: control_unverified`) | `5` (or `7` on `wait`) | No | Zero before `may_dispatch` |
+| Local budget-scope or sub-cap exceeded, including a cost cap whose reservation has no known estimate | Pre-admission | `409 usage_cap_reached` | `5` | No | Zero |
 | Budget-scope or sub-cap concurrency reached | Pre-admission | `409 concurrency_limit_reached` | `5` | No | Zero |
 | Wall-clock execution timeout exceeded | Post-dispatch | Run `failed`, `reason: "execution_timeout"` | `7` (`wait`) | No | Tree/socket torn down; 0 reports |
 | Caller `Stop` wins before receipt commit | Post-admission | Run `cancelled`, `reason: "stop_requested"` | `8` (`wait`) | No | Tree/socket torn down; 0 reports |
@@ -208,6 +208,7 @@ Apollo separates **cloud metering** (`tokens_usd`) from **CLI subscription meter
 - **Serialized admission check**: Inside the single SQLite writer transaction, admission checks BOTH:
   1. `BudgetScope` active reservations + settled charges + new reservation <= scope cap (and active scope slots < scope `max_concurrency`); and
   2. If profile `sub_caps` are set, that profile's own active reservations + settled charges + new reservation within the same `(budget_scope, period_key)` <= profile sub-cap (and active profile slots < profile `max_concurrency`).
+- **Cost estimates**: A token-metered reservation carries a deterministic USD estimate only when the adapter's readiness record declares estimate rates (micro-USD per million input/output tokens); Apollo embeds no live provider prices. If an applicable scope or sub-cap `period_cost_micros_usd_cap` exists and the estimate is unknown, admission fails closed with `409 usage_cap_reached`; unknown cost is never treated as zero. Settlement charges an authoritative actual cost exactly once (above or below the estimate). An unreported actual cost stays `null` in the receipt and charges the reserved cost; a partial observation charges the higher of its known cost and the reservation.
 - **Actual > estimate**: When a provider reports actual usage exceeding the reservation, Apollo charges the actual measurement once. The next admission uses the updated balance and returns `409 usage_cap_reached` if its reservation would exceed an applicable cap.
 - **Strict receipt invariants**:
   - `status == "reconciled"` or `measurement_status == "reported"` MUST carry a non-null `actual` object with non-null `total_tokens` (`tokens_usd`) or non-null `requests` (`cli_requests`).
