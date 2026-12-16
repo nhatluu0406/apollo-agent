@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C6, X1.1, C5.2 and X1.2 offline are accepted on `dev/v1.0.0`. C5.3a candidate `8641105` passed focused Windows replay but needs remediation for the OpenAI output limit before acceptance. The live Codex CLI gate remains open. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status: C6, X1.1, X1.2 offline and OpenAI offline through C5.3a are accepted on `dev/v1.0.0`. C5.3 live smoke requires owner approval and a local credential. The live Codex CLI gate remains open. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -79,7 +79,7 @@ Reuse one cloud execution path for scoped input, credentials, timeouts, cancella
 
 - [x] **C5.1** Select OpenAI Responses with pinned `gpt-5.4-mini-2026-03-17` for offline qualification. The [provider decision](docs/c5-provider-decision.md) and four `provider_fixture` tests were accepted at `44ce93f`. Destination approval and live qualification remain in C5.3. Host-tool adapters wait for X1.
 - [x] **C5.2** Qualify the service-owned OpenAI Responses adapter through loopback replay. Accepted at `2162dd1` with seven `provider_adapter` tests and 26 comparison and recovery tests. Covers scoped input, exact evidence, failure without publication, redaction, CLI Stop and request teardown. The deterministic workflow remains the default.
-- [ ] **C5.3a** After C6.1–C6.2, add the service-owned OpenAI HTTPS transport and run-scoped credential handling. Through the normal `apollo serve` and CLI path, verify adapter selection, TLS identity, bounded requests, redaction, Stop, zero outbound requests on denial and usage reconciliation with local replay. At `8641105`, focused Windows replay passed 9 tests. Close the remaining output-limit finding: reject an OpenAI profile bound below 16 before admission, including stored profiles, with zero outbound connections. At 16, assert that the reservation and request both use 16.
+- [x] **C5.3a** Qualify the service-owned OpenAI HTTPS transport and [run-scoped DPAPI credentials](docs/c5-provider-decision.md#9-c53a-transport-and-credential-decision). Accepted offline at `14cdc7f` with 10 HTTPS replay and 18 admission/dispatch tests on Windows. Covers TLS identity, bounded requests, redaction, Stop, zero outbound connections on denial and usage reconciliation. An existing OpenAI profile below 16 is refused before admission, and at 16 the reservation and request limits agree.
 - [ ] **C5.3** After C5.3a and destination approval, run one opt-in Windows smoke through the normal service and CLI with synthetic inputs. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline. X1 can proceed from C5.2.
 - [ ] **C5.4** Qualify the Gemini cloud API following C5.3. Review the supported endpoint, model, output capabilities and usage semantics for its intended workflow. Verify offline replay, missing credentials, quota failure, Stop and result checks through service and CLI before an approved synthetic smoke.
 - [ ] **C5.5** Qualify the DeepSeek cloud API following C5.3, with its own endpoint, model, output capability and usage review and service/CLI replay. Verify provider failure, budget handling, Stop and result checks before an approved synthetic smoke. Provide the service capability required by M1 if DeepSeek is selected for Manager or Writer.
@@ -94,7 +94,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **C5.3a → C5.3** close the offline finding, then run the OpenAI smoke when the owner approves the destination, synthetic inputs and spend and the credential is available. Finish X1.2 live qualification when its independent prerequisites are met.
+1. **C5.3** prepare the Windows smoke offline, then run it when the owner approves the destination, synthetic inputs and spend and the credential is available. Finish X1.2 live qualification when its independent prerequisites are met.
 2. **R0.1 → D1.0–D1.3** settle the features that affect navigation, then build Desktop Core on the qualified headless contracts. If live prerequisites are pending, continue this sequence after C5.3a with deterministic execution. Keep the provider's native functionality and release eligibility gated on its live result.
 3. **X1.3–X1.5 → selected C5.4/C5.5 → C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and qualify and expose the selected cloud connections. Each UI gate depends on its corresponding adapter acceptance.
 4. **Selected M1 and F1 → W1 → S1** deliver selected Manager and Files work, then qualify headless Wiki and schedules. Connect native Wiki and Schedules when selected.
@@ -110,7 +110,6 @@ Use Cursor Composer for implementation with a fixed contract and executable acce
 
 | Subtasks | Difficulty and principal risk | Proposed lead and review |
 | --- | --- | --- |
-| C5.3a remediation | Medium. Narrow change to an output bound that affects spend | Cursor Composer implements. Cursor Grok 4.7 reviews the committed diff for stored profiles, zero outbound connections and reservation parity |
 | C5.3 | Medium execution, high-impact live action | Cursor Composer prepares the smoke and records Windows evidence after owner approval. Codex verifies it |
 | R0.1, M1.0 | High-impact product decisions. Navigation, delegated authority and spend | Codex with the owner. A scoped implementation brief follows the recorded decision |
 | D1.0, D1.0a | Medium to high. Screen contract and backwards-compatible shared reads | Claude Code Sonnet owns the screen contract. Cursor Composer implements the bounded reads after contract review |
