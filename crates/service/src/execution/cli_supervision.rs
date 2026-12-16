@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(20);
 const TEARDOWN_DEADLINE: Duration = Duration::from_secs(5);
+const REAP_DEADLINE: Duration = Duration::from_secs(1);
 const MAX_STDERR_BYTES: usize = 64 * 1024;
 
 /// Why a supervised child stopped being waited on.
@@ -36,6 +37,9 @@ pub struct RunSpec<'a> {
     pub stdin: Option<&'a [u8]>,
     pub timeout: Duration,
     pub max_stdout: usize,
+    /// Runs after the job is terminated and before absence is checked. It can only observe or
+    /// perturb the real job; termination and the absence proof always run.
+    pub after_terminate: Option<&'a dyn Fn()>,
 }
 
 /// State of a named per-run job as seen by a later service instance.
@@ -112,8 +116,11 @@ pub fn run_in_job(
         std::thread::sleep(POLL);
     };
 
-    let tree_cleared = job.terminate_and_wait(TEARDOWN_DEADLINE);
-    let _ = child.wait();
+    job.terminate();
+    if let Some(after_terminate) = spec.after_terminate {
+        after_terminate();
+    }
+    let tree_cleared = job.wait_empty(TEARDOWN_DEADLINE) && reap_bounded(&mut child);
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     // A surviving process may still hold a pipe; never block on its readers.
@@ -139,6 +146,18 @@ pub fn run_in_job(
         stderr,
         tree_cleared,
     })
+}
+
+/// Reaps the direct child without blocking past `REAP_DEADLINE`; `false` means it may live.
+fn reap_bounded(child: &mut std::process::Child) -> bool {
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) if started.elapsed() < REAP_DEADLINE => std::thread::sleep(POLL),
+            _ => return false,
+        }
+    }
 }
 
 fn read_bounded(mut pipe: impl Read, max: usize, overflow: &AtomicBool) -> Vec<u8> {
@@ -302,6 +321,11 @@ mod windows_impl {
         /// Terminates every member and waits until the job reports zero live processes.
         pub fn terminate_and_wait(&self, deadline: Duration) -> bool {
             self.terminate();
+            self.wait_empty(deadline)
+        }
+
+        /// Waits until the job reports zero live processes; `false` if unproven by `deadline`.
+        pub fn wait_empty(&self, deadline: Duration) -> bool {
             let started = Instant::now();
             loop {
                 match self.active_processes() {
@@ -440,6 +464,9 @@ mod fallback {
         pub fn terminate_and_wait(&self, _deadline: Duration) -> bool {
             false
         }
+        pub fn wait_empty(&self, _deadline: Duration) -> bool {
+            false
+        }
     }
 
     pub fn named_job_state(_name: &str) -> NamedJob {
@@ -490,6 +517,7 @@ mod tests {
                 stdin: None,
                 timeout: Duration::from_secs(10),
                 max_stdout: 8,
+                after_terminate: None,
             },
             &|| false,
             &mut |_| {},

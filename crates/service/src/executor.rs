@@ -627,6 +627,7 @@ fn dispatch_selected(
         inputs,
         work_dir: &work_dir,
         timeout: Duration::from_millis(profile.bounds.timeout_ms.max(1) as u64),
+        pinned_readiness_fingerprint: &info.readiness_fingerprint,
     };
     let result = adapter.execute(&request, &cancel);
     let _ = std::fs::remove_dir_all(&work_dir);
@@ -701,6 +702,30 @@ fn dispatch_selected(
                 None => {
                     let _ = store.settle_run_terminal(run_id, RunState::Failed, reason, Vec::new());
                 }
+            }
+            None
+        }
+        Err(DispatchError::Refused { reason }) => {
+            if store.is_closed() {
+                return None;
+            }
+            let _ = store.abort_dispatch(run_id);
+            match store.authority_loss(run_id) {
+                Some(loss) => settle_authority_loss(store, run_id, loss),
+                None => {
+                    let _ = store.settle_run_terminal(run_id, RunState::Failed, reason, Vec::new());
+                }
+            }
+            None
+        }
+        // Unproven absence outranks Stop and authority loss: the slot stays held and retry is
+        // blocked until a later proof resolves the effect.
+        Err(DispatchError::EffectUnresolved {
+            usage, resolved, ..
+        }) => {
+            record_failure_side_effects(usage.as_ref(), resolved.as_ref());
+            if !store.is_closed() {
+                let _ = store.exec_settle_effect_unresolved(run_id);
             }
             None
         }

@@ -9,10 +9,11 @@
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use apollo_core::comparison::parse_json_strict_no_duplicate_keys;
@@ -29,7 +30,8 @@ use super::cli_supervision::{
     NamedJob, RunSpec,
 };
 use super::{
-    DispatchError, DispatchOutput, DispatchRequest, ExecutionAdapter, ProbeInput, ProbeObservation,
+    binding_fingerprint, DispatchError, DispatchOutput, DispatchRequest, ExecutionAdapter,
+    ProbeInput, ProbeObservation,
 };
 use crate::provider::{comparison_output_schema, render_structured_comparison};
 
@@ -39,6 +41,26 @@ pub const EXECUTABLE_ENV: &str = "APOLLO_CODEX_CLI_EXECUTABLE";
 pub const MIN_CODEX_VERSION: (u64, u64, u64) = (0, 172, 0);
 /// Synthetic offline fixture build. Its controls hold by construction; never a vendor binary.
 pub const FIXTURE_BUILD: &str = "apollo-codex-fixture";
+/// Marker linked into the `apollo-codex-fixture` image. Fixture self-report is trusted only for
+/// an image that contains it; matching uses a masked copy so Apollo images never do.
+pub const FIXTURE_MARKER: &[u8] = b"APOLLO_QUALIFIED_CODEX_FIXTURE_V1\0";
+const MARKER_MASK: u8 = 0xA5;
+const FIXTURE_MARKER_MASKED: [u8; FIXTURE_MARKER.len()] = {
+    let mut out = [0u8; FIXTURE_MARKER.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = FIXTURE_MARKER[i] ^ MARKER_MASK;
+        i += 1;
+    }
+    out
+};
+/// Largest image scanned for the marker; only fixture-shaped self-reports are scanned.
+const MAX_MARKER_SCAN: u64 = 64 * 1024 * 1024;
+/// Largest executable image whose bytes readiness can bind.
+const MAX_IMAGE_HASH: u64 = 1024 * 1024 * 1024;
+/// Identity the qualified fixture's `doctor --json` must report in addition to the marker.
+pub const FIXTURE_IDENTITY: &str =
+    "d2dab5b4e3567ad69fb476000f3c38fb9fa5e9f0634a51672af2c710cbf5fe5c";
 const QUALIFIED_FIXTURE_MAJOR: u64 = 1;
 /// The only environment variables a Codex child process can receive.
 pub const ALLOWED_ENV_KEYS: [&str; 9] = [
@@ -100,11 +122,15 @@ impl CodexCliConfig {
     }
 }
 
+/// Called with the run id after the exec job is terminated and before absence is checked.
+pub type TeardownObserver = Arc<dyn Fn(Uuid) + Send + Sync>;
+
 pub struct CodexCliAdapter {
     config: CodexCliConfig,
     /// PIDs started per in-flight run (this service instance only).
     active: Mutex<HashMap<Uuid, Vec<u32>>>,
     dispatches: AtomicUsize,
+    teardown_observer: Mutex<Option<TeardownObserver>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,6 +160,7 @@ impl CodexCliAdapter {
             config,
             active: Mutex::new(HashMap::new()),
             dispatches: AtomicUsize::new(0),
+            teardown_observer: Mutex::new(None),
         }
     }
 
@@ -147,6 +174,13 @@ impl CodexCliAdapter {
     }
 
     /// PIDs this instance started for an in-flight run.
+    /// Qualification fault injection: the observer runs between job termination and the
+    /// absence proof. It cannot skip either, so it can only make an outcome more conservative.
+    #[doc(hidden)]
+    pub fn set_teardown_observer(&self, observer: Option<TeardownObserver>) {
+        *self.teardown_observer.lock().unwrap() = observer;
+    }
+
     pub fn active_pids(&self, run_id: Uuid) -> Vec<u32> {
         self.active
             .lock()
@@ -229,6 +263,18 @@ impl CodexCliAdapter {
     }
 
     fn run_probe(&self, exe: &Path, args: &[&str], cwd: &Path) -> Option<Captured> {
+        self.run_diagnostic(exe, args, cwd, PROBE_TIMEOUT, &|| false)
+    }
+
+    /// Input-free diagnostic run in its own unnamed job: no stdin, no per-run paths.
+    fn run_diagnostic(
+        &self,
+        exe: &Path,
+        args: &[&str],
+        cwd: &Path,
+        timeout: Duration,
+        cancel: &dyn Fn() -> bool,
+    ) -> Option<Captured> {
         let job = JobTree::create(None).ok()?;
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
         run_in_job(
@@ -236,13 +282,66 @@ impl CodexCliAdapter {
             self.command(exe, &args, cwd),
             RunSpec {
                 stdin: None,
-                timeout: PROBE_TIMEOUT,
+                timeout,
                 max_stdout: MAX_PROBE_OUTPUT,
+                after_terminate: None,
             },
-            &|| false,
+            cancel,
             &mut |_| {},
         )
         .ok()
+    }
+
+    /// Re-derives the readiness binding at the dispatch boundary and requires it to equal the
+    /// digest pinned at admission. The `--version` run uses an empty scratch directory, so it
+    /// never sees per-run inputs through its cwd, arguments, environment or stdin.
+    #[allow(clippy::result_large_err)]
+    fn verify_dispatch_boundary(
+        &self,
+        exe: &Path,
+        request: &DispatchRequest<'_>,
+        deadline: Instant,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<ResolvedIdentity, DispatchError> {
+        let refused = |reason: &'static str| DispatchError::Refused { reason };
+        let scratch = ScratchDir::create().ok_or(refused("provider_error"))?;
+        let timeout = deadline
+            .saturating_duration_since(Instant::now())
+            .min(PROBE_TIMEOUT);
+        let captured = self
+            .run_diagnostic(exe, &["--version"], scratch.path(), timeout, cancel)
+            .ok_or(refused("readiness_stale"))?;
+        match captured.ended {
+            Ended::Cancelled => return Err(DispatchError::Cancelled { usage: None }),
+            Ended::TimedOut if Instant::now() >= deadline => {
+                return Err(refused("execution_timeout"))
+            }
+            Ended::Exited(Some(0)) if captured.tree_cleared => {}
+            _ => return Err(refused("readiness_stale")),
+        }
+        let version = parse_version_line(&captured.stdout).ok_or(refused("readiness_stale"))?;
+        let qualified = match classify_build(exe, &version) {
+            Build::Codex(v) => v >= MIN_CODEX_VERSION,
+            Build::Fixture(v) => v.0 == QUALIFIED_FIXTURE_MAJOR,
+            Build::Unrecognized => false,
+        };
+        let image = executable_fingerprint(exe).ok_or(refused("readiness_stale"))?;
+        let observed = binding_fingerprint(
+            Some(&image),
+            Some(&version),
+            Some(&self.config_fingerprint()),
+        );
+        if !qualified || observed != request.pinned_readiness_fingerprint {
+            return Err(refused("readiness_stale"));
+        }
+        Ok(ResolvedIdentity::from_evidence(
+            AdapterKind::CliCodex,
+            request.profile.destination_id.as_str(),
+            Some(version),
+            None,
+            None,
+            None,
+        ))
     }
 
     fn config_fingerprint(&self) -> String {
@@ -324,10 +423,10 @@ impl ExecutionAdapter for CodexCliAdapter {
                 &["adapter_version"],
                 tree_kill,
             );
-            obs.executable_path_hash = Some(executable_fingerprint(&exe));
+            obs.executable_path_hash = executable_fingerprint(&exe);
             return obs;
         };
-        let build = classify(&version);
+        let build = classify_build(&exe, &version);
         let capability_state = match build {
             Build::Codex(v) if v >= MIN_CODEX_VERSION => CapabilityState::Ready,
             Build::Fixture(v) if v.0 == QUALIFIED_FIXTURE_MAJOR => CapabilityState::Ready,
@@ -341,7 +440,7 @@ impl ExecutionAdapter for CodexCliAdapter {
         let mut unknown_fields = Vec::new();
         let mut required_controls = controls(ControlVerification::Unverified, tree_kill);
         let mut account_identity = AccountIdentity::unknown();
-        // Only a qualified build's self-report is trusted; other builds stay unverified.
+        // Only the marked fixture image's self-report is trusted; other builds stay unverified.
         if matches!(build, Build::Fixture(v) if v.0 == QUALIFIED_FIXTURE_MAJOR) {
             match self
                 .run_probe(&exe, &["doctor", "--json"], scratch.path())
@@ -367,7 +466,7 @@ impl ExecutionAdapter for CodexCliAdapter {
 
         ProbeObservation {
             adapter_version: Some(version),
-            executable_path_hash: Some(executable_fingerprint(&exe)),
+            executable_path_hash: executable_fingerprint(&exe),
             config_fingerprint: Some(self.config_fingerprint()),
             account_identity,
             capability_state,
@@ -386,32 +485,31 @@ impl ExecutionAdapter for CodexCliAdapter {
     ) -> Result<DispatchOutput, DispatchError> {
         self.dispatches.fetch_add(1, Ordering::SeqCst);
         let started = Instant::now();
-        let failed =
-            |reason: &'static str, resolved: Option<&ResolvedIdentity>| DispatchError::Failed {
-                reason,
-                usage: None,
-                resolved: resolved.cloned(),
-            };
+        let deadline = started + request.timeout;
+        let refused = |reason: &'static str| DispatchError::Refused { reason };
         if cancel() {
             return Err(DispatchError::Cancelled { usage: None });
         }
         let exe = self
             .resolve_executable()
-            .map_err(|_| failed("provider_error", None))?;
+            .map_err(|_| refused("readiness_stale"))?;
         let work_dir = request.work_dir;
         if !work_dir_is_isolated(work_dir, request.run_id) {
-            return Err(failed("provider_error", None));
+            return Err(refused("provider_error"));
         }
+        // Held until `exec` exits, so the verified image cannot be replaced before launch.
+        let _image = ExecutableLock::acquire(&exe).ok_or(refused("readiness_stale"))?;
+        let resolved = self.verify_dispatch_boundary(&exe, request, deadline, cancel)?;
+
         let [left, right] = request.inputs;
-        let prompt =
-            build_prompt(request.goal, left, right).ok_or(failed("output_invalid", None))?;
+        let prompt = build_prompt(request.goal, left, right).ok_or(refused("output_invalid"))?;
         let schema = serde_json::to_vec_pretty(&comparison_output_schema())
-            .map_err(|_| failed("provider_error", None))?;
+            .map_err(|_| refused("provider_error"))?;
         std::fs::write(work_dir.join(SCHEMA_FILE), schema)
-            .map_err(|_| failed("provider_error", None))?;
+            .map_err(|_| refused("provider_error"))?;
 
         let job = JobTree::create(Some(&run_job_name(request.run_id)))
-            .map_err(|_| failed("provider_error", None))?;
+            .map_err(|_| refused("provider_error"))?;
         self.active
             .lock()
             .unwrap()
@@ -421,44 +519,8 @@ impl ExecutionAdapter for CodexCliAdapter {
             run_id: request.run_id,
         };
         let mut on_spawn = |pid| self.track(request.run_id, pid);
-
-        // Version evidence comes from the same binary, inside this run's job.
-        let remaining =
-            |limit: Duration| request.timeout.saturating_sub(started.elapsed()).min(limit);
-        let version_args = [OsStr::new("--version")];
-        let version = run_in_job(
-            &job,
-            self.command(&exe, &version_args, work_dir),
-            RunSpec {
-                stdin: None,
-                timeout: remaining(PROBE_TIMEOUT),
-                max_stdout: MAX_PROBE_OUTPUT,
-            },
-            cancel,
-            &mut on_spawn,
-        )
-        .map_err(|_| failed("provider_error", None))?;
-        match version.ended {
-            Ended::Cancelled => return Err(DispatchError::Cancelled { usage: None }),
-            Ended::TimedOut if request.timeout <= started.elapsed() => {
-                return Err(failed("execution_timeout", None))
-            }
-            _ => {}
-        }
-        if !version.tree_cleared {
-            return Err(failed("provider_error", None));
-        }
-        let adapter_version = (version.ended == Ended::Exited(Some(0)))
-            .then(|| parse_version_line(&version.stdout))
-            .flatten();
-        let resolved = ResolvedIdentity::from_evidence(
-            AdapterKind::CliCodex,
-            request.profile.destination_id.as_str(),
-            adapter_version,
-            None,
-            None,
-            None,
-        );
+        let observer = self.teardown_observer.lock().unwrap().clone();
+        let after_terminate = observer.map(|observe| move || observe(request.run_id));
 
         let schema_path = work_dir.join(SCHEMA_FILE);
         let output_path = work_dir.join(OUTPUT_FILE);
@@ -486,22 +548,14 @@ impl ExecutionAdapter for CodexCliAdapter {
             self.command(&exe, &exec_args, work_dir),
             RunSpec {
                 stdin: Some(prompt.as_bytes()),
-                timeout: remaining(Duration::MAX),
+                timeout: deadline.saturating_duration_since(Instant::now()),
                 max_stdout: MAX_EVENT_STREAM,
+                after_terminate: after_terminate.as_ref().map(|f| f as &dyn Fn()),
             },
             cancel,
             &mut on_spawn,
         )
-        .map_err(|_| failed("provider_error", Some(&resolved)))?;
-        let exit_code = match run.ended {
-            Ended::Cancelled => return Err(DispatchError::Cancelled { usage: None }),
-            Ended::TimedOut => return Err(failed("execution_timeout", Some(&resolved))),
-            Ended::OutputOverflow => return Err(failed("output_invalid", Some(&resolved))),
-            Ended::Exited(code) => code,
-        };
-        if !run.tree_cleared {
-            return Err(failed("provider_error", Some(&resolved)));
-        }
+        .map_err(|_| refused("provider_error"))?;
 
         let events = summarize_events(&run.stdout);
         let usage = events.completed.then(|| UsageObservation {
@@ -511,6 +565,11 @@ impl ExecutionAdapter for CodexCliAdapter {
                 ..events.usage.clone()
             },
         });
+        dispatch_ended(run.ended, run.tree_cleared, usage.clone(), &resolved)?;
+        let exit_code = match run.ended {
+            Ended::Exited(code) => code,
+            _ => None,
+        };
         let fail_with = |reason: &'static str| DispatchError::Failed {
             reason,
             usage: usage.clone(),
@@ -607,20 +666,104 @@ fn is_exe(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
 }
 
-/// Binds readiness to the binary's location and file identity, so replacing it is drift.
-fn executable_fingerprint(exe: &Path) -> String {
-    let canonical = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
-    let (len, modified) = std::fs::metadata(&canonical)
-        .map(|m| {
-            let modified = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos());
-            (m.len(), modified)
-        })
-        .unwrap_or((0, 0));
-    sha256_hex(format!("{}|{len}|{modified}", canonical.display()).as_bytes())
+/// Read handle that denies writers and rename/delete of the verified image while held.
+struct ExecutableLock {
+    _file: std::fs::File,
+}
+
+impl ExecutableLock {
+    fn acquire(exe: &Path) -> Option<Self> {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ: u32 = 0x1;
+            options.share_mode(FILE_SHARE_READ);
+        }
+        options.open(exe).ok().map(|file| Self { _file: file })
+    }
+}
+
+/// True only for an image that links the qualified fixture marker.
+fn has_qualified_fixture_marker(exe: &Path) -> bool {
+    let mask = std::hint::black_box(MARKER_MASK);
+    let marker: Vec<u8> = FIXTURE_MARKER_MASKED.iter().map(|b| b ^ mask).collect();
+    let Ok(file) = std::fs::File::open(exe) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(MAX_MARKER_SCAN + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() as u64 > MAX_MARKER_SCAN
+    {
+        return false;
+    }
+    bytes.windows(marker.len()).any(|window| window == marker)
+}
+
+/// A fixture-shaped self-report without the embedded marker is unrecognized.
+fn classify_build(exe: &Path, version: &str) -> Build {
+    match classify(version) {
+        Build::Fixture(_) if !has_qualified_fixture_marker(exe) => Build::Unrecognized,
+        other => other,
+    }
+}
+
+/// Maps how `exec` stopped. Without proof that the whole tree exited, the effect is unresolved
+/// regardless of why supervision ended.
+#[allow(clippy::result_large_err)]
+fn dispatch_ended(
+    ended: Ended,
+    tree_cleared: bool,
+    usage: Option<UsageObservation>,
+    resolved: &ResolvedIdentity,
+) -> Result<(), DispatchError> {
+    let reason = match ended {
+        Ended::Exited(_) if tree_cleared => return Ok(()),
+        Ended::Cancelled if tree_cleared => return Err(DispatchError::Cancelled { usage }),
+        Ended::Cancelled => "stop_requested",
+        Ended::TimedOut => "execution_timeout",
+        Ended::OutputOverflow => "output_invalid",
+        Ended::Exited(_) => "provider_error",
+    };
+    if tree_cleared {
+        return Err(DispatchError::Failed {
+            reason,
+            usage,
+            resolved: Some(resolved.clone()),
+        });
+    }
+    Err(DispatchError::EffectUnresolved {
+        reason,
+        usage,
+        resolved: Some(resolved.clone()),
+    })
+}
+
+/// Binds readiness to the binary's location and exact image bytes, so any replacement is drift.
+fn executable_fingerprint(exe: &Path) -> Option<String> {
+    let canonical = exe.canonicalize().ok()?;
+    let mut image = Vec::new();
+    std::fs::File::open(&canonical)
+        .ok()?
+        .take(MAX_IMAGE_HASH + 1)
+        .read_to_end(&mut image)
+        .ok()?;
+    if image.len() as u64 > MAX_IMAGE_HASH {
+        return None;
+    }
+    Some(sha256_hex(
+        format!(
+            "{}|{}|{}",
+            canonical.display(),
+            image.len(),
+            sha256_hex(&image)
+        )
+        .as_bytes(),
+    ))
 }
 
 fn work_dir_is_isolated(work_dir: &Path, run_id: Uuid) -> bool {
@@ -693,7 +836,9 @@ fn sign_in_from(captured: &Captured) -> SignInState {
 fn parse_fixture_doctor(stdout: &[u8]) -> Option<(RequiredControls, Option<String>)> {
     let value = parse_json_strict_no_duplicate_keys(stdout).ok()?;
     let object = value.as_object()?;
-    if object.get("fixture").and_then(Value::as_str) != Some(FIXTURE_BUILD) {
+    if object.get("fixture").and_then(Value::as_str) != Some(FIXTURE_BUILD)
+        || object.get("fixture_identity").and_then(Value::as_str) != Some(FIXTURE_IDENTITY)
+    {
         return None;
     }
     let reported = object.get("controls")?.as_object()?;
@@ -807,6 +952,39 @@ mod tests {
         assert_eq!(classify("codex-cli 0.172"), Build::Unrecognized);
         assert_eq!(classify("something 1.0.0"), Build::Unrecognized);
         assert!((0, 171, 9) < MIN_CODEX_VERSION);
+    }
+
+    #[test]
+    fn fixture_marker_halves_and_teardown_outcomes() {
+        let unmasked: Vec<u8> = FIXTURE_MARKER_MASKED
+            .iter()
+            .map(|b| b ^ MARKER_MASK)
+            .collect();
+        assert_eq!(unmasked, FIXTURE_MARKER);
+        let resolved = ResolvedIdentity::from_evidence(
+            AdapterKind::CliCodex,
+            "codex",
+            Some(FIXTURE_BUILD.to_string()),
+            None,
+            None,
+            None,
+        );
+        for ended in [
+            Ended::Cancelled,
+            Ended::TimedOut,
+            Ended::OutputOverflow,
+            Ended::Exited(Some(0)),
+        ] {
+            assert!(matches!(
+                dispatch_ended(ended, false, None, &resolved),
+                Err(DispatchError::EffectUnresolved { .. })
+            ));
+        }
+        assert!(dispatch_ended(Ended::Exited(Some(0)), true, None, &resolved).is_ok());
+        assert!(matches!(
+            dispatch_ended(Ended::Cancelled, true, None, &resolved),
+            Err(DispatchError::Cancelled { .. })
+        ));
     }
 
     #[test]

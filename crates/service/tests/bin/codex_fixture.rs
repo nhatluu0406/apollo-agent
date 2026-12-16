@@ -14,6 +14,10 @@ use std::time::Duration;
 
 const BUILD: &str = "apollo-codex-fixture";
 const VERSION: &str = "1.0.0";
+/// Embedded offline identity; production adapters require this in the executable image.
+static QUALIFIED_FIXTURE_MARKER: &[u8] = b"APOLLO_QUALIFIED_CODEX_FIXTURE_V1\0";
+/// Independent of `--version` self-report; must match `codex.rs` `FIXTURE_IDENTITY`.
+const FIXTURE_IDENTITY: &str = "d2dab5b4e3567ad69fb476000f3c38fb9fa5e9f0634a51672af2c710cbf5fe5c";
 const SCENARIO_ENV: &str = "APOLLO_CODEX_FIXTURE_SCENARIO";
 const ALLOWED_ENV: [&str; 9] = [
     "SystemRoot",
@@ -64,6 +68,8 @@ fn load_conf(dir: &Path) -> Conf {
 }
 
 fn main() -> ExitCode {
+    // Keeps the marker in the linked image even when the linker discards unreferenced data.
+    std::hint::black_box(QUALIFIED_FIXTURE_MARKER);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let exe = std::env::current_exe().expect("fixture executable path");
     let dir = exe.parent().expect("fixture directory").to_path_buf();
@@ -111,8 +117,9 @@ fn main() -> ExitCode {
                 .filter(|_| conf.signed_in)
                 .map_or_else(|| "null".to_string(), json_str);
             println!(
-                "{{\"fixture\":{},\"controls\":{{\"non_interactive\":true,\"structured_output\":true,\"tool_disable\":true,\"skill_disable\":true,\"sign_in_probe_readonly\":true}},\"account_fingerprint\":{account}}}",
-                json_str(BUILD)
+                "{{\"fixture\":{},\"fixture_identity\":{},\"controls\":{{\"non_interactive\":true,\"structured_output\":true,\"tool_disable\":true,\"skill_disable\":true,\"sign_in_probe_readonly\":true}},\"account_fingerprint\":{account}}}",
+                json_str(BUILD),
+                json_str(FIXTURE_IDENTITY)
             );
             ExitCode::SUCCESS
         }

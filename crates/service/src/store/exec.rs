@@ -280,6 +280,8 @@ impl AuthorityLoss {
 pub struct ExecDispatchInfo {
     pub profile: ProfileRecord,
     pub dispatched: bool,
+    /// Readiness digest pinned at admission; the adapter re-checks it before input handoff.
+    pub readiness_fingerprint: String,
 }
 
 #[derive(Debug, Clone)]
@@ -1592,16 +1594,16 @@ impl StateStore {
     pub fn exec_dispatch_info(&self, run_id: Uuid) -> Result<Option<ExecDispatchInfo>, RunError> {
         let run_id_str = run_id.to_string();
         self.exec_read(|tx| {
-            let row: Option<(String, i64, Option<String>)> = tx
+            let row: Option<(String, i64, Option<String>, String)> = tx
                 .query_row(
-                    "SELECT profile_id, profile_revision, may_dispatch_at
+                    "SELECT profile_id, profile_revision, may_dispatch_at, readiness_fingerprint
                      FROM run_executions WHERE run_id = ?1",
                     params![&run_id_str],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()
                 .map_err(|e| internal("load dispatch info", e))?;
-            let Some((profile_id, revision, marker)) = row else {
+            let Some((profile_id, revision, marker, readiness_fingerprint)) = row else {
                 return Ok(None);
             };
             let profile = load_profile_in_tx(tx, &profile_id, Some(revision))?
@@ -1609,6 +1611,7 @@ impl StateStore {
             Ok(Some(ExecDispatchInfo {
                 profile,
                 dispatched: marker.is_some(),
+                readiness_fingerprint,
             }))
         })
     }
@@ -1871,6 +1874,45 @@ impl StateStore {
         })
     }
 
+    /// Live teardown could not prove process absence after `may_dispatch`: the run settles
+    /// `interrupted` with `reconciliation_required`, the effect stays unresolved and the
+    /// committed sweep keeps its concurrency slot until `exec_resolve_effect`.
+    pub fn exec_settle_effect_unresolved(&self, run_id: Uuid) -> Result<(), RunError> {
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+        let now_str = rfc3339(self.inner.clock.now());
+        self.exec_write(|tx| {
+            set_effect_state_in_tx(tx, &run_id_str, "unresolved")?;
+            let current = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+            if current.state.is_terminal() {
+                tx.execute(
+                    "UPDATE exec_usage_reservations SET slot_held = 1 WHERE run_id = ?1",
+                    params![&run_id_str],
+                )
+                .map_err(|e| internal("hold unresolved slot", e))?;
+                return Ok(());
+            }
+            let outcome = Outcome {
+                state: TerminalOutcomeState::Interrupted,
+                reason: Some("reconciliation_required".to_string()),
+                checks: Vec::new(),
+                report: None,
+                evidence: super::read_run_evidence_refs_in_tx(tx, &profile_str, &run_id_str)?,
+                reconciliation_required: true,
+                extra: Default::default(),
+            };
+            settle_outcome_in_tx(
+                tx,
+                &profile_str,
+                &run_id_str,
+                &current,
+                RunState::Interrupted,
+                &outcome,
+                &now_str,
+            )
+        })
+    }
+
     /// Later recovery proof that a previously unresolved effect no longer exists: frees the
     /// held concurrency slot and unblocks explicit retry.
     pub fn exec_resolve_effect(&self, run_id: Uuid) -> Result<(), RunError> {
@@ -1927,7 +1969,6 @@ pub(super) fn settle_in_tx(
     reason: &str,
     now_str: &str,
 ) -> Result<(), RunError> {
-    use apollo_core::runs::{build_event, EventKind};
     let evidence = super::read_run_evidence_refs_in_tx(tx, profile_str, run_id_str)?;
     let outcome = Outcome {
         state: if target_state == RunState::Cancelled {
@@ -1942,8 +1983,30 @@ pub(super) fn settle_in_tx(
         reconciliation_required: false,
         extra: Default::default(),
     };
+    settle_outcome_in_tx(
+        tx,
+        profile_str,
+        run_id_str,
+        current,
+        target_state,
+        &outcome,
+        now_str,
+    )
+}
+
+/// Writes a terminal outcome and its `settled` event for a non-terminal run.
+fn settle_outcome_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    profile_str: &str,
+    run_id_str: &str,
+    current: &Snapshot,
+    target_state: RunState,
+    outcome: &Outcome,
+    now_str: &str,
+) -> Result<(), RunError> {
+    use apollo_core::runs::{build_event, EventKind};
     let outcome_json =
-        serde_json::to_string(&outcome).map_err(|e| internal("encode terminal outcome", e))?;
+        serde_json::to_string(outcome).map_err(|e| internal("encode terminal outcome", e))?;
     let next_seq = current.cursor_seq + 1;
     let run_uuid = Uuid::parse_str(run_id_str).map_err(|e| internal("decode run id", e))?;
     let event = build_event(

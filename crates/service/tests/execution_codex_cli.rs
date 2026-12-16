@@ -11,19 +11,21 @@ mod exec_support;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use apollo_client::{ApiClient, ClientError};
 use apollo_core::execution::{
     AccountIdentity, AdapterKind, CapabilityState, ControlVerification, ExecutionSelection,
     MeasurementStatus, ProfileBounds, ProfileStatus, PutDestinationApproval, PutExecutionProfile,
-    ReadinessState, SignInState,
+    ReadinessState, SignInState, UsageStatus,
 };
 use apollo_core::sources::sha256_hex;
 use apollo_core::wire::{Admission, RunState, Snapshot, Submit};
 use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics, RunningService};
-use apollo_service::execution::codex::{CodexCliAdapter, CodexCliConfig, ALLOWED_ENV_KEYS};
+use apollo_service::execution::codex::{
+    CodexCliAdapter, CodexCliConfig, ALLOWED_ENV_KEYS, FIXTURE_MARKER,
+};
 use apollo_service::execution::{
     AdapterRegistry, DispatchPoint, ExecutionAdapter, ExecutionBarriers, ExecutionRuntime,
     ProbeInput,
@@ -237,17 +239,50 @@ fn alive(pid: u32) -> bool {
 /// models a process tree whose absence cannot be proven after a service crash.
 struct HeldJob(windows_sys::Win32::Foundation::HANDLE);
 
+// SAFETY: a job handle is a process-wide kernel handle usable from any thread.
+unsafe impl Send for HeldJob {}
+
 impl HeldJob {
     fn open(run_id: Uuid) -> Option<Self> {
+        // 0x0004 is JOB_OBJECT_QUERY.
+        Self::open_with(run_id, 0x0004)
+    }
+
+    fn open_with(run_id: Uuid, access: u32) -> Option<Self> {
         use windows_sys::Win32::System::JobObjects::OpenJobObjectW;
         let name: Vec<u16> = format!("Local\\apollo-exec-{run_id}")
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
-        // SAFETY: `name` is a NUL-terminated UTF-16 string; 0x0004 is JOB_OBJECT_QUERY.
-        let handle = unsafe { OpenJobObjectW(0x0004, 0, name.as_ptr()) };
+        // SAFETY: `name` is a NUL-terminated UTF-16 string.
+        let handle = unsafe { OpenJobObjectW(access, 0, name.as_ptr()) };
         (!handle.is_null()).then_some(Self(handle))
     }
+}
+
+/// Joins a suspended process to a run's job after teardown terminated it, so the job keeps a
+/// live member whose absence cannot be proven until the returned handle closes.
+fn join_late_member(run_id: Uuid) -> (HeldJob, Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // JOB_OBJECT_ASSIGN_PROCESS | JOB_OBJECT_QUERY.
+    let held = HeldJob::open_with(run_id, 0x0001 | 0x0004).expect("run job exists");
+    let system_root = std::env::var_os("SystemRoot").expect("SystemRoot");
+    let child = Command::new(Path::new(&system_root).join(r"System32\cmd.exe"))
+        .args(["/d", "/c", "exit"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
+        .spawn()
+        .expect("spawn late member");
+    // SAFETY: both handles are valid for the duration of the call.
+    let assigned = unsafe { AssignProcessToJobObject(held.0, child.as_raw_handle() as _) };
+    assert_ne!(assigned, 0, "late member joins the run job");
+    (held, child)
 }
 
 impl Drop for HeldJob {
@@ -470,6 +505,18 @@ fn reconciliation_required(snapshot: &Snapshot) -> bool {
         .outcome
         .as_ref()
         .is_some_and(|o| o.reconciliation_required)
+}
+
+fn slot_held(store: &StateStore, run_id: Uuid) -> i64 {
+    store
+        .with_connection(|c| {
+            Ok(c.query_row(
+                "SELECT slot_held FROM exec_usage_reservations WHERE run_id = ?1",
+                [run_id.to_string()],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap()
 }
 
 fn exec_pid(fixture: &Fixture, run_id: Uuid) -> u32 {
@@ -1072,4 +1119,204 @@ async fn ex05_hard_kill_with_dead_tree_recovers_without_reconciliation() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ex05_hard_kill_with_unprovable_tree_requires_reconciliation_until_absent() {
     hard_kill_with_live_tree(true).await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dispatch-boundary identity and unconfirmed teardown
+// ---------------------------------------------------------------------------------------------
+
+/// A run refused at the dispatch boundary: no `exec`, no input, no report, usage released.
+async fn assert_refused_before_exec(rig: &CodexRig, key: &str) {
+    let before = rig.adapter.dispatch_count();
+    let snap = rig.run(key, PROFILE).await;
+    assert_eq!(snap.state, RunState::Failed, "{key}: {snap:?}");
+    assert_eq!(
+        outcome_reason(&snap).as_deref(),
+        Some("readiness_stale"),
+        "{key}"
+    );
+    assert!(snap.outcome.as_ref().unwrap().report.is_none(), "{key}");
+    assert_eq!(
+        rig.adapter.dispatch_count(),
+        before + 1,
+        "{key}: boundary reached"
+    );
+    assert!(
+        rig.fixture.invocations("exec").is_empty(),
+        "{key}: zero input handoff"
+    );
+    for probe in rig.fixture.invocations("version") {
+        assert!(
+            probe.cwd.contains("apollo-codex-probe-"),
+            "{key}: {probe:?}"
+        );
+        assert!(
+            probe.args.iter().all(|a| a == "--version"),
+            "{key}: {probe:?}"
+        );
+    }
+    assert_eq!(receipt(&snap).unwrap().usage.status, UsageStatus::Released);
+    assert_eq!(rig.artifact_count(), 0, "{key}: zero publication");
+    wait_until("per-run dir removed", || rig.per_run_dirs().is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_executable_and_config_drift_after_readiness_refuse_input_handoff() {
+    let mut rig = CodexRig::start(None).await;
+    let status = rig.ready(PROFILE, None).await;
+    assert_eq!(status.capability_state, CapabilityState::Ready);
+    let original = std::fs::read(&rig.fixture.exe).unwrap();
+
+    // Executable replaced after readiness; the pinned binding survives a restart.
+    let mut replaced = original.clone();
+    replaced.extend_from_slice(b"drift");
+    std::fs::write(&rig.fixture.exe, &replaced).unwrap();
+    rig.restart().await;
+    assert_refused_before_exec(&rig, "x12.drift.exe").await;
+
+    // Config drift after a fresh probe of the restored executable.
+    std::fs::write(&rig.fixture.exe, &original).unwrap();
+    rig.client.probe_profile(PROFILE).await.unwrap();
+    let config = rig.fixture.codex_home.join("config.toml");
+    std::fs::write(&config, b"model = \"drifted\"\n").unwrap();
+    assert_refused_before_exec(&rig, "x12.drift.config").await;
+
+    // Re-probed, the same profile dispatches exactly once.
+    rig.client.probe_profile(PROFILE).await.unwrap();
+    let snap = rig.run("x12.drift.reprobed", PROFILE).await;
+    assert_eq!(snap.state, RunState::Succeeded, "{snap:?}");
+    assert_eq!(rig.fixture.invocations("exec").len(), 1);
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_fixture_self_report_without_embedded_marker_is_not_trusted() {
+    let rig = CodexRig::start(None).await;
+    rig.client
+        .put_execution_profile(PROFILE, &codex_profile(None))
+        .await
+        .unwrap();
+    rig.client
+        .set_destination_approval(PROJECT, CODEX.canonical_destination(), &approval(true))
+        .await
+        .unwrap();
+
+    // Identical behavior and self-report, but the image no longer links the marker.
+    let mut image = std::fs::read(&rig.fixture.exe).unwrap();
+    let at = image
+        .windows(FIXTURE_MARKER.len())
+        .position(|w| w == FIXTURE_MARKER)
+        .expect("fixture image links the marker");
+    image[at] ^= 0xFF;
+    assert!(!image
+        .windows(FIXTURE_MARKER.len())
+        .any(|w| w == FIXTURE_MARKER));
+    std::fs::write(&rig.fixture.exe, &image).unwrap();
+
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert_eq!(status.adapter_version.as_deref(), Some(FIXTURE_VERSION));
+    assert_eq!(status.capability_state, CapabilityState::UnsupportedVersion);
+    assert_eq!(
+        status.required_controls.non_interactive,
+        ControlVerification::Unverified
+    );
+    assert_eq!(status.account_identity, AccountIdentity::unknown());
+    assert!(
+        rig.fixture.invocations("doctor").is_empty(),
+        "unmarked self-report is never consulted"
+    );
+    let err = rig.submit("x12.spoof", PROFILE).await.unwrap_err();
+    assert_eq!(err.code(), "capability_unavailable");
+    assert_eq!(rig.adapter.dispatch_count(), 0);
+    assert!(rig.fixture.invocations("exec").is_empty());
+    rig.shutdown().await;
+}
+
+async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
+    let rig = CodexRig::start(None).await;
+    let (profile, timeout_ms) = if stop {
+        (PROFILE, None)
+    } else {
+        ("codex-short", Some(1_500))
+    };
+    rig.ready(profile, timeout_ms).await;
+    rig.fixture.scenario("hold");
+    let late: Arc<Mutex<Option<(HeldJob, Child)>>> = Arc::default();
+    {
+        let late = late.clone();
+        rig.adapter
+            .set_teardown_observer(Some(Arc::new(move |run_id| {
+                *late.lock().unwrap() = Some(join_late_member(run_id));
+            })));
+    }
+
+    let key = if stop {
+        "x12.unproven.stop"
+    } else {
+        "x12.unproven.timeout"
+    };
+    let adm = rig.submit(key, profile).await.unwrap();
+    wait_until("exec started", || {
+        rig.fixture.exec_for(adm.run_id).len() == 1
+    })
+    .await;
+    let exec = exec_pid(&rig.fixture, adm.run_id);
+    if stop {
+        rig.client.stop_run(adm.run_id).await.unwrap();
+    }
+    let snap = rig.client.wait_for_run(adm.run_id).await.unwrap();
+    assert_eq!(snap.state, RunState::Interrupted, "{key}: {snap:?}");
+    assert_eq!(
+        outcome_reason(&snap).as_deref(),
+        Some("reconciliation_required")
+    );
+    assert!(reconciliation_required(&snap));
+    assert!(snap.outcome.as_ref().unwrap().report.is_none());
+    assert_eq!(rig.artifact_count(), 0);
+    wait_all_dead(&[exec]).await;
+    let member = late
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|(_, child)| child.id())
+        .expect("observer ran after termination");
+    assert!(alive(member), "unproven member outlives teardown");
+    assert!(!rig.adapter.confirm_absent(adm.run_id));
+    assert_eq!(slot_held(&rig.store(), adm.run_id), 1, "slot stays held");
+    let err = rig
+        .client
+        .retry_run(adm.run_id, &format!("{key}.blocked"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "reconciliation_required");
+
+    // Closing the last job handle kills the member; absence is then provable.
+    rig.adapter.set_teardown_observer(None);
+    drop(late.lock().unwrap().take());
+    wait_all_dead(&[member]).await;
+    assert!(rig.adapter.confirm_absent(adm.run_id));
+    rig.store().exec_resolve_effect(adm.run_id).unwrap();
+    assert_eq!(slot_held(&rig.store(), adm.run_id), 0);
+
+    rig.fixture.scenario("ok");
+    let retry = rig
+        .client
+        .retry_run(adm.run_id, &format!("{key}.retry"))
+        .await
+        .unwrap()
+        .data;
+    let done = rig.client.wait_for_run(retry.run_id).await.unwrap();
+    assert_eq!(done.state, RunState::Succeeded, "{key}: {done:?}");
+    assert_eq!(rig.adapter.dispatch_count(), 2);
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_stop_with_unconfirmed_teardown_holds_slot_until_absence_is_proven() {
+    unconfirmed_teardown_requires_reconciliation(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_timeout_with_unconfirmed_teardown_holds_slot_until_absence_is_proven() {
+    unconfirmed_teardown_requires_reconciliation(false).await;
 }

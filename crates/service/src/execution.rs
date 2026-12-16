@@ -83,16 +83,29 @@ pub struct ProbeObservation {
 impl ProbeObservation {
     /// Stable digest of the executable/config binding; drift invalidates readiness.
     pub fn fingerprint(&self) -> String {
-        apollo_core::sources::sha256_hex(
-            format!(
-                "{}|{}|{}",
-                self.executable_path_hash.as_deref().unwrap_or("-"),
-                self.adapter_version.as_deref().unwrap_or("-"),
-                self.config_fingerprint.as_deref().unwrap_or("-"),
-            )
-            .as_bytes(),
+        binding_fingerprint(
+            self.executable_path_hash.as_deref(),
+            self.adapter_version.as_deref(),
+            self.config_fingerprint.as_deref(),
         )
     }
+}
+
+/// The readiness digest over an executable/config binding, shared by probe and dispatch checks.
+pub fn binding_fingerprint(
+    executable_path_hash: Option<&str>,
+    adapter_version: Option<&str>,
+    config_fingerprint: Option<&str>,
+) -> String {
+    apollo_core::sources::sha256_hex(
+        format!(
+            "{}|{}|{}",
+            executable_path_hash.unwrap_or("-"),
+            adapter_version.unwrap_or("-"),
+            config_fingerprint.unwrap_or("-"),
+        )
+        .as_bytes(),
+    )
 }
 
 pub struct DispatchRequest<'a> {
@@ -103,6 +116,8 @@ pub struct DispatchRequest<'a> {
     /// Fresh per-run directory materialized only after `may_dispatch` committed.
     pub work_dir: &'a Path,
     pub timeout: Duration,
+    /// Readiness digest pinned at admission; must match before any `exec` receives input.
+    pub pinned_readiness_fingerprint: &'a str,
 }
 
 #[derive(Debug, Clone)]
@@ -122,6 +137,16 @@ pub enum DispatchError {
     /// `reason` is a contract outcome reason (`execution_timeout`, `tool_call_rejected`,
     /// `output_invalid`, `provider_error`).
     Failed {
+        reason: &'static str,
+        usage: Option<UsageObservation>,
+        resolved: Option<ResolvedIdentity>,
+    },
+    /// Refused before any per-run input reached a process: the dispatch is aborted, usage is
+    /// released and the run settles `failed` with `reason`.
+    Refused { reason: &'static str },
+    /// Post-`may_dispatch` teardown could not prove the whole tree exited; holds the budget slot.
+    /// `reason` is the outcome the attempt would have had if absence were proven.
+    EffectUnresolved {
         reason: &'static str,
         usage: Option<UsageObservation>,
         resolved: Option<ResolvedIdentity>,
