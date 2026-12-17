@@ -1374,6 +1374,250 @@
           "error"
         ]
       }
+    },
+    "PendingDecisionSummary": {
+      "type": "object",
+      "properties": {
+        "decision_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "option_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "expires_at": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "decision_id",
+        "kind",
+        "option_ids",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "RunSummary": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "task_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "attempt_number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "parent_run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "running",
+            "waiting_for_input",
+            "verifying",
+            "succeeded",
+            "failed",
+            "cancelled",
+            "interrupted"
+          ]
+        },
+        "cancel_requested": {
+          "type": "boolean"
+        },
+        "reconciliation_required": {
+          "type": "boolean"
+        },
+        "admitted_at": {
+          "type": "string",
+          "minLength": 1
+        },
+        "settled_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Check"
+          }
+        },
+        "report": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          }
+        },
+        "goal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "submitted_source_ids": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pending_decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PendingDecisionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "task_id",
+        "attempt_number",
+        "state",
+        "cancel_requested",
+        "reconciliation_required",
+        "admitted_at",
+        "checks",
+        "evidence"
+      ],
+      "additionalProperties": true
+    },
+    "RunSummaryPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunSummary"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
+        "has_more"
+      ],
+      "additionalProperties": true
+    },
+    "RunSummaryEnvelope": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/RunSummary"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": true,
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "RunSummaryPageEnvelope": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/RunSummaryPage"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": true,
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
     }
   }
 }

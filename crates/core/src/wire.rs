@@ -22,6 +22,8 @@ pub type SourceRegistrationEnvelope = DataEnvelope<SourceRegistration>;
 pub type SourceRecordEnvelope = DataEnvelope<SourceRecord>;
 pub type SourceListEnvelope = DataEnvelope<SourceList>;
 pub type GrantRevocationEnvelope = DataEnvelope<GrantRevocation>;
+pub type RunSummaryEnvelope = DataEnvelope<RunSummary>;
+pub type RunSummaryPageEnvelope = DataEnvelope<RunSummaryPage>;
 pub type ErrorEnvelope = DataEnvelope<ErrorBody>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -382,6 +384,62 @@ pub struct GrantRevocation {
     pub extra: std::collections::BTreeMap<String, Value>,
 }
 
+/// Bounded display length for authorized goal text in [`RunSummary`].
+pub const RUN_SUMMARY_GOAL_MAX_CHARS: usize = 512;
+
+/// Pending decision metadata for an authorized `waiting_for_input` summary (no labels/paths/bytes).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PendingDecisionSummary {
+    pub decision_id: Uuid,
+    pub kind: String,
+    pub option_ids: Vec<String>,
+    pub expires_at: String,
+}
+
+/// Shared Home/Inbox/Chat/History projection of a run (G1/G3).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RunSummary {
+    pub run_id: Uuid,
+    pub task_id: Uuid,
+    pub attempt_number: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_run_id: Option<Uuid>,
+    pub state: RunState,
+    pub cancel_requested: bool,
+    pub reconciliation_required: bool,
+    pub admitted_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_reason: Option<String>,
+    pub checks: Vec<Check>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<ArtifactRef>,
+    pub evidence: Vec<EvidenceRef>,
+    /// Present only while the caller retains current project + effective-source grants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitted_source_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_decision: Option<PendingDecisionSummary>,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+/// Opaque cursor page of [`RunSummary`] rows.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RunSummaryPage {
+    pub items: Vec<RunSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
 pub fn round_trip_definition(definition: &str, value: &Value) -> Result<Value, serde_json::Error> {
     let round = |t: Value| -> Result<Value, serde_json::Error> {
         let serialized = serde_json::to_value(t)?;
@@ -476,6 +534,14 @@ pub fn round_trip_definition(definition: &str, value: &Value) -> Result<Value, s
             let t: GrantRevocationEnvelope = serde_json::from_value(value.clone())?;
             round(serde_json::to_value(t)?)
         }
+        "RunSummaryEnvelope" => {
+            let t: RunSummaryEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
+        "RunSummaryPageEnvelope" => {
+            let t: RunSummaryPageEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
         other => Err(serde_json::Error::io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!("unknown definition {other}"),
@@ -550,6 +616,12 @@ pub fn try_parse_definition(definition: &str, value: &Value) -> Result<(), serde
         }
         "GrantRevocationEnvelope" => {
             let _: GrantRevocationEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "RunSummaryEnvelope" => {
+            let _: RunSummaryEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "RunSummaryPageEnvelope" => {
+            let _: RunSummaryPageEnvelope = serde_json::from_value(value.clone())?;
         }
         other => {
             return Err(serde_json::Error::io(std::io::Error::new(

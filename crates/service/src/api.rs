@@ -18,26 +18,29 @@ use apollo_core::sources::sha256_hex;
 use apollo_core::wire::{
     AdmissionEnvelope, Capabilities, CapabilitiesEnvelope, Content, ContentEnvelope,
     DecisionReceiptEnvelope, ErrorBody, ErrorEnvelopeOuter, Event, GrantRevocationEnvelope, Limits,
-    ProjectListEnvelope, ProjectRecordEnvelope, ProjectRegistrationEnvelope, ServiceState,
-    SnapshotEnvelope, SourceListEnvelope, SourceRecordEnvelope, SourceRegistrationEnvelope, Status,
-    StatusEnvelope,
+    ProjectListEnvelope, ProjectRecordEnvelope, ProjectRegistrationEnvelope, RunState,
+    RunSummaryEnvelope, RunSummaryPageEnvelope, ServiceState, SnapshotEnvelope, SourceListEnvelope,
+    SourceRecordEnvelope, SourceRegistrationEnvelope, Status, StatusEnvelope,
 };
 use apollo_core::SERVICE_VERSION;
 use axum::body::{to_bytes, Body, Bytes};
-use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use base64::Engine as _;
 use constant_time_eq::constant_time_eq;
+use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::execution::ExecutionRuntime;
 use crate::runtime::RuntimeState;
-use crate::store::StateStore;
+use crate::store::{
+    RunSummaryListFilter, StateStore, DEFAULT_RUN_SUMMARY_LIMIT, MAX_RUN_SUMMARY_LIMIT,
+};
 
 /// `Snapshot` plus the required v1.1 `execution` field (`null` for deterministic runs).
 #[derive(serde::Serialize)]
@@ -134,6 +137,8 @@ pub fn router(ctx: ApiContext) -> Router {
             "/v1/projects/{project_id}/destinations/{destination_id}",
             put(put_destination_approval).layer(DefaultBodyLimit::disable()),
         )
+        .route("/v1/run-summaries", get(list_run_summaries))
+        .route("/v1/run-summaries/{run_id}", get(get_run_summary))
         .route("/v1/runs/{run_id}", get(get_run))
         .route("/v1/runs/{run_id}/events", get(watch_run_events))
         .route(
@@ -219,6 +224,7 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
             features.insert("stop".into(), true);
             features.insert("retry".into(), true);
             features.insert("projects".into(), true);
+            features.insert("run_summaries".into(), true);
             if execution_negotiated(version) {
                 features.insert("execution_selection".into(), true);
                 features.insert("execution_readiness".into(), true);
@@ -337,6 +343,176 @@ async fn submit_task(
     }
 
     (StatusCode::OK, Json(AdmissionEnvelope { data: admission })).into_response()
+}
+
+fn deserialize_state_filter<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct StateFilterVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for StateFilterVisitor {
+        type Value = Vec<String>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a state string, comma-separated states, or repeated state params")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(vec![v.to_string()])
+        }
+
+        fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(vec![v])
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some(item) = seq.next_element::<String>()? {
+                out.push(item);
+            }
+            Ok(out)
+        }
+    }
+
+    deserializer.deserialize_any(StateFilterVisitor)
+}
+
+#[derive(Debug, Deserialize)]
+struct ListRunSummariesQuery {
+    #[serde(default, deserialize_with = "deserialize_state_filter")]
+    state: Vec<String>,
+    task_id: Option<Uuid>,
+    pending_decisions: Option<bool>,
+    terminal_only: Option<bool>,
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+fn parse_state_filters(raw: &[String]) -> Result<Vec<RunState>, Response> {
+    let mut out = Vec::new();
+    for entry in raw {
+        for part in entry.split(',') {
+            let token = part.trim();
+            if token.is_empty() {
+                continue;
+            }
+            match RunState::parse(token) {
+                Some(state) => out.push(state),
+                None => {
+                    return Err(error_response(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_request",
+                        &format!("invalid run state filter: {token}"),
+                        json!({}),
+                        false,
+                    ));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+async fn list_run_summaries(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    Query(query): Query<ListRunSummariesQuery>,
+) -> Response {
+    let _version = match auth_and_version(&ctx, &headers, true) {
+        Ok(version) => version,
+        Err(resp) => return resp,
+    };
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    let states = match parse_state_filters(&query.state) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let limit = query.limit.unwrap_or(DEFAULT_RUN_SUMMARY_LIMIT);
+    if !(1..=MAX_RUN_SUMMARY_LIMIT).contains(&limit) {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            &format!("limit must be between 1 and {MAX_RUN_SUMMARY_LIMIT}"),
+            json!({}),
+            false,
+        );
+    }
+    let filter = RunSummaryListFilter {
+        states,
+        task_id: query.task_id,
+        pending_decisions: query.pending_decisions.unwrap_or(false),
+        terminal_only: query.terminal_only.unwrap_or(false),
+        limit,
+        cursor: query.cursor,
+    };
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || store.list_run_summaries(caller, filter)).await {
+        Ok(Ok(data)) => (StatusCode::OK, Json(RunSummaryPageEnvelope { data })).into_response(),
+        Ok(Err(err)) => run_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("list_run_summaries join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+async fn get_run_summary(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(run_id_raw): AxumPath<String>,
+) -> Response {
+    let _version = match auth_and_version(&ctx, &headers, true) {
+        Ok(version) => version,
+        Err(resp) => return resp,
+    };
+    let run_id = match parse_run_id_param(&run_id_raw) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || store.get_run_summary(caller, run_id)).await {
+        Ok(Ok(data)) => (StatusCode::OK, Json(RunSummaryEnvelope { data })).into_response(),
+        Ok(Err(err)) => run_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("get_run_summary join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
 }
 
 async fn get_run(

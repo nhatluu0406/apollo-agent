@@ -740,5 +740,113 @@
       "path": "old.md",
       "grant_read": true
     }
+  },
+  {
+    "name": "run-summary-authorized",
+    "definition": "RunSummaryEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "run_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1",
+        "task_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0",
+        "attempt_number": 1,
+        "state": "succeeded",
+        "cancel_requested": false,
+        "reconciliation_required": false,
+        "admitted_at": "2026-12-17T01:00:00Z",
+        "settled_at": "2026-12-17T01:00:05Z",
+        "checks": [
+          {
+            "code": "citation_resolves",
+            "status": "passed",
+            "evidence": []
+          }
+        ],
+        "report": {
+          "ref_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "kind": "report"
+        },
+        "evidence": [],
+        "goal": "Compare the two revisions",
+        "project_id": "policies",
+        "submitted_source_ids": [
+          "policy-old",
+          "policy-new"
+        ]
+      }
+    }
+  },
+  {
+    "name": "run-summary-revoked",
+    "definition": "RunSummaryEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "run_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1",
+        "task_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0",
+        "attempt_number": 1,
+        "state": "succeeded",
+        "cancel_requested": false,
+        "reconciliation_required": false,
+        "admitted_at": "2026-12-17T01:00:00Z",
+        "settled_at": "2026-12-17T01:00:05Z",
+        "checks": [
+          {
+            "code": "citation_resolves",
+            "status": "passed",
+            "evidence": []
+          }
+        ],
+        "report": {
+          "ref_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "kind": "report"
+        },
+        "evidence": []
+      }
+    }
+  },
+  {
+    "name": "run-summary-page",
+    "definition": "RunSummaryPageEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "items": [],
+        "has_more": false
+      }
+    }
+  },
+  {
+    "name": "run-summary-waiting",
+    "definition": "RunSummaryEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "run_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee3",
+        "task_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0",
+        "attempt_number": 1,
+        "state": "waiting_for_input",
+        "cancel_requested": false,
+        "reconciliation_required": false,
+        "admitted_at": "2026-12-17T01:00:00Z",
+        "checks": [],
+        "evidence": [],
+        "goal": "Need a second source",
+        "project_id": "policies",
+        "submitted_source_ids": [
+          "policy-old"
+        ],
+        "pending_decision": {
+          "decision_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee4",
+          "kind": "select_source",
+          "option_ids": [
+            "policy-new"
+          ],
+          "expires_at": "2026-12-17T02:00:00Z"
+        }
+      }
+    }
   }
 ]

@@ -33,6 +33,9 @@ use uuid::Uuid;
 use apollo_core::execution::ExecutionError;
 
 pub mod exec;
+pub mod run_summary;
+
+pub use run_summary::{RunSummaryListFilter, DEFAULT_RUN_SUMMARY_LIMIT, MAX_RUN_SUMMARY_LIMIT};
 
 use crate::runtime::{Clock, SystemClock};
 use crate::sources::{

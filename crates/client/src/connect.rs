@@ -6,8 +6,8 @@ use apollo_core::wire::{
     AdmissionEnvelope, CapabilitiesEnvelope, ContentEnvelope, DecisionReceiptEnvelope,
     DecisionResponse, Discovery, GrantRevocationEnvelope, ProjectListEnvelope,
     ProjectRecordEnvelope, ProjectRegistrationEnvelope, RegisterProject, RegisterSource, RunState,
-    Snapshot, SnapshotEnvelope, SourceListEnvelope, SourceRecordEnvelope,
-    SourceRegistrationEnvelope, StatusEnvelope, Submit,
+    RunSummaryEnvelope, RunSummaryPageEnvelope, Snapshot, SnapshotEnvelope, SourceListEnvelope,
+    SourceRecordEnvelope, SourceRegistrationEnvelope, StatusEnvelope, Submit,
 };
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
 use uuid::Uuid;
@@ -552,6 +552,24 @@ impl ApiClient {
 
     pub fn rediscovery_attempts(&self) -> usize {
         self.state.lock().unwrap().rediscovery_attempts
+    }
+
+    /// Lists bounded run summaries from `GET /v1/run-summaries`.
+    pub async fn list_run_summaries(
+        &self,
+        query: &str,
+    ) -> Result<RunSummaryPageEnvelope, ClientError> {
+        let path = if query.is_empty() {
+            "/v1/run-summaries".to_string()
+        } else {
+            format!("/v1/run-summaries?{query}")
+        };
+        self.get_json(&path).await
+    }
+
+    /// Reads one run summary from `GET /v1/run-summaries/{run_id}`.
+    pub async fn get_run_summary(&self, run_id: Uuid) -> Result<RunSummaryEnvelope, ClientError> {
+        self.get_json(&format!("/v1/run-summaries/{run_id}")).await
     }
 
     /// Reads a consistent run snapshot and cursor from `GET /v1/runs/{run_id}`.

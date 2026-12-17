@@ -5,7 +5,8 @@ use apollo_client::connect::ApiClient;
 use apollo_client::profile;
 use apollo_client::watch::WatchItem;
 use apollo_core::wire::{
-    DataEnvelope, DecisionResponse, RegisterProject, RegisterSource, RunState, Submit,
+    DataEnvelope, DecisionResponse, RegisterProject, RegisterSource, RunState, RunSummaryEnvelope,
+    RunSummaryPageEnvelope, Submit,
 };
 use clap::{Parser, Subcommand};
 use uuid::Uuid;
@@ -75,6 +76,10 @@ enum Commands {
     Evidence {
         run: Uuid,
         reference: Uuid,
+    },
+    Run {
+        #[command(subcommand)]
+        action: RunCommands,
     },
     Project {
         #[command(subcommand)]
@@ -147,6 +152,28 @@ enum DestinationCommands {
         #[arg(long)]
         note: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum RunCommands {
+    /// List bounded run summaries (Home/Inbox/History).
+    List {
+        /// Filter by run state (repeatable or comma-separated).
+        #[arg(long = "state")]
+        states: Vec<String>,
+        #[arg(long = "task-id")]
+        task_id: Option<Uuid>,
+        #[arg(long = "pending-decisions", default_value_t = false)]
+        pending_decisions: bool,
+        #[arg(long = "terminal-only", default_value_t = false)]
+        terminal_only: bool,
+        #[arg(long)]
+        limit: Option<i64>,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// Read one run summary by run ID.
+    Summary { run: Uuid },
 }
 
 #[derive(Subcommand)]
@@ -303,6 +330,29 @@ async fn main() -> ExitCode {
         Commands::Evidence { run, reference } => {
             run_evidence(cli.data_dir.as_deref(), run, reference).await
         }
+        Commands::Run { action } => match action {
+            RunCommands::List {
+                states,
+                task_id,
+                pending_decisions,
+                terminal_only,
+                limit,
+                cursor,
+            } => {
+                run_run_list(
+                    cli.data_dir.as_deref(),
+                    &states,
+                    task_id,
+                    pending_decisions,
+                    terminal_only,
+                    limit,
+                    cursor.as_deref(),
+                )
+                .await
+            }
+            RunCommands::Summary { run } => run_run_summary(cli.data_dir.as_deref(), run).await,
+        },
+
         Commands::Project { action } => match action {
             ProjectCommands::Register {
                 project,
@@ -688,6 +738,86 @@ async fn run_project_register(
     };
     match client.register_project(key, &req).await {
         Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+fn urlencoding_encode(raw: &str) -> String {
+    let mut out = String::new();
+    for b in raw.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+async fn run_run_list(
+    data_dir: Option<&std::path::Path>,
+    states: &[String],
+    task_id: Option<Uuid>,
+    pending_decisions: bool,
+    terminal_only: bool,
+    limit: Option<i64>,
+    cursor: Option<&str>,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    let mut parts = Vec::new();
+    for state in states {
+        for token in state.split(',') {
+            let token = token.trim();
+            if token.is_empty() {
+                continue;
+            }
+            parts.push(format!("state={}", urlencoding_encode(token)));
+        }
+    }
+    if let Some(task_id) = task_id {
+        parts.push(format!("task_id={task_id}"));
+    }
+    if pending_decisions {
+        parts.push("pending_decisions=true".into());
+    }
+    if terminal_only {
+        parts.push("terminal_only=true".into());
+    }
+    if let Some(limit) = limit {
+        parts.push(format!("limit={limit}"));
+    }
+    if let Some(cursor) = cursor {
+        parts.push(format!("cursor={}", urlencoding_encode(cursor)));
+    }
+    let query = parts.join("&");
+    match client.list_run_summaries(&query).await {
+        Ok(env) => {
+            let _: &RunSummaryPageEnvelope = &env;
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_run_summary(
+    data_dir: Option<&std::path::Path>,
+    run: Uuid,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.get_run_summary(run).await {
+        Ok(env) => {
+            let _: &RunSummaryEnvelope = &env;
             println!("{}", serde_json::to_string(&env)?);
             Ok(ExitCode::SUCCESS)
         }
