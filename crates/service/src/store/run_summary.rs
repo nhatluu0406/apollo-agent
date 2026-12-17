@@ -166,6 +166,249 @@ fn project_run_summary_in_tx(
     })
 }
 
+type SummaryRow = (
+    String,
+    String,
+    i64,
+    Option<String>,
+    String,
+    i64,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    String,
+    String,
+);
+
+fn build_summary_list_sql(
+    filter: &RunSummaryListFilter,
+    cursor: Option<&(String, String)>,
+    pending_waiting_prefilter: bool,
+    row_limit: i64,
+) -> (String, Vec<String>) {
+    let mut where_extra = String::new();
+    let mut bind: Vec<String> = Vec::new();
+
+    if !filter.states.is_empty() {
+        let marks = (0..filter.states.len())
+            .map(|_| "?")
+            .collect::<Vec<_>>()
+            .join(", ");
+        where_extra.push_str(&format!(" AND r.state IN ({marks})"));
+        for s in &filter.states {
+            bind.push(s.as_str().to_string());
+        }
+    }
+    if filter.terminal_only {
+        where_extra.push_str(" AND r.state IN ('succeeded', 'failed', 'cancelled', 'interrupted')");
+    }
+    if pending_waiting_prefilter {
+        where_extra.push_str(" AND r.state = 'waiting_for_input' AND r.decision_json IS NOT NULL");
+    }
+    if let Some(task_id) = filter.task_id {
+        where_extra.push_str(" AND r.task_id = ?");
+        bind.push(task_id.to_string());
+    }
+    if let Some((cu, ci)) = cursor {
+        where_extra.push_str(" AND (r.updated_at < ? OR (r.updated_at = ? AND r.run_id < ?))");
+        bind.push(cu.clone());
+        bind.push(cu.clone());
+        bind.push(ci.clone());
+    }
+
+    bind.push(row_limit.to_string());
+
+    let sql = format!(
+        "SELECT r.run_id, r.task_id, r.attempt_number, r.parent_run_id, r.state,
+                r.cancel_requested, r.created_at, r.decision_json, r.outcome_json,
+                t.project_id, t.goal, t.source_ids_json, r.updated_at
+         FROM runs r
+         JOIN tasks t ON t.task_id = r.task_id
+         WHERE r.profile_id = ?{where_extra}
+         ORDER BY r.updated_at DESC, r.run_id DESC
+         LIMIT ?"
+    );
+    (sql, bind)
+}
+
+fn fetch_summary_rows(
+    tx: &rusqlite::Transaction<'_>,
+    profile_str: &str,
+    filter: &RunSummaryListFilter,
+    cursor: Option<&(String, String)>,
+    row_limit: i64,
+    pending_waiting_prefilter: bool,
+) -> Result<Vec<SummaryRow>, RunError> {
+    let (sql, mut bind) =
+        build_summary_list_sql(filter, cursor, pending_waiting_prefilter, row_limit);
+    let mut params: Vec<String> = vec![profile_str.to_string()];
+    params.append(&mut bind);
+
+    let mut stmt = tx
+        .prepare(&sql)
+        .map_err(|e| RunError::Internal(format!("prepare run summaries: {e}")))?;
+    let param_refs: Vec<&dyn rusqlite::ToSql> =
+        params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+    let rows = stmt
+        .query_map(params_from_iter(param_refs.iter().copied()), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, Option<String>>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, String>(9)?,
+                r.get::<_, String>(10)?,
+                r.get::<_, String>(11)?,
+                r.get::<_, String>(12)?,
+            ))
+        })
+        .map_err(|e| RunError::Internal(format!("query run summaries: {e}")))?;
+
+    let mut collected = Vec::new();
+    for item in rows {
+        collected.push(item.map_err(|e| RunError::Internal(format!("read summary row: {e}")))?);
+    }
+    Ok(collected)
+}
+
+fn project_summary_row(
+    tx: &rusqlite::Transaction<'_>,
+    profile_str: &str,
+    row: &SummaryRow,
+) -> Result<RunSummary, RunError> {
+    let (
+        run_id_val,
+        task_id_str,
+        attempt_number,
+        parent_run_id_str,
+        state_str,
+        cancel_requested,
+        admitted_at,
+        decision_json,
+        outcome_json,
+        project_id,
+        goal,
+        source_ids_json,
+        _updated_at,
+    ) = row;
+    project_run_summary_in_tx(
+        tx,
+        profile_str,
+        run_id_val,
+        task_id_str,
+        *attempt_number,
+        parent_run_id_str.clone(),
+        state_str,
+        *cancel_requested,
+        admitted_at.clone(),
+        decision_json.clone(),
+        outcome_json.clone(),
+        project_id.clone(),
+        goal.clone(),
+        source_ids_json.clone(),
+    )
+}
+
+fn list_pending_decision_summaries_page(
+    tx: &rusqlite::Transaction<'_>,
+    profile_str: &str,
+    filter: &RunSummaryListFilter,
+    cursor: Option<(String, String)>,
+) -> Result<RunSummaryPage, RunError> {
+    let batch_size = filter
+        .limit
+        .saturating_mul(4)
+        .max(filter.limit + 1)
+        .min(256);
+    let mut scan_cursor = cursor;
+    let mut eligible: Vec<(RunSummary, String)> = Vec::new();
+    while (eligible.len() as i64) <= filter.limit {
+        let rows = fetch_summary_rows(
+            tx,
+            profile_str,
+            filter,
+            scan_cursor.as_ref(),
+            batch_size,
+            true,
+        )?;
+        if rows.is_empty() {
+            break;
+        }
+        let batch_len = rows.len();
+        for row in rows {
+            let updated_at = row.12.clone();
+            let run_id_val = row.0.clone();
+            scan_cursor = Some((updated_at.clone(), run_id_val));
+            let summary = project_summary_row(tx, profile_str, &row)?;
+            if summary.pending_decision.is_some() {
+                eligible.push((summary, updated_at));
+                if eligible.len() as i64 > filter.limit {
+                    break;
+                }
+            }
+        }
+        if batch_len < batch_size as usize {
+            break;
+        }
+    }
+
+    let has_more = eligible.len() as i64 > filter.limit;
+    if has_more {
+        eligible.truncate(filter.limit as usize);
+    }
+    let next_cursor = eligible
+        .last()
+        .map(|(summary, updated_at)| encode_cursor(updated_at, &summary.run_id.to_string()));
+    let items = eligible.into_iter().map(|(s, _)| s).collect();
+    Ok(RunSummaryPage {
+        items,
+        next_cursor: if has_more { next_cursor } else { None },
+        has_more,
+        extra: Default::default(),
+    })
+}
+
+fn list_run_summaries_standard_page(
+    tx: &rusqlite::Transaction<'_>,
+    profile_str: &str,
+    filter: &RunSummaryListFilter,
+    cursor: Option<(String, String)>,
+) -> Result<RunSummaryPage, RunError> {
+    let limit_plus = filter.limit + 1;
+    let collected =
+        fetch_summary_rows(tx, profile_str, filter, cursor.as_ref(), limit_plus, false)?;
+
+    let has_more = collected.len() as i64 > filter.limit;
+    let mut rows = collected;
+    if has_more {
+        rows.truncate(filter.limit as usize);
+    }
+
+    let mut items = Vec::with_capacity(rows.len());
+    let mut last_cursor = None;
+    for row in rows {
+        let updated_at = row.12.clone();
+        let run_id_val = row.0.clone();
+        let summary = project_summary_row(tx, profile_str, &row)?;
+        last_cursor = Some(encode_cursor(&updated_at, &run_id_val));
+        items.push(summary);
+    }
+
+    Ok(RunSummaryPage {
+        items,
+        next_cursor: if has_more { last_cursor } else { None },
+        has_more,
+        extra: Default::default(),
+    })
+}
+
 impl StateStore {
     /// Exact run-summary lookup using the shared projection.
     pub fn get_run_summary(
@@ -301,134 +544,11 @@ impl StateStore {
         };
 
         run_read_tx(conn, &self.inner.closed, |tx| {
-            let mut where_extra = String::new();
-            let mut bind: Vec<String> = vec![profile_str.clone()];
-
-            if !filter.states.is_empty() {
-                let marks = (0..filter.states.len())
-                    .map(|_| "?")
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                where_extra.push_str(&format!(" AND r.state IN ({marks})"));
-                for s in &filter.states {
-                    bind.push(s.as_str().to_string());
-                }
-            }
-            if filter.terminal_only {
-                where_extra.push_str(
-                    " AND r.state IN ('succeeded', 'failed', 'cancelled', 'interrupted')",
-                );
-            }
             if filter.pending_decisions {
-                where_extra
-                    .push_str(" AND r.state = 'waiting_for_input' AND r.decision_json IS NOT NULL");
+                list_pending_decision_summaries_page(tx, &profile_str, &filter, cursor.clone())
+            } else {
+                list_run_summaries_standard_page(tx, &profile_str, &filter, cursor.clone())
             }
-            if let Some(task_id) = filter.task_id {
-                where_extra.push_str(" AND r.task_id = ?");
-                bind.push(task_id.to_string());
-            }
-            if let Some((cu, ci)) = &cursor {
-                where_extra
-                    .push_str(" AND (r.updated_at < ? OR (r.updated_at = ? AND r.run_id < ?))");
-                bind.push(cu.clone());
-                bind.push(cu.clone());
-                bind.push(ci.clone());
-            }
-
-            let limit_plus = filter.limit + 1;
-            bind.push(limit_plus.to_string());
-
-            let sql = format!(
-                "SELECT r.run_id, r.task_id, r.attempt_number, r.parent_run_id, r.state,
-                        r.cancel_requested, r.created_at, r.decision_json, r.outcome_json,
-                        t.project_id, t.goal, t.source_ids_json, r.updated_at
-                 FROM runs r
-                 JOIN tasks t ON t.task_id = r.task_id
-                 WHERE r.profile_id = ?{where_extra}
-                 ORDER BY r.updated_at DESC, r.run_id DESC
-                 LIMIT ?"
-            );
-
-            let mut stmt = tx
-                .prepare(&sql)
-                .map_err(|e| RunError::Internal(format!("prepare run summaries: {e}")))?;
-            let param_refs: Vec<&dyn rusqlite::ToSql> =
-                bind.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
-            let rows = stmt
-                .query_map(params_from_iter(param_refs.iter().copied()), |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, Option<String>>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, i64>(5)?,
-                        r.get::<_, String>(6)?,
-                        r.get::<_, Option<String>>(7)?,
-                        r.get::<_, Option<String>>(8)?,
-                        r.get::<_, String>(9)?,
-                        r.get::<_, String>(10)?,
-                        r.get::<_, String>(11)?,
-                        r.get::<_, String>(12)?,
-                    ))
-                })
-                .map_err(|e| RunError::Internal(format!("query run summaries: {e}")))?;
-
-            let mut collected = Vec::new();
-            for item in rows {
-                collected
-                    .push(item.map_err(|e| RunError::Internal(format!("read summary row: {e}")))?);
-            }
-
-            let has_more = collected.len() as i64 > filter.limit;
-            if has_more {
-                collected.truncate(filter.limit as usize);
-            }
-
-            let mut items = Vec::with_capacity(collected.len());
-            let mut last_cursor = None;
-            for (
-                run_id_val,
-                task_id_str,
-                attempt_number,
-                parent_run_id_str,
-                state_str,
-                cancel_requested,
-                admitted_at,
-                decision_json,
-                outcome_json,
-                project_id,
-                goal,
-                source_ids_json,
-                updated_at,
-            ) in collected
-            {
-                let summary = project_run_summary_in_tx(
-                    tx,
-                    &profile_str,
-                    &run_id_val,
-                    &task_id_str,
-                    attempt_number,
-                    parent_run_id_str,
-                    &state_str,
-                    cancel_requested,
-                    admitted_at,
-                    decision_json,
-                    outcome_json,
-                    project_id,
-                    goal,
-                    source_ids_json,
-                )?;
-                last_cursor = Some(encode_cursor(&updated_at, &run_id_val));
-                items.push(summary);
-            }
-
-            Ok(RunSummaryPage {
-                items,
-                next_cursor: if has_more { last_cursor } else { None },
-                has_more,
-                extra: Default::default(),
-            })
         })
     }
 }

@@ -87,6 +87,14 @@ fn sample_succeeded_outcome() -> Outcome {
     }
 }
 
+fn policy_new_only_submit() -> Submit {
+    Submit {
+        project_id: "policies".into(),
+        goal: "Need a second source.".into(),
+        source_ids: vec!["policy-new".into()],
+    }
+}
+
 fn caller(svc: &RunningService) -> CallerContext {
     CallerContext {
         profile_id: svc.profile_id,
@@ -348,25 +356,34 @@ async fn filters_state_task_pending_terminal() {
     assert!(by_state.items.iter().all(|i| i.state == RunState::Queued));
     assert!(by_state.items.iter().any(|i| i.run_id == queued.run_id));
 
+    let expected_state_ids = [queued.run_id, terminal.run_id];
     let by_multi = client
         .list_run_summaries("state=queued,succeeded")
         .await
         .expect("multi state")
         .data;
-    assert!(by_multi
-        .items
-        .iter()
-        .all(|i| { matches!(i.state, RunState::Queued | RunState::Succeeded) }));
+    assert_eq!(by_multi.items.len(), expected_state_ids.len());
+    for id in expected_state_ids {
+        assert!(by_multi.items.iter().any(|i| i.run_id == id));
+    }
 
     let by_repeated = client
         .list_run_summaries("state=queued&state=succeeded")
         .await
         .expect("repeated state params")
         .data;
-    assert!(by_repeated
-        .items
-        .iter()
-        .all(|i| { matches!(i.state, RunState::Queued | RunState::Succeeded) }));
+    assert_eq!(by_repeated.items.len(), expected_state_ids.len());
+    for id in expected_state_ids {
+        assert!(by_repeated.items.iter().any(|i| i.run_id == id));
+    }
+    assert_eq!(
+        by_multi.items.iter().map(|i| i.run_id).collect::<Vec<_>>(),
+        by_repeated
+            .items
+            .iter()
+            .map(|i| i.run_id)
+            .collect::<Vec<_>>()
+    );
 
     let by_task = client
         .list_run_summaries(&format!("task_id={}", queued.task_id))
@@ -720,6 +737,117 @@ async fn retry_lineage_and_report_ref_survive_restart() {
     );
 
     shutdown_with_deadline(svc2).await;
+}
+
+#[tokio::test]
+async fn pending_decisions_skips_revoked_waiting_before_visible_page() {
+    let (_tmp, root) = test_profile_dir("pending-revoked");
+    let svc = start_service(&root).await.expect("start");
+    register_default_grants(&svc);
+    let client = ApiClient::connect(&root).await.expect("connect");
+    let c = caller(&svc);
+
+    let hidden = client
+        .submit_task("d10a.pending.hidden", &policy_new_only_submit())
+        .await
+        .expect("hidden")
+        .data;
+    let visible = client
+        .submit_task("d10a.pending.visible", &one_source_submit())
+        .await
+        .expect("visible")
+        .data;
+
+    for (run_id, option) in [
+        (hidden.run_id, "policy-new"),
+        (visible.run_id, "policy-new"),
+    ] {
+        svc.store
+            .transition_run(
+                run_id,
+                RunState::Running,
+                EventKind::StateChanged,
+                None,
+                None,
+            )
+            .unwrap();
+        let decision = DecisionPrompt {
+            decision_id: Uuid::new_v4(),
+            run_id,
+            kind: "select_source".into(),
+            option_ids: vec![option.into()],
+            expires_at: "2099-01-01T00:00:00Z".into(),
+        };
+        svc.store
+            .transition_run(
+                run_id,
+                RunState::WaitingForInput,
+                EventKind::DecisionRequested,
+                Some(decision),
+                None,
+            )
+            .unwrap();
+    }
+
+    // Hidden run sorts first; revoking its submitted source drops pending_decision in projection.
+    set_updated_at(&root, hidden.run_id, "2099-06-02T12:00:00Z");
+    set_updated_at(&root, visible.run_id, "2099-06-01T12:00:00Z");
+    svc.store
+        .revoke_fixture_source("policies", "policy-new")
+        .unwrap();
+
+    let page = client
+        .list_run_summaries("pending_decisions=true&limit=1")
+        .await
+        .expect("pending page")
+        .data;
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].run_id, visible.run_id);
+    assert!(page.items[0].pending_decision.is_some());
+    assert!(!page.has_more);
+
+    let hidden_summary = svc.store.get_run_summary(c, hidden.run_id).unwrap();
+    assert_eq!(hidden_summary.state, RunState::WaitingForInput);
+    assert!(hidden_summary.pending_decision.is_none());
+
+    let history = client.list_run_summaries("").await.expect("history").data;
+    assert!(history.items.iter().any(|i| i.run_id == hidden.run_id));
+
+    shutdown_with_deadline(svc).await;
+}
+
+#[tokio::test]
+async fn list_run_summaries_malformed_query_returns_invalid_request_json() {
+    use apollo_core::protocol::Version;
+    use reqwest::Method;
+    const V10: Version = Version { major: 1, minor: 0 };
+
+    let (_tmp, root) = test_profile_dir("bad-query");
+    let svc = start_service(&root).await.expect("start");
+    let client = ApiClient::connect(&root).await.expect("connect");
+
+    for query in [
+        "limit=abc",
+        "pending_decisions=maybe",
+        "terminal_only=1",
+        "task_id=not-a-valid-uuid",
+        "state=",
+    ] {
+        let (status, body) = client
+            .raw_at_version(
+                Method::GET,
+                &format!("/v1/run-summaries?{query}"),
+                V10,
+                None,
+                None,
+            )
+            .await
+            .expect("raw");
+        assert_eq!(status, 400, "query {query}");
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
+
+    shutdown_with_deadline(svc).await;
 }
 
 #[tokio::test]

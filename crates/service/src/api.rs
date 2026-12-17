@@ -24,14 +24,13 @@ use apollo_core::wire::{
 };
 use apollo_core::SERVICE_VERSION;
 use axum::body::{to_bytes, Body, Bytes};
-use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use base64::Engine as _;
 use constant_time_eq::constant_time_eq;
-use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -355,13 +354,72 @@ fn collect_query_param_values(query: Option<&str>, key: &str) -> Vec<String> {
         .collect()
 }
 
-#[derive(Debug, Deserialize)]
-struct ListRunSummariesQuery {
+struct ParsedListRunSummariesQuery {
     task_id: Option<Uuid>,
-    pending_decisions: Option<bool>,
-    terminal_only: Option<bool>,
-    limit: Option<i64>,
+    pending_decisions: bool,
+    terminal_only: bool,
+    limit: i64,
     cursor: Option<String>,
+}
+
+fn first_query_value(query: Option<&str>, key: &str) -> Option<String> {
+    collect_query_param_values(query, key).into_iter().next()
+}
+
+fn invalid_list_query(message: &str) -> Response {
+    error_response(
+        StatusCode::BAD_REQUEST,
+        "invalid_request",
+        message,
+        json!({}),
+        false,
+    )
+}
+
+fn parse_bool_query(value: &str, name: &str) -> Result<bool, Response> {
+    match value.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(invalid_list_query(&format!("invalid {name}"))),
+    }
+}
+
+fn parse_list_run_summaries_query(
+    query: Option<&str>,
+) -> Result<ParsedListRunSummariesQuery, Response> {
+    let limit = match first_query_value(query, "limit") {
+        Some(raw) => raw
+            .parse::<i64>()
+            .map_err(|_| invalid_list_query("invalid limit"))?,
+        None => DEFAULT_RUN_SUMMARY_LIMIT,
+    };
+    if !(1..=MAX_RUN_SUMMARY_LIMIT).contains(&limit) {
+        return Err(invalid_list_query(&format!(
+            "limit must be between 1 and {MAX_RUN_SUMMARY_LIMIT}"
+        )));
+    }
+    let pending_decisions = match first_query_value(query, "pending_decisions") {
+        Some(raw) => parse_bool_query(&raw, "pending_decisions")?,
+        None => false,
+    };
+    let terminal_only = match first_query_value(query, "terminal_only") {
+        Some(raw) => parse_bool_query(&raw, "terminal_only")?,
+        None => false,
+    };
+    let task_id = match first_query_value(query, "task_id") {
+        Some(raw) => {
+            Some(Uuid::parse_str(raw.trim()).map_err(|_| invalid_list_query("invalid task_id"))?)
+        }
+        None => None,
+    };
+    let cursor = first_query_value(query, "cursor");
+    Ok(ParsedListRunSummariesQuery {
+        task_id,
+        pending_decisions,
+        terminal_only,
+        limit,
+        cursor,
+    })
 }
 
 fn parse_state_filters(raw: &[String]) -> Result<Vec<RunState>, Response> {
@@ -370,7 +428,7 @@ fn parse_state_filters(raw: &[String]) -> Result<Vec<RunState>, Response> {
         for part in entry.split(',') {
             let token = part.trim();
             if token.is_empty() {
-                continue;
+                return Err(invalid_list_query("invalid run state filter"));
             }
             match RunState::parse(token) {
                 Some(state) => out.push(state),
@@ -393,7 +451,6 @@ async fn list_run_summaries(
     State(ctx): State<Arc<ApiContext>>,
     headers: HeaderMap,
     uri: Uri,
-    Query(query): Query<ListRunSummariesQuery>,
 ) -> Response {
     let _version = match auth_and_version(&ctx, &headers, true) {
         Ok(version) => version,
@@ -408,28 +465,22 @@ async fn list_run_summaries(
             false,
         );
     }
+    let parsed = match parse_list_run_summaries_query(uri.query()) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
     let state_raw = collect_query_param_values(uri.query(), "state");
     let states = match parse_state_filters(&state_raw) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let limit = query.limit.unwrap_or(DEFAULT_RUN_SUMMARY_LIMIT);
-    if !(1..=MAX_RUN_SUMMARY_LIMIT).contains(&limit) {
-        return error_response(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            &format!("limit must be between 1 and {MAX_RUN_SUMMARY_LIMIT}"),
-            json!({}),
-            false,
-        );
-    }
     let filter = RunSummaryListFilter {
         states,
-        task_id: query.task_id,
-        pending_decisions: query.pending_decisions.unwrap_or(false),
-        terminal_only: query.terminal_only.unwrap_or(false),
-        limit,
-        cursor: query.cursor,
+        task_id: parsed.task_id,
+        pending_decisions: parsed.pending_decisions,
+        terminal_only: parsed.terminal_only,
+        limit: parsed.limit,
+        cursor: parsed.cursor,
     };
     let caller = CallerContext {
         profile_id: ctx.runtime.profile_id,
