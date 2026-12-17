@@ -156,6 +156,17 @@ function Assert-AuthorizedLiveReleaseExe {
     }
 }
 
+
+function Write-OfflineSmokeFailure {
+    param(
+        [Parameter(Mandatory)] [string] $Phase,
+        [Parameter(Mandatory)] [string] $ErrorCode,
+        [Parameter(Mandatory)] [string] $Summary
+    )
+    $path = Join-Path $RepoRoot 'state\reports\openai-smoke-offline-evidence.json'
+    Write-SmokeFailureEvidence -Path $path -Phase $Phase -ErrorClass 'orchestration' -ErrorCode $ErrorCode -Summary $Summary
+}
+
 function Test-LiveBlockedWithoutOwnerGate {
     $prev = [Environment]::GetEnvironmentVariable($LiveGateEnv)
     [Environment]::SetEnvironmentVariable($LiveGateEnv, $null)
@@ -179,26 +190,31 @@ function Test-SmokeHarnessNegativeGates {
         Sha256 = (Get-FileHash -Path $releasePath -Algorithm SHA256).Hash.ToLowerInvariant()
     }
 
-    $debug = Join-Path $RepoRoot 'target\debug\apollo.exe'
-    if (Test-Path $debug) {
+    foreach ($candidate in @(
+            (Join-Path $RepoRoot 'target\debug\apollo.exe'),
+            (Join-Path $RepoRoot 'artifacts\apollo-v1.0.0\apollo.exe')
+        )) {
+        if (-not (Test-Path $candidate)) { continue }
         try {
-            Assert-AuthorizedLiveReleaseExe -CandidatePath $debug -Authorized $authorized
-            throw 'harness gate failed: debug executable must be rejected for live'
+            Assert-AuthorizedLiveReleaseExe -CandidatePath $candidate -Authorized $authorized
+            throw "harness gate failed: alternate executable must be rejected ($candidate)"
         }
         catch {
             if ($_.Exception.Message -notmatch 'alternate executable rejected') { throw }
         }
     }
 
-    $preview = Join-Path $RepoRoot 'artifacts\apollo-v1.0.0\apollo.exe'
-    if (Test-Path $preview) {
-        try {
-            Assert-AuthorizedLiveReleaseExe -CandidatePath $preview -Authorized $authorized
-            throw 'harness gate failed: portable preview executable must be rejected for live'
-        }
-        catch {
-            if ($_.Exception.Message -notmatch 'alternate executable rejected') { throw }
-        }
+    $fake = Join-Path $env:TEMP ("apollo-smoke-alt-" + [guid]::NewGuid().ToString('n') + '.exe')
+    Copy-Item -Path $authorized.Path -Destination $fake -Force
+    try {
+        Assert-AuthorizedLiveReleaseExe -CandidatePath $fake -Authorized $authorized
+        throw 'harness gate failed: non-canonical release copy must be rejected'
+    }
+    catch {
+        if ($_.Exception.Message -notmatch 'alternate executable rejected') { throw }
+    }
+    finally {
+        Remove-Item $fake -Force -ErrorAction SilentlyContinue
     }
 
     $failPath = Join-Path $env:TEMP ("openai-smoke-gate-" + [guid]::NewGuid().ToString('n') + '.json')

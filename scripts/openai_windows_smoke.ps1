@@ -220,6 +220,9 @@ function New-ApprovalProposal {
 }
 
 function Invoke-OfflineOrchestrate {
+    $offlineEvidencePath = Join-Path $RepoRoot 'state\reports\openai-smoke-offline-evidence.json'
+    if (Test-Path $offlineEvidencePath) { Remove-Item $offlineEvidencePath -Force }
+    try {
     if ([Environment]::GetEnvironmentVariable($OfflineOrchestrateEnv) -ne '1') {
         throw "OfflineOrchestrate blocked: set ${OfflineOrchestrateEnv}=1 for test-only replay orchestration"
     }
@@ -295,7 +298,10 @@ function Invoke-OfflineOrchestrate {
             '--model', $Model,
             '--timeout-ms', '120000'
         ) $replayEnv
-        if ($put.Code -ne 0) { throw "profile put failed: $($put.Text)" }
+        if ($put.Code -ne 0) {
+            Write-OfflineSmokeFailure -Phase 'profile' -ErrorCode ('profile_put_exit_' + $put.Code) -Summary 'execution profile put failed under replay'
+            throw 'profile put failed; structured offline failure evidence written'
+        }
 
         $dest = Invoke-Apollo $root $apollo @(
             'execution', 'destination', 'set',
@@ -304,10 +310,15 @@ function Invoke-OfflineOrchestrate {
             '--approve',
             '--note', 'offline orchestration synthetic replay only'
         ) $replayEnv
-        if ($dest.Code -ne 0) { throw "destination approve failed: $($dest.Text)" }
+        if ($dest.Code -ne 0) {
+            Write-OfflineSmokeFailure -Phase 'destination' -ErrorCode ('destination_exit_' + $dest.Code) -Summary 'destination approval failed under replay'
+            throw 'destination approve failed; structured offline failure evidence written'
+        }
 
-        if ((Invoke-Apollo $root $apollo @('execution', 'probe', $Profile) $replayEnv).Code -ne 0) {
-            throw 'probe failed'
+        $probe = Invoke-Apollo $root $apollo @('execution', 'probe', $Profile) $replayEnv
+        if ($probe.Code -ne 0) {
+            Write-OfflineSmokeFailure -Phase 'probe' -ErrorCode ('probe_exit_' + $probe.Code) -Summary 'execution probe failed under replay'
+            throw 'probe failed; structured offline failure evidence written'
         }
 
         $adm = Invoke-Apollo $root $apollo @(
@@ -319,7 +330,10 @@ function Invoke-OfflineOrchestrate {
             '--key', 'openai.smoke.offline.ok',
             '--profile', $Profile
         ) $replayEnv
-        if ($adm.Code -ne 0) { throw "submit failed: $($adm.Text)" }
+        if ($adm.Code -ne 0) {
+            Write-OfflineSmokeFailure -Phase 'submit' -ErrorCode ('submit_exit_' + $adm.Code) -Summary 'comparison submit failed under replay'
+            throw 'submit failed; structured offline failure evidence written'
+        }
         $runId = $adm.Json.data.run_id
         if (-not $runId) { throw 'submit returned no run_id' }
 
@@ -333,7 +347,10 @@ function Invoke-OfflineOrchestrate {
         $reportSha = $wait.Json.data.outcome.report.sha256
 
         $show = Invoke-Apollo $root $apollo @('show', $runId) $replayEnv
-        if ($show.Code -ne 0) { throw "show failed: $($show.Text)" }
+        if ($show.Code -ne 0) {
+            Write-OfflineSmokeFailure -Phase 'show' -ErrorCode ('show_exit_' + $show.Code) -Summary 'show failed before restart under replay'
+            throw 'show failed; structured offline failure evidence written'
+        }
         $executionBefore = $show.Json.data.execution
 
         if ($serve -and -not $serve.HasExited) { Stop-Process -Id $serve.Id -Force -ErrorAction SilentlyContinue }
@@ -346,8 +363,14 @@ function Invoke-OfflineOrchestrate {
 
         $outcome = $wait.Json.data.outcome
         $sourceExp = New-OpenAiSmokeSourceExpectations
-        $reopenChecks = Confirm-OpenAiSmokeRunReopen -Root $root -Exe $apollo -RunId $runId `
-            -Outcome $outcome -ExecutionBefore $executionBefore -ExtraEnv $replayEnv -SourceExpectations $sourceExp
+        try {
+            $reopenChecks = Confirm-OpenAiSmokeRunReopen -Root $root -Exe $apollo -RunId $runId `
+                -Outcome $outcome -ExecutionBefore $executionBefore -ExtraEnv $replayEnv -SourceExpectations $sourceExp
+        }
+        catch {
+            Write-OfflineSmokeFailure -Phase 'reopen' -ErrorCode 'reopen_verification_failed' -Summary 'shared reopen verification failed under replay'
+            throw
+        }
 
         $exeInfo = @{
             path = $apollo
@@ -385,6 +408,13 @@ function Invoke-OfflineOrchestrate {
         if ($replayProc -and -not $replayProc.HasExited) {
             Stop-Process -Id $replayProc.Id -Force -ErrorAction SilentlyContinue
         }
+    }
+    }
+    catch {
+        if (-not (Test-Path $offlineEvidencePath)) {
+            Write-OfflineSmokeFailure -Phase 'startup' -ErrorCode 'orchestration_aborted' -Summary 'offline orchestration aborted before success evidence'
+        }
+        throw
     }
 }
 
@@ -479,7 +509,11 @@ switch ($Mode) {
                 '--model', $Model,
                 '--timeout-ms', '120000'
             )
-            if ($put.Code -ne 0) { throw "profile put failed: $($put.Text)" }
+            if ($put.Code -ne 0) {
+                Invoke-LiveSmokeFailure -Path $liveEvidencePath -Phase 'profile' -Code ('profile_put_exit_' + $put.Code) `
+                    -Summary 'execution profile put failed' -ExeInfo $exeInfo
+                throw 'profile put failed; structured live failure evidence written'
+            }
 
             $dest = Invoke-Apollo $root $apolloResolved @(
                 'execution', 'destination', 'set',
@@ -488,10 +522,18 @@ switch ($Mode) {
                 '--approve',
                 '--note', 'OpenAI synthetic smoke; store false; OpenAI API data controls apply'
             )
-            if ($dest.Code -ne 0) { throw "destination approve failed: $($dest.Text)" }
+            if ($dest.Code -ne 0) {
+                Invoke-LiveSmokeFailure -Path $liveEvidencePath -Phase 'destination' -Code ('destination_exit_' + $dest.Code) `
+                    -Summary 'destination approval failed' -ExeInfo $exeInfo
+                throw 'destination approve failed; structured live failure evidence written'
+            }
 
             $probe = Invoke-Apollo $root $apolloResolved @('execution', 'probe', $Profile)
-            if ($probe.Code -ne 0) { throw "probe failed: $($probe.Text)" }
+            if ($probe.Code -ne 0) {
+                Invoke-LiveSmokeFailure -Path $liveEvidencePath -Phase 'probe' -Code ('probe_exit_' + $probe.Code) `
+                    -Summary 'execution probe failed' -ExeInfo $exeInfo
+                throw 'probe failed; structured live failure evidence written'
+            }
 
             $adm = Invoke-Apollo $root $apolloResolved @(
                 'submit',
@@ -520,7 +562,11 @@ switch ($Mode) {
             $reportSha = $wait.Json.data.outcome.report.sha256
 
             $show = Invoke-Apollo $root $apolloResolved @('show', $runId)
-            if ($show.Code -ne 0) { throw "show failed: $($show.Text)" }
+            if ($show.Code -ne 0) {
+                Invoke-LiveSmokeFailure -Path $liveEvidencePath -Phase 'show' -Code ('show_exit_' + $show.Code) `
+                    -Summary 'show failed before restart' -ExeInfo $exeInfo -RunId $runId
+                throw 'show failed; structured live failure evidence written'
+            }
             $executionBefore = $show.Json.data.execution
 
             if ($serve -and -not $serve.HasExited) { Stop-Process -Id $serve.Id -Force -ErrorAction SilentlyContinue }
