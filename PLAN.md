@@ -99,7 +99,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.1b.2 → remaining D1.1 steps → D1.2 → D1.3** implement Desktop Core and verify the deterministic Windows journeys. D1.0 through D1.1b.1, including CLI test cleanup, are accepted. Each nested checkbox is a separate handoff.
+1. **D1.1c.1 → remaining D1.1 steps → D1.2 → D1.3** implement Desktop Core and verify the deterministic Windows journeys. D1.0 through D1.1b.2, including CLI test cleanup, are accepted. Each nested checkbox is a separate handoff.
 2. **X1.3–X1.5 and C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and expose the OpenAI connection after C5.3. Each UI gate depends on its corresponding adapter acceptance.
 3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
 4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
@@ -160,13 +160,13 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
   - [x] **D1.1a cleanup** Accepted four CLI integration-target renames at `13e0002`. Cargo discovered all four targets and the Windows suites passed 12 tests.
   - **D1.1b** Portable Tauri shell and launcher.
     - [x] **D1.1b.1** Accepted the portable runner launcher at `6e7fdf4`. The Windows handoff recorded 25 Desktop tests, 8 shutdown tests and the locked workspace gate. V4 proved incompatible attach without spawn or mutation. Launcher V7/V10 covered detached survival and competing starts.
-    - [ ] **D1.1b.2** Open the native shell with one Desktop per validated root. Verify runner survival after window close, the effective WebView2 data directory and conflicting override behavior, including protected WebView state and instance lock (native V7, V9–V10).
+    - [x] **D1.1b.2** Accepted the native shell at `5c09dde` (266 Windows workspace tests and a release Desktop smoke). Native V7/V9/V10 covered detached survival, protected portable WebView state and one window per root. External browser selection, arguments and debugger settings, including `DowngradeVersion`, are refused before launch. Registry cases used private hives. R1.1a owns the host-policy check.
   - **D1.1c** Typed IPC and mutation intent custody.
     - [ ] **D1.1c.1** Qualify the typed read bridge, sender restrictions, navigation and CLI payload parity (V3, V11).
     - [ ] **D1.1c.2** Qualify mutation payloads, native picker handles and intent custody across renderer reload (V6, V11).
   - **D1.1d** Live updates and runner controls.
     - [ ] **D1.1d.1** Qualify bounded polling and per-run watch recovery through disconnect, restart and cursor expiry (V5).
-    - [ ] **D1.1d.2** Wire explicit Stop runner and Start. Verify graceful shutdown, lock release and same-profile attach (V8).
+    - [ ] **D1.1d.2** Wire explicit Stop runner and Start. Verify graceful shutdown, lock release and same-profile attach (V8). When a window remains open after Stop, a refused second Desktop launch must leave the runner stopped until explicit Start.
 - **D1.2** Deliver a runnable Desktop development build for the [Desktop Core journeys](docs/desktop-screen-contract.md#5-acceptance-journeys).
   - [ ] **D1.2a** Build the shared shell, Settings, first-project provisioning and goal-first composer. From an empty profile, register the notes and submit a two-input goal with zero approval prompts (J0–J1).
   - [ ] **D1.2b** Connect Chat, Inbox and run controls. Verify one necessary decision with the same run ID, stale answers, Stop, eligible Retry and recovery without automatic resubmit (J2–J3, J5).
@@ -220,6 +220,6 @@ After D1, X1, live OpenAI acceptance (C5.3), C5.6, headless Wiki and schedules, 
   - [ ] **R1.0a** Agree and qualify consistent backup/restore with exact evidence, credential handling, paused schedules and newer-schema refusal on disposable profiles.
   - [ ] **R1.0b** Build and inspect a portable ZIP with the qualified launcher and WebView2 prerequisite guidance. Verify package contents, version consistency and absence of profile data.
 - **R1.1** Rehearse the extracted release candidate as a standard Windows user.
-  - [ ] **R1.1a** Verify clean launch from another cwd, the shared sibling `data/` root, a first verified result, missing WebView2 and absence of Installed Apps registration, startup entries, Windows service or separate profile.
+  - [ ] **R1.1a** Verify clean launch from another cwd, the shared sibling `data/` root, a first verified result, missing WebView2 and absence of Installed Apps registration, startup entries, Windows service or separate profile. On a disposable Windows host, exercise actual HKCU/HKLM WebView2 policy against the packaged executable and verify typed refusal with no runner start or writes outside the profile.
   - [ ] **R1.1b** Verify binary replacement, backup/restore and rollback across schema versions. Compare exact evidence and diagnostics and confirm restored schedules stay paused.
 - [ ] **R1.2** Record release evidence, green hosted Windows checks for the exact candidate, and license review for redistributed dependencies, fonts and assets. Confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
