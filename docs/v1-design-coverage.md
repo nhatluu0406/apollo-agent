@@ -11,7 +11,7 @@ The [delivery plan](../PLAN.md) tracks implementation and release gates. This ma
 
 ## Screen and workflow map
 
-Routes are names from the HTML reference. D1.0 and later screen contracts assign production routes, fields, error states and exact IDs. Add or extend shared reads in the service and CLI before wiring a native consumer.
+Routes are names from the HTML reference. The [desktop screen contract](desktop-screen-contract.md) assigns the v1.0.0 Desktop Core routes, fields, error states and exact IDs. Later screen contracts do the same for follow-on routes. Add or extend shared reads in the service and CLI before wiring a native consumer.
 
 | Claude surface | Delivery owner and required evidence |
 | --- | --- |
