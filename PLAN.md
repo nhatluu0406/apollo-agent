@@ -86,7 +86,9 @@ Reuse one cloud execution path for scoped input, credentials, timeouts, cancella
 - [ ] **C5.3** The [Windows smoke harness](docs/openai-windows-smoke.md) passed offline acceptance at `6e0399e`, including one TLS replay request and reopening the same receipt, report and both source evidence objects after restart. After owner approval, run the opt-in smoke through the release service and CLI with synthetic inputs. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline. X1 can proceed from C5.2.
 - [ ] **C5.4** Qualify the Gemini cloud API following C5.3. Review the supported endpoint, model, output capabilities and usage semantics for its intended workflow. Verify offline replay, missing credentials, quota failure, Stop and result checks through service and CLI before an approved synthetic smoke.
 - [ ] **C5.5** Qualify the DeepSeek cloud API following C5.3, with its own endpoint, model, output capability and usage review and service/CLI replay. Verify provider failure, budget handling, Stop and result checks before an approved synthetic smoke. Provide the service capability required by M1 if DeepSeek is selected for Manager or Writer.
-- [ ] **C5.6** After D1 and the selected cloud gates, expose the qualified cloud connections alongside CLI agents. Verify connection and model selection, clear missing-credential and unavailable states, selected destination, usage, and exact results shared by Desktop and CLI. Keep credential storage and provider authentication in the service.
+- **C5.6** Expose the qualified OpenAI connection after D1 and C5.3.
+  - [ ] **C5.6a** Qualify service and CLI connection setup, credential custody, model selection and destination/readiness state.
+  - [ ] **C5.6b** Verify native setup and selection, missing credentials, usage and CLI/Desktop parity for the exact attempt and result.
 
 ### C6. Provisioning and execution selection
 
@@ -97,7 +99,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.0 → D1.0a → D1.1–D1.3** define the screen contract against the accepted R0.1 scope, qualify the shared reads, and build and verify Desktop Core on the deterministic workflow.
+1. **D1.1a remediation → D1.1b–D1.1d → D1.2 → D1.3** qualify shutdown, implement Desktop Core and verify the deterministic Windows journeys. D1.0 and D1.0a are accepted. Each nested checkbox is a separate handoff.
 2. **X1.3–X1.5 and C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and expose the OpenAI connection after C5.3. Each UI gate depends on its corresponding adapter acceptance.
 3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
 4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
@@ -135,9 +137,17 @@ After C5.2 and Core cancellation qualification. High risk, sequential. Codex CLI
 - **X1.2** Qualify the Codex CLI Coder profile for scoped Markdown comparison through the Apollo service and CLI.
   - [x] **Offline.** Accepted at `08fcece` with 13 `execution_codex_cli` tests and the `x1_2_codex_headless` journey. Covers executable binding, zero-effect denials, bounded Windows tree teardown, unresolved retry protection, output verification, and exact evidence reopening.
   - [ ] **Live.** Prove required controls on the real Codex build, then run an approved synthetic comparison using the configured account and destination. Production readiness stays blocked while required controls are unverified.
-- [ ] **X1.3** Qualify the Antigravity (`agy`) Researcher profile using the same scoped comparison and Windows acceptance, with its own protocol, sign-in and usage evidence. Verify exact citations for the two pinned inputs.
-- [ ] **X1.4** Qualify the Claude Code Reviewer profile using the same scoped comparison and Windows acceptance, with its own protocol, sign-in and usage evidence. Dedicated role workflows require separate scope and verifiers recorded through R0.1.
-- [ ] **X1.5** Connect Agents, direct selection and usage after D1 and X1.2–X1.4. Verify in WebView2 that each profile shows service-reported availability, uses the selected adapter, exposes actual or explicitly estimated/unknown usage, and reopens the same attempt and evidence as the CLI. Exercise disconnected, not signed in, incompatible and quota-blocked cases.
+- **X1.3** Qualify Antigravity (`agy`) Researcher using the [execution contract](contracts/v1/execution.md).
+  - [ ] **X1.3a** Review protocol, sign-in/account identity, usage signals, supported versions and fail-closed controls.
+  - [ ] **X1.3b** Verify offline Windows service/CLI comparison, zero dispatch on denial, exact citations, bounded Stop and recovery.
+  - [ ] **X1.3c** Verify real CLI controls and complete one approved synthetic run with readiness, usage provenance and exact evidence.
+- **X1.4** Qualify Claude Code Reviewer after X1.3.
+  - [ ] **X1.4a** Review protocol, sign-in/account identity, usage signals, supported versions and fail-closed controls.
+  - [ ] **X1.4b** Verify offline Windows service/CLI comparison, zero dispatch on denial, exact citations, bounded Stop and recovery.
+  - [ ] **X1.4c** Verify real CLI controls and complete one approved synthetic run with readiness, usage provenance and exact evidence.
+- **X1.5** Connect Agents after D1 and X1.2–X1.4.
+  - [ ] **X1.5a** Verify service/CLI readiness and usage data required by the UI, including missing telemetry, sign-in, incompatibility and quota states.
+  - [ ] **X1.5b** Verify native Agents and direct selection for all three qualified adapters. Match the selected adapter, attempt and evidence to CLI and show actual, estimated or unknown usage as recorded.
 
 ### D1. Desktop Core
 
@@ -146,32 +156,48 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 - [x] **D1.0** Accepted the [Desktop Core screen contract](docs/desktop-screen-contract.md) for the deterministic workflow, including exact attempt routes, authority states and native acceptance journeys.
 - [x] **D1.0a** Qualified paged and exact run summaries through the [Core API and CLI](contracts/v1/api-cli.md#operations), including revoked History rows and authorized pending-decision pagination. Windows locked workspace gate passed at `84fd755` (224 tests).
 - **D1.1** Implement the [Desktop bridge and runner lifecycle contract](docs/desktop-bridge-contract.md) in order. The design is reviewed. Implementation and verification remain open.
-  - [ ] **D1.1a** Qualify authenticated runner shutdown through the service and CLI, including instance binding, no automatic resend, lock release and restart. Run G-S and V1–V2 before Desktop integration.
-  - [ ] **D1.1b** Build the portable Tauri shell and per-profile launcher. Verify attach and version mismatch, competing launches, runner survival, and the effective WebView2 data directory from a different working directory and a path with spaces and Vietnamese characters (V4, V7, V9–V10).
-  - [ ] **D1.1c** Qualify typed IPC, native picker and intent custody over the shared client. Verify CLI payload parity, reload and containment (V3, V6, V11).
-  - [ ] **D1.1d** Connect bounded polling, watch recovery and explicit Stop runner. Verify reconnect and cursor recovery, graceful stop, lock release and explicit Start (V5, V8).
-- [ ] **D1.2** Connect the Desktop Core journeys to real service state. Verify zero decisions for two inputs, a shared Chat/Inbox decision when required, Stop, eligible retry, explicit unavailable and recovery states, and exact History/report/evidence links through direct entry, reload and Back. Verify the scoped picker, command palette, sanitized Markdown and scoped links with renderer tests.
-- [ ] **D1.3** Qualify native Windows WebView2 on a disposable profile. Compare CLI and Desktop IDs after disconnect, restart and reattach. Record keyboard and target-specific focus return, Light/Dark at 720/1024/1180/1280 CSS px, EN/VI operational copy and local date/time, native Telex/VNI, contrast and NVDA reading order. Portable bundle acceptance follows in R1.
+  - [ ] **D1.1a** Qualify authenticated runner shutdown via service and CLI (G-S, V1–V2). Candidate `eefc244` passed 229 Windows tests. Close after isolating fixture overrides from release builds and qualifying the machine error and wait contract.
+  - **D1.1b** Portable Tauri shell and launcher.
+    - [ ] **D1.1b.1** Resolve the sibling data root and attach or start the runner. Verify typed startup failures, incompatible versions, competing launches and runner survival from an external cwd and a path with spaces and Vietnamese characters (V4, V7, V10).
+    - [ ] **D1.1b.2** Open the native shell with one Desktop per validated root. Verify the effective WebView2 data directory and conflicting override behavior, including protected WebView state and instance lock (V9–V10).
+  - **D1.1c** Typed IPC and mutation intent custody.
+    - [ ] **D1.1c.1** Qualify the typed read bridge, sender restrictions, navigation and CLI payload parity (V3, V11).
+    - [ ] **D1.1c.2** Qualify mutation payloads, native picker handles and intent custody across renderer reload (V6, V11).
+  - **D1.1d** Live updates and runner controls.
+    - [ ] **D1.1d.1** Qualify bounded polling and per-run watch recovery through disconnect, restart and cursor expiry (V5).
+    - [ ] **D1.1d.2** Wire explicit Stop runner and Start. Verify graceful shutdown, lock release and same-profile attach (V8).
+- **D1.2** Deliver a runnable Desktop development build for the [Desktop Core journeys](docs/desktop-screen-contract.md#5-acceptance-journeys).
+  - [ ] **D1.2a** Build the shared shell, Settings, first-project provisioning and goal-first composer. From an empty profile, register the notes and submit a two-input goal with zero approval prompts (J0–J1).
+  - [ ] **D1.2b** Connect Chat, Inbox and run controls. Verify one necessary decision with the same run ID, stale answers, Stop, eligible Retry and recovery without automatic resubmit (J2–J3, J5).
+  - [ ] **D1.2c** Connect History and exact report/evidence views. Verify sanitized Markdown, citation line targets, direct entry, reload, Back and revocation behavior (J1, J4, J6). Verify scoped search and command palette actions against actual state.
+- **D1.3** Qualify native Windows WebView2 on disposable profiles.
+  - [ ] **D1.3a** Run J0–J6 end to end. Record approval counts, actual versus expected recovery, and exact CLI/Desktop IDs and digests after restart. Compare each in-scope journey against the Claude design using the [Desktop acceptance criteria](docs/v1-design-coverage.md#desktop-acceptance).
+  - [ ] **D1.3b** Verify keyboard and focus return, NVDA reading order, reduced motion, contrast and Light/Dark at 720/1024/1180/1280 CSS px. Verify EN/VI copy, locale-aware dates and native Telex/VNI without premature submit.
 
 ### M1. Manager and delegation
 
 Follow-on after v1.0.0 and X1. High risk. Claude's default proposal is DeepSeek for Manager and Writer. Qualify a bounded delegation path before considering concurrency or fallback.
 
 - [ ] **M1.0** Review the bounded Manager scope with the owner. Draft an executable fixture for one goal with two ordered agent steps, inherited grants, bounded spend, cancellation and one checked outcome with linked receipts. Verify that the proposed plan cannot widen scope or change destination. Record the selected adapter and destination.
-- [ ] **M1.1** After M1.0 approval, qualify the two-step Manager fixture through service and CLI, then one native result journey. Verify that a direct selection preserves the chosen agent, an exception uses one durable decision, and Stop/restart retains parent and child evidence without duplicating effects.
+- [ ] **M1.1** After M1.0 approval, qualify the two-step Manager fixture through service and CLI. Verify direct selection, one durable exception decision and Stop/restart without duplicate effects.
+- [ ] **M1.2** After M1.1, verify one native Manager journey with the shared result, parent/child evidence and visible decision state.
 
 ### F1. Project Files and follow-ups
 
 Follow-on after v1.0.0 and D1.0a. Sequential ownership of scoped file reads and writes. D1 already opens exact run artifacts.
 
-- [ ] **F1.1** Qualify authorized project tree/read and text/Markdown edits through CLI/service with exact revisions, optimistic conflicts, preservation of originals and explicit export destination. Verify a follow-up starts from the chosen revision and creates a new checked output version. Gate native file browsing, editing and follow-up on those tests. Office/PDF and OnlyOffice have separate release decisions.
+- [ ] **F1.1** Qualify authorized project tree/read through service and CLI with exact revision references.
+- [ ] **F1.2** Qualify Markdown edits, optimistic conflicts, preservation of originals and explicit export. Verify a follow-up uses the selected revision and creates a new checked output version.
+- [ ] **F1.3** After the corresponding service gates, qualify native browsing, editing and revision-aware follow-up. Office/PDF and OnlyOffice have separate release decisions.
 
 ### W1. Wiki
 
 After D1 and X1. High risk, sequential wire/migration ownership. Use F1's file contract if general file editing or external reconciliation is selected.
 
 - [ ] **W1.1** Define scoped Markdown ownership, source and evidence retention pins, optimistic external-edit checks and restore semantics.
-- [ ] **W1.2** Qualify CLI/service scoped ingest, query and audit, cross-project denial, conflict detection, protection of user-authored text, restart and restore-as-new. Check that an exact historical topic retains its own citations after edits and restores.
+- **W1.2** Qualify headless Wiki after W1.1.
+  - [ ] **W1.2a** Verify scoped ingest, query and audit through service and CLI, with exact citations and cross-project denial.
+  - [ ] **W1.2b** Verify conflict detection, protection of user-authored edits, restart and restore-as-new. Reopen an old revision with its original citations.
 - [ ] **W1.3** Follow-on. Integrate native Wiki after W1.2 and the Desktop Core gate. Verify exact topic revisions and citations, conflict recovery and restore-as-new in WebView2.
 
 ### S1. Schedules
@@ -179,14 +205,20 @@ After D1 and X1. High risk, sequential wire/migration ownership. Use F1's file c
 After W1. High risk, sequential wire/migration ownership. Qualify a deterministic scheduled goal first, then enable scheduled Wiki audit against the accepted W1.2 operations.
 
 - [ ] **S1.1** Define versioned standing policies and durable occurrences with stable submit keys and unattended decision behavior.
-- [ ] **S1.2** Run fake-clock checks for overlap, DST, missed work, claim/dispatch interruption, unexpected decisions, duplicate ticks, restart, Pause, Stop occurrence and restore-paused.
+- **S1.2** Qualify deterministic scheduling after S1.1.
+  - [ ] **S1.2a** Verify occurrence timing and claims with a fake clock, including overlap, DST, missed work, duplicate ticks and restart during claim/dispatch.
+  - [ ] **S1.2b** Verify unattended authority and lifecycle, including unexpected decisions, Pause, Stop occurrence and restore-paused.
 - [ ] **S1.3** Prove two exact occurrence reports with GUI closed and runner active before enabling native schedules.
 - [ ] **S1.4** Follow-on. Integrate Agenda and Home catch-up after S1.3 and D1. Verify runner status, Pause/Resume versus Stop of an occurrence, missed-run behavior and exact occurrence links in WebView2.
 
 ### R1. Release
 
-After D1, X1, at least one live cloud API and C5.6 acceptance, headless Wiki and schedules, and the [remaining scope decisions](docs/v1-design-coverage.md#remaining-product-decisions). High risk. Deliver one portable ZIP for the selected Windows target with runnable binaries and an explicit launch entry point. First launch initializes the profile in the sibling `data/` directory. Document supported external CLI versions, sign-in prerequisites and cloud connection setup.
+After D1, X1, live OpenAI acceptance (C5.3), C5.6, headless Wiki and schedules, and the [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions). High risk. Deliver one portable ZIP for the selected Windows target with runnable binaries and an explicit launch entry point. First launch initializes the profile in the sibling `data/` directory. Document supported external CLI versions, sign-in prerequisites and cloud connection setup.
 
-- [ ] **R1.0** Build the portable ZIP on the D1.1 launcher and implement consistent profile backup and restore, version mismatch handling and WebView2 prerequisite guidance. Verify history and exact evidence survive backup and restore on disposable profiles, newer schemas are refused without modification, and recovery procedures account for credentials and paused schedules.
-- [ ] **R1.1** Extract to a supported local NTFS folder and launch as a standard user from another working directory. Resolve the sibling `data/` root for CLI, runner and Desktop, including WebView2 data. Register a project and produce the first verified result from a fresh profile. Verify the portable launcher uses an explicit root and creates no Installed Apps registration, Windows service, startup entries or separate Apollo profile. Test the documented WebView2 prerequisite and missing-runtime behavior. Verify binary replacement preserves `data/`, and verify backup/restore and rollback across schema changes, diagnostics and exact evidence. Keep schedules paused during restore.
+- **R1.0** Prepare portable packaging and recovery.
+  - [ ] **R1.0a** Agree and qualify consistent backup/restore with exact evidence, credential handling, paused schedules and newer-schema refusal on disposable profiles.
+  - [ ] **R1.0b** Build and inspect a portable ZIP with the qualified launcher and WebView2 prerequisite guidance. Verify package contents, version consistency and absence of profile data.
+- **R1.1** Rehearse the extracted release candidate as a standard Windows user.
+  - [ ] **R1.1a** Verify clean launch from another cwd, the shared sibling `data/` root, a first verified result, missing WebView2 and absence of Installed Apps registration, startup entries, Windows service or separate profile.
+  - [ ] **R1.1b** Verify binary replacement, backup/restore and rollback across schema versions. Compare exact evidence and diagnostics and confirm restored schedules stay paused.
 - [ ] **R1.2** Record release evidence, green hosted Windows checks for the exact candidate, and license review for redistributed dependencies, fonts and assets. Confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
