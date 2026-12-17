@@ -5,8 +5,8 @@ use apollo_client::connect::ApiClient;
 use apollo_client::profile;
 use apollo_client::watch::WatchItem;
 use apollo_core::wire::{
-    DataEnvelope, DecisionResponse, RegisterProject, RegisterSource, RunState, RunSummaryEnvelope,
-    RunSummaryPageEnvelope, Submit,
+    DataEnvelope, DecisionResponse, ErrorBody, ErrorEnvelopeOuter, RegisterProject, RegisterSource,
+    RunState, RunSummaryEnvelope, RunSummaryPageEnvelope, Submit,
 };
 use clap::{Parser, Subcommand};
 use uuid::Uuid;
@@ -26,6 +26,11 @@ enum Commands {
     Serve,
     Status,
     Capabilities,
+    /// Authenticated runner shutdown with process-handle confirmation.
+    Shutdown {
+        #[arg(long, default_value_t = 30)]
+        timeout_secs: u64,
+    },
     Submit {
         #[arg(long)]
         project: String,
@@ -234,6 +239,9 @@ async fn main() -> ExitCode {
         Commands::Serve => run_serve(cli.data_dir.as_deref()).await,
         Commands::Status => run_status(cli.data_dir.as_deref()).await,
         Commands::Capabilities => run_capabilities(cli.data_dir.as_deref()).await,
+        Commands::Shutdown { timeout_secs } => {
+            run_shutdown(cli.data_dir.as_deref(), timeout_secs).await
+        }
         Commands::Submit {
             project,
             goal,
@@ -432,12 +440,42 @@ async fn connect(
 async fn run_serve(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCode> {
     let root = match profile::resolve_data_root(data_dir) {
         Ok(root) => root,
-        Err(err) => return Ok(map_client_error(&err)),
+        Err(err) => {
+            print_error_envelope(err.code(), &err.message(), err.details().cloned());
+            return Ok(map_client_error(&err));
+        }
     };
     if let Err(err) = apollo_service::serve_foreground(&root).await {
+        let code = service_error_code(&err);
+        print_error_envelope(code, &err.to_string(), None);
         return Ok(map_service_error(&err));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+async fn run_shutdown(
+    data_dir: Option<&std::path::Path>,
+    timeout_secs: u64,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match apollo_client::process::shutdown_runner_with_wait(
+        &client,
+        std::time::Duration::from_secs(timeout_secs),
+    )
+    .await
+    {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => {
+            print_client_error_envelope(&err);
+            Ok(map_client_error(&err))
+        }
+    }
 }
 
 async fn run_status(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCode> {
@@ -982,7 +1020,8 @@ fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
         | "discovery_unreadable"
         | "transport_interrupted"
         | "service_unavailable"
-        | "service_draining" => ExitCode::from(3),
+        | "service_draining"
+        | "shutdown_unconfirmed" => ExitCode::from(3),
         "invalid_credential"
         | "instance_mismatch"
         | "invalid_host"
@@ -1015,8 +1054,37 @@ fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
         | "control_unverified"
         | "usage_cap_reached"
         | "concurrency_limit_reached" => ExitCode::from(5),
-        "internal_error" => ExitCode::from(10),
+        "internal_error" | "shutdown_failed" => ExitCode::from(10),
         _ => ExitCode::from(3),
+    }
+}
+
+fn print_client_error_envelope(err: &apollo_client::ClientError) {
+    print_error_envelope(err.code(), &err.message(), err.details().cloned());
+}
+
+fn print_error_envelope(code: &str, message: &str, details: Option<serde_json::Value>) {
+    let body = ErrorEnvelopeOuter {
+        error: ErrorBody {
+            code: code.into(),
+            message: message.into(),
+            details: details.unwrap_or_else(|| serde_json::json!({})),
+        },
+    };
+    println!(
+        "{}",
+        serde_json::to_string(&body).expect("serialize error envelope")
+    );
+}
+
+fn service_error_code(err: &anyhow::Error) -> &'static str {
+    let text = err.to_string();
+    if text.contains("invalid_request") {
+        "invalid_request"
+    } else if text.contains("profile_locked") {
+        "profile_locked"
+    } else {
+        "service_unavailable"
     }
 }
 

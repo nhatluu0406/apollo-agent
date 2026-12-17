@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use apollo_core::protocol::Range;
 use chrono::{DateTime, Duration, Utc};
-use tokio::sync::Notify;
+use tokio::sync::{oneshot, Notify};
 use uuid::Uuid;
 
 /// Time source abstraction used by the state owner and execution worker for
@@ -62,6 +62,8 @@ pub struct RuntimeState {
     port: Arc<AtomicU16>,
     draining: Arc<AtomicBool>,
     drain_notify: Arc<Notify>,
+    shutdown_notify: Arc<Notify>,
+    shutdown_enabled: Arc<AtomicBool>,
 }
 
 impl RuntimeState {
@@ -81,6 +83,8 @@ impl RuntimeState {
             port: Arc::new(AtomicU16::new(0)),
             draining: Arc::new(AtomicBool::new(false)),
             drain_notify: Arc::new(Notify::new()),
+            shutdown_notify: Arc::new(Notify::new()),
+            shutdown_enabled: Arc::new(AtomicBool::new(true)),
         }
     }
 
@@ -103,5 +107,70 @@ impl RuntimeState {
 
     pub fn drain_notify(&self) -> Arc<Notify> {
         Arc::clone(&self.drain_notify)
+    }
+
+    pub fn shutdown_notify(&self) -> Arc<Notify> {
+        Arc::clone(&self.shutdown_notify)
+    }
+
+    pub fn set_shutdown_enabled(&self, enabled: bool) {
+        self.shutdown_enabled.store(enabled, Ordering::SeqCst);
+    }
+
+    pub fn shutdown_enabled(&self) -> bool {
+        self.shutdown_enabled.load(Ordering::SeqCst)
+    }
+}
+
+/// Latches the first authenticated shutdown request and signals the accept loop.
+#[derive(Clone)]
+pub struct ShutdownController {
+    accepted: Arc<AtomicBool>,
+    accept_tx: Arc<Mutex<Option<oneshot::Sender<()>>>>,
+    notify: Arc<Notify>,
+}
+
+impl ShutdownController {
+    pub fn new(accept_tx: oneshot::Sender<()>, notify: Arc<Notify>) -> Self {
+        Self {
+            accepted: Arc::new(AtomicBool::new(false)),
+            accept_tx: Arc::new(Mutex::new(Some(accept_tx))),
+            notify,
+        }
+    }
+
+    pub fn notify(&self) -> Arc<Notify> {
+        Arc::clone(&self.notify)
+    }
+
+    /// First accepted HTTP shutdown: mark draining and wake serve_foreground.
+    /// Returns `true` when this call is the first accept (`already_draining: false`).
+    /// Caller must invoke [`Self::signal_accept_loop`] after any overlap hold.
+    pub fn accept_http(&self, runtime: &RuntimeState) -> bool {
+        let first = !self.accepted.swap(true, Ordering::SeqCst);
+        if first {
+            runtime.begin_draining();
+            self.notify.notify_waiters();
+        }
+        first
+    }
+
+    /// Foreground / test shutdown path: ensure accept loop stops even without HTTP.
+    pub fn force_signal(&self, runtime: &RuntimeState) {
+        self.accepted.store(true, Ordering::SeqCst);
+        if !runtime.is_draining() {
+            runtime.begin_draining();
+        }
+        self.signal_accept_loop();
+    }
+
+    pub fn signal_accept_loop(&self) {
+        if let Some(tx) = self.accept_tx.lock().expect("shutdown accept_tx").take() {
+            let _ = tx.send(());
+        }
+    }
+
+    pub fn is_accepted(&self) -> bool {
+        self.accepted.load(Ordering::SeqCst)
     }
 }

@@ -19,8 +19,9 @@ use apollo_core::wire::{
     AdmissionEnvelope, Capabilities, CapabilitiesEnvelope, Content, ContentEnvelope,
     DecisionReceiptEnvelope, ErrorBody, ErrorEnvelopeOuter, Event, GrantRevocationEnvelope, Limits,
     ProjectListEnvelope, ProjectRecordEnvelope, ProjectRegistrationEnvelope, RunState,
-    RunSummaryEnvelope, RunSummaryPageEnvelope, ServiceState, SnapshotEnvelope, SourceListEnvelope,
-    SourceRecordEnvelope, SourceRegistrationEnvelope, Status, StatusEnvelope,
+    RunSummaryEnvelope, RunSummaryPageEnvelope, ServiceState, ShutdownAck, ShutdownAckEnvelope,
+    SnapshotEnvelope, SourceListEnvelope, SourceRecordEnvelope, SourceRegistrationEnvelope, Status,
+    StatusEnvelope,
 };
 use apollo_core::SERVICE_VERSION;
 use axum::body::{to_bytes, Body, Bytes};
@@ -36,7 +37,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::execution::ExecutionRuntime;
-use crate::runtime::RuntimeState;
+use crate::runtime::{RuntimeState, ShutdownController};
 use crate::store::{
     RunSummaryListFilter, StateStore, DEFAULT_RUN_SUMMARY_LIMIT, MAX_RUN_SUMMARY_LIMIT,
 };
@@ -100,6 +101,13 @@ pub struct FixtureHooks {
     pub post_stop_counter: Option<Arc<AtomicUsize>>,
     pub post_retry_counter: Option<Arc<AtomicUsize>>,
     pub post_decision_counter: Option<Arc<AtomicUsize>>,
+    pub post_shutdown_counter: Option<Arc<AtomicUsize>>,
+    /// Optional path written with the shutdown request count (cross-process CLI fixtures).
+    pub shutdown_counter_file: Option<std::path::PathBuf>,
+    /// When set, the first shutdown handler waits on this notify before signaling the accept loop.
+    pub shutdown_hold_before_signal: Option<Arc<Notify>>,
+    /// Notified once the first shutdown handler is waiting on `shutdown_hold_before_signal`.
+    pub shutdown_hold_entered: Option<Arc<Notify>>,
     pub mutation_fault: Option<Arc<MutationFaultControl>>,
     /// One-shot fixture hook: when positive, an SSE watch stream closes right after emitting
     /// an event with `seq >= value` (resetting the hook to 0). Not exposed over HTTP.
@@ -114,12 +122,17 @@ pub struct ApiContext {
     pub work_notify: Arc<Notify>,
     pub fixture_hooks: FixtureHooks,
     pub execution: ExecutionRuntime,
+    pub shutdown: Arc<ShutdownController>,
 }
 
 pub fn router(ctx: ApiContext) -> Router {
     Router::new()
         .route("/v1/status", get(status))
         .route("/v1/capabilities", get(capabilities))
+        .route(
+            "/v1/service/shutdown",
+            post(shutdown_service).layer(DefaultBodyLimit::disable()),
+        )
         .route(
             "/v1/tasks",
             post(submit_task).layer(DefaultBodyLimit::disable()),
@@ -224,6 +237,9 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
             features.insert("retry".into(), true);
             features.insert("projects".into(), true);
             features.insert("run_summaries".into(), true);
+            if ctx.runtime.shutdown_enabled() {
+                features.insert("shutdown".into(), true);
+            }
             if execution_negotiated(version) {
                 features.insert("execution_selection".into(), true);
                 features.insert("execution_readiness".into(), true);
@@ -241,6 +257,90 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
         }
         Err(resp) => resp,
     }
+}
+
+async fn shutdown_service(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let _version = match auth_and_version(&ctx, &headers, true) {
+        Ok(version) => version,
+        Err(resp) => return resp,
+    };
+    // Exempt from service_draining: shutdown remains reachable while draining.
+    if !ctx.runtime.shutdown_enabled() {
+        return error_response(
+            StatusCode::CONFLICT,
+            "capability_unavailable",
+            "shutdown is not available",
+            json!({}),
+            false,
+        );
+    }
+    if let Some(counter) = ctx.fixture_hooks.post_shutdown_counter.as_ref() {
+        let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let path = ctx
+            .fixture_hooks
+            .shutdown_counter_file
+            .clone()
+            .unwrap_or_else(|| ctx.data_root.join("runtime").join("shutdown_counter.txt"));
+        if let Err(err) = std::fs::write(&path, n.to_string()) {
+            tracing::warn!(error = %err, path = %path.display(), "shutdown counter write failed");
+        }
+    }
+
+    let body_bytes = match to_bytes(body, MAX_REQUEST_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "request body exceeds max_request_bytes",
+                json!({}),
+                false,
+            );
+        }
+    };
+    if !body_bytes.is_empty() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "shutdown takes no request body",
+            json!({}),
+            false,
+        );
+    }
+
+    let first = ctx.shutdown.accept_http(&ctx.runtime);
+    if first {
+        if let Some(hold) = ctx.fixture_hooks.shutdown_hold_before_signal.as_ref() {
+            let waiting = hold.notified();
+            tokio::pin!(waiting);
+            if let Some(entered) = ctx.fixture_hooks.shutdown_hold_entered.as_ref() {
+                entered.notify_waiters();
+            }
+            waiting.await;
+        }
+        ctx.shutdown.signal_accept_loop();
+    }
+    let data = ShutdownAck {
+        profile_id: ctx.runtime.profile_id,
+        instance_id: ctx.runtime.instance_id,
+        pid: std::process::id(),
+        state: ServiceState::Draining,
+        already_draining: !first,
+        extra: Default::default(),
+    };
+
+    if let Some(fault) = ctx.fixture_hooks.mutation_fault.as_ref() {
+        if fault.take_if_kind(MutationFaultKind::DropAfterCommit) {
+            fault.abort_conn.notify_waiters();
+            return std::future::pending::<Response>().await;
+        }
+    }
+
+    (StatusCode::OK, Json(ShutdownAckEnvelope { data })).into_response()
 }
 
 async fn submit_task(

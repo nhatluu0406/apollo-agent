@@ -169,6 +169,40 @@
       ],
       "additionalProperties": true
     },
+    "ShutdownAck": {
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "instance_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "state": {
+          "enum": [
+            "draining"
+          ]
+        },
+        "already_draining": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "profile_id",
+        "instance_id",
+        "pid",
+        "state",
+        "already_draining"
+      ],
+      "additionalProperties": true
+    },
     "Capabilities": {
       "type": "object",
       "properties": {
@@ -910,6 +944,23 @@
       "properties": {
         "data": {
           "$ref": "#/$defs/Status"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": true,
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "ShutdownAckEnvelope": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/ShutdownAck"
         }
       },
       "required": [

@@ -22,12 +22,13 @@ use crate::api::{router, ApiContext, FixtureHooks};
 use crate::discovery;
 use crate::executor::{spawn_executor, ExecutorConfig};
 use crate::profile::{acquire_session_with_probe, prepare_data_root, ProfileSession};
-use crate::runtime::{Clock, RuntimeState, SystemClock};
+use crate::runtime::{Clock, RuntimeState, ShutdownController, SystemClock};
 use crate::store::StateStore;
 use crate::tls;
 
 pub struct RunningService {
-    shutdown_tx: Option<oneshot::Sender<()>>,
+    shutdown: Arc<ShutdownController>,
+    runtime: RuntimeState,
     join: tokio::task::JoinHandle<Result<()>>,
     executor_shutdown_tx: Option<watch::Sender<bool>>,
     executor_join: Option<tokio::task::JoinHandle<()>>,
@@ -47,10 +48,12 @@ impl RunningService {
         !self.join.is_finished()
     }
 
+    pub fn shutdown_notify(&self) -> Arc<Notify> {
+        self.shutdown.notify()
+    }
+
     pub async fn shutdown(mut self) -> Result<()> {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
-        }
+        self.shutdown.force_signal(&self.runtime);
         if let Some(tx) = self.executor_shutdown_tx.take() {
             let _ = tx.send(true);
             self.work_notify.notify_waiters();
@@ -81,6 +84,10 @@ pub struct ListenerMetrics {
     pub clock: Option<Arc<dyn Clock>>,
     /// Executor configuration (decision TTL and internal test hooks).
     pub executor_config: ExecutorConfig,
+    /// When false, `features.shutdown` is absent and POST shutdown returns capability_unavailable.
+    pub shutdown_enabled: Option<bool>,
+    /// Optional delay inserted after accept-loop shutdown signal before drain (tests).
+    pub shutdown_drain_delay: Option<Duration>,
 }
 
 pub async fn start_service(data_root: &Path) -> Result<RunningService> {
@@ -125,6 +132,19 @@ pub async fn start_service_with_metrics(
         .mutation_fault
         .as_ref()
         .map(|fault| Arc::clone(&fault.abort_conn));
+    if let Some(enabled) = metrics.shutdown_enabled {
+        runtime.set_shutdown_enabled(enabled);
+    }
+    let listener = bind_loopback()?;
+    let port = listener.local_addr()?.port();
+    runtime.set_port(port);
+
+    let acceptor = tls_bundle.acceptor.clone();
+    let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
+    let shutdown = Arc::new(ShutdownController::new(
+        shutdown_tx,
+        runtime.shutdown_notify(),
+    ));
     let app = router(ApiContext {
         runtime: runtime.clone(),
         store: store.clone(),
@@ -132,23 +152,22 @@ pub async fn start_service_with_metrics(
         work_notify: Arc::clone(&work_notify),
         fixture_hooks: metrics.fixture_hooks,
         execution,
+        shutdown: Arc::clone(&shutdown),
     });
-
-    let listener = bind_loopback()?;
-    let port = listener.local_addr()?.port();
-    runtime.set_port(port);
-
-    let acceptor = tls_bundle.acceptor.clone();
-    let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
     let (drain_tx, drain_rx) = watch::channel(false);
     let data_root_for_task = session.data_root.clone();
     let tcp_accept_counter = metrics.tcp_accept_counter;
+    let shutdown_drain_delay = metrics.shutdown_drain_delay;
+    let runtime_for_accept = runtime.clone();
     let join = tokio::spawn(async move {
         let mut connections = JoinSet::new();
         loop {
             tokio::select! {
                 _ = &mut shutdown_rx => {
-                    runtime.begin_draining();
+                    runtime_for_accept.begin_draining();
+                    if let Some(delay) = shutdown_drain_delay {
+                        tokio::time::sleep(delay).await;
+                    }
                     break;
                 }
                 Some(_) = connections.join_next(), if !connections.is_empty() => {}
@@ -244,7 +263,8 @@ pub async fn start_service_with_metrics(
     let profile_id = session.profile_id;
     let stored_root = session.data_root.clone();
     Ok(RunningService {
-        shutdown_tx: Some(shutdown_tx),
+        shutdown,
+        runtime,
         join,
         executor_shutdown_tx: Some(executor_shutdown_tx),
         executor_join: Some(executor_join),
@@ -294,16 +314,69 @@ async fn wait_for_listener(port: u16) -> Result<()> {
     Ok(())
 }
 
+fn fixture_metrics_from_env() -> ListenerMetrics {
+    let mut metrics = ListenerMetrics::default();
+    if std::env::var_os("APOLLO_TEST_DISABLE_SHUTDOWN").is_some() {
+        metrics.shutdown_enabled = Some(false);
+    }
+    if let Ok(raw) = std::env::var("APOLLO_TEST_SHUTDOWN_DRAIN_DELAY_MS") {
+        if let Ok(ms) = raw.parse::<u64>() {
+            metrics.shutdown_drain_delay = Some(Duration::from_millis(ms));
+        }
+    }
+    if std::env::var_os("APOLLO_TEST_SHUTDOWN_DROP_RESPONSE").is_some() {
+        use crate::api::{MutationFaultControl, MutationFaultKind};
+        metrics.fixture_hooks.mutation_fault = Some(Arc::new(MutationFaultControl::new(
+            MutationFaultKind::DropAfterCommit,
+        )));
+        metrics.fixture_hooks.post_shutdown_counter = Some(Arc::new(AtomicUsize::new(0)));
+        let counter_path = std::env::var("APOLLO_TEST_SHUTDOWN_COUNTER_FILE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                std::env::temp_dir().join(format!(
+                    "apollo-shutdown-counter-{}.txt",
+                    std::process::id()
+                ))
+            });
+        // Best-effort seed so the test can discover the path via discovery pid file naming.
+        let _ = std::fs::write(&counter_path, "0");
+        eprintln!(
+            "apollo test fixture: shutdown drop armed counter={}",
+            counter_path.display()
+        );
+        metrics.fixture_hooks.shutdown_counter_file = Some(counter_path);
+    }
+    metrics
+}
+
 pub async fn serve_foreground(data_root: &Path) -> Result<()> {
-    tracing_subscriber::fmt::init();
-    let service = start_service(data_root).await?;
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
+    let service = start_service_with_metrics(data_root, fixture_metrics_from_env()).await?;
     tracing::info!(
         profile = %service.profile_id,
         instance = %service.instance_id,
         port = service.port,
         "apollo serve ready"
     );
-    tokio::signal::ctrl_c().await?;
+    let notify = service.shutdown_notify();
+    let ctrl_c = async {
+        match tokio::signal::ctrl_c().await {
+            Ok(()) => {}
+            Err(err) => {
+                tracing::debug!(
+                    error = %err,
+                    "ctrl_c handler unavailable; waiting for authenticated shutdown"
+                );
+                std::future::pending::<()>().await
+            }
+        }
+    };
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = notify.notified() => {}
+    }
     service.shutdown().await?;
     Ok(())
 }

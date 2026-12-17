@@ -1,6 +1,7 @@
 pub mod connect;
 pub mod crypto;
 pub mod error;
+pub mod process;
 pub mod profile;
 pub mod rediscover;
 pub mod watch;

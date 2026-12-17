@@ -40,6 +40,34 @@
     }
   },
   {
+    "name": "shutdown-ack",
+    "definition": "ShutdownAckEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "profile_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "instance_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+        "pid": 4242,
+        "state": "draining",
+        "already_draining": false
+      }
+    }
+  },
+  {
+    "name": "shutdown-ack-already-draining",
+    "definition": "ShutdownAckEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "profile_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d02",
+        "instance_id": "1b52c08d-a1bf-4828-a14c-7de9a7ba4d04",
+        "pid": 4242,
+        "state": "draining",
+        "already_draining": true
+      }
+    }
+  },
+  {
     "name": "discovery",
     "definition": "Discovery",
     "valid": true,

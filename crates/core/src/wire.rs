@@ -11,6 +11,7 @@ pub struct DataEnvelope<T> {
 
 pub type StatusEnvelope = DataEnvelope<Status>;
 pub type CapabilitiesEnvelope = DataEnvelope<Capabilities>;
+pub type ShutdownAckEnvelope = DataEnvelope<ShutdownAck>;
 pub type AdmissionEnvelope = DataEnvelope<Admission>;
 pub type SnapshotEnvelope = DataEnvelope<Snapshot>;
 pub type DecisionReceiptEnvelope = DataEnvelope<DecisionReceipt>;
@@ -50,6 +51,17 @@ pub struct Status {
 pub enum ServiceState {
     Ready,
     Draining,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ShutdownAck {
+    pub profile_id: Uuid,
+    pub instance_id: Uuid,
+    pub pid: u32,
+    pub state: ServiceState,
+    pub already_draining: bool,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -454,6 +466,10 @@ pub fn round_trip_definition(definition: &str, value: &Value) -> Result<Value, s
             let t: CapabilitiesEnvelope = serde_json::from_value(value.clone())?;
             round(serde_json::to_value(t)?)
         }
+        "ShutdownAckEnvelope" => {
+            let t: ShutdownAckEnvelope = serde_json::from_value(value.clone())?;
+            round(serde_json::to_value(t)?)
+        }
         "Discovery" => {
             let t: Discovery = serde_json::from_value(value.clone())?;
             round(serde_json::to_value(t)?)
@@ -556,6 +572,9 @@ pub fn try_parse_definition(definition: &str, value: &Value) -> Result<(), serde
         }
         "CapabilitiesEnvelope" => {
             let _: CapabilitiesEnvelope = serde_json::from_value(value.clone())?;
+        }
+        "ShutdownAckEnvelope" => {
+            let _: ShutdownAckEnvelope = serde_json::from_value(value.clone())?;
         }
         "Discovery" => {
             let _: Discovery = serde_json::from_value(value.clone())?;

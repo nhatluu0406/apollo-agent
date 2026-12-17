@@ -102,6 +102,8 @@ Only one `apollo serve` instance may own a profile at a time. `apollo serve` exe
 
 Clean shutdown (order): mark draining → stop accepting and drain in-flight → remove discovery → close listener → close SQLite → release owner lock.
 
+The authenticated trigger for that order is `POST /v1/service/shutdown` (`apollo shutdown`). The first accepted request marks draining, signals the instance-local shutdown latch, and returns `ShutdownAck` before drain completes. `serve_foreground` then runs the same `RunningService::shutdown` path used for console stop when available. Shutdown is exempt from the `service_draining` mutation gate and does not use `Idempotency-Key`.
+
 Crash: the OS releases the owner lock; the next start acquires the lock and publishes fresh discovery, superseding stale files.
 
 ## Protected discovery

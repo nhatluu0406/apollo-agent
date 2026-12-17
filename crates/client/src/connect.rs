@@ -6,8 +6,8 @@ use apollo_core::wire::{
     AdmissionEnvelope, CapabilitiesEnvelope, ContentEnvelope, DecisionReceiptEnvelope,
     DecisionResponse, Discovery, GrantRevocationEnvelope, ProjectListEnvelope,
     ProjectRecordEnvelope, ProjectRegistrationEnvelope, RegisterProject, RegisterSource, RunState,
-    RunSummaryEnvelope, RunSummaryPageEnvelope, Snapshot, SnapshotEnvelope, SourceListEnvelope,
-    SourceRecordEnvelope, SourceRegistrationEnvelope, StatusEnvelope, Submit,
+    RunSummaryEnvelope, RunSummaryPageEnvelope, ShutdownAckEnvelope, Snapshot, SnapshotEnvelope,
+    SourceListEnvelope, SourceRecordEnvelope, SourceRegistrationEnvelope, StatusEnvelope, Submit,
 };
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
 use uuid::Uuid;
@@ -80,6 +80,21 @@ impl ApiClient {
         let discovery = self.state.lock().unwrap().discovery.clone();
         Self::verify_status_ids(&discovery, &status)?;
         Ok(status)
+    }
+
+    /// Requests authenticated runner shutdown via `POST /v1/service/shutdown`.
+    ///
+    /// Uses the mutation path: on transport loss, performs at most one same-profile rediscovery,
+    /// never automatically resends, and returns `transport_interrupted`.
+    pub async fn shutdown(&self) -> Result<ShutdownAckEnvelope, ClientError> {
+        let state = self.state.lock().unwrap().clone_state();
+        match post_empty_with_state(&state, "/v1/service/shutdown", None).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     pub async fn capabilities(
