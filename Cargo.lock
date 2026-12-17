@@ -151,6 +151,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "apollo-desktop"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "apollo-client",
+ "apollo-core",
+ "apollo-service",
+ "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "uuid",
+ "windows",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "apollo-service"
 version = "1.0.0"
 dependencies = [
