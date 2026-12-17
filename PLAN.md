@@ -99,7 +99,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.1b.1 → remaining D1.1 steps → D1.2 → D1.3** implement Desktop Core and verify the deterministic Windows journeys. D1.0 through D1.1a, including CLI test cleanup, are accepted. Each nested checkbox is a separate handoff.
+1. **D1.1b.2 → remaining D1.1 steps → D1.2 → D1.3** implement Desktop Core and verify the deterministic Windows journeys. D1.0 through D1.1b.1, including CLI test cleanup, are accepted. Each nested checkbox is a separate handoff.
 2. **X1.3–X1.5 and C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and expose the OpenAI connection after C5.3. Each UI gate depends on its corresponding adapter acceptance.
 3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
 4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
@@ -159,7 +159,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
   - [x] **D1.1a** Qualified authenticated runner shutdown via service and CLI at `c084d78` (235 Windows workspace tests). The pinned-transport regression observed zero shutdown POSTs to the replacement instance after rediscovery.
   - [x] **D1.1a cleanup** Accepted four CLI integration-target renames at `13e0002`. Cargo discovered all four targets and the Windows suites passed 12 tests.
   - **D1.1b** Portable Tauri shell and launcher.
-    - [ ] **D1.1b.1** Resolve the sibling data root and attach or start the runner. Verify typed startup failures, incompatible versions, competing runner starts and runner survival after launcher exit from an external cwd and a path with spaces and Vietnamese characters (V4 and launcher portions of V7/V10).
+    - [x] **D1.1b.1** Accepted the portable runner launcher at `6e7fdf4`. The Windows handoff recorded 25 Desktop tests, 8 shutdown tests and the locked workspace gate. V4 proved incompatible attach without spawn or mutation. Launcher V7/V10 covered detached survival and competing starts.
     - [ ] **D1.1b.2** Open the native shell with one Desktop per validated root. Verify runner survival after window close, the effective WebView2 data directory and conflicting override behavior, including protected WebView state and instance lock (native V7, V9–V10).
   - **D1.1c** Typed IPC and mutation intent custody.
     - [ ] **D1.1c.1** Qualify the typed read bridge, sender restrictions, navigation and CLI payload parity (V3, V11).
