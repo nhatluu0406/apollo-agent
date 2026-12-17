@@ -457,13 +457,23 @@ async fn run_shutdown(
     data_dir: Option<&std::path::Path>,
     timeout_secs: u64,
 ) -> anyhow::Result<ExitCode> {
-    let (_root, client) = match connect(data_dir).await {
-        Ok(v) => v,
-        Err(code) => return Ok(code),
+    let root = match profile::resolve_data_root(data_dir) {
+        Ok(root) => root,
+        Err(err) => {
+            print_error_envelope(err.code(), &err.message(), err.details().cloned());
+            return Ok(exit_code_for_client_error(&err));
+        }
+    };
+    let client = match ApiClient::connect(&root).await {
+        Ok(client) => client,
+        Err(err) => {
+            print_client_error_envelope(&err);
+            return Ok(exit_code_for_client_error(&err));
+        }
     };
     match apollo_client::process::shutdown_runner_with_wait(
         &client,
-        std::time::Duration::from_secs(timeout_secs),
+        apollo_client::process::shutdown_wait_duration(timeout_secs),
     )
     .await
     {
@@ -1007,8 +1017,7 @@ fn wait_exit_code(state: &RunState) -> ExitCode {
     }
 }
 
-fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
-    eprintln!("{}: {}", err.code(), redact(&err.message()));
+fn exit_code_for_client_error(err: &apollo_client::ClientError) -> ExitCode {
     match err.code() {
         "invalid_request" | "invalid_cursor" => ExitCode::from(2),
         "profile_locked"
@@ -1057,6 +1066,11 @@ fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
         "internal_error" | "shutdown_failed" => ExitCode::from(10),
         _ => ExitCode::from(3),
     }
+}
+
+fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
+    eprintln!("{}: {}", err.code(), redact(&err.message()));
+    exit_code_for_client_error(err)
 }
 
 fn print_client_error_envelope(err: &apollo_client::ClientError) {

@@ -159,95 +159,90 @@ async fn runner_shutdown_cli_gate() {
     let _ = serve2.wait_exit(Duration::from_secs(30));
     clear_discovery(&root);
 
-    // No live runner → exit 3.
+    // No live runner → exit 3 with stdout error envelope.
     let no_runner = apollo_cli(&root, &["shutdown"]).await;
     assert_eq!(
         no_runner.status.code(),
         Some(3),
-        "stderr={}",
-        String::from_utf8_lossy(&no_runner.stderr)
-    );
-
-    // Dropped response: transport_interrupted, exactly one request, then status resolves.
-    let serve3 = ForegroundServe::spawn_with_env_after(
-        &root,
-        &unrelated_cwd,
-        &[("APOLLO_TEST_SHUTDOWN_DROP_RESPONSE", "1")],
-        Some(disc2.instance_id),
-    );
-    let disc3 = profile::read_discovery(&root).expect("disc3");
-    let counter_file =
-        std::env::temp_dir().join(format!("apollo-shutdown-counter-{}.txt", disc3.pid));
-    assert!(
-        counter_file.exists(),
-        "fixture did not seed counter at {}",
-        counter_file.display()
-    );
-    let dropped = apollo_cli(&root, &["shutdown"]).await;
-    assert_eq!(
-        dropped.status.code(),
-        Some(3),
         "stderr={} stdout={}",
-        String::from_utf8_lossy(&dropped.stderr),
-        String::from_utf8_lossy(&dropped.stdout)
+        String::from_utf8_lossy(&no_runner.stderr),
+        String::from_utf8_lossy(&no_runner.stdout)
     );
-    let dropped_txt = format!(
-        "{}{}",
-        String::from_utf8_lossy(&dropped.stdout),
-        String::from_utf8_lossy(&dropped.stderr)
-    );
-    assert!(
-        dropped_txt.contains("transport_interrupted"),
-        "expected transport_interrupted, got {dropped_txt}"
-    );
-    // Poll briefly: handler writes the counter before dropping the response.
-    let mut count = String::new();
-    let poll_deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < poll_deadline {
-        count = std::fs::read_to_string(&counter_file).unwrap_or_default();
-        if count.trim() == "1" {
+    let no_runner_json: serde_json::Value =
+        serde_json::from_slice(&no_runner.stdout).expect("no runner stdout envelope");
+    assert_eq!(no_runner_json["error"]["code"], "discovery_unreadable");
+
+    let bad_root = dir.path().join("chưa-có-root").join("data");
+    let bad = apollo_cli(&bad_root, &["shutdown"]).await;
+    assert_eq!(bad.status.code(), Some(3), "{bad:?}");
+    let bad_json: serde_json::Value =
+        serde_json::from_slice(&bad.stdout).expect("invalid root stdout envelope");
+    assert!(bad_json.get("error").is_some());
+}
+
+/// Release `apollo serve` must not arm shutdown test fixtures from environment variables.
+#[test]
+fn release_serve_ignores_shutdown_test_fixture_env() {
+    use std::process::Command;
+
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..");
+    let release_apollo = workspace.join("target").join("release").join("apollo.exe");
+    let build = Command::new("cargo")
+        .current_dir(&workspace)
+        .args([
+            "build",
+            "--locked",
+            "--release",
+            "-p",
+            "apollo-cli",
+            "--bin",
+            "apollo",
+        ])
+        .status()
+        .expect("cargo build --release");
+    assert!(build.success(), "release build failed");
+
+    let dir = tempfile::tempdir().expect("tmpdir");
+    let root = dir.path().join("data");
+    let counter = std::env::temp_dir().join("apollo-shutdown-counter-release-probe.txt");
+    let _ = std::fs::remove_file(&counter);
+
+    let mut child = Command::new(&release_apollo)
+        .args(["serve", "--data-dir"])
+        .arg(&root)
+        .env("APOLLO_TEST_SHUTDOWN_DROP_RESPONSE", "1")
+        .env("APOLLO_TEST_SHUTDOWN_COUNTER_FILE", &counter)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn release serve");
+
+    let discovery = root.join("runtime").join("endpoint.json");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        if discovery.exists() {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(count.trim(), "1", "exactly one shutdown request observed");
-
-    // Status may observe draining while the process finishes, or fail once discovery is gone.
-    let observe = apollo_cli(&root, &["status"]).await;
     assert!(
-        observe.status.code() == Some(0) || observe.status.code() == Some(3),
-        "status after drop should resolve drain/gone, got {:?}",
-        observe.status.code()
+        discovery.exists(),
+        "release serve did not publish discovery"
     );
-    if observe.status.code() == Some(0) {
-        let st: serde_json::Value = serde_json::from_slice(&observe.stdout).unwrap();
-        assert_eq!(st["data"]["state"], "draining");
-    }
-    let _ = serve3.wait_exit(Duration::from_secs(30));
 
-    // --timeout-secs 0 on delayed drain → shutdown_unconfirmed.
-    let serve4 = ForegroundServe::spawn_with_env_after(
-        &root,
-        &unrelated_cwd,
-        &[("APOLLO_TEST_SHUTDOWN_DRAIN_DELAY_MS", "5000")],
-        Some(disc3.instance_id),
-    );
-    let unconfirmed = apollo_cli(&root, &["shutdown", "--timeout-secs", "0"]).await;
-    assert_eq!(
-        unconfirmed.status.code(),
-        Some(3),
-        "stderr={} stdout={}",
-        String::from_utf8_lossy(&unconfirmed.stderr),
-        String::from_utf8_lossy(&unconfirmed.stdout)
-    );
-    let unc_txt = format!(
-        "{}{}",
-        String::from_utf8_lossy(&unconfirmed.stdout),
-        String::from_utf8_lossy(&unconfirmed.stderr)
-    );
     assert!(
-        unc_txt.contains("shutdown_unconfirmed"),
-        "expected shutdown_unconfirmed, got {unc_txt}"
+        !counter.exists(),
+        "release serve must not write shutdown test counter file"
     );
-    let _ = serve4.wait_exit(Duration::from_secs(30));
+    let _ = child.kill();
+    let status = child.wait().expect("wait release serve");
+    let stderr = child.stderr.take().expect("stderr");
+    let err_text = std::io::read_to_string(stderr).unwrap_or_default();
+    assert!(
+        !err_text.contains("apollo test fixture"),
+        "release serve stderr leaked test fixture: {err_text}"
+    );
+    let _ = status;
 }

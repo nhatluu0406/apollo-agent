@@ -337,3 +337,26 @@ async fn shutdown_foreground_latch_survives_accept_before_wait() {
     assert!(*fg.borrow_and_update());
     shutdown_with_deadline(svc).await;
 }
+
+#[tokio::test]
+async fn shutdown_timeout_zero_with_delayed_drain_returns_unconfirmed() {
+    let (_tmp, root) = test_profile_dir("shutdown-delay");
+    let svc = start_service_with_metrics(
+        &root,
+        ListenerMetrics {
+            shutdown_drain_delay: Some(Duration::from_secs(5)),
+            ..ListenerMetrics::default()
+        },
+    )
+    .await
+    .expect("start");
+    let client = ApiClient::connect(&root).await.expect("connect");
+    let err = apollo_client::process::shutdown_runner_with_wait(
+        &client,
+        apollo_client::process::shutdown_wait_duration(0),
+    )
+    .await
+    .expect_err("immediate wait on slow drain");
+    assert_eq!(err.code(), "shutdown_unconfirmed");
+    shutdown_with_deadline(svc).await;
+}

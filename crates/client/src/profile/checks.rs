@@ -121,7 +121,8 @@ pub mod win {
 
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{
-        CloseHandle, LocalFree, ERROR_ALREADY_EXISTS, ERROR_SHARING_VIOLATION, HANDLE, HLOCAL,
+        CloseHandle, LocalFree, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
+        ERROR_SHARING_VIOLATION, HANDLE, HLOCAL,
     };
     use windows::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -208,14 +209,30 @@ pub mod win {
     }
 
     pub fn open_directory_reparse_aware(path: &Path) -> Result<HANDLE, ClientError> {
-        open_path(path, true)
+        open_path(path, true, None)
     }
 
     pub fn open_file_read_validate(path: &Path) -> Result<HANDLE, ClientError> {
-        open_path(path, false)
+        open_path(path, false, None)
     }
 
-    fn open_path(path: &Path, directory: bool) -> Result<HANDLE, ClientError> {
+    pub fn open_file_read_validate_or_missing(
+        path: &Path,
+        missing_code: &'static str,
+    ) -> Result<HANDLE, ClientError> {
+        open_path(path, false, Some(missing_code))
+    }
+
+    fn win32_file_not_found(err: &windows::core::Error) -> bool {
+        err.code() == ERROR_FILE_NOT_FOUND.to_hresult()
+            || err.code() == ERROR_PATH_NOT_FOUND.to_hresult()
+    }
+
+    fn open_path(
+        path: &Path,
+        directory: bool,
+        missing_code: Option<&'static str>,
+    ) -> Result<HANDLE, ClientError> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         unsafe {
             CreateFileW(
@@ -231,7 +248,16 @@ pub mod win {
                 } | FILE_FLAG_OPEN_REPARSE_POINT,
                 None,
             )
-            .map_err(|e| ClientError::api("profile_acl_unsafe", format!("open failed: {e}")))
+            .map_err(|e| {
+                if !directory {
+                    if let Some(code) = missing_code {
+                        if win32_file_not_found(&e) {
+                            return ClientError::api(code, format!("open failed: {e}"));
+                        }
+                    }
+                }
+                ClientError::api("profile_acl_unsafe", format!("open failed: {e}"))
+            })
         }
     }
 

@@ -39,7 +39,10 @@ pub fn read_discovery(data_root: &Path) -> Result<Discovery, ClientError> {
     let runtime = data_root.join("runtime");
     validate_profile_root(&runtime)?;
     #[cfg(windows)]
-    let bytes = read_file_on_opened_handle(&data_root.join("runtime").join("endpoint.json"))?;
+    let bytes = read_file_on_opened_handle(
+        &data_root.join("runtime").join("endpoint.json"),
+        "discovery_unreadable",
+    )?;
     #[cfg(not(windows))]
     let bytes = std::fs::read(data_root.join("runtime").join("endpoint.json"))
         .map_err(|e| ClientError::api("discovery_unreadable", e.to_string()))?;
@@ -66,7 +69,7 @@ fn validate_discovery_profile_identity(
         ));
     }
     #[cfg(windows)]
-    let bytes = read_file_on_opened_handle(&profile_path)?;
+    let bytes = read_file_on_opened_handle(&profile_path, "profile_identity_missing")?;
     #[cfg(not(windows))]
     let bytes = std::fs::read(&profile_path)
         .map_err(|e| ClientError::api("profile_identity_missing", e.to_string()))?;
@@ -101,12 +104,15 @@ pub fn validate_discovery_tuple(discovery: &Discovery) -> Result<(), ClientError
 }
 
 #[cfg(windows)]
-fn read_file_on_opened_handle(path: &Path) -> Result<Vec<u8>, ClientError> {
+fn read_file_on_opened_handle(
+    path: &Path,
+    missing_code: &'static str,
+) -> Result<Vec<u8>, ClientError> {
     use checks::win::{
-        open_file_read_validate, verify_owner_and_dacl, verify_regular_file, HandleGuard,
+        open_file_read_validate_or_missing, verify_owner_and_dacl, verify_regular_file, HandleGuard,
     };
 
-    let handle = open_file_read_validate(path)?;
+    let handle = open_file_read_validate_or_missing(path, missing_code)?;
     let _g = HandleGuard(handle);
     verify_regular_file(handle)?;
     verify_owner_and_dacl(handle)?;

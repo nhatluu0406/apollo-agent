@@ -319,7 +319,9 @@ async fn wait_for_listener(port: u16) -> Result<()> {
     Ok(())
 }
 
-fn fixture_metrics_from_env() -> ListenerMetrics {
+/// Test-only listener metrics wired from explicit harness env (never used by `serve_foreground`).
+#[doc(hidden)]
+pub fn test_fixture_metrics_from_env() -> ListenerMetrics {
     let mut metrics = ListenerMetrics::default();
     if std::env::var_os("APOLLO_TEST_DISABLE_SHUTDOWN").is_some() {
         metrics.shutdown_enabled = Some(false);
@@ -358,7 +360,7 @@ pub async fn serve_foreground(data_root: &Path) -> Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .init();
-    let service = start_service_with_metrics(data_root, fixture_metrics_from_env()).await?;
+    let service = start_service_with_metrics(data_root, ListenerMetrics::default()).await?;
     let mut shutdown_req = service.shutdown_foreground();
     tracing::info!(
         profile = %service.profile_id,

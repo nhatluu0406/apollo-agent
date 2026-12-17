@@ -2,7 +2,73 @@
 
 use std::time::Duration;
 
+use apollo_core::wire::{Discovery, ServiceState, ShutdownAckEnvelope};
+use uuid::Uuid;
+
+use crate::connect::ApiClient;
 use crate::error::ClientError;
+
+/// Discovery snapshot pinned when the process handle opens (before POST).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShutdownAttachment {
+    pub profile_id: Uuid,
+    pub instance_id: Uuid,
+    pub pid: u32,
+}
+
+impl ShutdownAttachment {
+    pub fn from_discovery(discovery: &Discovery) -> Self {
+        Self {
+            profile_id: discovery.profile_id,
+            instance_id: discovery.instance_id,
+            pid: discovery.pid,
+        }
+    }
+}
+
+/// Bounded CLI `--timeout-secs` conversion (`0` means an immediate wait poll).
+pub fn shutdown_wait_duration(timeout_secs: u64) -> Duration {
+    const MAX_SECS: u64 = 86_400;
+    Duration::from_secs(timeout_secs.min(MAX_SECS))
+}
+
+/// Confirms the ack matches the handle opened for the same authenticated attachment.
+pub fn verify_shutdown_ack(
+    attachment: &ShutdownAttachment,
+    ack: &ShutdownAckEnvelope,
+) -> Result<(), ClientError> {
+    if ack.data.profile_id != attachment.profile_id {
+        return Err(ClientError::api_with_details(
+            "instance_mismatch",
+            "shutdown ack profile_id did not match discovery",
+            serde_json::json!({
+                "profile_id": ack.data.profile_id,
+                "instance_id": ack.data.instance_id,
+                "pid": ack.data.pid,
+            }),
+        ));
+    }
+    if ack.data.instance_id != attachment.instance_id || ack.data.pid != attachment.pid {
+        return Err(ClientError::api_with_details(
+            "instance_mismatch",
+            "shutdown ack did not match discovery instance/pid",
+            serde_json::json!({
+                "instance_id": ack.data.instance_id,
+                "pid": ack.data.pid,
+            }),
+        ));
+    }
+    if ack.data.state != ServiceState::Draining {
+        return Err(ClientError::api_with_details(
+            "invalid_request",
+            "shutdown ack state was not draining",
+            serde_json::json!({
+                "state": "draining",
+            }),
+        ));
+    }
+    Ok(())
+}
 
 #[cfg(windows)]
 mod win {
@@ -113,31 +179,15 @@ pub fn wait_process_exit(
     ))
 }
 
-use apollo_core::wire::ShutdownAckEnvelope;
-
-use crate::connect::ApiClient;
-
 /// Opens the discovery PID handle, POSTs shutdown, then waits for process exit.
 pub async fn shutdown_runner_with_wait(
     client: &ApiClient,
     timeout: Duration,
 ) -> Result<ShutdownAckEnvelope, ClientError> {
-    let discovery = client.discovery();
-    let handle = open_process_for_shutdown(discovery.pid)?;
-    let ack = match client.shutdown().await {
-        Ok(ack) => ack,
-        Err(err) => return Err(err),
-    };
-    if ack.data.instance_id != discovery.instance_id || ack.data.pid != discovery.pid {
-        return Err(ClientError::api_with_details(
-            "instance_mismatch",
-            "shutdown ack did not match discovery instance/pid",
-            serde_json::json!({
-                "instance_id": ack.data.instance_id,
-                "pid": ack.data.pid,
-            }),
-        ));
-    }
+    let attachment = ShutdownAttachment::from_discovery(&client.discovery());
+    let handle = open_process_for_shutdown(attachment.pid)?;
+    let ack = client.shutdown().await?;
+    verify_shutdown_ack(&attachment, &ack)?;
     match wait_process_exit(&handle, timeout)? {
         WaitOutcome::Exited { code: 0 } => Ok(ack),
         WaitOutcome::Exited { code } => Err(ClientError::api_with_details(
@@ -157,5 +207,64 @@ pub async fn shutdown_runner_with_wait(
                 "pid": ack.data.pid,
             }),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apollo_core::wire::ShutdownAck;
+    use uuid::Uuid;
+
+    #[test]
+    fn shutdown_wait_duration_zero_is_immediate() {
+        assert_eq!(shutdown_wait_duration(0), Duration::from_secs(0));
+        assert_eq!(shutdown_wait_duration(30), Duration::from_secs(30));
+        assert_eq!(
+            shutdown_wait_duration(u64::MAX),
+            Duration::from_secs(86_400)
+        );
+    }
+
+    #[test]
+    fn verify_shutdown_ack_rejects_mismatched_instance() {
+        let attachment = ShutdownAttachment {
+            profile_id: Uuid::new_v4(),
+            instance_id: Uuid::new_v4(),
+            pid: 4242,
+        };
+        let ack = ShutdownAckEnvelope {
+            data: ShutdownAck {
+                profile_id: attachment.profile_id,
+                instance_id: Uuid::new_v4(),
+                pid: attachment.pid,
+                state: ServiceState::Draining,
+                already_draining: false,
+                extra: Default::default(),
+            },
+        };
+        let err = verify_shutdown_ack(&attachment, &ack).unwrap_err();
+        assert_eq!(err.code(), "instance_mismatch");
+    }
+
+    #[test]
+    fn verify_shutdown_ack_requires_draining_state() {
+        let attachment = ShutdownAttachment {
+            profile_id: Uuid::new_v4(),
+            instance_id: Uuid::new_v4(),
+            pid: 4242,
+        };
+        let ack = ShutdownAckEnvelope {
+            data: ShutdownAck {
+                profile_id: attachment.profile_id,
+                instance_id: attachment.instance_id,
+                pid: attachment.pid,
+                state: ServiceState::Ready,
+                already_draining: false,
+                extra: Default::default(),
+            },
+        };
+        let err = verify_shutdown_ack(&attachment, &ack).unwrap_err();
+        assert_eq!(err.code(), "invalid_request");
     }
 }
