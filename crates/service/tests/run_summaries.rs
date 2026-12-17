@@ -358,6 +358,16 @@ async fn filters_state_task_pending_terminal() {
         .iter()
         .all(|i| { matches!(i.state, RunState::Queued | RunState::Succeeded) }));
 
+    let by_repeated = client
+        .list_run_summaries("state=queued&state=succeeded")
+        .await
+        .expect("repeated state params")
+        .data;
+    assert!(by_repeated
+        .items
+        .iter()
+        .all(|i| { matches!(i.state, RunState::Queued | RunState::Succeeded) }));
+
     let by_task = client
         .list_run_summaries(&format!("task_id={}", queued.task_id))
         .await
@@ -406,6 +416,19 @@ async fn filters_state_task_pending_terminal() {
         .expect("summary after resolve");
     assert_eq!(after.state, RunState::Running);
     assert!(after.pending_decision.is_none());
+
+    let exe = build_apollo_cli();
+    let cli_multi = apollo(
+        &exe,
+        &root,
+        &["run", "list", "--state", "queued", "--state", "succeeded"],
+    )
+    .await;
+    assert!(
+        cli_multi.status.success(),
+        "cli multi state: {}",
+        String::from_utf8_lossy(&cli_multi.stderr)
+    );
 
     let _ = DEFAULT_RUN_SUMMARY_LIMIT;
     shutdown_with_deadline(svc).await;

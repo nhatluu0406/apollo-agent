@@ -345,46 +345,18 @@ async fn submit_task(
     (StatusCode::OK, Json(AdmissionEnvelope { data: admission })).into_response()
 }
 
-fn deserialize_state_filter<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    struct StateFilterVisitor;
-
-    impl<'de> serde::de::Visitor<'de> for StateFilterVisitor {
-        type Value = Vec<String>;
-
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("a state string, comma-separated states, or repeated state params")
-        }
-
-        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
-            Ok(vec![v.to_string()])
-        }
-
-        fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
-            Ok(vec![v])
-        }
-
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut seq: A,
-        ) -> Result<Self::Value, A::Error> {
-            let mut out = Vec::new();
-            while let Some(item) = seq.next_element::<String>()? {
-                out.push(item);
-            }
-            Ok(out)
-        }
-    }
-
-    deserializer.deserialize_any(StateFilterVisitor)
+fn collect_query_param_values(query: Option<&str>, key: &str) -> Vec<String> {
+    let Some(raw) = query else {
+        return Vec::new();
+    };
+    url::form_urlencoded::parse(raw.as_bytes())
+        .filter(|(k, _)| k == key)
+        .map(|(_, v)| v.into_owned())
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
 struct ListRunSummariesQuery {
-    #[serde(default, deserialize_with = "deserialize_state_filter")]
-    state: Vec<String>,
     task_id: Option<Uuid>,
     pending_decisions: Option<bool>,
     terminal_only: Option<bool>,
@@ -420,6 +392,7 @@ fn parse_state_filters(raw: &[String]) -> Result<Vec<RunState>, Response> {
 async fn list_run_summaries(
     State(ctx): State<Arc<ApiContext>>,
     headers: HeaderMap,
+    uri: Uri,
     Query(query): Query<ListRunSummariesQuery>,
 ) -> Response {
     let _version = match auth_and_version(&ctx, &headers, true) {
@@ -435,7 +408,8 @@ async fn list_run_summaries(
             false,
         );
     }
-    let states = match parse_state_filters(&query.state) {
+    let state_raw = collect_query_param_values(uri.query(), "state");
+    let states = match parse_state_filters(&state_raw) {
         Ok(v) => v,
         Err(resp) => return resp,
     };

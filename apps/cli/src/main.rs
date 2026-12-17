@@ -772,14 +772,20 @@ async fn run_run_list(
         Err(code) => return Ok(code),
     };
     let mut parts = Vec::new();
+    let mut state_tokens = Vec::new();
     for state in states {
         for token in state.split(',') {
             let token = token.trim();
-            if token.is_empty() {
-                continue;
+            if !token.is_empty() {
+                state_tokens.push(token.to_string());
             }
-            parts.push(format!("state={}", urlencoding_encode(token)));
         }
+    }
+    if !state_tokens.is_empty() {
+        parts.push(format!(
+            "state={}",
+            urlencoding_encode(&state_tokens.join(","))
+        ));
     }
     if let Some(task_id) = task_id {
         parts.push(format!("task_id={task_id}"));
