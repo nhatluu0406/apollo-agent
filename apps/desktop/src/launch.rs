@@ -84,11 +84,20 @@ pub async fn launch(options: LaunchOptions) -> Result<LaunchResult, LaunchError>
         // L5 — at most once
         let (mut child, spawn_outcome) = spawn_runner(&bundle.runner, &profile_root)?;
         warnings.extend(spawn_outcome.warnings.iter().copied());
-        runner_owned = spawn_outcome.runner_owned_by_desktop;
+        let spawned_pid = child.pid;
         observation = wait_for_attach_after_spawn(&profile_root, &mut child).await?;
         if observation.state == AttachState::Attached {
-            runner = Some(child);
+            runner_owned = observation
+                .generation
+                .as_ref()
+                .is_some_and(|gen| gen.runner_pid == spawned_pid);
+            if runner_owned {
+                runner = Some(child);
+            } else {
+                child.detach();
+            }
         } else {
+            runner_owned = false;
             // Child may have exited (profile_locked path keeps polling without a live child).
             child.detach();
         }

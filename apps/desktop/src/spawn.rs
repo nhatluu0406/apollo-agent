@@ -148,6 +148,7 @@ pub async fn wait_for_attach_after_spawn(
     let mut saw_profile_locked = false;
     let mut child_exit_code: Option<String> = None;
     let mut child_exit_message = String::new();
+    let mut child_exit_handled = false;
 
     loop {
         // Prefer attach whenever discovery names a live instance.
@@ -169,30 +170,34 @@ pub async fn wait_for_attach_after_spawn(
             return Ok(obs);
         }
 
-        match runner.try_wait() {
-            Ok(Some(_status)) => {
-                let envelope = read_child_stdout(runner);
-                let (code, message) = envelope.unwrap_or_else(|| {
-                    (
-                        "runner_start_failed".into(),
-                        "runner exited before becoming ready".into(),
-                    )
-                });
-                if code == "profile_locked" {
-                    saw_profile_locked = true;
-                    child_exit_code = Some(code);
-                    child_exit_message = message;
-                    // Continue polling for the winning instance until the deadline.
-                } else {
-                    return Ok(map_child_exit_to_attach(&code, &message));
+        if !child_exit_handled {
+            match runner.try_wait() {
+                Ok(Some(_status)) => {
+                    child_exit_handled = true;
+                    let envelope = read_child_stdout(runner);
+                    let (code, message) = envelope.unwrap_or_else(|| {
+                        (
+                            "runner_start_failed".into(),
+                            "runner exited before becoming ready".into(),
+                        )
+                    });
+                    if code == "profile_locked" {
+                        saw_profile_locked = true;
+                        child_exit_code = Some(code);
+                        child_exit_message = message;
+                        // Drop the exited child handle; keep polling discovery until deadline.
+                        runner.child = None;
+                    } else {
+                        return Ok(map_child_exit_to_attach(&code, &message));
+                    }
                 }
-            }
-            Ok(None) => {}
-            Err(err) => {
-                return Err(LaunchError::typed(
-                    "runner_start_failed",
-                    format!("failed to poll runner: {err}"),
-                ));
+                Ok(None) => {}
+                Err(err) => {
+                    return Err(LaunchError::typed(
+                        "runner_start_failed",
+                        format!("failed to poll runner: {err}"),
+                    ));
+                }
             }
         }
 
