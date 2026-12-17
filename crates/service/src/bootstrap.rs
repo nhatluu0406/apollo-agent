@@ -28,6 +28,8 @@ use crate::tls;
 
 pub struct RunningService {
     shutdown: Arc<ShutdownController>,
+    /// Keeps a watch receiver alive before discovery so shutdown can latch without a waiter.
+    _shutdown_foreground_hold: watch::Receiver<bool>,
     runtime: RuntimeState,
     join: tokio::task::JoinHandle<Result<()>>,
     executor_shutdown_tx: Option<watch::Sender<bool>>,
@@ -50,6 +52,10 @@ impl RunningService {
 
     pub fn shutdown_foreground(&self) -> watch::Receiver<bool> {
         self.shutdown.subscribe_foreground()
+    }
+
+    pub fn shutdown_accepted(&self) -> bool {
+        self.shutdown.is_accepted()
     }
 
     pub async fn shutdown(mut self) -> Result<()> {
@@ -248,6 +254,7 @@ pub async fn start_service_with_metrics(
     });
 
     wait_for_listener(port).await?;
+    let shutdown_foreground_hold = shutdown.subscribe_foreground();
     discovery::publish(
         &session.data_root,
         session.profile_id,
@@ -261,6 +268,7 @@ pub async fn start_service_with_metrics(
     let stored_root = session.data_root.clone();
     Ok(RunningService {
         shutdown,
+        _shutdown_foreground_hold: shutdown_foreground_hold,
         runtime,
         join,
         executor_shutdown_tx: Some(executor_shutdown_tx),
@@ -351,13 +359,13 @@ pub async fn serve_foreground(data_root: &Path) -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let service = start_service_with_metrics(data_root, fixture_metrics_from_env()).await?;
+    let mut shutdown_req = service.shutdown_foreground();
     tracing::info!(
         profile = %service.profile_id,
         instance = %service.instance_id,
         port = service.port,
         "apollo serve ready"
     );
-    let mut shutdown_req = service.shutdown_foreground();
     let ctrl_c = async {
         match tokio::signal::ctrl_c().await {
             Ok(()) => {}
@@ -370,7 +378,7 @@ pub async fn serve_foreground(data_root: &Path) -> Result<()> {
             }
         }
     };
-    if !*shutdown_req.borrow_and_update() {
+    if !service.shutdown_accepted() && !*shutdown_req.borrow_and_update() {
         tokio::select! {
             _ = ctrl_c => {}
             _ = shutdown_req.changed() => {}
