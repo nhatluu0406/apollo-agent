@@ -9,13 +9,12 @@ use std::time::{Duration, Instant};
 
 use apollo_client::connect::ApiClient;
 use apollo_desktop::{launch, AttachState, LaunchOptions};
-use common::{apollo_exe, shutdown_root, stage_portable_bundle, wait_for_discovery};
-use tempfile::TempDir;
+use common::{apollo_exe, shutdown_root, stage_portable_bundle, wait_for_discovery, TestDir};
 use uuid::Uuid;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn v10_competing_launchers_one_runner_loser_attaches() {
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let bundle = dir.path().join("bundle");
     stage_portable_bundle(&bundle);
     let root = bundle.join("data");

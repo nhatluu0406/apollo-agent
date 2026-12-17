@@ -10,6 +10,7 @@ __pycache__/
 /target/
 /apps/desktop/src-tauri/target/
 /apps/desktop/dist/
+/apps/desktop/gen/
 node_modules/
 /artifacts/*
 !/artifacts/apollo-v0/

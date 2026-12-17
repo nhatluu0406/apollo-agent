@@ -1,0 +1,7 @@
+{
+  "identifier": "desktop-core",
+  "description": "The bundled main window. The shell grants no commands until the typed bridge lands.",
+  "windows": ["main"],
+  "platforms": ["windows"],
+  "permissions": []
+}

@@ -8,8 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use apollo_desktop::{launch, AttachState, LaunchOptions};
-use common::{copy_file, shutdown_root, stage_portable_bundle, OwnedServe};
-use tempfile::TempDir;
+use common::{copy_file, shutdown_root, stage_portable_bundle, OwnedServe, TestDir};
 
 fn stage_bundle_with_ping_runner(bundle_dir: &Path) {
     stage_portable_bundle(bundle_dir);
@@ -23,7 +22,7 @@ async fn startup_deadline_when_runner_never_becomes_ready() {
     unsafe {
         std::env::set_var("APOLLO_DESKTOP_STARTUP_DEADLINE_MS", "800");
     }
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let bundle = dir.path().join("bundle");
     stage_bundle_with_ping_runner(&bundle);
     let root = bundle.join("data");
@@ -64,7 +63,7 @@ async fn startup_deadline_profile_locked_winner_attach_within_window() {
     unsafe {
         std::env::set_var("APOLLO_DESKTOP_STARTUP_DEADLINE_MS", "15000");
     }
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let bundle = dir.path().join("bundle");
     stage_portable_bundle(&bundle);
     let root = bundle.join("data");

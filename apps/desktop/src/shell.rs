@@ -1,0 +1,93 @@
+//! L7 — the single native window (contract 2.3 and 4.1).
+
+use std::path::PathBuf;
+use std::sync::mpsc;
+
+use apollo_desktop::webview2::{effective_user_data_folder, same_folder};
+use apollo_desktop::{DesktopProfile, LaunchError};
+use tauri::webview::{NewWindowResponse, PermissionResponse};
+use tauri::{App, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+/// Window label named by the `desktop-core` capability.
+const MAIN_WINDOW: &str = "main";
+
+/// Create the window on the validated folder, then show it once the folder is confirmed.
+///
+/// Returns the folder reported by the live WebView2 environment.
+pub fn open(profile: &DesktopProfile) -> Result<(App, PathBuf), LaunchError> {
+    let app = tauri::Builder::default()
+        .build(tauri::generate_context!())
+        .map_err(start_failed)?;
+    let window = WebviewWindowBuilder::new(&app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
+        .title("Apollo")
+        .inner_size(1180.0, 760.0)
+        .min_inner_size(720.0, 480.0)
+        .visible(false)
+        .data_directory(profile.user_data_folder().to_path_buf())
+        .disable_drag_drop_handler()
+        .devtools(false)
+        .general_autofill_enabled(false)
+        .on_navigation(is_bundled_origin)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false)
+        .on_permission_request(|_, _| PermissionResponse::Deny)
+        .build()
+        .map_err(start_failed)?;
+
+    let effective = harden_and_inspect(&window)?;
+    if !same_folder(&effective, profile.user_data_folder()) {
+        return Err(LaunchError::typed(
+            "webview2_user_data_conflict",
+            "WebView2 did not use the Apollo data folder",
+        ));
+    }
+    window.show().map_err(start_failed)?;
+    window.set_focus().map_err(start_failed)?;
+    Ok((app, effective))
+}
+
+fn harden_and_inspect(window: &WebviewWindow) -> Result<PathBuf, LaunchError> {
+    let (sender, receiver) = mpsc::channel();
+    window
+        .with_webview(move |webview| {
+            let result = unsafe {
+                webview
+                    .controller()
+                    .CoreWebView2()
+                    .and_then(|core| core.Settings())
+                    .and_then(|settings| settings.SetAreDefaultContextMenusEnabled(false))
+            }
+            .map_err(start_failed)
+            .and_then(|()| effective_user_data_folder(&webview.environment()));
+            let _ = sender.send(result);
+        })
+        .map_err(start_failed)?;
+    receiver.recv().map_err(start_failed)?
+}
+
+/// Wry serves the bundled pages from this origin on Windows.
+fn is_bundled_origin(url: &Url) -> bool {
+    url.scheme() == "http" && url.host_str() == Some("tauri.localhost") && url.port().is_none()
+}
+
+fn start_failed(err: impl std::fmt::Display) -> LaunchError {
+    LaunchError::typed(
+        "webview2_start_failed",
+        format!("the Apollo window could not open: {err}"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_bundled_origin_is_navigable() {
+        let allowed = |url: &str| is_bundled_origin(&Url::parse(url).unwrap());
+        assert!(allowed("http://tauri.localhost/index.html#/home"));
+        assert!(!allowed("https://example.com/"));
+        assert!(!allowed("http://tauri.localhost.example.com/"));
+        assert!(!allowed("http://tauri.localhost:8080/"));
+        assert!(!allowed("file:///C:/Windows/win.ini"));
+    }
+}

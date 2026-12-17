@@ -75,6 +75,11 @@ pub fn validate_root_if_present(root: &Path) -> Result<(), LaunchError> {
     }
 }
 
+/// L6 precondition: the runner has created the root and it passes the client profile checks.
+pub fn validate_root(root: &Path) -> Result<(), LaunchError> {
+    profile::validate_profile_root(root).map_err(|err| LaunchError::from_client(&err))
+}
+
 fn canonicalize_exe(exe: &Path) -> Result<PathBuf, LaunchError> {
     #[cfg(windows)]
     {

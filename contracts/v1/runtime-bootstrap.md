@@ -39,7 +39,7 @@ All Apollo-managed state for one profile lives beneath a single protected local 
 
 Failure behavior:
 
-- The service may create a valid, absent root on first start. Clients use the resolved root to discover an existing service and do not create profile state. An invalid explicit path, failed creation or inaccessible root returns a typed error without falling back to the default root.
+- The service may create a valid, absent root on first start. Clients use the resolved root to discover an existing service and do not create profile state. The Desktop owns the only exception: `desktop.lock` and `webview/`, created after an existing root passes the [client checks](#windows-path-identity-and-acl). An invalid explicit path, failed creation or inaccessible root returns a typed error without falling back to the default root.
 - Service, CLI and desktop use the same effective root for a given profile. A client must never switch to a different profile automatically.
 
 Layout (create feature directories when their stage first needs them):
@@ -54,6 +54,7 @@ Layout (create feature directories when their stage first needs them):
   logs/                 Apollo diagnostics
   staging/              temporary files when needed
   wiki/                 Wiki storage (W1+)
+  desktop.lock          Desktop instance lock (D1+)
   webview/              WebView2 user data (D1+)
 ```
 
@@ -105,6 +106,13 @@ Clean shutdown (order): mark draining → stop accepting and drain in-flight →
 The authenticated trigger for that order is `POST /v1/service/shutdown` (`apollo shutdown`). The first accepted request marks draining, signals the instance-local shutdown latch, and returns `ShutdownAck` before drain completes. `serve_foreground` then runs the same `RunningService::shutdown` path used for console stop when available. Shutdown is exempt from the `service_draining` mutation gate and does not use `Idempotency-Key`.
 
 Crash: the OS releases the owner lock; the next start acquires the lock and publishes fresh discovery, superseding stale files.
+
+## Desktop-owned entries
+
+The Desktop creates two entries beneath an existing validated root. It never creates the root, and the service does not read either entry.
+
+- `desktop.lock` follows the `owner.lock` open rules: share mode zero, non-inheritable handle, protected user-SID DACL, regular file, no reparse point. A sharing violation returns `desktop_already_open`, and the second Desktop exits without stopping the runner. The file stays after exit. The open handle is the lock.
+- `webview/` is created with the protected user-SID DACL after the lock is held. Validate the opened directory on every start and reject drift without rewriting it. Keep a handle without delete sharing open until the window is gone, so WebView2 opens the folder that was validated.
 
 ## Protected discovery
 

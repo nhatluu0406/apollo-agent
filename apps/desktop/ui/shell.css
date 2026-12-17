@@ -1,0 +1,36 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f7f8, #111318);
+  --text: light-dark(#15171c, #eceef2);
+  --text-2: light-dark(#4b5160, #b3b9c6);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+}
+
+main {
+  padding: 24px;
+  text-align: center;
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 24px;
+}
+
+p {
+  margin: 0;
+  color: var(--text-2);
+}
+
+/* Tauri hides its isolation frame with an inline style, which the content security policy blocks. */
+#__tauri_isolation__ {
+  display: none !important;
+}

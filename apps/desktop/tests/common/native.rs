@@ -1,0 +1,313 @@
+//! Drives the real `apollo-desktop.exe` window from outside the process.
+
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader};
+use std::os::windows::ffi::OsStringExt;
+use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, Thread32First, Thread32Next,
+    PROCESSENTRY32W, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, THREADENTRY32,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, OpenThread, QueryFullProcessImageNameW, ResumeThread, TerminateProcess,
+    WaitForSingleObject, CREATE_SUSPENDED, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    PROCESS_TERMINATE, THREAD_SUSPEND_RESUME,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+};
+
+const START_TIMEOUT: Duration = Duration::from_secs(60);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Window class of every native dialog, including task dialogs.
+pub const DIALOG_CLASS: &str = "#32770";
+
+/// Empty message window of Tauri's event loop. It carries the visible flag but shows nothing.
+const EVENT_TARGET_CLASS: &str = "Tao Thread Event Target";
+
+/// Job that ends its processes when closed, also when the test process dies.
+pub struct Job(HANDLE);
+
+impl Job {
+    pub fn kill_on_close(breakaway_ok: bool) -> Self {
+        unsafe {
+            let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            assert!(!handle.is_null(), "CreateJobObjectW");
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if breakaway_ok {
+                info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            }
+            let ok = SetInformationJobObject(
+                handle,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of_val(&info) as u32,
+            );
+            assert_ne!(ok, 0, "SetInformationJobObject");
+            Self(handle)
+        }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// A running Desktop with its own job. Dropping it ends the Desktop and its WebView2 children.
+pub struct Desktop {
+    child: Child,
+    records: Receiver<Value>,
+    pub job: Option<Job>,
+}
+
+impl Desktop {
+    pub fn start(bundle: &Path, cwd: &Path) -> Self {
+        Self::start_with(bundle, cwd, Job::kill_on_close(true), |_| {})
+    }
+
+    pub fn start_with(
+        bundle: &Path,
+        cwd: &Path,
+        job: Job,
+        configure: impl FnOnce(&mut Command),
+    ) -> Self {
+        let mut command = Command::new(bundle.join("apollo-desktop.exe"));
+        command
+            .current_dir(cwd)
+            .env_remove("WEBVIEW2_USER_DATA_FOLDER")
+            .env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_SUSPENDED);
+        configure(&mut command);
+        let mut child = command.spawn().expect("spawn apollo-desktop");
+        // Assign before the first instruction runs, so no child can start outside the job.
+        let assigned =
+            unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE) } != 0;
+        if !assigned {
+            let _ = child.kill();
+            panic!("AssignProcessToJobObject");
+        }
+        resume(child.id());
+        let stdout = child.stdout.take().expect("stdout");
+        let (sender, records) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let record = serde_json::from_str(&line)
+                    .unwrap_or_else(|_| serde_json::json!({ "invalid": line }));
+                if sender.send(record).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            records,
+            job: Some(job),
+        }
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// The single startup record: window ready or a typed error.
+    pub fn record(&self) -> Value {
+        self.records
+            .recv_timeout(START_TIMEOUT)
+            .expect("apollo-desktop startup record")
+    }
+
+    pub fn ready(&self) -> Value {
+        let record = self.record();
+        assert_eq!(record["window"], "ready", "{record}");
+        assert_eq!(record["attach"]["state"], "attached", "{record}");
+        assert_ne!(self.wait_for_window().class, DIALOG_CLASS);
+        record
+    }
+
+    /// The typed error code, once its dialog is the only visible window.
+    pub fn refused(&self) -> String {
+        let record = self.record();
+        let code = record["error"]["code"]
+            .as_str()
+            .unwrap_or_else(|| panic!("expected a typed error, got {record}"))
+            .to_string();
+        assert_eq!(self.wait_for_window().class, DIALOG_CLASS);
+        assert_eq!(self.visible_windows().len(), 1, "no competing window");
+        code
+    }
+
+    pub fn visible_windows(&self) -> Vec<Window> {
+        let mut search = (self.pid(), Vec::new());
+        unsafe { EnumWindows(Some(collect_window), &mut search as *mut _ as LPARAM) };
+        search.1
+    }
+
+    fn wait_for_window(&self) -> Window {
+        let deadline = Instant::now() + CLOSE_TIMEOUT;
+        loop {
+            if let Some(window) = self.visible_windows().into_iter().next() {
+                return window;
+            }
+            assert!(Instant::now() < deadline, "no visible window");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Close the visible window as the owner would and return the process exit code.
+    pub fn close(&mut self) -> i32 {
+        let window = self.wait_for_window();
+        assert_ne!(
+            unsafe { PostMessageW(window.handle as HWND, WM_CLOSE, 0, 0) },
+            0,
+            "post WM_CLOSE"
+        );
+        let deadline = Instant::now() + CLOSE_TIMEOUT;
+        loop {
+            if let Some(status) = self.child.try_wait().expect("desktop status") {
+                return status.code().expect("desktop exit code");
+            }
+            assert!(
+                Instant::now() < deadline,
+                "desktop did not exit after WM_CLOSE"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        drop(self.job.take());
+    }
+}
+
+#[derive(Debug)]
+pub struct Window {
+    handle: isize,
+    pub class: String,
+}
+
+unsafe extern "system" fn collect_window(handle: HWND, search: LPARAM) -> i32 {
+    let (wanted, found) = &mut *(search as *mut (u32, Vec<Window>));
+    let mut pid = 0;
+    GetWindowThreadProcessId(handle, &mut pid);
+    if pid == *wanted && IsWindowVisible(handle) != 0 {
+        let mut class = [0u16; 256];
+        let len = GetClassNameW(handle, class.as_mut_ptr(), class.len() as i32);
+        let class = String::from_utf16_lossy(&class[..len.max(0) as usize]);
+        if class != EVENT_TARGET_CLASS {
+            found.push(Window {
+                handle: handle as isize,
+                class,
+            });
+        }
+    }
+    1
+}
+
+fn resume(pid: u32) {
+    let mut resumed = 0;
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        assert_ne!(snapshot, INVALID_HANDLE_VALUE, "thread snapshot");
+        let mut entry: THREADENTRY32 = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let mut more = Thread32First(snapshot, &mut entry);
+        while more != 0 {
+            if entry.th32OwnerProcessID == pid {
+                let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+                if !thread.is_null() {
+                    if ResumeThread(thread) != u32::MAX {
+                        resumed += 1;
+                    }
+                    CloseHandle(thread);
+                }
+            }
+            more = Thread32Next(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+    }
+    assert!(resumed > 0, "resume apollo-desktop");
+}
+
+fn process_image(pid: u32) -> Option<PathBuf> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut buffer = vec![0u16; 32_768];
+        let mut len = buffer.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        (ok != 0).then(|| PathBuf::from(OsString::from_wide(&buffer[..len as usize])))
+    }
+}
+
+/// Running processes whose executable file is inside `dir`.
+pub fn processes_under(dir: &Path) -> Vec<(u32, PathBuf)> {
+    let Ok(dir) = std::fs::canonicalize(dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        assert_ne!(snapshot, INVALID_HANDLE_VALUE, "process snapshot");
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry);
+        while more != 0 {
+            let pid = entry.th32ProcessID;
+            // Canonical on both sides: a process started through an 8.3 path reports that path.
+            let image = process_image(pid).and_then(|image| std::fs::canonicalize(image).ok());
+            if let Some(image) = image.filter(|image| image.starts_with(&dir)) {
+                found.push((pid, image));
+            }
+            more = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+    }
+    found
+}
+
+/// End every process started from an executable inside `dir`.
+pub fn terminate_processes_under(dir: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let running = processes_under(dir);
+        if running.is_empty() || Instant::now() >= deadline {
+            return;
+        }
+        for (pid, _) in running {
+            unsafe {
+                let process = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
+                if !process.is_null() {
+                    TerminateProcess(process, 1);
+                    WaitForSingleObject(process, 2_000);
+                    CloseHandle(process);
+                }
+            }
+        }
+    }
+}

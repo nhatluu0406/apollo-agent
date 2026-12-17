@@ -9,12 +9,13 @@ use std::time::Duration;
 
 use apollo_client::connect::ApiClient;
 use apollo_desktop::{launch, AttachState, BundlePaths, LaunchOptions};
-use common::{shutdown_root, stage_portable_bundle, vietnamese_bundle_parent, wait_for_discovery};
-use tempfile::TempDir;
+use common::{
+    shutdown_root, stage_portable_bundle, vietnamese_bundle_parent, wait_for_discovery, TestDir,
+};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn portable_sibling_data_from_external_cwd_vietnamese() {
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let bundle = vietnamese_bundle_parent(&dir);
     stage_portable_bundle(&bundle);
     let desktop = bundle.join("apollo-desktop.exe");
@@ -67,7 +68,7 @@ async fn portable_sibling_data_from_external_cwd_vietnamese() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn explicit_data_dir_absolute_vietnamese() {
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let bundle = dir.path().join("bundle");
     stage_portable_bundle(&bundle);
     let root_parent = dir.path().join("Dữ liệu thử nghiệm");
@@ -91,7 +92,7 @@ async fn explicit_data_dir_absolute_vietnamese() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn relative_data_dir_is_invalid_request() {
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let bundle = dir.path().join("bundle");
     stage_portable_bundle(&bundle);
 

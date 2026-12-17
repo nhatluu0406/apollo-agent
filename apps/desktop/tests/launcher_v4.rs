@@ -12,10 +12,9 @@ use apollo_desktop::attach::try_attach;
 use apollo_desktop::{launch, AttachState, LaunchOptions};
 use common::{
     profile_id_from_root, shutdown_root, shutdown_service, stage_portable_bundle,
-    write_protected_discovery,
+    write_protected_discovery, TestDir,
 };
 use mock_status::{MockStatusKind, MockTlsStatus};
-use tempfile::TempDir;
 
 fn launch_opts(bundle: &std::path::Path) -> LaunchOptions {
     LaunchOptions {
@@ -50,7 +49,7 @@ async fn seed_mock_profile(bundle: &std::path::Path, kind: MockStatusKind) -> Mo
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn v4_launch_compatible_real_runner() {
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let bundle = dir.path().join("bundle");
     stage_portable_bundle(&bundle);
     let root = bundle.join("data");
@@ -65,7 +64,7 @@ async fn v4_launch_compatible_real_runner() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn v4_launch_major_incompatible_no_respawn() {
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let bundle = dir.path().join("bundle");
     stage_portable_bundle(&bundle);
     let mock = seed_mock_profile(&bundle, MockStatusKind::MajorIncompatible).await;
@@ -85,7 +84,7 @@ async fn v4_launch_major_incompatible_no_respawn() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn v4_launch_minor_disjoint_no_respawn() {
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let bundle = dir.path().join("bundle");
     stage_portable_bundle(&bundle);
     let mock = seed_mock_profile(&bundle, MockStatusKind::MinorDisjoint).await;
@@ -104,7 +103,7 @@ async fn v4_launch_minor_disjoint_no_respawn() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn v4_launch_newer_schema_no_respawn() {
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let bundle = dir.path().join("bundle");
     stage_portable_bundle(&bundle);
     let mock = seed_mock_profile(&bundle, MockStatusKind::SchemaNewer).await;

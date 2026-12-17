@@ -1,6 +1,8 @@
-//! Portable launch sequence L1–L5 (contract 2.3). L6/L7 are out of scope for D1.1b.1.
+//! Portable launch sequence L1–L5 (contract 2.3). The binary continues with L6 and L7.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+use serde_json::json;
 
 use crate::attach::{try_attach, AttachObservation, AttachView};
 use crate::error::{AttachState, LaunchError};
@@ -13,7 +15,7 @@ pub struct LaunchOptions {
     pub data_dir: Option<PathBuf>,
     /// When set, resolve the bundle as if this were the launcher image (tests).
     pub launcher_exe: Option<PathBuf>,
-    /// Skip L2 when the host has no WebView2Loader (unit-only); production never sets this.
+    /// Skip L2 for launcher-only tests; production never sets this.
     pub skip_webview2_check: bool,
 }
 
@@ -34,6 +36,27 @@ impl LaunchResult {
             self.runner_owned_by_desktop,
             &self.warnings,
         )
+    }
+
+    /// The typed failure when L5 ended without an attached runner.
+    pub fn failure(&self) -> Option<LaunchError> {
+        let observation = &self.observation;
+        if observation.state == AttachState::Attached {
+            return None;
+        }
+        let fallback = match observation.state {
+            AttachState::Draining => "service_draining",
+            _ => "runner_start_failed",
+        };
+        Some(LaunchError::typed_with_details(
+            observation.code.as_deref().unwrap_or(fallback),
+            observation.message.clone(),
+            json!({
+                "state": observation.state.as_str(),
+                "profile_root": self.profile_root.display().to_string(),
+                "warnings": self.warnings,
+            }),
+        ))
     }
 
     /// Detach any owned runner so Drop of this result cannot affect it.
@@ -58,7 +81,9 @@ pub async fn launch(options: LaunchOptions) -> Result<LaunchResult, LaunchError>
     if !options.skip_webview2_check {
         #[cfg(windows)]
         {
-            let _version = crate::webview2::ensure_webview2_runtime(&bundle.bundle_dir)?;
+            crate::webview2::ensure_webview2_runtime()?;
+            // Before any spawn or write, so a rejected launch leaves nothing behind.
+            crate::webview2::reject_conflicting_override(&profile_root.join("webview"))?;
         }
         #[cfg(not(windows))]
         {
@@ -113,55 +138,13 @@ pub async fn launch(options: LaunchOptions) -> Result<LaunchResult, LaunchError>
     })
 }
 
-/// Convenience for the binary: launch, print AttachView JSON, detach runner, map exit code.
-pub async fn run_launcher(data_dir: Option<&Path>) -> i32 {
-    let options = LaunchOptions {
-        data_dir: data_dir.map(Path::to_path_buf),
-        ..LaunchOptions::default()
-    };
-    match launch(options).await {
-        Ok(result) => {
-            let attached = result.observation.state == AttachState::Attached;
-            let view = result.detach_runner();
-            match serde_json::to_string(&view) {
-                Ok(json) => println!("{json}"),
-                Err(err) => eprintln!("internal_error: {err}"),
-            }
-            if attached {
-                0
-            } else {
-                exit_code_for_state(view.state.as_str(), view.code.as_deref())
-            }
-        }
-        Err(err) => {
-            let body = serde_json::json!({
-                "error": {
-                    "code": err.code(),
-                    "message": err.message(),
-                    "details": err.details(),
-                }
-            });
-            println!("{body}");
-            exit_code_for_error(err.code())
-        }
-    }
-}
-
-fn exit_code_for_error(code: &str) -> i32 {
+/// Process exit code for a typed launch failure.
+pub fn exit_code_for_error(code: &str) -> i32 {
     match code {
         "invalid_request" => 2,
-        "runner_missing" | "webview2_missing" | "runner_start_failed" => 3,
-        c if c.starts_with("profile_") => 3,
+        "protocol_major_incompatible"
+        | "protocol_minor_unsupported"
+        | "schema_version_unsupported" => 4,
         _ => 3,
-    }
-}
-
-fn exit_code_for_state(state: &str, code: Option<&str>) -> i32 {
-    match state {
-        "attached" => 0,
-        "incompatible" => 4,
-        "profile_error" => 3,
-        "stopped" | "stale" | "draining" | "disconnected" => 3,
-        _ => exit_code_for_error(code.unwrap_or("runner_start_failed")),
     }
 }

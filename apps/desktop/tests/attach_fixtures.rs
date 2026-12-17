@@ -13,13 +13,12 @@ use apollo_client::ClientError;
 use apollo_core::wire::Discovery;
 use apollo_desktop::attach::{map_connect_error, try_attach};
 use apollo_desktop::AttachState;
-use common::{stage_portable_bundle, OwnedServe};
-use tempfile::TempDir;
+use common::{stage_portable_bundle, OwnedServe, TestDir};
 use uuid::Uuid;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn v4_stopped_when_no_discovery() {
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let root = dir.path().join("data");
     fs::create_dir_all(&root).unwrap();
     let obs = try_attach(&root).await;
@@ -28,7 +27,7 @@ async fn v4_stopped_when_no_discovery() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn v4_stale_discovery_without_listener() {
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let bundle = dir.path().join("bundle");
     stage_portable_bundle(&bundle);
     let root = dir.path().join("data");
@@ -62,7 +61,7 @@ async fn v4_stale_discovery_without_listener() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn v4_profile_mismatch_is_profile_error() {
-    let dir = TempDir::new().unwrap();
+    let dir = TestDir::new();
     let root = dir.path().join("data");
     let serve = OwnedServe::spawn(&root);
     let mut disc = profile::read_discovery(&root).expect("discovery");
