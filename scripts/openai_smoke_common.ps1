@@ -226,7 +226,18 @@ function Test-SmokeHarnessNegativeGates {
     Write-SmokeFailureEvidence -Path $failPath -Phase 'reopen' -ErrorClass 'verification' -ErrorCode 'synthetic_reopen_failure' -Summary 'offline harness gate documents reopen-phase failure shape'
     $reopenFail = Get-Content $failPath -Raw | ConvertFrom-Json
     if (-not $reopenFail.failed -or $reopenFail.phase -ne 'reopen') { throw 'harness gate: reopen failure schema invalid' }
+
+    $mapped = Resolve-LiveSmokeFailurePhase -Message 'service not ready after restart'
+    if ($mapped.Phase -ne 'reopen' -or $mapped.Code -ne 'service_not_ready_after_restart') {
+        throw 'harness gate: live failure phase mapping invalid'
+    }
+    $liveFailPath = Join-Path $env:TEMP ("openai-smoke-live-gate-" + [guid]::NewGuid().ToString('n') + '.json')
+    Ensure-LiveSmokeFailureEvidence -Path $liveFailPath -Message 'serve did not publish discovery'
+    $startupFail = Get-Content $liveFailPath -Raw | ConvertFrom-Json
+    if (-not $startupFail.failed -or $startupFail.phase -ne 'startup') { throw 'harness gate: live startup failure schema invalid' }
+
     Remove-Item $failPath -Force -ErrorAction SilentlyContinue
+    Remove-Item $liveFailPath -Force -ErrorAction SilentlyContinue
 }
 
 function Invoke-LiveSmokeFailure {
@@ -241,4 +252,86 @@ function Invoke-LiveSmokeFailure {
     $extra = @{ apollo_exe = $ExeInfo }
     if ($RunId) { $extra.run_id = $RunId }
     Write-SmokeFailureEvidence -Path $Path -Phase $Phase -ErrorClass 'live_smoke' -ErrorCode $Code -Summary $Summary -Extra $extra
+}
+
+function Test-SmokeFailureRecorded {
+    param([Parameter(Mandatory)] [string] $Path)
+    if (-not (Test-Path $Path)) { return $false }
+    try {
+        $j = Get-Content $Path -Raw -ErrorAction Stop | ConvertFrom-Json
+        return ($j.schema -eq 'openai-smoke-failure/v1' -and $j.failed -eq $true)
+    }
+    catch {
+        return $false
+    }
+}
+
+function Resolve-LiveSmokeFailurePhase {
+    param([Parameter(Mandatory)] [string] $Message)
+    if ($Message -match 'no run_id') {
+        return @{
+            Phase   = 'submit'
+            Code    = 'submit_no_run_id'
+            Summary = 'submit succeeded without run_id'
+        }
+    }
+    if ($Message -match 'after restart') {
+        return @{
+            Phase   = 'reopen'
+            Code    = 'service_not_ready_after_restart'
+            Summary = 'service not ready after restart before reopen checks'
+        }
+    }
+    if ($Message -match 'service not ready') {
+        return @{
+            Phase   = 'startup'
+            Code    = 'service_not_ready'
+            Summary = 'service not ready during live startup'
+        }
+    }
+    if ($Message -match 'discovery') {
+        return @{
+            Phase   = 'startup'
+            Code    = 'serve_discovery_timeout'
+            Summary = 'serve did not publish discovery endpoint'
+        }
+    }
+    if ($Message -match 'release apollo-cli build failed|Release executable missing') {
+        return @{
+            Phase   = 'startup'
+            Code    = 'release_build_failed'
+            Summary = 'release apollo-cli build or artifact check failed'
+        }
+    }
+    if ($Message -match 'openai-smoke-setup') {
+        return @{
+            Phase   = 'startup'
+            Code    = 'provision_failed'
+            Summary = 'profile provision failed'
+        }
+    }
+    return @{
+        Phase   = 'startup'
+        Code    = 'live_aborted'
+        Summary = 'live smoke aborted before success evidence'
+    }
+}
+
+function Ensure-LiveSmokeFailureEvidence {
+    param(
+        [Parameter(Mandatory)] [string] $Path,
+        [Parameter(Mandatory)] [string] $Message,
+        [hashtable] $ExeInfo = $null,
+        [string] $RunId = $null
+    )
+    if (Test-SmokeFailureRecorded -Path $Path) { return }
+    $mapped = Resolve-LiveSmokeFailurePhase -Message $Message
+    if ($ExeInfo) {
+        Invoke-LiveSmokeFailure -Path $Path -Phase $mapped.Phase -Code $mapped.Code -Summary $mapped.Summary `
+            -ExeInfo $ExeInfo -RunId $RunId
+    }
+    else {
+        Write-SmokeFailureEvidence -Path $Path -Phase $mapped.Phase -ErrorClass 'live_smoke' `
+            -ErrorCode $mapped.Code -Summary $mapped.Summary
+    }
 }

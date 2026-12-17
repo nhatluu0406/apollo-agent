@@ -25,7 +25,7 @@ enum Command {
         max_concurrency: i64,
         #[arg(long, default_value_t = 500_000)]
         period_token_cap: i64,
-        #[arg(long, default_value_t = 2)]
+        #[arg(long, default_value_t = 1)]
         period_request_cap: i64,
         #[arg(long)]
         period_cost_micros_usd_cap: Option<i64>,

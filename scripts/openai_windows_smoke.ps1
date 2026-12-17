@@ -335,7 +335,10 @@ function Invoke-OfflineOrchestrate {
             throw 'submit failed; structured offline failure evidence written'
         }
         $runId = $adm.Json.data.run_id
-        if (-not $runId) { throw 'submit returned no run_id' }
+        if (-not $runId) {
+            Write-OfflineSmokeFailure -Phase 'submit' -ErrorCode 'submit_no_run_id' -Summary 'submit succeeded without run_id under replay'
+            throw 'submit returned no run_id'
+        }
 
         $wait = Invoke-Apollo $root $apollo @('wait', $runId) $replayEnv
         if ($wait.Code -ne 0) {
@@ -357,7 +360,10 @@ function Invoke-OfflineOrchestrate {
         $serve = Start-ReplayServe -Apollo $apollo -Root $root -LogPrefix 'serve2' -Logs $logs
         $readyDeadline = (Get-Date).AddSeconds(45)
         while ((Invoke-Apollo $root $apollo @('status') $replayEnv).Code -ne 0) {
-            if ((Get-Date) -gt $readyDeadline) { throw 'service not ready after restart' }
+            if ((Get-Date) -gt $readyDeadline) {
+                Write-OfflineSmokeFailure -Phase 'reopen' -ErrorCode 'service_not_ready_after_restart' -Summary 'service not ready after restart before reopen checks'
+                throw 'service not ready after restart'
+            }
             Start-Sleep -Milliseconds 200
         }
 
@@ -459,15 +465,23 @@ switch ($Mode) {
         Invoke-OfflineOrchestrate
     }
     'Live' {
+        $liveEvidencePath = Join-Path $RepoRoot 'state\reports\openai-smoke-live-evidence.json'
+        if (Test-Path $liveEvidencePath) { Remove-Item $liveEvidencePath -Force }
+        $exeInfo = $null
+        $runId = $null
+        $serve = $null
+        try {
         Assert-NoReplayEnv
         if ([Environment]::GetEnvironmentVariable($LiveGateEnv) -ne '1') {
+            Write-SmokeFailureEvidence -Path $liveEvidencePath -Phase 'startup' -ErrorClass 'live_smoke' `
+                -ErrorCode 'live_gate_blocked' -Summary 'owner live approval gate not set'
             throw "Live smoke blocked: set $LiveGateEnv=1 after owner approves destination, model, bounds and synthetic scope"
         }
         if (-not $CredentialFile -or -not (Test-Path $CredentialFile)) {
+            Write-SmokeFailureEvidence -Path $liveEvidencePath -Phase 'startup' -ErrorClass 'live_smoke' `
+                -ErrorCode 'credential_file_missing' -Summary 'live smoke credential file missing'
             throw 'Live smoke requires -CredentialFile pointing to a local secret file'
         }
-        $liveEvidencePath = Join-Path $RepoRoot 'state\reports\openai-smoke-live-evidence.json'
-        if (Test-Path $liveEvidencePath) { Remove-Item $liveEvidencePath -Force }
         $exeInfo = Build-ReleaseApolloExe
         $apolloResolved = $exeInfo.Path
 
@@ -494,11 +508,19 @@ switch ($Mode) {
         try {
             $deadline = (Get-Date).AddSeconds(45)
             while (-not (Test-Path $endpoint)) {
-                if ((Get-Date) -gt $deadline) { throw 'serve did not publish discovery' }
+                if ((Get-Date) -gt $deadline) {
+                    Invoke-LiveSmokeFailure -Path $liveEvidencePath -Phase 'startup' -Code 'serve_discovery_timeout' `
+                        -Summary 'serve did not publish discovery endpoint' -ExeInfo $exeInfo
+                    throw 'serve did not publish discovery'
+                }
                 Start-Sleep -Milliseconds 100
             }
             while ((Invoke-Apollo $root $apolloResolved @('status')).Code -ne 0) {
-                if ((Get-Date) -gt $deadline) { throw 'service not ready' }
+                if ((Get-Date) -gt $deadline) {
+                    Invoke-LiveSmokeFailure -Path $liveEvidencePath -Phase 'startup' -Code 'service_not_ready' `
+                        -Summary 'service not ready during live startup' -ExeInfo $exeInfo
+                    throw 'service not ready'
+                }
                 Start-Sleep -Milliseconds 200
             }
 
@@ -550,7 +572,11 @@ switch ($Mode) {
                 throw 'submit failed; structured live failure evidence written'
             }
             $runId = $adm.Json.data.run_id
-            if (-not $runId) { throw 'submit returned no run_id' }
+            if (-not $runId) {
+                Invoke-LiveSmokeFailure -Path $liveEvidencePath -Phase 'submit' -Code 'submit_no_run_id' `
+                    -Summary 'submit succeeded without run_id' -ExeInfo $exeInfo
+                throw 'submit returned no run_id'
+            }
 
             $wait = Invoke-Apollo $root $apolloResolved @('wait', $runId)
             if ($wait.Code -ne 0) {
@@ -576,7 +602,11 @@ switch ($Mode) {
                 -PassThru -WindowStyle Hidden
             $deadline = (Get-Date).AddSeconds(45)
             while ((Invoke-Apollo $root $apolloResolved @('status')).Code -ne 0) {
-                if ((Get-Date) -gt $deadline) { throw 'service not ready after restart' }
+                if ((Get-Date) -gt $deadline) {
+                    Invoke-LiveSmokeFailure -Path $liveEvidencePath -Phase 'reopen' -Code 'service_not_ready_after_restart' `
+                        -Summary 'service not ready after restart before reopen checks' -ExeInfo $exeInfo -RunId $runId
+                    throw 'service not ready after restart'
+                }
                 Start-Sleep -Milliseconds 200
             }
 
@@ -614,10 +644,19 @@ switch ($Mode) {
             }
             Write-Host "Live smoke attempt recorded under $liveEvidencePath (gitignored)."
         }
+        catch {
+            Ensure-LiveSmokeFailureEvidence -Path $liveEvidencePath -Message $_.Exception.Message -ExeInfo $exeInfo -RunId $runId
+            throw
+        }
         finally {
             if ($serve -and -not $serve.HasExited) {
                 Stop-Process -Id $serve.Id -Force -ErrorAction SilentlyContinue
             }
+        }
+        }
+        catch {
+            Ensure-LiveSmokeFailureEvidence -Path $liveEvidencePath -Message $_.Exception.Message -ExeInfo $exeInfo -RunId $runId
+            throw
         }
     }
 }
