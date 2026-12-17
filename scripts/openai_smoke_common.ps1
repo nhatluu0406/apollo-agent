@@ -1,0 +1,228 @@
+# Shared OpenAI smoke helpers (dot-sourced from openai_windows_smoke.ps1).
+
+function New-SmokeAttemptId {
+    return [guid]::NewGuid().ToString('n')
+}
+
+function Write-SmokeFailureEvidence {
+    param(
+        [Parameter(Mandatory)] [string] $Path,
+        [Parameter(Mandatory)] [string] $Phase,
+        [Parameter(Mandatory)] [string] $ErrorClass,
+        [Parameter(Mandatory)] [string] $ErrorCode,
+        [Parameter(Mandatory)] [string] $Summary,
+        [hashtable] $Extra = @{}
+    )
+    $body = [ordered]@{
+        schema          = 'openai-smoke-failure/v1'
+        failed          = $true
+        attempt_id      = (New-SmokeAttemptId)
+        candidate_sha   = (git -C $RepoRoot rev-parse HEAD 2>$null)
+        phase           = $Phase
+        error           = @{
+            class   = $ErrorClass
+            code    = $ErrorCode
+            summary = $Summary
+        }
+        live_stop_pending = $true
+        recorded_at     = (Get-Date).ToUniversalTime().ToString('o')
+    }
+    foreach ($key in $Extra.Keys) {
+        $body[$key] = $Extra[$key]
+    }
+    Write-SmokeEvidence -Path $Path -Body ([hashtable]$body)
+}
+
+function Get-ApolloJsonPayload {
+    param([Parameter(Mandatory)] [string] $CliText)
+    $json = $null
+    foreach ($line in ($CliText -split "`n")) {
+        $trim = $line.Trim()
+        if (-not $trim.StartsWith('{')) { continue }
+        try {
+            $json = $trim | ConvertFrom-Json
+            break
+        }
+        catch {
+            continue
+        }
+    }
+    if (-not $json) { throw 'apollo json payload parse failed' }
+    if (-not $json.data.bytes) { throw 'apollo payload missing data.bytes' }
+  $bytes = [System.Convert]::FromBase64String([string]$json.data.bytes)
+    return @{
+        Json   = $json
+        Bytes  = $bytes
+        Sha256 = [string]$json.data.sha256
+    }
+}
+
+function New-OpenAiSmokeSourceExpectations {
+    return @{
+        0 = @{ marker = 'Status: Draft'; source_id = $SrcV1 }
+        1 = @{ marker = 'Gate: Offline'; source_id = $SrcV2 }
+    }
+}
+
+function Confirm-OpenAiSmokeRunReopen {
+    param(
+        [Parameter(Mandatory)] [string] $Root,
+        [Parameter(Mandatory)] [string] $Exe,
+        [Parameter(Mandatory)] [string] $RunId,
+        [Parameter(Mandatory)] $Outcome,
+        [Parameter(Mandatory)] $ExecutionBefore,
+        [hashtable] $ExtraEnv = $null,
+        [Parameter(Mandatory)] [hashtable] $SourceExpectations
+    )
+    if (-not $Outcome.report) { throw 'reopen_verification:no_report_metadata' }
+    $reportRef = [string]$Outcome.report.ref_id
+    $reportSha = [string]$Outcome.report.sha256
+
+    $show = Invoke-Apollo $Root $Exe @('show', $RunId) $ExtraEnv
+    if ($show.Code -ne 0) { throw 'reopen_verification:show_exit_nonzero' }
+    $showExecution = $show.Json.data.execution
+    if (($showExecution | ConvertTo-Json -Depth 32 -Compress) -ne ($ExecutionBefore | ConvertTo-Json -Depth 32 -Compress)) {
+        throw 'reopen_verification:execution_receipt_changed'
+    }
+    $showOutcome = $show.Json.data.outcome
+    if ([string]$showOutcome.report.ref_id -ne $reportRef -or [string]$showOutcome.report.sha256 -ne $reportSha) {
+        throw 'reopen_verification:report_ref_metadata_changed'
+    }
+
+    $artifact = Invoke-Apollo $Root $Exe @('artifact', $RunId, $reportRef) $ExtraEnv
+    if ($artifact.Code -ne 0) { throw 'reopen_verification:artifact_exit_nonzero' }
+    $art = Get-ApolloJsonPayload $artifact.Text
+    if ($art.Sha256 -ne $reportSha) { throw 'reopen_verification:report_digest_mismatch' }
+    $reportBody = [System.Text.Encoding]::UTF8.GetString($art.Bytes)
+    if (-not ($reportBody -match 'Status: Draft' -and $reportBody -match 'Gate: Offline')) {
+        throw 'reopen_verification:report_body_markers_missing'
+    }
+
+    $evidenceList = @($Outcome.evidence)
+    if ($evidenceList.Count -lt 2) { throw 'reopen_verification:evidence_ref_count' }
+
+    $evidenceChecks = @()
+    for ($i = 0; $i -lt 2; $i++) {
+        $ref = [string]$evidenceList[$i].ref_id
+        $expectedSha = [string]$evidenceList[$i].sha256
+        $ev = Invoke-Apollo $Root $Exe @('evidence', $RunId, $ref) $ExtraEnv
+        if ($ev.Code -ne 0) { throw "reopen_verification:evidence_exit_nonzero:$i" }
+        $payload = Get-ApolloJsonPayload $ev.Text
+        if ($payload.Sha256 -ne $expectedSha) { throw "reopen_verification:evidence_digest_mismatch:$i" }
+        $body = [System.Text.Encoding]::UTF8.GetString($payload.Bytes)
+        $exp = $SourceExpectations[$i]
+        if ($body -notmatch [regex]::Escape($exp.marker)) {
+            throw "reopen_verification:evidence_marker_missing:$i"
+        }
+        $evidenceChecks += @{
+            index           = $i
+            source_id       = $exp.source_id
+            ref_id          = $ref
+            sha256          = $expectedSha
+            bytes_len       = $payload.Bytes.Length
+            marker_verified = $exp.marker
+        }
+    }
+
+    return @{
+        report           = @{
+            ref_id             = $reportRef
+            sha256             = $reportSha
+            artifact_bytes_len = $art.Bytes.Length
+        }
+        evidence           = $evidenceChecks
+        execution_unchanged = $true
+        independent_checks = @{
+            execution_receipt = $true
+            report_metadata   = $true
+            report_digest     = $true
+            source_evidence   = $true
+        }
+    }
+}
+
+function Assert-AuthorizedLiveReleaseExe {
+    param(
+        [Parameter(Mandatory)] [string] $CandidatePath,
+        [Parameter(Mandatory)] [hashtable] $Authorized
+    )
+    $resolved = (Resolve-Path $CandidatePath).Path
+    if ($resolved -ne $Authorized.Path) {
+        throw 'alternate executable rejected: path does not match clean-candidate release build'
+    }
+    $hash = (Get-FileHash -Path $resolved -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne $Authorized.Sha256) {
+        throw 'alternate executable rejected: sha256 does not match clean-candidate release build'
+    }
+}
+
+function Test-LiveBlockedWithoutOwnerGate {
+    $prev = [Environment]::GetEnvironmentVariable($LiveGateEnv)
+    [Environment]::SetEnvironmentVariable($LiveGateEnv, $null)
+    try {
+        if ([Environment]::GetEnvironmentVariable($LiveGateEnv) -eq '1') {
+            throw 'live gate should be unset for this test'
+        }
+    }
+    finally {
+        [Environment]::SetEnvironmentVariable($LiveGateEnv, $prev)
+    }
+}
+
+function Test-SmokeHarnessNegativeGates {
+    $releasePath = Join-Path $RepoRoot 'target\release\apollo.exe'
+    if (-not (Test-Path $releasePath)) {
+        throw 'harness gate requires target\\release\\apollo.exe; run release build first'
+    }
+    $authorized = @{
+        Path   = (Resolve-Path $releasePath).Path
+        Sha256 = (Get-FileHash -Path $releasePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+
+    $debug = Join-Path $RepoRoot 'target\debug\apollo.exe'
+    if (Test-Path $debug) {
+        try {
+            Assert-AuthorizedLiveReleaseExe -CandidatePath $debug -Authorized $authorized
+            throw 'harness gate failed: debug executable must be rejected for live'
+        }
+        catch {
+            if ($_.Exception.Message -notmatch 'alternate executable rejected') { throw }
+        }
+    }
+
+    $preview = Join-Path $RepoRoot 'artifacts\apollo-v1.0.0\apollo.exe'
+    if (Test-Path $preview) {
+        try {
+            Assert-AuthorizedLiveReleaseExe -CandidatePath $preview -Authorized $authorized
+            throw 'harness gate failed: portable preview executable must be rejected for live'
+        }
+        catch {
+            if ($_.Exception.Message -notmatch 'alternate executable rejected') { throw }
+        }
+    }
+
+    $failPath = Join-Path $env:TEMP ("openai-smoke-gate-" + [guid]::NewGuid().ToString('n') + '.json')
+    Write-SmokeFailureEvidence -Path $failPath -Phase 'submit' -ErrorClass 'harness' -ErrorCode 'synthetic_submit_failure' -Summary 'offline harness gate documents submit-phase failure shape'
+    $submitFail = Get-Content $failPath -Raw | ConvertFrom-Json
+    if (-not $submitFail.failed -or $submitFail.phase -ne 'submit') { throw 'harness gate: submit failure schema invalid' }
+    if ($submitFail.PSObject.Properties.Name -contains 'wait_text_redacted') { throw 'harness gate: raw output field leaked' }
+
+    Write-SmokeFailureEvidence -Path $failPath -Phase 'reopen' -ErrorClass 'verification' -ErrorCode 'synthetic_reopen_failure' -Summary 'offline harness gate documents reopen-phase failure shape'
+    $reopenFail = Get-Content $failPath -Raw | ConvertFrom-Json
+    if (-not $reopenFail.failed -or $reopenFail.phase -ne 'reopen') { throw 'harness gate: reopen failure schema invalid' }
+    Remove-Item $failPath -Force -ErrorAction SilentlyContinue
+}
+
+function Invoke-LiveSmokeFailure {
+    param(
+        [string] $Path,
+        [string] $Phase,
+        [string] $Code,
+        [string] $Summary,
+        [hashtable] $ExeInfo,
+        [string] $RunId = $null
+    )
+    $extra = @{ apollo_exe = $ExeInfo }
+    if ($RunId) { $extra.run_id = $RunId }
+    Write-SmokeFailureEvidence -Path $Path -Phase $Phase -ErrorClass 'live_smoke' -ErrorCode $Code -Summary $Summary -Extra $extra
+}

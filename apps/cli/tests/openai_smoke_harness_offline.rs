@@ -172,6 +172,11 @@ async fn openai_smoke_harness_offline_replay_journey() {
         .expect("report");
     let report_ref = report["ref_id"].as_str().expect("report ref_id");
     let report_sha = report["sha256"].as_str().expect("report sha256");
+    let evidence = done["data"]["outcome"]["evidence"]
+        .as_array()
+        .expect("pinned evidence");
+    assert_eq!(evidence.len(), 2);
+    let markers = ["Status: Draft", "Gate: Offline"];
 
     let (show_code, show_text) = apollo(&root, &["show", run_id]);
     assert_eq!(show_code, 0);
@@ -213,6 +218,25 @@ async fn openai_smoke_harness_offline_replay_journey() {
         .expect("report");
     assert_eq!(reopened_report["ref_id"].as_str(), Some(report_ref));
     assert_eq!(reopened_report["sha256"].as_str(), Some(report_sha));
+
+    for (idx, ev) in evidence.iter().enumerate() {
+        let ev_ref = ev["ref_id"].as_str().expect("evidence ref");
+        let ev_sha = ev["sha256"].as_str().expect("evidence sha");
+        let (ev_code, ev_text) = apollo(&root, &["evidence", run_id, ev_ref]);
+        assert_eq!(ev_code, 0, "{ev_text}");
+        let envelope: serde_json::Value =
+            serde_json::from_str(ev_text.lines().next().unwrap_or("null")).unwrap();
+        assert_eq!(envelope["data"]["sha256"].as_str(), Some(ev_sha));
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(envelope["data"]["bytes"].as_str().expect("bytes"))
+            .expect("evidence base64");
+        let body = String::from_utf8_lossy(&bytes);
+        assert!(
+            body.contains(markers[idx]),
+            "evidence[{idx}] missing marker {}",
+            markers[idx]
+        );
+    }
 
     let requests = replay.requests();
     let body = String::from_utf8_lossy(&requests[0].body);

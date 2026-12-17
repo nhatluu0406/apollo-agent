@@ -48,16 +48,28 @@ impl Drop for ZeroizingSecret {
     }
 }
 
+fn trim_ascii_whitespace_in_place(bytes: &mut Vec<u8>) {
+    while bytes.last().is_some_and(|b| b.is_ascii_whitespace()) {
+        bytes.pop();
+    }
+    let start = bytes
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    if start > 0 {
+        bytes.drain(0..start);
+    }
+}
+
 fn read_secret_file(path: &Path) -> anyhow::Result<String> {
-    let bytes = std::fs::read(path)?;
+    let mut bytes = std::fs::read(path)?;
+    trim_ascii_whitespace_in_place(&mut bytes);
+    if bytes.is_empty() {
+        bytes.zeroize();
+        anyhow::bail!("credential file is empty");
+    }
     match String::from_utf8(bytes) {
-        Ok(text) => {
-            let trimmed = text.trim().to_string();
-            if trimmed.is_empty() {
-                anyhow::bail!("credential file is empty");
-            }
-            Ok(trimmed)
-        }
+        Ok(secret) => Ok(secret),
         Err(err) => {
             let mut raw = err.into_bytes();
             raw.zeroize();

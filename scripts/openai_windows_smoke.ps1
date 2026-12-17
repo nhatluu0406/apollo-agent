@@ -11,12 +11,10 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('OfflineValidate', 'OfflineOrchestrate', 'Live')]
+    [ValidateSet('OfflineValidate', 'OfflineOrchestrate', 'Live', 'HarnessGates')]
     [string] $Mode = 'OfflineValidate',
 
     [string] $ProfileRoot,
-
-    [string] $ApolloExe,
 
     [string] $CredentialFile,
 
@@ -30,7 +28,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+$ScriptDir = $PSScriptRoot
+if (-not $ScriptDir) { $ScriptDir = Split-Path -Parent $PSCommandPath }
+if (-not $ScriptDir) { $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
 $RepoRoot = (Resolve-Path (Join-Path $ScriptDir '..')).Path
 if (-not $ScopeRoot) {
     $ScopeRoot = Join-Path $RepoRoot 'tests\fixtures\openai-smoke'
@@ -46,6 +46,8 @@ $LiveGateEnv = 'APOLLO_OPENAI_SMOKE_LIVE_APPROVED'
 $OfflineOrchestrateEnv = 'APOLLO_OPENAI_SMOKE_OFFLINE_ORCHESTRATE'
 $ReplayAddrEnv = 'APOLLO_OPENAI_QUALIFICATION_REPLAY_ADDR'
 $ReplayCaEnv = 'APOLLO_OPENAI_QUALIFICATION_REPLAY_CA'
+
+. (Join-Path $ScriptDir 'openai_smoke_common.ps1')
 
 function Assert-DisposableProfileRoot {
     param([string] $Root)
@@ -116,21 +118,6 @@ function Build-ReleaseApolloExe {
     $sourceSha = (git -C $RepoRoot rev-parse HEAD)
     $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     return @{ Path = $exe; SourceSha = $sourceSha; Sha256 = $hash }
-}
-
-function Resolve-LiveApolloExe {
-    if ($ApolloExe) {
-        if (-not (Test-Path $ApolloExe)) { throw "ApolloExe not found: $ApolloExe" }
-        $resolved = (Resolve-Path $ApolloExe).Path
-        $preview = Join-Path $RepoRoot 'artifacts\apollo-v1.0.0\apollo.exe'
-        if ((Test-Path $preview) -and ((Resolve-Path $preview).Path -eq $resolved)) {
-            throw 'Portable preview apollo.exe is not valid for live smoke; build target\release\apollo.exe from this checkout'
-        }
-        $sourceSha = (git -C $RepoRoot rev-parse HEAD)
-        $hash = (Get-FileHash -Path $resolved -Algorithm SHA256).Hash.ToLowerInvariant()
-        return @{ Path = $resolved; SourceSha = $sourceSha; Sha256 = $hash }
-    }
-    return Build-ReleaseApolloExe
 }
 
 function Build-OfflineReplayApolloExe {
@@ -220,7 +207,11 @@ function New-ApprovalProposal {
     return @{
         max_live_requests = 1
         period_token_cap = $PeriodTokenCap
-        period_request_cap = $PeriodRequestCap
+        period_request_cap = 1
+        period_request_cap_enforced_by = 'budget_scope openai-scope'
+        max_output_tokens_effective = 4096
+        max_output_tokens_source = 'openai-smoke-setup provision_profile adapter default'
+        profile_timeout_ms_live_put = 120000
         destination = $Destination
         model = $Model
         synthetic_scope_fixture = (Resolve-Path $ScopeRoot).Path
@@ -333,7 +324,11 @@ function Invoke-OfflineOrchestrate {
         if (-not $runId) { throw 'submit returned no run_id' }
 
         $wait = Invoke-Apollo $root $apollo @('wait', $runId) $replayEnv
-        if ($wait.Code -ne 0) { throw "wait failed: $($wait.Text)" }
+        if ($wait.Code -ne 0) {
+            $failPath = Join-Path $RepoRoot 'state\reports\openai-smoke-offline-evidence.json'
+            Write-SmokeFailureEvidence -Path $failPath -Phase 'wait' -ErrorClass 'orchestration' -ErrorCode ('wait_exit_' + $wait.Code) -Summary 'synthetic comparison wait failed under replay'
+            throw 'wait failed; structured offline failure evidence written'
+        }
         $reportRef = $wait.Json.data.outcome.report.ref_id
         $reportSha = $wait.Json.data.outcome.report.sha256
 
@@ -349,28 +344,10 @@ function Invoke-OfflineOrchestrate {
             Start-Sleep -Milliseconds 200
         }
 
-        $show2 = Invoke-Apollo $root $apollo @('show', $runId) $replayEnv
-        if ($show2.Code -ne 0) { throw "show after restart failed: $($show2.Text)" }
-        if (($show2.Json.data.execution | ConvertTo-Json -Depth 12) -ne ($executionBefore | ConvertTo-Json -Depth 12)) {
-            throw 'execution snapshot changed after restart'
-        }
-        $reopenedRef = $show2.Json.data.outcome.report.ref_id
-        $reopenedSha = $show2.Json.data.outcome.report.sha256
-        if ($reopenedRef -ne $reportRef -or $reopenedSha -ne $reportSha) {
-            throw 'report receipt mismatch after restart'
-        }
-
-        $artifact = Invoke-Apollo $root $apollo @('artifact', $runId, $reportRef) $replayEnv
-        if ($artifact.Code -ne 0) { throw "artifact failed: $($artifact.Text)" }
-        $artifactJson = ($artifact.Text -split "`n")[0] | ConvertFrom-Json
-        $artifactBytes = [System.Convert]::FromBase64String($artifactJson.data.bytes)
-        $artifactBody = [System.Text.Encoding]::UTF8.GetString($artifactBytes)
-        if ($artifactJson.data.sha256 -ne $reportSha) {
-            throw 'artifact sha256 mismatch after restart'
-        }
-        if (-not ($artifactBody -match 'Status: Draft' -and $artifactBody -match 'Gate: Offline')) {
-            throw 'artifact body missing synthetic comparison markers'
-        }
+        $outcome = $wait.Json.data.outcome
+        $sourceExp = New-OpenAiSmokeSourceExpectations
+        $reopenChecks = Confirm-OpenAiSmokeRunReopen -Root $root -Exe $apollo -RunId $runId `
+            -Outcome $outcome -ExecutionBefore $executionBefore -ExtraEnv $replayEnv -SourceExpectations $sourceExp
 
         $exeInfo = @{
             path = $apollo
@@ -389,11 +366,8 @@ function Invoke-OfflineOrchestrate {
             run_id = $runId
             report = @{ ref_id = $reportRef; sha256 = $reportSha }
             execution_snapshot = $executionBefore
-            reopen_checks = @{
-                show_execution_unchanged = $true
-                report_ref_unchanged = $true
-                artifact_contains_synthetic_markers = $true
-            }
+            reopen_checks = $reopenChecks
+            provider_requests = 1
             live_stop_pending = $true
             offline_stop_evidence = 'c5_3a replay: c53a_stop_in_flight_closes_socket_and_publishes_nothing'
             approval_proposal = (New-ApprovalProposal)
@@ -424,6 +398,12 @@ switch ($Mode) {
         $code = $LASTEXITCODE
         Pop-Location
         if ($code -ne 0) { exit $code }
+        cargo test --locked -p apollo-cli --test openai_smoke_harness_gates -- --test-threads=1
+        if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
+        cargo build --release -p apollo-cli --locked | Out-Null
+        if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'release apollo-cli offline build failed' }
+        Test-SmokeHarnessNegativeGates
+        Test-LiveBlockedWithoutOwnerGate
         if (-not $SkipOfflineOrchestrate) {
             $prior = [Environment]::GetEnvironmentVariable($OfflineOrchestrateEnv)
             [Environment]::SetEnvironmentVariable($OfflineOrchestrateEnv, '1')
@@ -436,6 +416,15 @@ switch ($Mode) {
         }
         Write-Host 'OfflineValidate: harness tests and orchestration passed (no live OpenAI calls).'
     }
+    'HarnessGates' {
+        Push-Location $RepoRoot
+        cargo build --release -p apollo-cli --locked | Out-Null
+        if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'release apollo-cli build failed' }
+        Pop-Location
+        Test-SmokeHarnessNegativeGates
+        Test-LiveBlockedWithoutOwnerGate
+        Write-Host 'HarnessGates: negative smoke gates passed.'
+    }
     'OfflineOrchestrate' {
         Invoke-OfflineOrchestrate
     }
@@ -447,7 +436,9 @@ switch ($Mode) {
         if (-not $CredentialFile -or -not (Test-Path $CredentialFile)) {
             throw 'Live smoke requires -CredentialFile pointing to a local secret file'
         }
-        $exeInfo = Resolve-LiveApolloExe
+        $liveEvidencePath = Join-Path $RepoRoot 'state\reports\openai-smoke-live-evidence.json'
+        if (Test-Path $liveEvidencePath) { Remove-Item $liveEvidencePath -Force }
+        $exeInfo = Build-ReleaseApolloExe
         $apolloResolved = $exeInfo.Path
 
         $work = Join-Path $env:TEMP ('openai-smoke-live-' + [guid]::NewGuid().ToString('n'))
@@ -511,22 +502,19 @@ switch ($Mode) {
                 '--key', 'openai.smoke.live.ok',
                 '--profile', $Profile
             )
-            if ($adm.Code -ne 0) { throw "submit failed: $($adm.Text)" }
+            if ($adm.Code -ne 0) {
+                Invoke-LiveSmokeFailure -Path $liveEvidencePath -Phase 'submit' -Code ('submit_exit_' + $adm.Code) `
+                    -Summary 'live comparison submit failed' -ExeInfo $exeInfo
+                throw 'submit failed; structured live failure evidence written'
+            }
             $runId = $adm.Json.data.run_id
             if (-not $runId) { throw 'submit returned no run_id' }
 
             $wait = Invoke-Apollo $root $apolloResolved @('wait', $runId)
             if ($wait.Code -ne 0) {
-                $redacted = @{
-                    mode = 'Live'
-                    failed = $true
-                    run_id = $runId
-                    wait_exit = $wait.Code
-                    wait_text_redacted = ($wait.Text -replace 'sk-[A-Za-z0-9_-]+', '[REDACTED]')
-                    live_stop_pending = $true
-                }
-                Write-SmokeEvidence -Path (Join-Path $RepoRoot 'state\reports\openai-smoke-live-evidence.json') -Body $redacted
-                throw "wait failed (exit $($wait.Code)); redacted evidence written"
+                Invoke-LiveSmokeFailure -Path $liveEvidencePath -Phase 'wait' -Code ('wait_exit_' + $wait.Code) `
+                    -Summary 'live comparison wait failed' -ExeInfo $exeInfo -RunId $runId
+                throw 'wait failed; structured live failure evidence written'
             }
             $reportRef = $wait.Json.data.outcome.report.ref_id
             $reportSha = $wait.Json.data.outcome.report.sha256
@@ -546,15 +534,21 @@ switch ($Mode) {
                 Start-Sleep -Milliseconds 200
             }
 
-            $show2 = Invoke-Apollo $root $apolloResolved @('show', $runId)
-            if ($show2.Code -ne 0) { throw "show after restart failed: $($show2.Text)" }
-            $artifact = Invoke-Apollo $root $apolloResolved @('artifact', $runId, $reportRef)
-            if ($artifact.Code -ne 0) { throw "artifact after restart failed: $($artifact.Text)" }
+            $outcome = $wait.Json.data.outcome
+            $sourceExp = New-OpenAiSmokeSourceExpectations
+            try {
+                $reopenChecks = Confirm-OpenAiSmokeRunReopen -Root $root -Exe $apolloResolved -RunId $runId `
+                    -Outcome $outcome -ExecutionBefore $executionBefore -SourceExpectations $sourceExp
+            }
+            catch {
+                Invoke-LiveSmokeFailure -Path $liveEvidencePath -Phase 'reopen' -Code 'reopen_verification_failed' `
+                    -Summary 'report or source evidence verification failed after restart' -ExeInfo $exeInfo -RunId $runId
+                throw
+            }
 
-            $evidencePath = Join-Path $RepoRoot 'state\reports\openai-smoke-live-evidence.json'
-            Write-SmokeEvidence -Path $evidencePath -Body @{
+            Write-SmokeEvidence -Path $liveEvidencePath -Body @{
                 mode = 'Live'
-                candidate_sha = (git -C $RepoRoot rev-parse HEAD)
+                candidate_sha = $exeInfo.SourceSha
                 apollo_exe = $exeInfo
                 profile_root = $root
                 destination = $Destination
@@ -565,17 +559,14 @@ switch ($Mode) {
                 wait_exit = $wait.Code
                 report = @{ ref_id = $reportRef; sha256 = $reportSha }
                 show_execution = $executionBefore
-                reopen = @{
-                    show = $show2.Json.data
-                    artifact_exit = $artifact.Code
-                }
+                reopen_checks = $reopenChecks
                 data_controls_note = 'synthetic_markdown_only; store:false per adapter'
                 live_requests_used = 1
                 live_stop_pending = $true
                 offline_stop_evidence = 'c5_3a replay: c53a_stop_in_flight_closes_socket_and_publishes_nothing'
                 approval_proposal = (New-ApprovalProposal)
             }
-            Write-Host "Live smoke attempt recorded under $evidencePath (gitignored)."
+            Write-Host "Live smoke attempt recorded under $liveEvidencePath (gitignored)."
         }
         finally {
             if ($serve -and -not $serve.HasExited) {
