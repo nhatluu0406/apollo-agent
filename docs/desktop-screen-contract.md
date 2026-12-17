@@ -372,7 +372,7 @@ D1.2 adds renderer tests for the scoped picker, command palette, sanitized Markd
 | G12 | Welcome | Folder and file pickers returning authorized absolute paths | Not a service operation | D1.1, bridge-owned, capability-allowlisted |
 | G13 | History | Search | No server search | Client-side over loaded pages in v1.0.0. A server filter is optional in G1 |
 
-Every service operation in sections 4 and 5 resolves to a row of the [operation table](../contracts/v1/api-cli.md#operations) or to G1, G3, G8 or G11. No endpoint name is proposed here.
+Every service operation in sections 4 and 5 resolves to a row of the [operation table](../contracts/v1/api-cli.md#operations) or to G1, G3, G8 or G11. No endpoint name is proposed here. The [Desktop bridge contract](desktop-bridge-contract.md) proposes the resolution of G5, G8, G9, G10 and G12.
 
 For G1 and G3, retain the attempt record after a required grant is revoked. Suppress the goal, project and source labels and IDs, and decision options when they no longer have current read authority, including when the revoked source was selected through a decision. Keep attempt IDs, state, check summary and immutable reference metadata. Report and evidence endpoints still authorize each content read. Evict affected cached fields and bytes once revocation or denial is observed.
 
