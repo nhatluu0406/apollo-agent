@@ -360,3 +360,47 @@ async fn shutdown_timeout_zero_with_delayed_drain_returns_unconfirmed() {
     assert_eq!(err.code(), "shutdown_unconfirmed");
     shutdown_with_deadline(svc).await;
 }
+
+#[tokio::test]
+async fn shutdown_pinned_transport_rejects_rediscovery_zero_posts_to_replacement() {
+    let (_tmp, root) = test_profile_dir("shutdown-attach-pin");
+    let counter_b = Arc::new(AtomicUsize::new(0));
+    let svc_a = start_service_with_metrics(&root, ListenerMetrics::default())
+        .await
+        .expect("start A");
+    register_default_grants(&svc_a);
+    let client = ApiClient::connect(&root).await.expect("connect");
+
+    let pin = client.pin_shutdown_transport();
+    let _handle =
+        apollo_client::process::open_process_for_shutdown(pin.pid).expect("open A pid handle");
+
+    shutdown_with_deadline(svc_a).await;
+    let svc_b = start_service_with_metrics(
+        &root,
+        ListenerMetrics {
+            fixture_hooks: FixtureHooks {
+                post_shutdown_counter: Some(Arc::clone(&counter_b)),
+                ..FixtureHooks::default()
+            },
+            ..ListenerMetrics::default()
+        },
+    )
+    .await
+    .expect("start B");
+    client.status().await.expect("rediscover B");
+    assert_ne!(client.discovery().instance_id, pin.instance_id);
+
+    let err = client
+        .shutdown_on_pinned_transport(&pin)
+        .await
+        .expect_err("stale attachment must fail before POST");
+    assert_eq!(err.code(), "instance_mismatch");
+    assert_eq!(
+        counter_b.load(Ordering::SeqCst),
+        0,
+        "replacement runner must observe zero shutdown POSTs"
+    );
+
+    shutdown_with_deadline(svc_b).await;
+}

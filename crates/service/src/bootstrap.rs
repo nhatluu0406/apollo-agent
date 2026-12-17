@@ -319,43 +319,6 @@ async fn wait_for_listener(port: u16) -> Result<()> {
     Ok(())
 }
 
-/// Test-only listener metrics wired from explicit harness env (never used by `serve_foreground`).
-#[doc(hidden)]
-pub fn test_fixture_metrics_from_env() -> ListenerMetrics {
-    let mut metrics = ListenerMetrics::default();
-    if std::env::var_os("APOLLO_TEST_DISABLE_SHUTDOWN").is_some() {
-        metrics.shutdown_enabled = Some(false);
-    }
-    if let Ok(raw) = std::env::var("APOLLO_TEST_SHUTDOWN_DRAIN_DELAY_MS") {
-        if let Ok(ms) = raw.parse::<u64>() {
-            metrics.shutdown_drain_delay = Some(Duration::from_millis(ms));
-        }
-    }
-    if std::env::var_os("APOLLO_TEST_SHUTDOWN_DROP_RESPONSE").is_some() {
-        use crate::api::{MutationFaultControl, MutationFaultKind};
-        metrics.fixture_hooks.mutation_fault = Some(Arc::new(MutationFaultControl::new(
-            MutationFaultKind::DropAfterCommit,
-        )));
-        metrics.fixture_hooks.post_shutdown_counter = Some(Arc::new(AtomicUsize::new(0)));
-        let counter_path = std::env::var("APOLLO_TEST_SHUTDOWN_COUNTER_FILE")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::env::temp_dir().join(format!(
-                    "apollo-shutdown-counter-{}.txt",
-                    std::process::id()
-                ))
-            });
-        // Best-effort seed so the test can discover the path via discovery pid file naming.
-        let _ = std::fs::write(&counter_path, "0");
-        eprintln!(
-            "apollo test fixture: shutdown drop armed counter={}",
-            counter_path.display()
-        );
-        metrics.fixture_hooks.shutdown_counter_file = Some(counter_path);
-    }
-    metrics
-}
-
 pub async fn serve_foreground(data_root: &Path) -> Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)

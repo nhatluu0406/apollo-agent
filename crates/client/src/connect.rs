@@ -23,6 +23,15 @@ pub struct ApiClient {
     state: Arc<Mutex<ClientState>>,
 }
 
+/// Pinned authenticated client transport for a single shutdown POST attempt.
+#[doc(hidden)]
+pub struct ShutdownTransportPin {
+    pub profile_id: uuid::Uuid,
+    pub instance_id: uuid::Uuid,
+    pub pid: u32,
+    state: ClientState,
+}
+
 struct ClientState {
     inner: reqwest::Client,
     discovery: Discovery,
@@ -93,6 +102,66 @@ impl ApiClient {
             Err(err) if Self::rediscovery_eligible(&err) => {
                 Err(self.handle_mutation_transport_loss(err).await)
             }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Snapshot of authenticated transport for one shutdown attempt (no live rediscovery on send).
+    #[doc(hidden)]
+    pub fn pin_shutdown_transport(&self) -> ShutdownTransportPin {
+        let guard = self.state.lock().unwrap();
+        let discovery = guard.discovery.clone();
+        ShutdownTransportPin {
+            profile_id: discovery.profile_id,
+            instance_id: discovery.instance_id,
+            pid: discovery.pid,
+            state: guard.clone_state(),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn ensure_shutdown_identity_unchanged(
+        &self,
+        pin: &ShutdownTransportPin,
+    ) -> Result<(), ClientError> {
+        let guard = self.state.lock().unwrap();
+        let disc = &guard.discovery;
+        if disc.profile_id != pin.profile_id {
+            return Err(ClientError::api_with_details(
+                "instance_mismatch",
+                "shutdown attachment profile_id no longer matches client discovery",
+                serde_json::json!({
+                    "profile_id": disc.profile_id,
+                    "instance_id": disc.instance_id,
+                    "pid": disc.pid,
+                }),
+            ));
+        }
+        if disc.instance_id != pin.instance_id || disc.pid != pin.pid {
+            return Err(ClientError::api_with_details(
+                "instance_mismatch",
+                "shutdown attachment instance/pid no longer matches client discovery",
+                serde_json::json!({
+                    "instance_id": disc.instance_id,
+                    "pid": disc.pid,
+                }),
+            ));
+        }
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub async fn shutdown_on_pinned_transport(
+        &self,
+        pin: &ShutdownTransportPin,
+    ) -> Result<ShutdownAckEnvelope, ClientError> {
+        self.ensure_shutdown_identity_unchanged(pin)?;
+        match post_empty_with_state(&pin.state, "/v1/service/shutdown", None).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => Err(ClientError::api(
+                "transport_interrupted",
+                format!("transport interrupted during mutation: {err}"),
+            )),
             Err(err) => Err(err),
         }
     }

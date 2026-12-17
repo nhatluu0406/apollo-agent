@@ -5,8 +5,16 @@ use std::time::Duration;
 use apollo_core::wire::{Discovery, ServiceState, ShutdownAckEnvelope};
 use uuid::Uuid;
 
-use crate::connect::ApiClient;
+use crate::connect::{ApiClient, ShutdownTransportPin};
 use crate::error::ClientError;
+
+fn shutdown_attachment_from_pin(pin: &ShutdownTransportPin) -> ShutdownAttachment {
+    ShutdownAttachment {
+        profile_id: pin.profile_id,
+        instance_id: pin.instance_id,
+        pid: pin.pid,
+    }
+}
 
 /// Discovery snapshot pinned when the process handle opens (before POST).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,9 +192,11 @@ pub async fn shutdown_runner_with_wait(
     client: &ApiClient,
     timeout: Duration,
 ) -> Result<ShutdownAckEnvelope, ClientError> {
-    let attachment = ShutdownAttachment::from_discovery(&client.discovery());
+    let pin = client.pin_shutdown_transport();
+    let attachment = shutdown_attachment_from_pin(&pin);
     let handle = open_process_for_shutdown(attachment.pid)?;
-    let ack = client.shutdown().await?;
+    client.ensure_shutdown_identity_unchanged(&pin)?;
+    let ack = client.shutdown_on_pinned_transport(&pin).await?;
     verify_shutdown_ack(&attachment, &ack)?;
     match wait_process_exit(&handle, timeout)? {
         WaitOutcome::Exited { code: 0 } => Ok(ack),
