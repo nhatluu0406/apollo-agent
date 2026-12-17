@@ -6,8 +6,8 @@ The [delivery plan](../PLAN.md) tracks implementation and release gates. This ma
 
 - The first accepted workflow is the headless, scoped Markdown comparison. The portable release also requires Desktop Core and three runnable CLI profiles with a real Agents screen. X1 uses Codex CLI, Antigravity (`agy`) and Claude Code. Gemini CLI remains a distinct candidate.
 - The shared worker contract comes before the first CLI adapter. Prove one real Codex run through service and CLI, then build the desktop shell around completed Core contracts. The deterministic Core can support Desktop Core if Codex is waiting on a live prerequisite. Qualify `agy` and Claude Code individually before enabling their profiles in the native client. The plan defines the sequence.
-- C5 owns cloud connections and their service, CLI and native acceptance. Qualify OpenAI first through scoped comparison, then qualify Gemini and DeepSeek for their supported workflows. The portable release targets at least one qualified cloud connection alongside the three CLI agents. Claude proposed DeepSeek for Manager and Writer. M1 records the Manager release decision and binds its selected provider and destination. Provider fallback, parallel dispatch, automatic skill activation and remote publication each require further evidence.
-- Basic Wiki and schedules retain their planned headless slices, with native Knowledge and Schedules subject to the scope review. F1 is the path for editable project Files and artifact revisions. The rows below identify dependencies and outcomes for additional release decisions.
+- C5 owns cloud connections and their service, CLI and native acceptance. The portable release targets OpenAI alongside the three CLI agents. Gemini and DeepSeek follow after v1.0.0. Claude proposed DeepSeek for Manager and Writer. M1 records the later Manager scope and binds its selected provider and destination. Provider fallback, parallel dispatch, automatic skill activation and remote publication each require further evidence.
+- Basic Wiki and schedules retain their planned headless slices. Native Knowledge and Schedules, and the F1 path for editable project Files and artifact revisions, are follow-on work. The screen map records their dependencies.
 
 ## Screen and workflow map
 
@@ -41,4 +41,15 @@ Routes are names from the HTML reference. D1.0 and later screen contracts assign
 
 ## Remaining product decisions
 
-Before D1.0, R0.1 records the release disposition for additional cloud APIs, dedicated role workflows, bounded Manager, editable Files and revision-aware follow-up, native Wiki and Schedules, advanced team configuration, Labs, Skills/MCP, voice and channels. Keep dependency choices and design estimates in their owning slice. The current stack, existing Rust contracts and portable ZIP policy take precedence over the v0 wire, storage, installer and startup proposals.
+R0.1 accepted the following v1.0.0 scope after the pre-Desktop Windows gate at `157cc44`. The screen map above retains the full design inventory. The entries below govern release navigation.
+
+| Area | v1.0.0 scope and gate |
+| --- | --- |
+| Desktop Core | Welcome and runner attachment, Home, Chat, Inbox, History, report and evidence views, and Settings. D1 qualifies these on the deterministic workflow. |
+| Agents and usage | Codex CLI, Antigravity and Claude Code qualify individually on the scoped comparison. Agents, direct selection and usage follow X1.5. Dedicated role workflows are follow-on work. |
+| Cloud | OpenAI is the first and only selected v1.0.0 cloud provider. Cloud connection settings depend on C5.3 and C5.6. Gemini and DeepSeek are follow-on work. |
+| Wiki and schedules | W1.1–W1.2 and S1.1–S1.3 remain headless release requirements. Native Knowledge, Schedules and Home catch-up are follow-on work. |
+| Manager and Files | Manager, editable Files and revision-aware follow-ups are follow-on work. Keep the Core source picker and exact verified result views. |
+| Other surfaces | Advanced team configuration, Labs, Skills/MCP, voice and channels are follow-on work. Release navigation and the command palette expose qualified capabilities. |
+
+The portable ZIP and accepted Core contracts govern D1. Keep later design decisions in their owning slices.

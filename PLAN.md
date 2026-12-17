@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C6, X1.1, X1.2 offline and the C5.3 offline harness are accepted on `dev/v1.0.0`. R0.1 is next, followed by Desktop Core on the deterministic workflow. C5.3 live is deferred pending owner approval and a local credential. The live Codex CLI gate remains open. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status: R0.1 and the pre-Desktop Windows baseline are accepted on `dev/v1.0.0`. D1.0 is next. C6, X1.1, X1.2 offline and the C5.3 offline harness are accepted. C5.3 live is deferred pending owner approval and a local credential. The live Codex CLI gate remains open. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -76,6 +76,8 @@ After C3. Owns fault injection, the actual CLI/service fixture harness and Windo
 
 After C4. High risk, sequential by provider. The service owns cloud calls and credentials, and the runtime verifies and publishes the result. An explicit selection determines the adapter, model and destination for the run. Provider availability and credentials are scoped to their respective connections.
 
+C5.4 and C5.5 are follow-on work under R0.1. C5.6 in v1.0.0 exposes the qualified OpenAI connection.
+
 Reuse one cloud execution path for scoped input, credentials, timeouts, cancellation, diagnostics, usage and verified outcomes. When the second provider lands, extract proven shared behavior from the OpenAI path. Reuse protocol code where the actual API contract is compatible. Add a focused adapter only for demonstrated request, response, authentication or capability differences. Provider-specific gates apply the same contract verifier with the provider's fixtures and live evidence.
 
 - [x] **C5.1** Select OpenAI Responses with pinned `gpt-5.4-mini-2026-03-17` for offline qualification. The [provider decision](docs/c5-provider-decision.md) and four `provider_fixture` tests were accepted at `44ce93f`. Destination approval and live qualification remain in C5.3. Host-tool adapters wait for X1.
@@ -95,14 +97,14 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **R0.1 → D1.0–D1.3** settle the features that affect navigation, then build Desktop Core on the qualified deterministic workflow and headless contracts.
-2. **X1.3–X1.5 → selected C5.4/C5.5 → C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and qualify and expose the selected cloud connections. Each UI gate depends on its corresponding adapter acceptance.
-3. **Selected M1 and F1 → W1 → S1** deliver selected Manager and Files work, then qualify headless Wiki and schedules. Connect native Wiki and Schedules when selected.
+1. **D1.0 → D1.0a → D1.1–D1.3** define the screen contract against the accepted R0.1 scope, qualify the shared reads, and build and verify Desktop Core on the deterministic workflow.
+2. **X1.3–X1.5 and C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and expose the OpenAI connection after C5.3. Each UI gate depends on its corresponding adapter acceptance.
+3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
 4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
 
 Run the deferred C5.3 smoke when the owner approves the destination, synthetic inputs and spend and the credential is available. Finish X1.2 live qualification when its independent prerequisites are met. These checks gate their provider surfaces and release eligibility.
 
-- [ ] **R0.1** Before D1.0, record the owner's disposition of features that affect navigation. Cover additional cloud providers, dedicated role workflows, Manager, Files, native Wiki and Schedules, team configuration, Labs, Skills/MCP, voice and channels. Verify the release scope and screen map agree on which routes are available.
+- [x] **R0.1** Accept the [v1.0.0 navigation and release scope](docs/v1-design-coverage.md#remaining-product-decisions). Windows baseline `157cc44` passed 215 workspace tests, both contract verifiers, OpenAI offline replay and the portable CLI smoke from an external working directory.
 
 ### Agent assignments
 
@@ -113,7 +115,7 @@ Use Cursor Composer for implementation with a fixed contract and executable acce
 | Subtasks | Difficulty and principal risk | Proposed lead and review |
 | --- | --- | --- |
 | C5.3 | Medium execution, high-impact live action | Cursor Composer prepares the smoke and invokes Grok 4.7 for offline review. Composer records live Windows evidence after owner approval. Codex accepts the result |
-| R0.1, M1.0 | High-impact product decisions. Navigation, delegated authority and spend | Codex with the owner. A scoped implementation brief follows the recorded decision |
+| M1.0 | Follow-on product decision. Delegated authority and spend | Codex with the owner. A scoped implementation brief follows the recorded decision |
 | D1.0, D1.0a | Medium to high. Screen contract and backwards-compatible shared reads | Claude Code Sonnet owns the screen contract. Cursor Composer implements the bounded reads after contract review |
 | D1.1 | High. Native IPC, runner attachment and profile ownership | Claude Code Opus owns the security and lifecycle boundary. Cursor Composer owns bounded launcher and bridge wiring after review |
 | D1.2, X1.5, W1.3, S1.4 | Medium to high. Permission states, native journeys and exact links | Cursor Composer integrates the accepted contracts. Claude Code Sonnet handles cohesive UX changes. Require WebView2 evidence |
@@ -139,7 +141,7 @@ After C5.2 and Core cancellation qualification. High risk, sequential. Codex CLI
 
 ### D1. Desktop Core
 
-After C4. The deterministic Core flow can qualify independently of C5. Exposing the live C5 provider requires C5.3 acceptance. The Agents screen depends on the X1 service and CLI gates. Desktop owns `apps/desktop/` and its screen contract. Shared read API changes must be sequenced with other Core changes.
+After C4 and R0.1. The deterministic Core flow can qualify independently of C5. Exposing the live C5 provider requires C5.3 acceptance. The Agents screen depends on the X1 service and CLI gates. Desktop owns `apps/desktop/` and its screen contract. Shared read API changes must be sequenced with other Core changes.
 
 - [ ] **D1.0** Freeze the desktop screen contract for Welcome/runner attach, Home, Chat, Inbox, History, reports/evidence and Settings using the [design map](docs/v1-design-coverage.md#screen-and-workflow-map). Give each route a field and operation map, stable IDs, typed loading/empty/error states, permission copy and acceptance journeys. Identify shared reads and keep the layout focused on the goal and actual outcome.
 - [ ] **D1.0a** Build on C6.1 and qualify the additional shared reads for run History and pending decisions through service and CLI. Extend the [Core API](contracts/v1/api-cli.md) with the smallest compatible contracts. Test scope, pagination where required, empty profiles, stable links and historical or revoked entries.
@@ -149,16 +151,16 @@ After C4. The deterministic Core flow can qualify independently of C5. Exposing 
 
 ### M1. Manager and delegation
 
-After X1. High risk. Claude's default proposal is DeepSeek for Manager and Writer. Qualify a bounded delegation path before considering concurrency or fallback.
+Follow-on after v1.0.0 and X1. High risk. Claude's default proposal is DeepSeek for Manager and Writer. Qualify a bounded delegation path before considering concurrency or fallback.
 
-- [ ] **M1.0** Review the [remaining release decisions](docs/v1-design-coverage.md#remaining-product-decisions) with the owner. Draft an executable fixture for one goal with two ordered agent steps, inherited grants, bounded spend, cancellation and one checked outcome with linked receipts. Verify that the proposed plan cannot widen scope or change destination. Record whether the bounded Manager enters v1.0.0 and which adapter and destination it uses.
-- [ ] **M1.1** If approved for this release, qualify the two-step Manager fixture through service and CLI, then one native result journey. Verify that a direct selection preserves the chosen agent, an exception uses one durable decision, and Stop/restart retains parent and child evidence without duplicating effects.
+- [ ] **M1.0** Review the bounded Manager scope with the owner. Draft an executable fixture for one goal with two ordered agent steps, inherited grants, bounded spend, cancellation and one checked outcome with linked receipts. Verify that the proposed plan cannot widen scope or change destination. Record the selected adapter and destination.
+- [ ] **M1.1** After M1.0 approval, qualify the two-step Manager fixture through service and CLI, then one native result journey. Verify that a direct selection preserves the chosen agent, an exception uses one durable decision, and Stop/restart retains parent and child evidence without duplicating effects.
 
 ### F1. Project Files and follow-ups
 
-After D1.0a and the additional release-scope decision. Sequential ownership of scoped file reads and writes. D1 already opens exact run artifacts.
+Follow-on after v1.0.0 and D1.0a. Sequential ownership of scoped file reads and writes. D1 already opens exact run artifacts.
 
-- [ ] **F1.1** If selected, qualify authorized project tree/read and text/Markdown edits through CLI/service with exact revisions, optimistic conflicts, preservation of originals and explicit export destination. Verify a follow-up starts from the chosen revision and creates a new checked output version. Gate native file browsing, editing and follow-up on those tests. Office/PDF and OnlyOffice have separate release decisions.
+- [ ] **F1.1** Qualify authorized project tree/read and text/Markdown edits through CLI/service with exact revisions, optimistic conflicts, preservation of originals and explicit export destination. Verify a follow-up starts from the chosen revision and creates a new checked output version. Gate native file browsing, editing and follow-up on those tests. Office/PDF and OnlyOffice have separate release decisions.
 
 ### W1. Wiki
 
@@ -166,7 +168,7 @@ After D1 and X1. High risk, sequential wire/migration ownership. Use F1's file c
 
 - [ ] **W1.1** Define scoped Markdown ownership, source and evidence retention pins, optimistic external-edit checks and restore semantics.
 - [ ] **W1.2** Qualify CLI/service scoped ingest, query and audit, cross-project denial, conflict detection, protection of user-authored text, restart and restore-as-new. Check that an exact historical topic retains its own citations after edits and restores.
-- [ ] **W1.3** If native Wiki is selected, integrate it after W1.2 and the Desktop Core gate. Verify exact topic revisions and citations, conflict recovery and restore-as-new in WebView2.
+- [ ] **W1.3** Follow-on. Integrate native Wiki after W1.2 and the Desktop Core gate. Verify exact topic revisions and citations, conflict recovery and restore-as-new in WebView2.
 
 ### S1. Schedules
 
@@ -175,7 +177,7 @@ After W1. High risk, sequential wire/migration ownership. Qualify a deterministi
 - [ ] **S1.1** Define versioned standing policies and durable occurrences with stable submit keys and unattended decision behavior.
 - [ ] **S1.2** Run fake-clock checks for overlap, DST, missed work, claim/dispatch interruption, unexpected decisions, duplicate ticks, restart, Pause, Stop occurrence and restore-paused.
 - [ ] **S1.3** Prove two exact occurrence reports with GUI closed and runner active before enabling native schedules.
-- [ ] **S1.4** If native schedules are selected, integrate Agenda and Home catch-up after S1.3 and D1. Verify runner status, Pause/Resume versus Stop of an occurrence, missed-run behavior and exact occurrence links in WebView2.
+- [ ] **S1.4** Follow-on. Integrate Agenda and Home catch-up after S1.3 and D1. Verify runner status, Pause/Resume versus Stop of an occurrence, missed-run behavior and exact occurrence links in WebView2.
 
 ### R1. Release
 
