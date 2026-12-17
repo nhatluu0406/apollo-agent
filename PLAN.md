@@ -99,7 +99,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.1a remediation → D1.1b–D1.1d → D1.2 → D1.3** qualify shutdown, implement Desktop Core and verify the deterministic Windows journeys. D1.0 and D1.0a are accepted. Each nested checkbox is a separate handoff.
+1. **D1.1a cleanup → D1.1b–D1.1d → D1.2 → D1.3** finish CLI test naming, implement Desktop Core and verify the deterministic Windows journeys. D1.0, D1.0a and D1.1a are accepted. Each nested checkbox is a separate handoff.
 2. **X1.3–X1.5 and C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and expose the OpenAI connection after C5.3. Each UI gate depends on its corresponding adapter acceptance.
 3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
 4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
@@ -156,7 +156,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 - [x] **D1.0** Accepted the [Desktop Core screen contract](docs/desktop-screen-contract.md) for the deterministic workflow, including exact attempt routes, authority states and native acceptance journeys.
 - [x] **D1.0a** Qualified paged and exact run summaries through the [Core API and CLI](contracts/v1/api-cli.md#operations), including revoked History rows and authorized pending-decision pagination. Windows locked workspace gate passed at `84fd755` (224 tests).
 - **D1.1** Implement the [Desktop bridge and runner lifecycle contract](docs/desktop-bridge-contract.md) in order. The design is reviewed. Implementation and verification remain open.
-  - [ ] **D1.1a** Qualify authenticated runner shutdown via service and CLI (G-S, V1–V2). Candidate `f05af63` passed 234 Windows tests. Close after verifying that concurrent rediscovery cannot retarget a shutdown between process-handle selection and POST.
+  - [x] **D1.1a** Qualified authenticated runner shutdown via service and CLI at `c084d78` (235 Windows workspace tests). The pinned-transport regression observed zero shutdown POSTs to the replacement instance after rediscovery.
   - [ ] **D1.1a cleanup** Rename the milestone-named integration targets in `apps/cli/tests/` by behavior. Verify target discovery, the four renamed suites and all tracked command references in a separate change before D1.1b.
   - **D1.1b** Portable Tauri shell and launcher.
     - [ ] **D1.1b.1** Resolve the sibling data root and attach or start the runner. Verify typed startup failures, incompatible versions, competing launches and runner survival from an external cwd and a path with spaces and Vietnamese characters (V4, V7, V10).
