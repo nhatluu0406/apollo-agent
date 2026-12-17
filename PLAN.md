@@ -99,7 +99,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.1c.1 → remaining D1.1 steps → D1.2 → D1.3** implement Desktop Core and verify the deterministic Windows journeys. D1.0 through D1.1b.2, including CLI test cleanup, are accepted. Each nested checkbox is a separate handoff.
+1. **D1.1c.2 → remaining D1.1 steps → D1.2 → D1.3** implement Desktop Core and verify the deterministic Windows journeys. D1.0 through D1.1c.1, including CLI test cleanup, are accepted. Each nested checkbox is a separate handoff.
 2. **X1.3–X1.5 and C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and expose the OpenAI connection after C5.3. Each UI gate depends on its corresponding adapter acceptance.
 3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
 4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
@@ -162,7 +162,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
     - [x] **D1.1b.1** Accepted the portable runner launcher at `6e7fdf4`. The Windows handoff recorded 25 Desktop tests, 8 shutdown tests and the locked workspace gate. V4 proved incompatible attach without spawn or mutation. Launcher V7/V10 covered detached survival and competing starts.
     - [x] **D1.1b.2** Accepted the native shell at `5c09dde` (266 Windows workspace tests and a release Desktop smoke). Native V7/V9/V10 covered detached survival, protected portable WebView state and one window per root. External browser selection, arguments and debugger settings, including `DowngradeVersion`, are refused before launch. Registry cases used private hives. R1.1a owns the host-policy check.
   - **D1.1c** Typed IPC and mutation intent custody.
-    - [ ] **D1.1c.1** Qualify the typed read bridge, sender restrictions, navigation and CLI payload parity (V3, V11).
+    - [x] **D1.1c.1** Accepted ten typed Desktop reads at `034d7e2` (272 Windows workspace tests and release launch smoke). Native V3 matched CLI JSON and rejected 37 invalid calls before transport. Native V11 qualified sender restrictions, redaction and tested TCP isolation on WebView2 159. In-executable IPC and network qualification remain in D1.3a.
     - [ ] **D1.1c.2** Qualify mutation payloads, native picker handles and intent custody across renderer reload (V6, V11).
   - **D1.1d** Live updates and runner controls.
     - [ ] **D1.1d.1** Qualify bounded polling and per-run watch recovery through disconnect, restart and cursor expiry (V5).
@@ -172,7 +172,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
   - [ ] **D1.2b** Connect Chat, Inbox and run controls. Verify one necessary decision with the same run ID, stale answers, Stop, eligible Retry and recovery without automatic resubmit (J2–J3, J5).
   - [ ] **D1.2c** Connect History and exact report/evidence views. Verify sanitized Markdown, citation line targets, direct entry, reload, Back and revocation behavior (J1, J4, J6). Verify scoped search and command palette actions against actual state.
 - **D1.3** Qualify native Windows WebView2 on disposable profiles.
-  - [ ] **D1.3a** Run J0–J6 end to end. Record approval counts, actual versus expected recovery, and exact CLI/Desktop IDs and digests after restart. Compare each in-scope journey against the Claude design using the [Desktop acceptance criteria](docs/v1-design-coverage.md#desktop-acceptance).
+  - [ ] **D1.3a** Run J0–J6 end to end. Record approval counts, actual versus expected recovery, and exact CLI/Desktop IDs and digests after restart. Compare each in-scope journey against the Claude design using the [Desktop acceptance criteria](docs/v1-design-coverage.md#desktop-acceptance). Exercise IPC through the release Desktop executable and repeat V11 on its supported WebView2 Runtime, including observable TCP and DNS behavior with disposable fixtures. Record the Runtime version and repeat V11 when it changes. Qualify the network boundary before release since the current Chromium flag has no supported compatibility guarantee.
   - [ ] **D1.3b** Verify keyboard and focus return, NVDA reading order, reduced motion, contrast and Light/Dark at 720/1024/1180/1280 CSS px. Verify EN/VI copy, locale-aware dates and native Telex/VNI without premature submit.
 
 ### M1. Manager and delegation
