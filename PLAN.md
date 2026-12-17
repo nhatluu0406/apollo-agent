@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status: C6, X1.1, X1.2 offline and OpenAI offline through C5.3a are accepted on `dev/v1.0.0`. C5.3 live smoke requires owner approval and a local credential. The live Codex CLI gate remains open. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status: C6, X1.1, X1.2 offline and the C5.3 offline harness are accepted on `dev/v1.0.0`. R0.1 is next, followed by Desktop Core on the deterministic workflow. C5.3 live is deferred pending owner approval and a local credential. The live Codex CLI gate remains open. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -95,11 +95,12 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **C5.3** prepare the Windows smoke offline, then run it when the owner approves the destination, synthetic inputs and spend and the credential is available. Finish X1.2 live qualification when its independent prerequisites are met.
-2. **R0.1 → D1.0–D1.3** settle the features that affect navigation, then build Desktop Core on the qualified headless contracts. If live prerequisites are pending, continue this sequence after C5.3a with deterministic execution. Keep the provider's native functionality and release eligibility gated on its live result.
-3. **X1.3–X1.5 → selected C5.4/C5.5 → C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and qualify and expose the selected cloud connections. Each UI gate depends on its corresponding adapter acceptance.
-4. **Selected M1 and F1 → W1 → S1** deliver selected Manager and Files work, then qualify headless Wiki and schedules. Connect native Wiki and Schedules when selected.
-5. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
+1. **R0.1 → D1.0–D1.3** settle the features that affect navigation, then build Desktop Core on the qualified deterministic workflow and headless contracts.
+2. **X1.3–X1.5 → selected C5.4/C5.5 → C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and qualify and expose the selected cloud connections. Each UI gate depends on its corresponding adapter acceptance.
+3. **Selected M1 and F1 → W1 → S1** deliver selected Manager and Files work, then qualify headless Wiki and schedules. Connect native Wiki and Schedules when selected.
+4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
+
+Run the deferred C5.3 smoke when the owner approves the destination, synthetic inputs and spend and the credential is available. Finish X1.2 live qualification when its independent prerequisites are met. These checks gate their provider surfaces and release eligibility.
 
 - [ ] **R0.1** Before D1.0, record the owner's disposition of features that affect navigation. Cover additional cloud providers, dedicated role workflows, Manager, Files, native Wiki and Schedules, team configuration, Labs, Skills/MCP, voice and channels. Verify the release scope and screen map agree on which routes are available.
 
