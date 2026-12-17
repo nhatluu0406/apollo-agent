@@ -163,9 +163,14 @@ pub async fn wait_for_attach_after_spawn(
     let mut child_exit_handled = false;
 
     loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
         // Prefer attach whenever discovery names a live instance.
         // Bound each attempt so a slow TLS handshake cannot stall past the deadline.
-        let obs = match tokio::time::timeout(Duration::from_secs(2), try_attach(root)).await {
+        let attach_budget = remaining.min(Duration::from_secs(2));
+        let obs = match tokio::time::timeout(attach_budget, try_attach(root)).await {
             Ok(obs) => obs,
             Err(_) => AttachObservation {
                 state: AttachState::Stale,
@@ -214,33 +219,48 @@ pub async fn wait_for_attach_after_spawn(
         }
 
         if Instant::now() >= deadline {
-            if saw_profile_locked {
-                // Final attempt.
-                let obs = try_attach(root).await;
-                if obs.state == AttachState::Attached {
-                    return Ok(obs);
-                }
-                return Ok(AttachObservation {
-                    state: AttachState::ProfileError,
-                    generation: None,
-                    code: child_exit_code.or_else(|| Some("profile_locked".into())),
-                    message: if child_exit_message.is_empty() {
-                        "Another Apollo runner holds this data folder.".into()
-                    } else {
-                        child_exit_message
-                    },
-                });
-            }
-            return Ok(AttachObservation {
-                state: AttachState::Disconnected,
-                generation: None,
-                code: Some("runner_start_failed".into()),
-                message: "The runner has not started yet".into(),
-            });
+            break;
         }
 
-        tokio::time::sleep(POLL_INTERVAL).await;
+        let sleep_for = POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now()));
+        if !sleep_for.is_zero() {
+            tokio::time::sleep(sleep_for).await;
+        }
     }
+
+    if saw_profile_locked {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if !remaining.is_zero() {
+            let obs = match tokio::time::timeout(remaining, try_attach(root)).await {
+                Ok(obs) => obs,
+                Err(_) => AttachObservation {
+                    state: AttachState::Stale,
+                    generation: None,
+                    code: Some("transport_interrupted".into()),
+                    message: "attach attempt timed out".into(),
+                },
+            };
+            if obs.state == AttachState::Attached {
+                return Ok(obs);
+            }
+        }
+        return Ok(AttachObservation {
+            state: AttachState::ProfileError,
+            generation: None,
+            code: child_exit_code.or_else(|| Some("profile_locked".into())),
+            message: if child_exit_message.is_empty() {
+                "Another Apollo runner holds this data folder.".into()
+            } else {
+                child_exit_message
+            },
+        });
+    }
+    Ok(AttachObservation {
+        state: AttachState::Disconnected,
+        generation: None,
+        code: Some("runner_start_failed".into()),
+        message: "The runner has not started yet".into(),
+    })
 }
 
 fn read_child_stdout(runner: &mut DetachedRunner) -> Option<(String, String)> {
