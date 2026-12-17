@@ -1,6 +1,6 @@
 # Desktop screen contract (D1.0)
 
-Status: draft for Codex acceptance. This contract freezes the v1.0.0 Desktop Core screens named by [R0.1](v1-design-coverage.md#remaining-product-decisions): Welcome/runner attachment, Home, Chat, Inbox, History, report and evidence views, and Settings. It maps each route to fields, operations, ownership, states and journeys. It adds no service operation. A missing read appears in the [gap register](#gap-register) with an owner, never as an invented endpoint.
+Status: accepted for the deterministic Desktop Core slice defined by [R0.1](v1-design-coverage.md#remaining-product-decisions). This contract covers Welcome/runner attachment, Home, Chat, Inbox, History, report and evidence views, and Settings. It maps each route to fields, operations, ownership, states and journeys. The [gap register](#gap-register) assigns the remaining service and bridge contracts.
 
 Sources: [PLAN D1](../PLAN.md#d1-desktop-core), [STACK](../STACK.md), the [design coverage map](v1-design-coverage.md#screen-and-workflow-map), the [API/CLI](../contracts/v1/api-cli.md), [run](../contracts/v1/runs.md), [outcome](../contracts/v1/outcomes.md) and [bootstrap](../contracts/v1/runtime-bootstrap.md) contracts, the [execution contract](../contracts/v1/execution.md) where it affects visibility, the [Claude handoff](../artifacts/apollo-v0/docs/apollo-v0/SCREENS.md) and the [UX review](v0-design-review.md).
 
@@ -13,7 +13,7 @@ Out of scope: Desktop code, service or CLI additions, bridge command names, nati
 | Presentation state: route, selection, draft text, open panels, scroll, theme, language, density, focus | Renderer | Lives in the URL when it identifies a resource, otherwise in memory. Preferences persist in WebView2 storage beneath the profile `webview/` root. No policy or evidence lives here. |
 | Discovery, TLS pinning, bearer, rediscovery, idempotency-key custody for in-flight intents, native dialogs, launcher and runner lifecycle, the Tauri capability allowlist | Rust bridge (D1.1) | The WebView never sees the bearer token, certificate, discovery file or absolute data path beyond what Settings displays. The bridge replays nothing automatically. It exposes typed, schema-validated results from the [shared client](../crates/client/src). |
 | Grants, admission, run state, decisions, Stop/retry eligibility, outcome, reports, evidence, retention | Service | Authoritative. The renderer never derives permission or outcome. It shows the service answer and its typed error code. |
-| Policy text shown to the user | Renderer catalog | Keyed by contract codes. Unknown codes render as a neutral "Stopped. Code: `<code>`" and are never hidden. |
+| Policy text shown to the user | Renderer catalog | Keyed by contract codes. For an unknown reason, show the authoritative state and its code. |
 
 Every operation below names its contract row. Operation names are the HTTP/CLI names in [api-cli.md](../contracts/v1/api-cli.md#operations). Bridge command names belong to D1.1.
 
@@ -53,7 +53,7 @@ An unknown route or ID shows a typed "Not found" with Home and History links. A 
 
 Visible navigation and the command palette expose only entries whose gate has passed. A hidden entry is absent from both and from the Settings sections, not disabled.
 
-| Entry | Route | Visible in v1.0.0 | Gate |
+| Entry | Route | Visible in Desktop Core | Gate |
 | --- | --- | --- | --- |
 | Home | `#/home` | Yes | D1.2 |
 | Chat | `#/chat` (opens the latest active attempt when one exists) | Yes | D1.2 |
@@ -81,12 +81,14 @@ One vocabulary applies to every route. Each state has a stable `data-state` valu
 | `empty` | Valid read with no rows | Plain statement and the one next action. | The action. |
 | `disconnected` | TCP failure, TLS pin failure, `service_unavailable`, `service_draining`, `instance_mismatch`, transport interruption | Top banner "Apollo runner is not responding." Last-known data stays visible and marked as last seen at the time shown. Mutations are disabled. In-flight mutation shows "Unknown whether this was sent." | Bridge performs one bounded rediscovery per failure. Then "Reconnect" and "Open Settings, Runner". No automatic resend. |
 | `incompatible` | `protocol_major_incompatible`, `protocol_minor_unsupported`, newer `schema_version`, profile ID mismatch | Blocking panel with desktop, runner and protocol versions. No mutation, no stale data. | "Start the matching runner" when launcher-managed, "Copy diagnostics". |
-| `denied` | `403 grant_revoked`, `scope_escape`, `destination_not_approved` (1.1), `401 invalid_credential` | Names the object and the missing authority. Never shows path or content that the grant no longer covers. | Link to Settings, Projects to review grants. A new grant is a new owner action. |
+| `denied` | `403 grant_revoked`, `scope_escape`, `destination_not_approved` (1.1) | Names the missing authority using currently authorized metadata. Clear affected cached content on denial. | Link to Settings, Projects to review grants. A new grant is a new owner action. |
 | `stale` | `stale_attempt`, `decision_conflict`, `decision_closed`, `cursor_expired`, `invalid_cursor`, newer attempt exists, `already_terminal` | Shows the recorded truth (current attempt, recorded answer, terminal snapshot). The attempted action is explained, not repeated. | Snapshot refetch and watch from the new cursor. |
 | `recovering` | Reconnect in progress, watch resume | Inline "Catching up" with the last applied step. Not shown as success. | Clears when snapshot and cursor are consistent. |
 | `profile_error` | `profile_locked`, `profile_acl_unsafe`, `profile_path_reparse_point`, `profile_owner_mismatch`, `profile_identity_missing`, invalid explicit root | Welcome panel with the typed code and one safe next step. The desktop never selects a different profile on its own. | Owner fixes the cause and retries attach. |
 
 Error code to state mapping uses [HTTP errors](../contracts/v1/api-cli.md#http-errors) and [the execution rejection table](../contracts/v1/execution.md#23-typed-rejection-mapping-http-run-outcome-and-cli-exit-codes). `evidence_unavailable` (410) is its own stable state, `unavailable`: "Metadata is retained but the bytes are not available." It offers copy of the digest and no fallback to current source bytes.
+
+`401 invalid_credential` is a runner attachment failure. Follow the shared client's bounded rediscovery rules and show Reconnect if authentication still fails. Reserve project grant copy for a project or source authorization failure.
 
 ### Run state and outcome vocabulary
 
@@ -105,7 +107,7 @@ Every run shows state text with an icon, never colour alone.
 
 The green "Verified" wording requires `outcome.state = succeeded` with a report ref and zero failed checks. Failed, cancelled and interrupted outcomes never show a verified headline or a report.
 
-Reason copy is keyed by `outcome.reason`. Known codes: `decision_denied`, `decision_expired`, `input_unavailable`, `grant_revoked`, `stop_requested`, `check_failed`, `service_restarted`, `reconciliation_required`, `execution_timeout`, `output_invalid`, `tool_call_rejected`, `provider_error`, `destination_not_approved`, `not_signed_in`, `capability_unavailable`. The schema leaves `reason` an open string, so [G6](#gap-register) asks for a closed registry. Check codes shown for the deterministic workflow: `pinned_revisions_valid`, `citation_resolves`, `report_structure_valid`, `comparison_claims_valid`, `staged_digest_matches`. The renderer maps each to an operational sentence and shows unknown codes as `<code>: passed|failed`.
+Reason copy is keyed by `outcome.reason`. D1.2 derives the EN/VI catalog from codes emitted by the accepted deterministic workflow and covers its terminal paths. The wire vocabulary stays open. Check codes for that workflow are `pinned_revisions_valid`, `citation_resolves`, `report_structure_valid`, `comparison_claims_valid` and `staged_digest_matches`. Use the service's state and actual check result with the raw code as the fallback.
 
 ## 4. Routes
 
@@ -123,11 +125,11 @@ Purpose: attach to one profile, then give the owner a first project with two Mar
 | Choose notes | List of files chosen by native file dialog inside the folder | `POST /v1/projects/{id}/sources` once per file | Bridge dialog, service | Same |
 | Done | Grants summary: folder, files, read-only, internal report store | `GET /v1/projects`, `GET /v1/projects/{id}/sources` | Service | Same |
 
-`project_id` and `source_id` default to a stable slug of the folder and file name plus a short suffix on collision. The owner can edit them under "Details". `already_exists` shows "This folder is already added" with the existing record. A replay with the same key returns the original receipt with `replayed: true` and is not an error.
+`project_id` and `source_id` are opaque IDs. `already_exists` means the ID is already in use. Only a matching registration replay with the same key returns the original receipt with `replayed: true`.
 
 States: `loading` while attaching. `empty` is the folder prompt. `disconnected` offers Start runner. `incompatible` and `profile_error` use the panels in section 3. `denied`: `scope_escape` shows "That file is outside the chosen folder." Windows boundary failures (network drive, reparse point, non-UTF-8 or oversized Markdown) are `invalid_request` details and display the service message. Registration is never retried silently.
 
-Safe copy: "Apollo reads only the files you choose. Reports stay inside Apollo's own data folder. Nothing leaves this PC."
+Safe copy for the deterministic workflow: "Apollo reads the notes selected for this attempt. Reports stay inside Apollo's data folder on this PC."
 
 ### 4.2 Home (`#/home`)
 
@@ -142,9 +144,9 @@ Layout: composer first, then Needs you, Running, Recent results. No catch-up car
 | Recent results | Last 5 terminal attempts: goal, outcome headline, report link | G1 | D1.0a |
 
 Composer rules:
-- Goal is required and sent as the exact string with no trimming. The first character is never stripped. A hard bound of `limits.max_request_bytes` applies and the counter appears near it.
+- Goal is required and sent as the exact string with no trimming. The first character is never stripped. `limits.max_request_bytes` bounds the encoded request body, including the other fields and JSON encoding.
 - The scoped picker lists only active sources of the selected project. Zero selected is blocked. Two selected submit with zero expected decisions. Exactly one selected submits with the note "Apollo may ask for the second note." The order shown is the order sent.
-- Send builds `Submit` with `project_id`, `goal` and ordered `source_ids`, plus an `Idempotency-Key` created when the form first becomes valid and kept until a definite answer. Execution selection is omitted, so the deterministic workflow runs, until X1.5 enables agent choice.
+- Send builds `Submit` with `project_id`, `goal` and ordered `source_ids`. On Send the bridge binds the idempotency key to that exact payload and retains the pair until a definite answer. An explicit replay uses the same pair. Execution selection is omitted, so the deterministic workflow runs, until X1.5 enables agent choice.
 - After `Admission`, navigate to `#/chat/:runId`. A `replayed: true` receipt opens the existing attempt and says "Already submitted."
 - `!`, `/` and `#` triggers and attachments are absent. `@` opens the scoped source picker and nothing else.
 - Enter submits only when not composing (`isComposing` false and no pending Telex/VNI composition). Shift+Enter inserts a newline.
@@ -157,7 +159,7 @@ One attempt in one reading column: goal, outcome or current step, one decision w
 
 | Block | Fields | Operation | Contract |
 | --- | --- | --- | --- |
-| Header | Goal, attempt N (retry of attempt M link), start time and settled time, state chip | G3 and Snapshot | [Snapshot](../contracts/v1/core.schema.json) |
+| Header | Goal, attempt N (retry of attempt M link), admitted and settled times, state chip | G3 and Snapshot | [Snapshot](../contracts/v1/core.schema.json) |
 | Progress | Durable events as short sentences, current state | `GET /v1/runs/{id}` then SSE watch from `cursor_seq` | [Run contract](../contracts/v1/runs.md#snapshot-watch-and-reconnect) |
 | Decision | Prompt, source options, expiry countdown, Answer and Deny | Snapshot decision, `POST .../decisions/{decision_id}` | [Decision](../contracts/v1/outcomes.md#decision-and-checks) |
 | Outcome | Headline, reason copy, checks with pass/fail, report and evidence links | Snapshot outcome | [Outcome](../contracts/v1/outcomes.md) |
@@ -190,8 +192,8 @@ The Inbox lists attempts in `waiting_for_input`. It is the same record as the Ch
 
 Rules:
 - Selecting an option resumes the same run. Deny shows "This will end the attempt as failed with no report."
-- An option whose source is revoked or unreadable is disabled with "No longer available". If every option is disabled the card says so and offers Deny and Stop.
-- The first successful answer returns `DecisionReceipt` with `replayed` and the card becomes a record of the answer with its time. `decision_conflict` and `decision_closed` use `stale`: "This decision was already answered or closed. Recorded answer: ..." and never reopen it.
+- Disable options the source metadata read identifies as revoked or unavailable. If every option is disabled the card says so and offers Deny and Stop. The answer operation and execution remain authoritative for changes after that read.
+- A successful answer returns `DecisionReceipt` with the decision and run IDs, action and replay marker. Refetch to show the current run state. On `decision_conflict` or `decision_closed`, show that the decision was already answered or closed and refetch. A closed-decision link can still navigate to the exact run. The current snapshot and decision receipt do not expose the previously selected option and resolution time together.
 - Expired decisions leave the Inbox and appear in History as failed with `decision_expired`.
 - After an answer, focus moves to the next decision heading, or to the Inbox heading when none remain. Back after answering in Inbox from Chat returns to the same attempt and shows it resumed.
 
@@ -206,7 +208,7 @@ A durable list of every attempt, including stopped and interrupted ones, newest 
 | Goal (bounded), project | G1 |
 | Attempt N, retry marker | G1 |
 | State and reason copy | G1 |
-| Started and settled time (local) | G1 |
+| Admitted and settled time (local) | G1 |
 | Report link when present, check summary | G1 |
 
 Rows are links to `#/runs/:runId` and keyboard focusable. Filters: state group (Active, Needs you, Succeeded, Not completed) and text search over the goal and project name in the loaded pages, with accent-insensitive matching. Pagination uses the cursor from G1 and "Load more". A search note states "Searching loaded history" until all pages are loaded.
@@ -219,7 +221,7 @@ Run details are the exact record of one attempt: IDs, attempt chain, checks, eve
 
 | View | Fields | Operation |
 | --- | --- | --- |
-| Report | Title, run link, short digest, rendered Markdown, "Copy link", "Download" disabled | `GET /v1/runs/{id}/artifacts/{ref_id}` |
+| Report | Title, run link, short digest, rendered Markdown, "Copy link" | `GET /v1/runs/{id}/artifacts/{ref_id}` |
 | Evidence | Kind, run link, digest, raw text with line numbers, highlighted `line` | `GET /v1/runs/{id}/evidence/{ref_id}` |
 | Citation | `[ref_id:Ln] excerpt` in report text becomes a link to the evidence view at that line | Renderer parses the canonical `# Comparison Report` format |
 
@@ -266,7 +268,7 @@ Check: `apollo show RUN`, `apollo artifact RUN REF` and the Desktop show the sam
 
 1. Send with one source. The attempt shows `waiting_for_input`. Chat shows one decision card. The Inbox badge is 1.
 2. Open `#/inbox/:runId/:decisionId` from the Inbox. It shows the same `decision_id`, options and expiry.
-3. Answer in the Inbox. Focus moves per section 6. Back returns to Chat, which shows the resumed run and the recorded answer.
+3. Answer in the Inbox. Focus moves per section 6. Back returns to Chat, which shows the same run's current state without reopening the decision.
 4. The same run reaches `succeeded` with the same `run_id`, no second attempt.
 5. Variants: Deny ends as failed with `decision_denied` and no report. A second window answering first shows `stale` copy for `decision_conflict` and, after expiry or Stop, `decision_closed`. A revoked option is disabled. The same journey re-run for an expired decision shows `decision_expired` in History.
 
@@ -356,21 +358,23 @@ D1.2 adds renderer tests for the scoped picker, command palette, sanitized Markd
 
 | ID | Route | Data required | Existing contract | Owner |
 | --- | --- | --- | --- | --- |
-| G1 | Home, Inbox, History | A paged read of attempt summaries: `task_id`, `run_id`, `attempt_number`, `parent_run_id`, `state`, `cancel_requested`, `project_id`, ordered `source_ids`, bounded goal text, started and settled times, outcome reason, report ref and check summary. Filters for state and `task_id`. Stable ordering, cursor pagination, historical entries after revocation without paths or content, and the pending `Decision` in `waiting_for_input` rows. One read serves History, Home sections and the Inbox. | None. [Snapshot](../contracts/v1/core.schema.json) is run-keyed and carries no goal, project, sources or times. [Run lifecycle](../contracts/v1/runs.md) requires exact historical lookup by run ID but defines no list. | D1.0a, additive under protocol 1.0 with a `features` flag |
+| G1 | Home, Inbox, History | Paged run summaries with stable identity and attempt lineage, state, cancellation, reconciliation, admitted time, recorded settled time when available, outcome reason, report reference, check summary and pending decision when authorized. Include bounded goal text, project and submitted source IDs in order while authorized. Filter by state and `task_id`; also support the latest terminal results. Use stable cursor pagination and profile scope. | [Snapshot](../contracts/v1/core.schema.json) is run-keyed. [Run lifecycle](../contracts/v1/runs.md) defines exact lookup but no list. | D1.0a, additive under protocol 1.0 with a `features` flag |
 | G2 | Inbox | Option labels for `select_source` options | Derivable with `GET /v1/projects/{id}/sources/{source_id}` once G1 supplies `project_id` | No new read. Verified by D1.0a |
-| G3 | Chat and run details opened by link | Goal, project, sources and times for one run without a list scan | Same as G1 | D1.0a decides whether these are additive Snapshot fields or the G1 row |
+| G3 | Chat and run details opened by link | Read the G1 summary by exact run ID. Render timestamp labels that match stored facts. | Same as G1 | D1.0a |
 | G4 | Retry eligibility | Latest attempt and `reconciliation_required` for a task | Derivable from G1 with `task_id` filter and Snapshot. The service remains authoritative through its typed errors | D1.0a, covered by G1 |
-| G5 | Home, Inbox | Live change signal across runs | [Watch](../contracts/v1/runs.md#snapshot-watch-and-reconnect) is per run. Bridge polls G1 while visible and on focus, with a bounded interval chosen at D1.1. A cross-run event feed is follow-on | D1.1, Codex to confirm polling |
-| G6 | Chat, History | Closed registry of `outcome.reason` and check codes for localized copy | `reason` is an open string. Codes appear in [outcomes](../contracts/v1/outcomes.md) and [execution](../contracts/v1/execution.md#23-typed-rejection-mapping-http-run-outcome-and-cli-exit-codes) | Codex, add the registry to the contract at D1.0a or D1.2 |
+| G5 | Home, Inbox | Bridge polls fixed first pages while the relevant surface is visible, refreshes on focus, reconnect and acknowledged local changes, and coalesces overlapping reads. Keep per-run watch for an open attempt. Label counts as partial when more pages exist. | [Watch](../contracts/v1/runs.md#snapshot-watch-and-reconnect) is per run. | D1.1 sets cadence and backoff; D1.2 presents updates |
+| G6 | Chat, History | EN/VI catalog for the codes emitted by the deterministic workflow and a neutral fallback for unknown codes | [Outcome](../contracts/v1/outcomes.md) | D1.2 |
 | G7 | Welcome | Enumerating Markdown candidates under a granted folder | None, and not needed: native file dialog selection plus source registration works | F1 owns browsing. No v1.0.0 gap |
-| G8 | Settings, runner | Authenticated runner stop and runner restart from Desktop | [api-cli.md](../contracts/v1/api-cli.md#operations) says service lifecycle is local to the process. [PLAN D1.1](../PLAN.md#d1-desktop-core) names an explicit authenticated stop | D1.1. Codex to decide the mechanism and contract before implementation |
+| G8 | Settings, runner | Explicit authenticated graceful shutdown for the attached runner instance, followed by separate launcher start after shutdown releases the profile lock. Keep lifecycle commands in Rust with no implicit restart or automatic mutation replay. | [PLAN D1.1](../PLAN.md#d1-desktop-core) requires authenticated stop. [Bootstrap](../contracts/v1/runtime-bootstrap.md) defines the drain order. | D1.1 reviews the service/bridge contract and verifies it through the service and CLI before enabling the action |
 | G9 | Settings, general | Persisted theme and language | No service contract. Stored in WebView2 storage beneath the profile root | D1.1 confirms storage location |
 | G10 | Home | Pending submit intent surviving reload | Bridge holds key and payload per [run identity](../contracts/v1/runs.md#identity-and-admission) | D1.1 |
-| G11 | Settings, projects | Read of destination approvals | Only the 1.1 `PUT` exists. No `GET` | Follows X1.5 and C5.6. Hidden in v1.0.0 |
+| G11 | Settings, projects | Read of destination approvals | Only the 1.1 `PUT` exists. No `GET` | Hidden in Desktop Core. X1.5 and C5.6 own the gated provider surfaces |
 | G12 | Welcome | Folder and file pickers returning authorized absolute paths | Not a service operation | D1.1, bridge-owned, capability-allowlisted |
 | G13 | History | Search | No server search | Client-side over loaded pages in v1.0.0. A server filter is optional in G1 |
 
 Every service operation in sections 4 and 5 resolves to a row of the [operation table](../contracts/v1/api-cli.md#operations) or to G1, G3, G8 or G11. No endpoint name is proposed here.
+
+For G1 and G3, retain the attempt record after a required grant is revoked. Suppress the goal, project and source labels and IDs, and decision options when they no longer have current read authority, including when the revoked source was selected through a decision. Keep attempt IDs, state, check summary and immutable reference metadata. Report and evidence endpoints still authorize each content read. Evict affected cached fields and bytes once revocation or denial is observed.
 
 ## Differences from the Claude prototype
 
@@ -383,15 +387,7 @@ Only changes that affect normal use:
 5. Stop and Retry are separate. Retry states its effect and creates a new attempt. The cancelled attempt appears in History with its evidence.
 6. Chat and Inbox share one decision record. There is no drawer or toast. Revoked options are disabled.
 7. Reports and evidence open by run and ref ID and resolve citations to a line. The side panel is a convenience view.
-8. Only the qualified capabilities appear in navigation and the palette. The prototype's Agents, Skills, MCP, Labs, Knowledge, Schedules, Files, Usage and states harness stay out.
-
-## Unresolved decisions for Codex
-
-1. G1 and G3: separate list row or additive Snapshot fields, and whether the goal text is returned to History callers after grant revocation.
-2. G6: a closed reason and check-code registry.
-3. G8: how Desktop stops or restarts the runner without a new service operation or with one.
-4. G5: acceptance of bridge polling for cross-run updates in v1.0.0.
-5. Route deviations: `#/chat/:runId`, `#/runs/:runId`, `#/inbox/:runId/:decisionId`, `#/history`. They replace R0.1's prototype names because the service reads by run. Confirm before D1.1 freezes the router.
+8. Only qualified capabilities appear in navigation and the palette. Agents and Usage follow X1.5. The deterministic slice excludes Skills, MCP, Labs, Knowledge, Schedules, Files and the states harness.
 
 ## Verification status
 
