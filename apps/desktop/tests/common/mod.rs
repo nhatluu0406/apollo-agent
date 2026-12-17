@@ -7,7 +7,10 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use apollo_client::profile;
+use apollo_core::wire::Discovery;
+use apollo_service::bootstrap::{start_service, RunningService};
 use tempfile::TempDir;
+use uuid::Uuid;
 
 static APOLLO_EXE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -186,6 +189,50 @@ impl Drop for OwnedServe {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+pub async fn prepare_profile_root(name: &str) -> (TempDir, PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join(name);
+    let service = start_service(&root).await.unwrap();
+    shutdown_service(service).await;
+    (dir, root)
+}
+
+pub fn profile_id_from_root(root: &Path) -> Uuid {
+    #[derive(serde::Deserialize)]
+    struct StoredProfile {
+        profile_id: Uuid,
+    }
+    let bytes = std::fs::read(root.join("profile.json")).expect("profile.json");
+    serde_json::from_slice::<StoredProfile>(&bytes)
+        .expect("parse profile.json")
+        .profile_id
+}
+
+pub fn write_protected_discovery(root: &Path, disc: &Discovery) {
+    let bytes = serde_json::to_vec_pretty(disc).expect("serialize discovery");
+    let path = root.join("runtime").join("endpoint.json");
+    apollo_client::profile::win::write_protected_file(&path, &bytes)
+        .expect("protected discovery write");
+}
+
+pub fn run_desktop_stdout(desktop: &Path, cwd: &Path) -> (i32, String) {
+    let out = Command::new(desktop)
+        .current_dir(cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .expect("spawn apollo-desktop");
+    let code = out.status.code().unwrap_or(-1);
+    (code, String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+pub async fn shutdown_service(service: RunningService) {
+    tokio::time::timeout(Duration::from_secs(10), service.shutdown())
+        .await
+        .expect("shutdown deadline")
+        .expect("shutdown ok");
 }
 
 pub async fn shutdown_root(root: &Path) {

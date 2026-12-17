@@ -58,7 +58,7 @@ pub async fn launch(options: LaunchOptions) -> Result<LaunchResult, LaunchError>
     if !options.skip_webview2_check {
         #[cfg(windows)]
         {
-            let _version = crate::webview2::ensure_webview2_runtime()?;
+            let _version = crate::webview2::ensure_webview2_runtime(&bundle.bundle_dir)?;
         }
         #[cfg(not(windows))]
         {
@@ -124,10 +124,7 @@ pub async fn run_launcher(data_dir: Option<&Path>) -> i32 {
             let attached = result.observation.state == AttachState::Attached;
             let view = result.detach_runner();
             match serde_json::to_string(&view) {
-                Ok(json) => {
-                    println!("{json}");
-                    write_result_path(&json);
-                }
+                Ok(json) => println!("{json}"),
                 Err(err) => eprintln!("internal_error: {err}"),
             }
             if attached {
@@ -144,17 +141,9 @@ pub async fn run_launcher(data_dir: Option<&Path>) -> i32 {
                     "details": err.details(),
                 }
             });
-            let text = body.to_string();
-            println!("{text}");
-            write_result_path(&text);
+            println!("{body}");
             exit_code_for_error(err.code())
         }
-    }
-}
-
-fn write_result_path(json: &str) {
-    if let Ok(path) = std::env::var("APOLLO_DESKTOP_RESULT_PATH") {
-        let _ = std::fs::write(path, json.as_bytes());
     }
 }
 

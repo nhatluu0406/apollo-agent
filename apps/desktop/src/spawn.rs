@@ -13,6 +13,17 @@ use crate::error::{AttachState, LaunchError};
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const STARTUP_DEADLINE: Duration = Duration::from_secs(15);
 
+fn startup_deadline() -> Duration {
+    if cfg!(debug_assertions) {
+        if let Ok(raw) = std::env::var("APOLLO_DESKTOP_STARTUP_DEADLINE_MS") {
+            if let Ok(ms) = raw.parse::<u64>() {
+                return Duration::from_millis(ms.clamp(100, 15_000));
+            }
+        }
+    }
+    STARTUP_DEADLINE
+}
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
@@ -42,23 +53,24 @@ impl DetachedRunner {
         }
     }
 
-    /// Release the process handle without terminating the runner.
+    /// Release the process handle without terminating the runner (Windows: Drop closes handles only).
     pub fn detach(mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.stdout.take();
-            std::mem::forget(child);
-        }
+        release_child_handle(self.child.take());
     }
 }
 
 impl Drop for DetachedRunner {
     fn drop(&mut self) {
-        // Intentionally do not kill. Closing the Child without kill/wait can
-        // still reap on some platforms; on Windows Drop closes handles only.
-        if let Some(mut child) = self.child.take() {
-            let _ = child.stdout.take();
-            std::mem::forget(child);
-        }
+        release_child_handle(self.child.take());
+    }
+}
+
+fn release_child_handle(child: Option<Child>) {
+    if let Some(mut child) = child {
+        let _ = child.stdin.take();
+        let _ = child.stdout.take();
+        let _ = child.stderr.take();
+        // Dropping `Child` on Windows closes the process handle without terminating.
     }
 }
 
@@ -144,7 +156,7 @@ pub async fn wait_for_attach_after_spawn(
     root: &Path,
     runner: &mut DetachedRunner,
 ) -> Result<AttachObservation, LaunchError> {
-    let deadline = Instant::now() + STARTUP_DEADLINE;
+    let deadline = Instant::now() + startup_deadline();
     let mut saw_profile_locked = false;
     let mut child_exit_code: Option<String> = None;
     let mut child_exit_message = String::new();

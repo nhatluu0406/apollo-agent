@@ -1,12 +1,15 @@
-//! L2 — WebView2 Runtime presence via GetAvailableCoreWebView2BrowserVersionString.
+//! L2 — WebView2 Runtime presence via bundle-local `WebView2Loader.dll` only.
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
+use apollo_client::profile::win::{
+    open_file_read_validate, reject_reparse_point, verify_regular_file, HandleGuard,
+};
 use windows::core::{PCSTR, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{FreeLibrary, HMODULE};
+use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
@@ -14,14 +17,9 @@ use crate::error::LaunchError;
 
 type GetVersionFn = unsafe extern "system" fn(PCWSTR, *mut PWSTR) -> i32;
 
-/// Returns the runtime version string, or `webview2_missing` when the version is null.
-pub fn ensure_webview2_runtime() -> Result<String, LaunchError> {
-    let loader = locate_webview2_loader().ok_or_else(|| {
-        LaunchError::typed(
-            "webview2_missing",
-            "WebView2Loader.dll not found beside the launcher or on PATH",
-        )
-    })?;
+/// Load only `<bundle_dir>/WebView2Loader.dll` (validated), never cwd/PATH/env overrides.
+pub fn ensure_webview2_runtime(bundle_dir: &Path) -> Result<String, LaunchError> {
+    let loader = bundle_webview2_loader(bundle_dir)?;
     let version = query_version(&loader)?;
     match version {
         Some(v) if !v.is_empty() => Ok(v),
@@ -32,22 +30,34 @@ pub fn ensure_webview2_runtime() -> Result<String, LaunchError> {
     }
 }
 
-fn locate_webview2_loader() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("WebView2Loader.dll"));
-        }
+fn bundle_webview2_loader(bundle_dir: &Path) -> Result<PathBuf, LaunchError> {
+    let loader = bundle_dir.join("WebView2Loader.dll");
+    if !loader.is_file() {
+        return Err(LaunchError::typed(
+            "webview2_missing",
+            format!(
+                "WebView2Loader.dll not found in bundle directory {}",
+                bundle_dir.display()
+            ),
+        ));
     }
-    if let Ok(extra) = std::env::var("APOLLO_WEBVIEW2_LOADER") {
-        candidates.push(PathBuf::from(extra));
-    }
-    // Common SDK / WPT redistributable location on developer machines.
-    candidates.push(PathBuf::from(
-        r"C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit\WebView2Loader.dll",
-    ));
-    candidates.push(PathBuf::from("WebView2Loader.dll"));
-    candidates.into_iter().find(|p| p.is_file())
+    let handle = open_file_read_validate(&loader).map_err(|e| {
+        LaunchError::typed(
+            "webview2_missing",
+            format!("WebView2Loader.dll not usable: {}", e.message()),
+        )
+    })?;
+    let _guard = HandleGuard(handle);
+    verify_regular_file(handle).map_err(|_| {
+        LaunchError::typed(
+            "webview2_missing",
+            "WebView2Loader.dll is not a regular file",
+        )
+    })?;
+    reject_reparse_point(handle).map_err(|_| {
+        LaunchError::typed("webview2_missing", "WebView2Loader.dll is a reparse point")
+    })?;
+    Ok(loader)
 }
 
 fn query_version(loader: &Path) -> Result<Option<String>, LaunchError> {
@@ -77,7 +87,6 @@ fn query_version(loader: &Path) -> Result<Option<String>, LaunchError> {
         let mut version = PWSTR(ptr::null_mut());
         let hr = func(PCWSTR::null(), &mut version);
         if hr < 0 {
-            // ERROR_FILE_NOT_FOUND → runtime missing (null version semantics).
             return Ok(None);
         }
         if version.is_null() {
@@ -104,6 +113,7 @@ struct LibraryGuard(HMODULE);
 
 impl Drop for LibraryGuard {
     fn drop(&mut self) {
+        use windows::Win32::Foundation::FreeLibrary;
         unsafe {
             let _ = FreeLibrary(self.0);
         }
