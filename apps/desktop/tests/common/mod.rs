@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod api_fixture;
+pub mod mock_status;
 pub mod native;
 
 use std::fs;
@@ -158,9 +160,14 @@ impl Drop for OwnedServe {
 pub async fn prepare_profile_root(name: &str) -> (TestDir, PathBuf) {
     let dir = TestDir::new();
     let root = dir.path().join(name);
-    let service = start_service(&root).await.unwrap();
-    shutdown_service(service).await;
+    prepare_profile(&root).await;
     (dir, root)
+}
+
+/// Let the service create a valid profile at `root`, then stop it.
+pub async fn prepare_profile(root: &Path) {
+    let service = start_service(root).await.unwrap();
+    shutdown_service(service).await;
 }
 
 pub fn profile_id_from_root(root: &Path) -> Uuid {

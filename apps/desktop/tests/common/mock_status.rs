@@ -12,8 +12,9 @@ use apollo_core::DB_SCHEMA_VERSION;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
-use tokio_rustls::TlsAcceptor;
 use uuid::Uuid;
+
+use super::api_fixture::tls_acceptor;
 
 pub struct MockTlsStatus {
     pub port: u16,
@@ -38,22 +39,7 @@ impl MockTlsStatus {
         let port = listener.local_addr().unwrap().port();
         let instance_id = Uuid::new_v4();
 
-        let params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
-        let key = rcgen::KeyPair::generate().unwrap();
-        let cert = params.self_signed(&key).unwrap();
-        let key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
-        let cert_der = rustls::pki_types::CertificateDer::from(cert.der().to_vec());
-        let ca_pem = cert.pem();
-        apollo_client::crypto::ensure_rustls_provider();
-        #[allow(deprecated)]
-        let provider = rustls::crypto::ring::default_provider();
-        let cfg = rustls::ServerConfig::builder_with_provider(provider.into())
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert_der], key_der)
-            .unwrap();
-        let acceptor = TlsAcceptor::from(Arc::new(cfg));
+        let (acceptor, ca_pem) = tls_acceptor();
 
         let (protocol_range, schema_version) = match kind {
             MockStatusKind::MajorIncompatible => (

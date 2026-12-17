@@ -188,6 +188,7 @@ CLI `apollo shutdown`:
 | Plugin permissions | Event listening required for 4.5 only. No dialog, opener, fs, shell, http or store permissions to the renderer | Dangerous plugin commands are blocked unless granted ([opener](https://v2.tauri.app/plugin/opener/)) |
 | Sender check | Every command takes `tauri::WebviewWindow`, rejects a label other than `main` and rejects a current URL outside the bundled app origin with `sender_rejected` | Caller window available in commands ([calling Rust, "Accessing the WebviewWindow in Commands"](https://v2.tauri.app/develop/calling-rust/)). WebView2 guidance to check the message source ([WebView2 security](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security)) |
 | Navigation | `on_navigation` allows only the bundled app origin. Hash route changes stay in-document. External links are inert in v1.0.0 (screen contract 4.6) | "Returning `false` cancels the navigation" ([`WebviewWindowBuilder::on_navigation`](https://docs.rs/tauri/latest/tauri/webview/struct.WebviewWindowBuilder.html)). WebView2 guidance to block untrusted navigation ([WebView2 security](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security)) |
+| Network | The window starts WebView2 with `--host-resolver-rules="MAP * ~NOTFOUND"`. Tauri answers the pages, IPC and isolation frame in process, so the window resolves no host | Measured on WebView2 159: the request of an external navigation leaves before `on_navigation` cancels it, and a `preconnect` hint opens a connection |
 | CSP | `default-src 'self'`. No remote script, style, font, image or connect sources. `connect-src` limited to Tauri's IPC origin. No `unsafe-inline` or `unsafe-eval` | Tauri adds hashes and nonces for bundled assets ([CSP](https://v2.tauri.app/security/csp/)) |
 | File drag and drop | Disabled, so dropped paths never reach the renderer. Sources come only from the native pickers | Keeps picks consented (4.3) |
 | DevTools and context menu | Release builds compile without devtools and disable the default context menu | Reduce surface |
@@ -196,7 +197,7 @@ CLI `apollo shutdown`:
 
 ### 4.2 Command table
 
-Names are bridge command names owned here. Each command validates arguments into typed structs with `deny_unknown_fields`. UUIDs parse as `Uuid`, opaque IDs through `validate_opaque_id`, and strings are bounded by `limits.max_request_bytes`. Results carry the service `data` value unchanged, with the same JSON as the CLI's `data` for the same operation (verifier V3). Every result also carries the attach generation `g`.
+Names are bridge command names owned here. Each command validates arguments into typed structs with `deny_unknown_fields`. UUIDs parse as `Uuid`, opaque IDs through `validate_opaque_id`, and strings are bounded by `limits.max_request_bytes`. A service read returns `{g, data}`: the attach generation and the service `data` value unchanged, with the same JSON as the CLI's `data` for the same operation (verifier V3).
 
 | Command | Arguments | Shared client call | Result | Screen |
 | --- | --- | --- | --- | --- |
@@ -204,6 +205,7 @@ Names are bridge command names owned here. Each command validates arguments into
 | `attach_retry` | — | `ApiClient::connect` | `AttachView` | Welcome, banner Reconnect |
 | `runner_start` | — | Launcher 2.6 | `AttachView` | Welcome, Settings Runner |
 | `runner_stop` | `instance_id` | Shutdown (3.2) | `RunnerStopResult` | Settings Runner |
+| `status_get` | — | `status` | Status | Settings Runner |
 | `projects_list`, `project_get` | `project_id` | `list_projects`, `get_project` | ProjectList, ProjectRecord | Welcome, Home, Settings |
 | `sources_list`, `source_get` | `project_id`, `source_id` | `list_sources`, `get_source` | SourceList, SourceRecord | Home picker, Inbox options |
 | `project_revoke`, `source_revoke` | IDs | `revoke_project`, `revoke_source` | GrantRevocation | Settings Projects |
@@ -229,11 +231,13 @@ Stop run, decision answer and revoke take no idempotency key. They resolve an am
 Errors cross IPC as `BridgeError {code, message, details, disposition}`:
 
 - `code` is the service or client code.
-- `message` is the service message (at most 2048 characters by schema) after redaction (4.7).
+- `message` is the service message (at most 2048 characters by schema) after redaction (4.7). Attach failures, `internal_error` and answers without a typed envelope get fixed text instead, because their source text is diagnostic.
 - `details` passes through only for codes the screen contract consumes: `cursor_expired`, `already_terminal`, protocol range errors and `invalid_request` field details.
 - `disposition` is `rejected` (definite service answer), `unknown` (`transport_interrupted` on a mutation), or `unavailable` (attach failure).
 
-Bridge-only codes, never on the wire: `runner_missing`, `runner_start_failed`, `webview2_missing`, `webview2_user_data_conflict`, `webview2_override_refused`, `webview2_start_failed`, `desktop_already_open`, `sender_rejected`, `pick_expired`, `intent_unknown`, `shutdown_unconfirmed`. `runner_job_bound` is a warning, not an error. Raw `reqwest` and OS error strings stay in Rust diagnostics.
+Arguments that fail local validation are `invalid_request` with `rejected`, and no request is sent. That includes a `cursor` outside the base64url alphabet. A well-formed cursor that the service does not accept is `invalid_cursor`.
+
+Bridge-only codes, never on the wire: `invalid_response`, `runner_missing`, `runner_start_failed`, `webview2_missing`, `webview2_user_data_conflict`, `webview2_override_refused`, `webview2_start_failed`, `desktop_already_open`, `sender_rejected`, `pick_expired`, `intent_unknown`, `shutdown_unconfirmed`. `runner_job_bound` is a warning, not an error. Raw `reqwest` and OS error strings stay in Rust diagnostics.
 
 ### 4.3 Native pickers (G12)
 
@@ -332,7 +336,7 @@ Cadence:
 | --- | --- | --- | --- |
 | V1 | `cargo test -p apollo-service --test runtime_shutdown` (new) | Ack fields match status. A wrong instance gets `instance_mismatch` and the service still serves. A missing bearer, wrong Host or an Origin is rejected and the service keeps running. A repeat that reaches the handler during drain gets `already_draining: true`; verify with controlled overlap. Mutations during drain get `service_draining`. Discovery is removed before the lock is released, and a second `start_service` on the root then succeeds with the same `profile_id` and a new `instance_id`. A running deterministic attempt with no committed publication is recovered as `interrupted` with `service_restarted` when no effect remains unresolved | G-S |
 | V2 | `cargo test -p apollo-cli --test runner_shutdown_cli` (new) | Spawn real `apollo serve` from another cwd at `<tmp>\Dữ liệu thử nghiệm\data`. `apollo shutdown` exits 0 after the process exits 0. `apollo serve` restarts on the same profile. `apollo shutdown` with no runner exits 3. A fixture that drops the response gives exit 3 `transport_interrupted` with exactly one request observed, then `apollo status` resolves the state. `--timeout-secs 0` on a delayed drain gives `shutdown_unconfirmed` | G-S |
-| V3 | Bridge parity test in `apps/desktop/src-tauri/tests/` | For status, projects, sources, run, run summary, summary page, artifact and evidence, the bridge result `data` equals CLI `data` as JSON values for the same IDs. Invalid arguments are rejected before any request | D1.1 bridge slice |
+| V3 | Bridge parity test in `apps/desktop/tests/native_read_bridge.rs` | For status, projects, sources, run, run summary, summary page, artifact and evidence, the bridge result `data` equals CLI `data` as JSON values for the same IDs. Invalid arguments are rejected before any request | D1.1 bridge slice |
 | V4 | Attach and version mismatch | Disjoint minor, different major and newer `schema_version` fixtures give `incompatible` with no mutation request sent. A different `profile_id` in discovery gives `profile_error`. Stale discovery with no listener gives `stale` and Start | D1.1 |
 | V5 | Same-profile restart and cursor recovery | With a watch open on an active run, shut down and restart. The bridge creates a new generation with the same `profile_id`. The watch resumes from `last_applied_seq` with no duplicate or missing `seq`. A forced `cursor_expired` produces a fresh snapshot. An unknown submit intent is not resent until `intent_send` is called | D1.1 |
 | V6 | Intent and pick custody | The renderer cannot supply an idempotency key or path. An unknown intent survives renderer reload. An expired pick gives `pick_expired` | D1.1 |

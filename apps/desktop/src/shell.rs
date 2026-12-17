@@ -3,20 +3,40 @@
 use std::path::PathBuf;
 use std::sync::mpsc;
 
-use apollo_desktop::webview2::{effective_user_data_folder, same_folder};
-use apollo_desktop::{DesktopProfile, LaunchError};
 use tauri::webview::{NewWindowResponse, PermissionResponse};
-use tauri::{App, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{App, Context, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
+
+use crate::bridge::{self, Bridge};
+use crate::webview2::{effective_user_data_folder, same_folder};
+use crate::{DesktopProfile, LaunchError};
 
 /// Window label named by the `desktop-core` capability.
-const MAIN_WINDOW: &str = "main";
+pub(crate) const MAIN_WINDOW: &str = "main";
+
+/// The window never needs the network: Tauri answers the pages, the IPC and the isolation frame inside
+/// the process. Without the host rule, WebView2 connects to the target of an external navigation, and
+/// sends its request, before `on_navigation` can cancel it. The feature list repeats the Wry default,
+/// which any explicit value replaces.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+     --host-resolver-rules=\"MAP * ~NOTFOUND\"";
+
+/// The bundled pages, security configuration and command permissions.
+pub fn context() -> Context<Wry> {
+    tauri::generate_context!()
+}
 
 /// Create the window on the validated folder, then show it once the folder is confirmed.
 ///
 /// Returns the folder reported by the live WebView2 environment.
-pub fn open(profile: &DesktopProfile) -> Result<(App, PathBuf), LaunchError> {
+pub fn open(
+    context: Context<Wry>,
+    profile: &DesktopProfile,
+    bridge: Bridge,
+) -> Result<(App, PathBuf), LaunchError> {
     let app = tauri::Builder::default()
-        .build(tauri::generate_context!())
+        .manage(bridge)
+        .invoke_handler(bridge::handler())
+        .build(context)
         .map_err(start_failed)?;
     let window = WebviewWindowBuilder::new(&app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
         .title("Apollo")
@@ -24,6 +44,7 @@ pub fn open(profile: &DesktopProfile) -> Result<(App, PathBuf), LaunchError> {
         .min_inner_size(720.0, 480.0)
         .visible(false)
         .data_directory(profile.user_data_folder().to_path_buf())
+        .additional_browser_args(BROWSER_ARGS)
         .disable_drag_drop_handler()
         .devtools(false)
         .general_autofill_enabled(false)
@@ -66,7 +87,7 @@ fn harden_and_inspect(window: &WebviewWindow) -> Result<PathBuf, LaunchError> {
 }
 
 /// Wry serves the bundled pages from this origin on Windows.
-fn is_bundled_origin(url: &Url) -> bool {
+pub(crate) fn is_bundled_origin(url: &Url) -> bool {
     url.scheme() == "http" && url.host_str() == Some("tauri.localhost") && url.port().is_none()
 }
 

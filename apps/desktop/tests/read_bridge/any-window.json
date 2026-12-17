@@ -1,0 +1,6 @@
+{
+  "identifier": "test-any-window",
+  "description": "Test only. Grants one read to a second window, so its request reaches the Rust sender check.",
+  "windows": ["other"],
+  "permissions": ["allow-projects-list"]
+}

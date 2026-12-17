@@ -61,6 +61,23 @@ impl Job {
             Self(handle)
         }
     }
+
+    pub fn assign(&self, child: &mut Child) {
+        let process = child.as_raw_handle() as HANDLE;
+        if unsafe { AssignProcessToJobObject(self.0, process) } == 0 {
+            let _ = child.kill();
+            panic!("AssignProcessToJobObject");
+        }
+    }
+}
+
+/// Keep inherited WebView2 settings of the test host away from the started process.
+pub fn clear_webview2_settings(command: &mut Command) {
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("WEBVIEW2_") {
+            command.env_remove(name);
+        }
+    }
 }
 
 impl Drop for Job {
@@ -88,11 +105,7 @@ impl Desktop {
         configure: impl FnOnce(&mut Command),
     ) -> Self {
         let mut command = Command::new(bundle.join("apollo-desktop.exe"));
-        for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("WEBVIEW2_") {
-                command.env_remove(name);
-            }
-        }
+        clear_webview2_settings(&mut command);
         command
             .current_dir(cwd)
             .stdin(Stdio::null())
@@ -102,12 +115,7 @@ impl Desktop {
         configure(&mut command);
         let mut child = command.spawn().expect("spawn apollo-desktop");
         // Assign before the first instruction runs, so no child can start outside the job.
-        let assigned =
-            unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE) } != 0;
-        if !assigned {
-            let _ = child.kill();
-            panic!("AssignProcessToJobObject");
-        }
+        job.assign(&mut child);
         resume(child.id());
         let stdout = child.stdout.take().expect("stdout");
         let (sender, records) = channel();

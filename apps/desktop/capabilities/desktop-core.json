@@ -1,7 +1,22 @@
 {
   "identifier": "desktop-core",
-  "description": "The bundled main window. The shell grants no commands until the typed bridge lands.",
-  "windows": ["main"],
-  "platforms": ["windows"],
-  "permissions": []
+  "description": "Typed read commands for the bundled main window. No remote origin, plugin or core permission.",
+  "windows": [
+    "main"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "permissions": [
+    "allow-status-get",
+    "allow-projects-list",
+    "allow-project-get",
+    "allow-sources-list",
+    "allow-source-get",
+    "allow-run-get",
+    "allow-run-summary-get",
+    "allow-run-summaries-list",
+    "allow-artifact-get",
+    "allow-evidence-get"
+  ]
 }

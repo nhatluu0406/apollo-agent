@@ -16,6 +16,11 @@ path = "src/lib.rs"
 name = "apollo-desktop"
 path = "src/main.rs"
 
+# Runs each scenario in its own process, because the native event loop needs the main thread.
+[[test]]
+name = "native_read_bridge"
+harness = false
+
 [dependencies]
 anyhow = { workspace = true }
 apollo-client = { path = "../../crates/client" }

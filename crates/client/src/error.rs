@@ -10,6 +10,9 @@ pub enum ClientError {
         message: String,
         details: Value,
     },
+    /// A failed response without a typed error envelope. Holds the raw body for local diagnostics.
+    #[error("invalid_request: {0}")]
+    UntypedResponse(String),
     #[error(transparent)]
     Http(#[from] reqwest::Error),
     #[error(transparent)]
@@ -46,7 +49,7 @@ impl ClientError {
                 "transport_interrupted"
             }
             Self::Http(_) => "transport_interrupted",
-            Self::Json(_) => "invalid_request",
+            Self::UntypedResponse(_) | Self::Json(_) => "invalid_request",
             Self::Other(_) => "internal_error",
         }
     }
@@ -54,6 +57,7 @@ impl ClientError {
     pub fn message(&self) -> String {
         match self {
             Self::Api { message, .. } => message.clone(),
+            Self::UntypedResponse(body) => body.clone(),
             Self::Http(e) => e.to_string(),
             Self::Json(e) => e.to_string(),
             Self::Other(e) => e.to_string(),
@@ -110,6 +114,6 @@ impl ClientError {
                 };
             }
         }
-        Self::api("invalid_request", text)
+        Self::UntypedResponse(text.to_string())
     }
 }

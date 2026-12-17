@@ -3,8 +3,6 @@
 
 #[cfg(windows)]
 mod dialog;
-#[cfg(windows)]
-mod shell;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -49,11 +47,13 @@ fn main() -> ExitCode {
 /// L1–L7. The event loop stays on the main thread, outside the async runtime.
 #[cfg(windows)]
 fn run(data_dir: Option<PathBuf>) -> Result<i32, apollo_desktop::LaunchError> {
-    use apollo_desktop::{launch, webview2, DesktopProfile, LaunchError, LaunchOptions};
+    use apollo_desktop::{
+        launch, shell, webview2, Bridge, DesktopProfile, LaunchError, LaunchOptions,
+    };
 
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|err| LaunchError::typed("internal_error", err.to_string()))?;
-    let launched = runtime.block_on(launch(LaunchOptions {
+    let mut launched = runtime.block_on(launch(LaunchOptions {
         data_dir,
         ..LaunchOptions::default()
     }))?;
@@ -64,11 +64,18 @@ fn run(data_dir: Option<PathBuf>) -> Result<i32, apollo_desktop::LaunchError> {
     // Repeated here because the runner start can take seconds and policy can change meanwhile.
     webview2::reject_overrides(profile.user_data_folder())?;
     let version = webview2::ensure_webview2_runtime()?;
-    let (app, user_data_folder) = shell::open(&profile)?;
+    let attach = launched.view();
+    let generation = launched
+        .observation
+        .generation
+        .take()
+        .ok_or_else(|| LaunchError::typed("internal_error", "attached without a runner"))?;
+    let (app, user_data_folder) = shell::open(shell::context(), &profile, Bridge::new(generation))?;
+    let _ = launched.detach_runner();
     report(&serde_json::json!({
         "window": "ready",
         "webview2": { "version": version, "user_data_folder": user_data_folder },
-        "attach": launched.detach_runner(),
+        "attach": attach,
     }));
     let code = app.run_return(|_, _| {});
     drop(profile);

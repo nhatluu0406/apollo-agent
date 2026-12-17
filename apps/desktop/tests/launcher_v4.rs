@@ -3,18 +3,17 @@
 //! V4 through `launch()` — compatible attach and typed incompatible results without respawn.
 
 mod common;
-mod mock_status;
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use apollo_desktop::attach::try_attach;
 use apollo_desktop::{launch, AttachState, LaunchOptions};
+use common::mock_status::{MockStatusKind, MockTlsStatus};
 use common::{
     profile_id_from_root, shutdown_root, shutdown_service, stage_portable_bundle,
     write_protected_discovery, TestDir,
 };
-use mock_status::{MockStatusKind, MockTlsStatus};
 
 fn launch_opts(bundle: &std::path::Path) -> LaunchOptions {
     LaunchOptions {

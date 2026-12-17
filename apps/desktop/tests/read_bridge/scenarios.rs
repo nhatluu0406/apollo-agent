@@ -1,0 +1,516 @@
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::Duration;
+
+use apollo_client::profile::read_discovery;
+use apollo_desktop::attach::try_attach;
+use apollo_desktop::{launch, shell, AttachGeneration, LaunchOptions};
+use serde_json::{json, Value};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tokio::runtime::Runtime;
+use uuid::Uuid;
+
+use crate::common::api_fixture::{ApiFixture, Reply};
+use crate::common::{
+    prepare_profile, profile_id_from_root, stage_portable_bundle, write_protected_discovery,
+};
+use crate::page::{with_window, Page, Scenario};
+
+pub const ALL: &[Scenario] = &[
+    ("v3_reads_match_the_cli", reads_match_the_cli),
+    ("v3_invalid_arguments_send_no_request", invalid_arguments),
+    ("v3_failures_stay_typed_without_secrets", typed_failures),
+    ("v11_shipped_window_is_contained", contained),
+    ("v11_rust_rejects_a_second_window", second_window_rejected),
+];
+
+struct Cli {
+    exe: PathBuf,
+    root: PathBuf,
+}
+
+impl Cli {
+    /// `line` is split on spaces. `values` follow as single arguments.
+    fn run(&self, line: &str, values: &[&str]) -> Output {
+        Command::new(&self.exe)
+            .arg("--data-dir")
+            .arg(&self.root)
+            .args(line.split(' '))
+            .args(values)
+            .output()
+            .unwrap()
+    }
+
+    fn data_with(&self, line: &str, values: &[&str]) -> Value {
+        let output = self.run(line, values);
+        // `wait` exits 6 when the run waits for a decision.
+        assert!(
+            matches!(output.status.code(), Some(0 | 6)),
+            "{line}: {output:?}"
+        );
+        let mut envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+        envelope["data"].take()
+    }
+
+    fn data(&self, line: &str) -> Value {
+        self.data_with(line, &[])
+    }
+
+    fn error_code(&self, line: &str) -> String {
+        let output = self.run(line, &[]);
+        assert!(!output.status.success(), "{line}: {output:?}");
+        let text = String::from_utf8(output.stderr).unwrap();
+        text.split(':').next().unwrap().to_string()
+    }
+
+    /// Submit on the registered project and wait until the run settles or asks.
+    fn submit(&self, key: &str, sources: &str) -> Value {
+        let line = format!("submit --project policies --key {key} {sources} --goal");
+        let run = self.data_with(&line, &["So sánh hai chính sách"]);
+        self.data(&format!("wait {}", run["run_id"].as_str().unwrap()))
+    }
+}
+
+fn reads_match_the_cli(dir: &Path) {
+    let bundle = dir.join("Apollo thử nghiệm");
+    stage_portable_bundle(&bundle);
+    let scope = dir.join("Tài liệu");
+    std::fs::create_dir(&scope).unwrap();
+    std::fs::write(scope.join("old.md"), "# Policy v1\n\nRetention: 30 days\n").unwrap();
+    std::fs::write(
+        scope.join("new.md"),
+        "# Chính sách v2\n\nRetention: 90 days\n",
+    )
+    .unwrap();
+
+    let runtime = Runtime::new().unwrap();
+    let mut launched = runtime
+        .block_on(launch(LaunchOptions {
+            launcher_exe: Some(bundle.join("apollo-desktop.exe")),
+            ..LaunchOptions::default()
+        }))
+        .unwrap();
+    let generation = launched.observation.generation.take().unwrap();
+    let root = launched.profile_root.clone();
+    let cli = Cli {
+        exe: bundle.join("apollo.exe"),
+        root: root.clone(),
+    };
+    cli.data_with(
+        "project register --project policies --grant-read --key bridge:p --scope-root",
+        &[scope.to_str().unwrap()],
+    );
+    for name in ["old", "new"] {
+        let file = scope.join(format!("{name}.md"));
+        cli.data_with(
+            &format!("source register --project policies --source {name} --grant-read --key bridge:{name} --path"),
+            &[file.to_str().unwrap()],
+        );
+    }
+    let done = cli.submit("bridge:done", "--source old --source new");
+    let waiting = cli.submit("bridge:waiting", "--source old");
+    assert_eq!(done["state"], "succeeded");
+    assert_eq!(waiting["state"], "waiting_for_input");
+
+    with_window(&root.clone(), shell::context(), generation, move |page| {
+        let same = |command: &str, args: Value, line: &str| {
+            let data = page.data(command, args);
+            assert_eq!(data, cli.data(line), "{command}");
+            data
+        };
+        let id = |value: &Value| value.as_str().unwrap().to_string();
+        let done_id = id(&done["run_id"]);
+        let waiting_id = id(&waiting["run_id"]);
+        let report = id(&done["outcome"]["report"]["ref_id"]);
+        let evidence = id(&done["outcome"]["evidence"][0]["ref_id"]);
+        let project = json!({ "project_id": "policies" });
+        let source = json!({ "project_id": "policies", "source_id": "old" });
+        let artifact = json!({ "run_id": done_id, "ref_id": report });
+        let pinned = json!({ "run_id": done_id, "ref_id": evidence });
+        let show_artifact = format!("artifact {done_id} {report}");
+        let show_evidence = format!("evidence {done_id} {evidence}");
+
+        same("status_get", json!({}), "status");
+        let projects = same("projects_list", json!({}), "project list");
+        assert_eq!(projects["projects"][0]["project_id"], "policies");
+        same("project_get", project.clone(), "project show policies");
+        let sources = same(
+            "sources_list",
+            project.clone(),
+            "source list --project policies",
+        );
+        assert_eq!(sources["sources"].as_array().unwrap().len(), 2);
+        let show_source = "source show --project policies old";
+        same("source_get", source.clone(), show_source);
+        for run in [&done_id, &waiting_id] {
+            let args = json!({ "run_id": run });
+            same("run_get", args.clone(), &format!("show {run}"));
+            same("run_summary_get", args, &format!("run summary {run}"));
+        }
+        let content = same("artifact_get", artifact.clone(), &show_artifact);
+        assert!(!content["bytes"].as_str().unwrap().is_empty());
+        same("evidence_get", pinned.clone(), &show_evidence);
+
+        let list = "run_summaries_list";
+        let all = same(list, json!({}), "run list");
+        assert_eq!(all["items"].as_array().unwrap().len(), 2);
+        let first = same(list, json!({ "limit": 1 }), "run list --limit 1");
+        let cursor = id(&first["next_cursor"]);
+        let second = same(
+            list,
+            json!({ "limit": 1, "cursor": cursor }),
+            &format!("run list --limit 1 --cursor {cursor}"),
+        );
+        assert_ne!(first["items"], second["items"]);
+        let task = id(&done["task_id"]);
+        for (args, flags, run) in [
+            (
+                json!({ "pending_decisions": true }),
+                "--pending-decisions".to_string(),
+                &waiting_id,
+            ),
+            (
+                json!({ "terminal_only": true }),
+                "--terminal-only".to_string(),
+                &done_id,
+            ),
+            (
+                json!({ "task_id": task }),
+                format!("--task-id {task}"),
+                &done_id,
+            ),
+            (
+                json!({ "state": ["queued", "waiting_for_input"] }),
+                "--state queued --state waiting_for_input".to_string(),
+                &waiting_id,
+            ),
+        ] {
+            let found = same(list, args, &format!("run list {flags}"));
+            assert_eq!(found["items"].as_array().unwrap().len(), 1, "{flags}");
+            assert_eq!(found["items"][0]["run_id"], **run, "{flags}");
+        }
+
+        // Typed refusals carry the CLI code.
+        let refused = |command: &str, args: Value, line: &str, code: &str| {
+            let error = page.error(command, args);
+            assert_eq!(error["code"], code, "{command}: {error}");
+            assert_eq!(error["disposition"], "rejected");
+            assert_eq!(cli.error_code(line), code, "{line}");
+        };
+        let nobody = Uuid::new_v4();
+        let args = json!({ "run_id": nobody });
+        refused("run_get", args, &format!("show {nobody}"), "not_found");
+        let args = json!({ "project_id": "absent" });
+        refused("project_get", args, "project show absent", "not_found");
+        let args = json!({ "cursor": "AAAA" });
+        refused(list, args, "run list --cursor AAAA", "invalid_cursor");
+        cli.data("project revoke policies");
+        let code = "grant_revoked";
+        refused("project_get", project, "project show policies", code);
+        refused("source_get", source, show_source, code);
+        refused("artifact_get", artifact, &show_artifact, code);
+        refused("evidence_get", pinned, &show_evidence, code);
+        let args = json!({ "run_id": done_id });
+        same("run_summary_get", args, &format!("run summary {done_id}"));
+
+        page.assert_no_secret(&read_discovery(&root).unwrap());
+    });
+    drop(runtime);
+}
+
+/// An attach generation on the fixture runner, with the request log empty.
+fn attached_to_fixture(dir: &Path) -> (Runtime, PathBuf, ApiFixture, AttachGeneration) {
+    let runtime = Runtime::new().unwrap();
+    let root = dir.join("data");
+    let (fixture, generation) = runtime.block_on(async {
+        prepare_profile(&root).await;
+        let fixture = ApiFixture::start(profile_id_from_root(&root)).await;
+        write_protected_discovery(&root, &fixture.discovery);
+        let observation = try_attach(&root).await;
+        let failure = (observation.code, observation.message);
+        let generation = observation.generation;
+        (fixture, generation.unwrap_or_else(|| panic!("{failure:?}")))
+    });
+    fixture.take_requests();
+    fixture.take_connections();
+    (runtime, root, fixture, generation)
+}
+
+fn invalid_arguments(dir: &Path) {
+    let (_runtime, root, api, generation) = attached_to_fixture(dir);
+    with_window(&root, shell::context(), generation, move |page| {
+        let id = Uuid::new_v4();
+        let list = "run_summaries_list";
+        let cases = [
+            ("status_get", json!({ "path": "/v1/projects" })),
+            ("status_get", json!([])),
+            ("projects_list", json!({ "project_id": "p" })),
+            ("project_get", json!({})),
+            ("project_get", json!({ "project_id": null })),
+            ("project_get", json!({ "project_id": 7 })),
+            ("project_get", json!({ "project_id": "" })),
+            ("project_get", json!({ "project_id": ".." })),
+            ("project_get", json!({ "project_id": "a/b" })),
+            ("project_get", json!({ "project_id": "a?b=c" })),
+            ("project_get", json!({ "project_id": "a%2Fb" })),
+            ("project_get", json!({ "project_id": "a".repeat(129) })),
+            ("project_get", json!({ "project_id": "p", "url": "x" })),
+            ("project_get", json!({ "projectId": "p" })),
+            ("sources_list", json!({ "project_id": "dự-án" })),
+            ("source_get", json!({ "project_id": "p" })),
+            (
+                "source_get",
+                json!({ "project_id": "p", "source_id": "../s" }),
+            ),
+            ("run_get", json!({ "run_id": "not-a-uuid" })),
+            ("run_get", json!({ "run_id": format!("{id}/events") })),
+            ("run_summary_get", json!({ "run_id": 1 })),
+            ("artifact_get", json!({ "run_id": id })),
+            ("artifact_get", json!({ "run_id": id, "ref_id": "x" })),
+            (
+                "evidence_get",
+                json!({ "run_id": id, "ref_id": id, "save_to": "x" }),
+            ),
+            (list, json!({ "state": "running" })),
+            (list, json!({ "state": [] })),
+            (list, json!({ "state": ["done"] })),
+            (list, json!({ "state": ["running", "running"] })),
+            (list, json!({ "task_id": "x" })),
+            (list, json!({ "pending_decisions": "true" })),
+            (list, json!({ "limit": 0 })),
+            (list, json!({ "limit": 101 })),
+            (list, json!({ "limit": 1.5 })),
+            (list, json!({ "cursor": "" })),
+            (list, json!({ "cursor": "a&limit=100" })),
+            (list, json!({ "cursor": "a".repeat(513) })),
+            (list, json!({ "query": "limit=5" })),
+        ];
+        for (command, args) in cases {
+            let error = page.error(command, args.clone());
+            assert_eq!(
+                error["code"], "invalid_request",
+                "{command} {args}: {error}"
+            );
+            assert_eq!(error["disposition"], "rejected");
+        }
+        let raw = "window.__TAURI_INTERNALS__.invoke('project_get', new Uint8Array([1, 2]))";
+        assert_eq!(page.settle(raw)["err"]["code"], "invalid_request");
+        assert_eq!(api.take_requests(), Vec::<String>::new());
+        assert_eq!(api.take_connections(), 0);
+
+        // The same log sees one request for one valid read.
+        page.data("projects_list", json!({}));
+        assert_eq!(api.take_requests(), ["GET /v1/projects"]);
+        page.error(
+            list,
+            json!({
+                "state": ["queued", "failed"],
+                "task_id": id,
+                "pending_decisions": true,
+                "terminal_only": true,
+                "limit": 100,
+                "cursor": "aZ0-_",
+            }),
+        );
+        let query = format!("state=queued,failed&task_id={id}&pending_decisions=true&terminal_only=true&limit=100&cursor=aZ0-_");
+        assert_eq!(
+            api.take_requests(),
+            [format!("GET /v1/run-summaries?{query}")]
+        );
+    });
+}
+
+fn typed_failures(dir: &Path) {
+    let (_runtime, root, api, generation) = attached_to_fixture(dir);
+    with_window(&root, shell::context(), generation, move |page| {
+        let secret = api.discovery.clone();
+        let home = std::env::var("USERPROFILE").unwrap();
+        let leaky = format!(
+            "denied for {} at 127.0.0.1:{} in {home}\\notes",
+            secret.bearer_token, secret.port
+        );
+        let fails_with = |reply: Reply| {
+            api.reply("/v1/projects/p", reply);
+            page.error("project_get", json!({ "project_id": "p" }))
+        };
+        let typed = |status: u16, code: &str| {
+            let details =
+                json!({ "port": secret.port, "note": leaky, "ca": secret.tls_ca_cert_pem });
+            let error = json!({ "code": code, "message": leaky, "details": details });
+            fails_with(Reply::Json(status, json!({ "error": error })))
+        };
+
+        let revoked = typed(403, "grant_revoked");
+        assert_eq!(
+            revoked,
+            json!({
+                "code": "grant_revoked",
+                "message": "denied for [redacted] at [runner] in %USERPROFILE%\\notes",
+                "details": {},
+                "disposition": "rejected",
+            })
+        );
+        let invalid = typed(400, "invalid_request");
+        assert_eq!(invalid["details"]["port"], "[port]");
+        assert_eq!(invalid["details"]["ca"], "[redacted]");
+        let unauthorized = typed(401, "invalid_credential");
+        assert_eq!(unauthorized["code"], "invalid_credential");
+        assert_eq!(unauthorized["disposition"], "unavailable");
+        assert_eq!(unauthorized["details"], json!({}));
+        assert!(!unauthorized.to_string().contains("denied for"));
+        let internal = typed(500, "internal_error");
+        assert_eq!(internal["code"], "internal_error");
+        assert!(!internal.to_string().contains("denied for"));
+        let untyped = fails_with(Reply::Text(502, format!("panicked at {leaky}")));
+        assert_eq!(untyped["code"], "invalid_response");
+        assert!(!untyped.to_string().contains("panicked"));
+        let unreadable = fails_with(Reply::Text(200, "{".into()));
+        assert_eq!(unreadable["code"], "transport_interrupted");
+        let lost = fails_with(Reply::Drop);
+        assert_eq!(lost["code"], "transport_interrupted");
+        assert_eq!(lost["disposition"], "unavailable");
+        assert!(!lost.to_string().contains("http"));
+        page.assert_no_secret(&secret);
+    });
+}
+
+fn second_window(page: &Page, folder: PathBuf) -> Page {
+    let url = WebviewUrl::App("index.html".into());
+    let window = WebviewWindowBuilder::new(page.app(), "other", url)
+        .data_directory(folder)
+        .general_autofill_enabled(false)
+        .visible(false)
+        .build()
+        .unwrap();
+    let other = Page::of(window);
+    other.loaded();
+    other
+}
+
+fn contained(dir: &Path) {
+    let (_runtime, root, api, generation) = attached_to_fixture(dir);
+    let other_folder = dir.join("other-webview");
+    with_window(&root, shell::context(), generation, move |page| {
+        // Commands outside the allowlist, from the main window.
+        for command in [
+            "project_revoke",
+            "intent_send",
+            "runner_stop",
+            "pick_folder",
+            "request",
+            "fetch",
+            "plugin:event|listen",
+            "plugin:webview|create_webview_window",
+            "plugin:window|create",
+            "plugin:app|version",
+            "plugin:path|resolve_directory",
+            "plugin:resources|close",
+            "plugin:shell|execute",
+            "plugin:http|fetch",
+            "plugin:fs|read_file",
+        ] {
+            let error = page.error(
+                command,
+                json!({ "project_id": "p", "path": "/v1/projects" }),
+            );
+            let text = error
+                .as_str()
+                .unwrap_or_else(|| panic!("{command}: {error}"));
+            assert!(
+                text.contains("not allowed") || text.contains("not found"),
+                "{command}: {text}"
+            );
+        }
+
+        // An allowed read from a window that the shipped capability does not name.
+        let other = second_window(&page, other_folder);
+        let error = other.error("projects_list", json!({}));
+        assert!(error.as_str().unwrap().contains("not allowed"), "{error}");
+        other.window.destroy().unwrap();
+
+        // A message that skips the isolation frame is refused before dispatch.
+        let pattern = page.eval("window.__TAURI_INTERNALS__.__TAURI_PATTERN__.pattern");
+        assert_eq!(pattern, "isolation");
+        let plain = page.settle(
+            "fetch('http://ipc.localhost/projects_list', { method: 'POST', body: '{}',
+               headers: { 'Content-Type': 'application/json', 'Tauri-Callback': '1',
+                          'Tauri-Error': '2', 'Tauri-Invoke-Key': 'x' } }).then((r) => r.status)",
+        );
+        assert_eq!(plain, json!({ "ok": 500 }));
+
+        // No direct network, frame or file access. Something really listens on both ports.
+        let outside = TcpListener::bind("127.0.0.1:0").unwrap();
+        outside.set_nonblocking(true).unwrap();
+        let target = format!(
+            "'http://127.0.0.1:{}/'",
+            outside.local_addr().unwrap().port()
+        );
+        let runner = format!("'https://127.0.0.1:{}/v1/projects'", api.discovery.port);
+        let file = "window.__TAURI_INTERNALS__.convertFileSrc('C:/Windows/win.ini')";
+        for url in [target.as_str(), runner.as_str(), file] {
+            let blocked = page.settle(&format!("fetch({url}).then((r) => r.status)"));
+            assert_eq!(blocked["err"], "TypeError: Failed to fetch", "{url}");
+        }
+        page.eval(&format!(
+            "(() => {{ window.__marker = 1; window.__blocked = [];
+               document.addEventListener('securitypolicyviolation',
+                 (e) => window.__blocked.push(e.effectiveDirective));
+               for (const tag of ['iframe', 'img', 'script']) {{
+                 const e = document.createElement(tag); e.src = {target}; document.body.append(e);
+               }} }})()"
+        ));
+
+        // External navigation, new windows and hints. A cancelled navigation must not even connect,
+        // because the URL alone can carry data out.
+        page.eval(&format!("void (location.href = {target})"));
+        std::thread::sleep(Duration::from_millis(500));
+        page.eval(&format!("void window.open({target})"));
+        page.eval(&format!(
+            "(() => {{ const a = document.createElement('a'); a.href = {target};
+               a.target = '_blank'; document.body.append(a); a.click();
+               const f = document.createElement('form'); f.action = {target}; f.method = 'post';
+               document.body.append(f); f.submit();
+               const l = document.createElement('link'); l.rel = 'preconnect'; l.href = {target};
+               document.head.append(l); }})()"
+        ));
+        std::thread::sleep(Duration::from_millis(500));
+        let state = page.eval("[location.origin, window.__marker, window.__blocked?.sort()]");
+        let directives = json!(["form-action", "frame-src", "img-src", "script-src-elem"]);
+        assert_eq!(state, json!(["http://tauri.localhost", 1, directives]));
+        let error = outside
+            .accept()
+            .expect_err("the page reached an outside address");
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        let labels: Vec<_> = page.app().webview_windows().into_keys().collect();
+        assert_eq!(labels, ["main"]);
+        assert_eq!(api.take_requests(), Vec::<String>::new());
+        assert_eq!(api.take_connections(), 0);
+
+        // The window still works, and a hash route stays in the document.
+        page.eval("void (location.hash = '#/home')");
+        page.data("projects_list", json!({}));
+        assert_eq!(page.eval("window.__marker"), 1);
+        assert_eq!(api.take_requests(), ["GET /v1/projects"]);
+    });
+}
+
+/// With a capability that names the second window, only the Rust check stands in the way.
+fn second_window_rejected(dir: &Path) {
+    let (_runtime, root, api, generation) = attached_to_fixture(dir);
+    // Cargo runs the compiler from the workspace root, which is where this path starts.
+    let context = tauri::generate_context!(
+        "tauri.conf.json",
+        capabilities = ["apps/desktop/tests/read_bridge/any-window.json"]
+    );
+    let other_folder = dir.join("other-webview");
+    with_window(&root, context, generation, move |page| {
+        let other = second_window(&page, other_folder);
+        let error = other.error("projects_list", json!({}));
+        assert_eq!(error["code"], "sender_rejected", "{error}");
+        assert_eq!(api.take_requests(), Vec::<String>::new());
+        assert_eq!(api.take_connections(), 0);
+        page.data("projects_list", json!({}));
+        assert_eq!(api.take_requests(), ["GET /v1/projects"]);
+    });
+}

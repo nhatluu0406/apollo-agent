@@ -1,8 +1,22 @@
+/// App commands of `src/bridge.rs`. Tauri denies any command that is not listed here and granted in
+/// `capabilities/desktop-core.json` (bridge contract 4.1).
+const COMMANDS: &[&str] = &[
+    "status_get",
+    "projects_list",
+    "project_get",
+    "sources_list",
+    "source_get",
+    "run_get",
+    "run_summary_get",
+    "run_summaries_list",
+    "artifact_get",
+    "evidence_get",
+];
+
 fn main() {
-    // An explicit empty command list keeps the renderer without any app command until the typed
-    // bridge adds its allowlist (bridge contract 4.1).
     tauri_build::try_build(
-        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[])),
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
     )
     .expect("tauri build metadata");
 }
