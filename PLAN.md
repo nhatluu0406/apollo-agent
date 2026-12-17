@@ -135,7 +135,7 @@ After C5.2 and Core cancellation qualification. High risk, sequential. Codex CLI
 
 - [x] **X1.1** Accept the [shared CLI/cloud execution contract](contracts/v1/execution.md) after [independent review](docs/core-plan-review.md#x11-contract-review-opus-and-coordinator). Candidate `e834f30` passed the Core and execution schema verifiers (23/9 and 22/19), 9 legacy and 14 projection checks, and the Core Rust round-trip. C6.2, C5.3a and X1.2–X1.4 own the deferred runtime acceptance cases.
 - **X1.2** Qualify the Codex CLI Coder profile for scoped Markdown comparison through the Apollo service and CLI.
-  - [x] **Offline.** Accepted at `08fcece` with 13 `execution_codex_cli` tests and the `x1_2_codex_headless` journey. Covers executable binding, zero-effect denials, bounded Windows tree teardown, unresolved retry protection, output verification, and exact evidence reopening.
+  - [x] **Offline.** Accepted at `08fcece` with 13 `execution_codex_cli` tests and the `codex_cli_headless` journey. Covers executable binding, zero-effect denials, bounded Windows tree teardown, unresolved retry protection, output verification, and exact evidence reopening.
   - [ ] **Live.** Prove required controls on the real Codex build, then run an approved synthetic comparison using the configured account and destination. Production readiness stays blocked while required controls are unverified.
 - **X1.3** Qualify Antigravity (`agy`) Researcher using the [execution contract](contracts/v1/execution.md).
   - [ ] **X1.3a** Review protocol, sign-in/account identity, usage signals, supported versions and fail-closed controls.
