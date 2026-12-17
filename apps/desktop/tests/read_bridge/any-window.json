@@ -1,6 +1,18 @@
 {
   "identifier": "test-any-window",
-  "description": "Test only. Grants one read to a second window, so its request reaches the Rust sender check.",
+  "description": "Test only. Grants commands to a second window, so its requests reach the Rust sender check.",
   "windows": ["other"],
-  "permissions": ["allow-projects-list"]
+  "permissions": [
+    "allow-projects-list",
+    "allow-pick-folder",
+    "allow-pick-sources",
+    "allow-intent-create",
+    "allow-intent-send",
+    "allow-intent-list",
+    "allow-intent-discard",
+    "allow-run-stop",
+    "allow-decision-answer",
+    "allow-project-revoke",
+    "allow-source-revoke"
+  ]
 }

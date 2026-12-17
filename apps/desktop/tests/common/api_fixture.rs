@@ -11,6 +11,7 @@ use apollo_core::DB_SCHEMA_VERSION;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 use uuid::Uuid;
 
@@ -39,12 +40,22 @@ pub enum Reply {
     Text(u16, String),
     /// Close the connection without an answer.
     Drop,
+    /// Wait for one permit before the answer.
+    Hold(Arc<Semaphore>, Box<Reply>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Received {
+    /// `METHOD /path?query`
+    pub target: String,
+    pub idempotency_key: Option<String>,
+    pub body: Value,
 }
 
 #[derive(Clone)]
 pub struct ApiFixture {
     pub discovery: Discovery,
-    requests: Arc<Mutex<Vec<String>>>,
+    requests: Arc<Mutex<Vec<Received>>>,
     connections: Arc<AtomicUsize>,
     replies: Arc<Mutex<HashMap<String, Reply>>>,
 }
@@ -109,25 +120,49 @@ impl ApiFixture {
     }
 
     async fn answer(&self, tls: &mut (impl AsyncReadExt + AsyncWriteExt + Unpin)) {
-        let mut head = Vec::new();
+        let mut data = Vec::new();
         let mut buf = [0u8; 4096];
-        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        let head_len = loop {
+            if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                break end + 4;
+            }
             match tls.read(&mut buf).await {
-                Ok(n) if n > 0 => head.extend_from_slice(&buf[..n]),
+                Ok(n) if n > 0 => data.extend_from_slice(&buf[..n]),
+                _ => return,
+            }
+        };
+        let head = String::from_utf8_lossy(&data[..head_len]).into_owned();
+        let header = |name: &str| {
+            head.lines()
+                .filter_map(|line| line.split_once(": "))
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.to_string())
+        };
+        let body_len: usize = header("content-length").map_or(0, |len| len.parse().unwrap());
+        while data.len() < head_len + body_len {
+            match tls.read(&mut buf).await {
+                Ok(n) if n > 0 => data.extend_from_slice(&buf[..n]),
                 _ => return,
             }
         }
-        let head = String::from_utf8_lossy(&head);
         let line = head.lines().next().unwrap();
         let target = line.trim_end_matches(" HTTP/1.1").to_string();
         let path = target.split(' ').nth(1).unwrap().to_string();
-        self.requests.lock().unwrap().push(target);
-        let reply = self.replies.lock().unwrap().get(&path).cloned();
+        self.requests.lock().unwrap().push(Received {
+            target,
+            idempotency_key: header("idempotency-key"),
+            body: serde_json::from_slice(&data[head_len..]).unwrap_or(Value::Null),
+        });
+        let mut reply = self.replies.lock().unwrap().get(&path).cloned();
+        while let Some(Reply::Hold(permits, next)) = reply {
+            permits.acquire().await.unwrap().forget();
+            reply = Some(*next);
+        }
         let (status, body) = match reply {
             Some(Reply::Drop) => return,
             Some(Reply::Json(status, body)) => (status, body.to_string()),
             Some(Reply::Text(status, body)) => (status, body),
-            None => {
+            Some(Reply::Hold(..)) | None => {
                 let error = json!({ "code": "not_found", "message": "no such row", "details": {} });
                 (404, json!({ "error": error }).to_string())
             }
@@ -145,7 +180,15 @@ impl ApiFixture {
 
     /// Requests since the last call, as `METHOD /path?query`.
     pub fn take_requests(&self) -> Vec<String> {
-        std::mem::take(&mut *self.requests.lock().unwrap())
+        let requests = std::mem::take(&mut *self.requests.lock().unwrap());
+        requests.into_iter().map(|request| request.target).collect()
+    }
+
+    /// Mutations so far. This does not clear the log.
+    pub fn posts(&self) -> Vec<Received> {
+        let requests = self.requests.lock().unwrap();
+        let posts = requests.iter().filter(|r| r.target.starts_with("POST "));
+        posts.cloned().collect()
     }
 
     /// TCP connections since the last call, with or without TLS.

@@ -34,6 +34,7 @@ pub fn open(
     bridge: Bridge,
 ) -> Result<(App, PathBuf), LaunchError> {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(bridge)
         .invoke_handler(bridge::handler())
         .build(context)

@@ -1,6 +1,6 @@
 {
   "identifier": "desktop-core",
-  "description": "Typed read commands for the bundled main window. No remote origin, plugin or core permission.",
+  "description": "Typed commands for the bundled main window. No remote origin, plugin or core permission.",
   "windows": [
     "main"
   ],
@@ -17,6 +17,16 @@
     "allow-run-summary-get",
     "allow-run-summaries-list",
     "allow-artifact-get",
-    "allow-evidence-get"
+    "allow-evidence-get",
+    "allow-pick-folder",
+    "allow-pick-sources",
+    "allow-intent-create",
+    "allow-intent-send",
+    "allow-intent-list",
+    "allow-intent-discard",
+    "allow-run-stop",
+    "allow-decision-answer",
+    "allow-project-revoke",
+    "allow-source-revoke"
   ]
 }

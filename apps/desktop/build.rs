@@ -11,6 +11,16 @@ const COMMANDS: &[&str] = &[
     "run_summaries_list",
     "artifact_get",
     "evidence_get",
+    "pick_folder",
+    "pick_sources",
+    "intent_create",
+    "intent_send",
+    "intent_list",
+    "intent_discard",
+    "run_stop",
+    "decision_answer",
+    "project_revoke",
+    "source_revoke",
 ];
 
 fn main() {

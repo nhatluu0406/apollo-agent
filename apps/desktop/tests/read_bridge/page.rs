@@ -3,20 +3,25 @@
 //! The page is reached with WebView2 `ExecuteScript` from this process. `apollo-desktop.exe` has no
 //! matching control.
 
+#![allow(dead_code)]
+
 use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use apollo_core::wire::Discovery;
+use apollo_desktop::attach::try_attach;
 use apollo_desktop::{shell, AttachGeneration, Bridge, DesktopProfile};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Context, Manager, WebviewWindow, Wry};
+use tauri::{AppHandle, Context, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
+use tokio::runtime::Runtime;
 
+use crate::common::api_fixture::ApiFixture;
 use crate::common::native::{clear_webview2_settings, Job};
-use crate::common::TestDir;
+use crate::common::{prepare_profile, profile_id_from_root, write_protected_discovery, TestDir};
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 const SCENARIO_TIMEOUT: Duration = Duration::from_secs(120);
@@ -45,16 +50,11 @@ pub fn main(scenarios: &[Scenario]) -> ExitCode {
     }
     let started = Instant::now();
     println!("\nrunning {} tests", selected.len());
-    let running: Vec<_> = selected
-        .iter()
-        .map(|name| (*name, std::thread::spawn(|| run_child(name))))
-        .collect();
     let mut failed = 0;
-    for (name, child) in running {
-        match child
-            .join()
-            .unwrap_or_else(|_| Err("test process setup failed".into()))
-        {
+    // One window at a time. Tao taps ALT to focus a new window, which puts another window that has
+    // the focus into its menu loop. That window then answers nothing until a key or a click.
+    for name in &selected {
+        match run_child(name) {
             Ok(()) => println!("test {name} ... ok"),
             Err(output) => {
                 failed += 1;
@@ -114,8 +114,17 @@ pub fn with_window(
     generation: AttachGeneration,
     scenario: impl FnOnce(Page) + Send + 'static,
 ) {
+    with_bridge(root, context, Bridge::new(generation), scenario);
+}
+
+pub fn with_bridge(
+    root: &Path,
+    context: Context<Wry>,
+    bridge: Bridge,
+    scenario: impl FnOnce(Page) + Send + 'static,
+) {
     let profile = DesktopProfile::acquire(root).unwrap();
-    let (app, _) = shell::open(context, &profile, Bridge::new(generation)).unwrap();
+    let (app, _) = shell::open(context, &profile, bridge).unwrap();
     let handle = app.handle().clone();
     std::thread::spawn(move || {
         let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -128,6 +137,43 @@ pub fn with_window(
     let code = app.run_return(|_, _| {});
     drop(profile);
     assert_eq!(code, 0, "scenario failed");
+}
+
+/// An attach generation on the fixture runner, with the request log empty.
+pub fn attached_to_fixture(dir: &Path) -> (Runtime, PathBuf, ApiFixture, AttachGeneration) {
+    let runtime = Runtime::new().unwrap();
+    let root = dir.join("data");
+    let (fixture, generation) = runtime.block_on(async {
+        prepare_profile(&root).await;
+        let fixture = ApiFixture::start(profile_id_from_root(&root)).await;
+        write_protected_discovery(&root, &fixture.discovery);
+        let generation = attach(&root).await;
+        (fixture, generation)
+    });
+    fixture.take_requests();
+    fixture.take_connections();
+    (runtime, root, fixture, generation)
+}
+
+/// An attach generation on whatever runner `root` names now.
+pub async fn attach(root: &Path) -> AttachGeneration {
+    let observation = try_attach(root).await;
+    let failure = (observation.code, observation.message);
+    let generation = observation.generation;
+    generation.unwrap_or_else(|| panic!("{failure:?}"))
+}
+
+pub fn second_window(page: &Page, folder: PathBuf) -> Page {
+    let url = WebviewUrl::App("index.html".into());
+    let window = WebviewWindowBuilder::new(page.app(), "other", url)
+        .data_directory(folder)
+        .general_autofill_enabled(false)
+        .visible(false)
+        .build()
+        .unwrap();
+    let other = Page::of(window);
+    other.loaded();
+    other
 }
 
 pub struct Page {
@@ -176,6 +222,11 @@ impl Page {
 
     /// `{"ok": value}` or `{"err": reason}` once the promise settles.
     pub fn settle(&self, promise: &str) -> Value {
+        self.answer(self.start(promise))
+    }
+
+    /// Start a promise without waiting for it.
+    pub fn start(&self, promise: &str) -> u32 {
         let id = self.next.replace(self.next.get() + 1);
         self.eval(&format!(
             "(() => {{ const t = (window.__t ??= {{}});
@@ -183,22 +234,53 @@ impl Page {
                  (v) => {{ t[{id}] = {{ ok: v ?? null }} }},
                  (e) => {{ t[{id}] = {{ err: e instanceof Error ? String(e) : e }} }}); }})()"
         ));
+        id
+    }
+
+    pub fn answer(&self, id: u32) -> Value {
         let deadline = Instant::now() + REPLY_TIMEOUT;
         loop {
             let settled = self.eval(&format!("window.__t?.[{id}] ?? null"));
             if !settled.is_null() {
                 return settled;
             }
-            assert!(Instant::now() < deadline, "no answer for {promise}");
+            assert!(Instant::now() < deadline, "no answer for promise {id}");
             std::thread::sleep(Duration::from_millis(10));
         }
     }
 
     pub fn invoke(&self, command: &str, args: Value) -> Value {
-        self.settle(&format!(
+        self.answer(self.start_invoke(command, args))
+    }
+
+    pub fn start_invoke(&self, command: &str, args: Value) -> u32 {
+        self.start(&format!(
             "window.__TAURI_INTERNALS__.invoke({}, {args})",
             json!(command)
         ))
+    }
+
+    pub fn ok(&self, command: &str, args: Value) -> Value {
+        let answer = self.invoke(command, args);
+        let ok = answer.get("ok").cloned();
+        ok.unwrap_or_else(|| panic!("{command}: {answer}"))
+    }
+
+    /// Load the document again, as a renderer reload does.
+    pub fn reload(&self) {
+        self.eval("void (window.__before = 1, location.reload())");
+        let deadline = Instant::now() + REPLY_TIMEOUT;
+        while self.eval("window.__before ?? null") == 1 {
+            assert!(Instant::now() < deadline, "page did not reload");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.loaded();
+    }
+
+    /// Text that the page must never have received.
+    pub fn assert_never_seen(&self, text: &str) {
+        let seen = self.seen.borrow();
+        assert!(!seen.iter().any(|s| s.contains(text)), "{text} in the page");
     }
 
     /// The `data` of a successful read. Nothing but `g` may accompany it.

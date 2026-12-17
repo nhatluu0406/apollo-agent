@@ -4,18 +4,15 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 use apollo_client::profile::read_discovery;
-use apollo_desktop::attach::try_attach;
-use apollo_desktop::{launch, shell, AttachGeneration, LaunchOptions};
+use apollo_desktop::{launch, shell, LaunchOptions};
 use serde_json::{json, Value};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::Manager;
 use tokio::runtime::Runtime;
 use uuid::Uuid;
 
-use crate::common::api_fixture::{ApiFixture, Reply};
-use crate::common::{
-    prepare_profile, profile_id_from_root, stage_portable_bundle, write_protected_discovery,
-};
-use crate::page::{with_window, Page, Scenario};
+use crate::common::api_fixture::Reply;
+use crate::common::stage_portable_bundle;
+use crate::page::{attached_to_fixture, second_window, with_window, Scenario};
 
 pub const ALL: &[Scenario] = &[
     ("v3_reads_match_the_cli", reads_match_the_cli),
@@ -219,24 +216,6 @@ fn reads_match_the_cli(dir: &Path) {
     drop(runtime);
 }
 
-/// An attach generation on the fixture runner, with the request log empty.
-fn attached_to_fixture(dir: &Path) -> (Runtime, PathBuf, ApiFixture, AttachGeneration) {
-    let runtime = Runtime::new().unwrap();
-    let root = dir.join("data");
-    let (fixture, generation) = runtime.block_on(async {
-        prepare_profile(&root).await;
-        let fixture = ApiFixture::start(profile_id_from_root(&root)).await;
-        write_protected_discovery(&root, &fixture.discovery);
-        let observation = try_attach(&root).await;
-        let failure = (observation.code, observation.message);
-        let generation = observation.generation;
-        (fixture, generation.unwrap_or_else(|| panic!("{failure:?}")))
-    });
-    fixture.take_requests();
-    fixture.take_connections();
-    (runtime, root, fixture, generation)
-}
-
 fn invalid_arguments(dir: &Path) {
     let (_runtime, root, api, generation) = attached_to_fixture(dir);
     with_window(&root, shell::context(), generation, move |page| {
@@ -375,29 +354,17 @@ fn typed_failures(dir: &Path) {
     });
 }
 
-fn second_window(page: &Page, folder: PathBuf) -> Page {
-    let url = WebviewUrl::App("index.html".into());
-    let window = WebviewWindowBuilder::new(page.app(), "other", url)
-        .data_directory(folder)
-        .general_autofill_enabled(false)
-        .visible(false)
-        .build()
-        .unwrap();
-    let other = Page::of(window);
-    other.loaded();
-    other
-}
-
 fn contained(dir: &Path) {
     let (_runtime, root, api, generation) = attached_to_fixture(dir);
     let other_folder = dir.join("other-webview");
     with_window(&root, shell::context(), generation, move |page| {
         // Commands outside the allowlist, from the main window.
         for command in [
-            "project_revoke",
-            "intent_send",
+            "attach_retry",
+            "runner_start",
             "runner_stop",
-            "pick_folder",
+            "watch_open",
+            "diagnostics_copy",
             "request",
             "fetch",
             "plugin:event|listen",
@@ -406,6 +373,9 @@ fn contained(dir: &Path) {
             "plugin:app|version",
             "plugin:path|resolve_directory",
             "plugin:resources|close",
+            "plugin:dialog|open",
+            "plugin:dialog|save",
+            "plugin:dialog|message",
             "plugin:shell|execute",
             "plugin:http|fetch",
             "plugin:fs|read_file",
@@ -423,10 +393,12 @@ fn contained(dir: &Path) {
             );
         }
 
-        // An allowed read from a window that the shipped capability does not name.
+        // Allowed commands from a window that the shipped capability does not name.
         let other = second_window(&page, other_folder);
-        let error = other.error("projects_list", json!({}));
-        assert!(error.as_str().unwrap().contains("not allowed"), "{error}");
+        for command in ["projects_list", "pick_folder", "intent_list", "run_stop"] {
+            let error = other.error(command, json!({}));
+            assert!(error.as_str().unwrap().contains("not allowed"), "{error}");
+        }
         other.window.destroy().unwrap();
 
         // A message that skips the isolation frame is refused before dispatch.

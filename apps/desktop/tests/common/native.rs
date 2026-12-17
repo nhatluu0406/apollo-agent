@@ -27,7 +27,8 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_TERMINATE, THREAD_SUSPEND_RESUME,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+    EnumChildWindows, EnumWindows, GetClassNameW, GetDlgCtrlID, GetWindowThreadProcessId, IsWindow,
+    IsWindowVisible, PostMessageW, SendMessageW, BM_CLICK, IDCANCEL, IDOK, WM_CLOSE, WM_SETTEXT,
 };
 
 const START_TIMEOUT: Duration = Duration::from_secs(60);
@@ -179,9 +180,7 @@ impl Desktop {
     }
 
     pub fn visible_windows(&self) -> Vec<Window> {
-        let mut search = (self.pid(), Vec::new());
-        unsafe { EnumWindows(Some(collect_window), &mut search as *mut _ as LPARAM) };
-        search.1
+        visible_windows(self.pid())
     }
 
     fn wait_for_window(&self) -> Window {
@@ -231,14 +230,95 @@ pub struct Window {
     pub class: String,
 }
 
+fn visible_windows(pid: u32) -> Vec<Window> {
+    let mut search = (pid, Vec::new());
+    unsafe { EnumWindows(Some(collect_window), &mut search as *mut _ as LPARAM) };
+    search.1
+}
+
+/// Native dialogs that this process shows now.
+pub fn own_dialogs() -> Vec<Window> {
+    let mut windows = visible_windows(std::process::id());
+    windows.retain(|window| window.class == DIALOG_CLASS);
+    windows
+}
+
+/// The file or folder dialog of this process, operated through its own controls.
+pub struct FileDialog(HWND);
+
+impl FileDialog {
+    /// Name field of the file dialog and of the folder dialog.
+    const NAME_FIELDS: [i32; 2] = [0x47C, 0x480];
+
+    pub fn wait() -> Self {
+        let deadline = Instant::now() + CLOSE_TIMEOUT;
+        loop {
+            if let Some(window) = own_dialogs().first() {
+                let dialog = Self(window.handle as HWND);
+                if dialog.control("Edit", &Self::NAME_FIELDS).is_some() {
+                    return dialog;
+                }
+            }
+            assert!(Instant::now() < deadline, "no file dialog");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    pub fn cancel(self) {
+        self.press(IDCANCEL, None);
+    }
+
+    /// Type `names` as the owner would and confirm.
+    pub fn choose(self, names: &str) {
+        self.press(IDOK, Some(names));
+    }
+
+    /// The dialog ignores input while it still loads, so repeat until it closes.
+    fn press(self, button: i32, names: Option<&str>) {
+        let deadline = Instant::now() + CLOSE_TIMEOUT;
+        while unsafe { IsWindow(self.0) } != 0 {
+            assert!(Instant::now() < deadline, "the file dialog did not close");
+            if let Some(names) = names {
+                let text: Vec<u16> = names.encode_utf16().chain([0]).collect();
+                if let Some(field) = self.control("Edit", &Self::NAME_FIELDS) {
+                    unsafe { SendMessageW(field, WM_SETTEXT, 0, text.as_ptr() as LPARAM) };
+                }
+            }
+            if let Some(button) = self.control("Button", &[button]) {
+                unsafe { PostMessageW(button, BM_CLICK, 0, 0) };
+            }
+            std::thread::sleep(Duration::from_millis(400));
+        }
+    }
+
+    fn control(&self, class: &str, ids: &[i32]) -> Option<HWND> {
+        let mut found: Vec<HWND> = Vec::new();
+        unsafe { EnumChildWindows(self.0, Some(collect_child), &mut found as *mut _ as LPARAM) };
+        found.into_iter().find(|child| unsafe {
+            class_name(*child) == class
+                && ids.contains(&GetDlgCtrlID(*child))
+                && IsWindowVisible(*child) != 0
+        })
+    }
+}
+
+unsafe extern "system" fn collect_child(handle: HWND, found: LPARAM) -> i32 {
+    (*(found as *mut Vec<HWND>)).push(handle);
+    1
+}
+
+unsafe fn class_name(handle: HWND) -> String {
+    let mut class = [0u16; 256];
+    let len = GetClassNameW(handle, class.as_mut_ptr(), class.len() as i32);
+    String::from_utf16_lossy(&class[..len.max(0) as usize])
+}
+
 unsafe extern "system" fn collect_window(handle: HWND, search: LPARAM) -> i32 {
     let (wanted, found) = &mut *(search as *mut (u32, Vec<Window>));
     let mut pid = 0;
     GetWindowThreadProcessId(handle, &mut pid);
     if pid == *wanted && IsWindowVisible(handle) != 0 {
-        let mut class = [0u16; 256];
-        let len = GetClassNameW(handle, class.as_mut_ptr(), class.len() as i32);
-        let class = String::from_utf16_lossy(&class[..len.max(0) as usize]);
+        let class = class_name(handle);
         if class != EVENT_TARGET_CLASS {
             found.push(Window {
                 handle: handle as isize,

@@ -1,5 +1,5 @@
 //! Apollo Desktop launcher library: portable runner attach/start, the Desktop-owned profile
-//! entries, the WebView2 data boundary, the native window and its typed read bridge.
+//! entries, the WebView2 data boundary, the native window and its typed bridge.
 
 pub mod attach;
 pub mod error;

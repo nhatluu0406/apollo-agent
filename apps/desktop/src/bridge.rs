@@ -1,9 +1,14 @@
-//! Typed read commands between the bundled renderer and the shared client (contract 4.1, 4.2, 4.7).
+//! Typed commands between the bundled renderer and the shared client (contract 4.1 to 4.4, 4.7).
 //!
 //! The command list is repeated in `build.rs` and `capabilities/desktop-core.json`. A command that
 //! is missing from either one is rejected before it reaches this module.
 
+mod custody;
+mod mutations;
+
 use std::future::Future;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use apollo_client::connect::ApiClient;
 use apollo_client::ClientError;
@@ -19,6 +24,7 @@ use tauri::ipc::{Invoke, InvokeBody, Request};
 use tauri::{State, Url, WebviewWindow, Wry};
 use uuid::Uuid;
 
+use self::custody::Custody;
 use crate::attach::AttachGeneration;
 use crate::shell::{is_bundled_origin, MAIN_WINDOW};
 
@@ -26,18 +32,71 @@ const MAX_MESSAGE_CHARS: usize = 2048;
 const MAX_SUMMARY_LIMIT: i64 = 100;
 const MAX_CURSOR_LEN: usize = 512;
 
-/// The attached runner that serves every command.
+/// The attached runner that serves every command, and what the owner started on its profile.
 pub struct Bridge {
+    state: Mutex<BridgeState>,
+    /// Held while a native dialog is open.
+    dialog: tokio::sync::Mutex<()>,
+    pick_lifetime: Duration,
+}
+
+/// One lock for both parts, so the custody always belongs to the attached profile.
+struct BridgeState {
+    attached: Attached,
+    custody: Custody,
+}
+
+#[derive(Clone)]
+struct Attached {
     g: u64,
     client: ApiClient,
+    profile_id: Uuid,
+    max_request_bytes: usize,
+}
+
+impl From<AttachGeneration> for Attached {
+    fn from(generation: AttachGeneration) -> Self {
+        let limit = generation.capabilities.limits.max_request_bytes;
+        Self {
+            g: generation.g,
+            client: generation.client,
+            profile_id: generation.profile_id,
+            max_request_bytes: usize::try_from(limit).unwrap_or(0),
+        }
+    }
 }
 
 impl Bridge {
     pub fn new(generation: AttachGeneration) -> Self {
         Self {
-            g: generation.g,
-            client: generation.client,
+            state: Mutex::new(BridgeState {
+                attached: generation.into(),
+                custody: Custody::default(),
+            }),
+            dialog: tokio::sync::Mutex::default(),
+            pick_lifetime: custody::PICK_LIFETIME,
         }
+    }
+
+    /// Shorten how long a pick stays valid. No command reaches this.
+    pub fn with_pick_lifetime(mut self, lifetime: Duration) -> Self {
+        self.pick_lifetime = lifetime.min(custody::PICK_LIFETIME);
+        self
+    }
+
+    /// Serve a new attach generation. This sends nothing. Picks and intents stay with their profile,
+    /// so a different profile starts without any.
+    pub fn attach(&self, generation: AttachGeneration) {
+        let mut state = self.state();
+        if state.attached.profile_id != generation.profile_id {
+            state.custody = Custody::default();
+        }
+        state.attached = generation.into();
+    }
+
+    /// Never hold this guard across an await.
+    fn state(&self) -> MutexGuard<'_, BridgeState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -55,9 +114,11 @@ pub enum Disposition {
     Rejected,
     /// The attached runner could not answer.
     Unavailable,
+    /// The mutation may have taken effect.
+    Unknown,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct BridgeError {
     code: String,
     message: String,
@@ -88,6 +149,10 @@ impl BridgeError {
         }
         let code = err.code();
         let details = match (code, err.details()) {
+            // The snapshot is typed service data, the same as a run read.
+            ("already_terminal", _) => err
+                .already_terminal_snapshot()
+                .map_or_else(|| json!({}), |snapshot| json!(snapshot)),
             (
                 "cursor_expired"
                 | "invalid_request"
@@ -110,6 +175,28 @@ impl BridgeError {
             message,
             details,
             disposition,
+        }
+    }
+
+    /// As `from_client`, for a request that can change state. Only a definite service answer rules
+    /// the change out.
+    fn from_mutation(err: &ClientError, discovery: &Discovery) -> Self {
+        let error = Self::from_client(err, discovery);
+        match error.code.as_str() {
+            "transport_interrupted" | "invalid_response" | "internal_error" => {
+                Self::unconfirmed(&error.code)
+            }
+            _ => error,
+        }
+    }
+
+    fn unconfirmed(code: &str) -> Self {
+        Self {
+            disposition: Disposition::Unknown,
+            ..Self::rejected(
+                code,
+                "The runner did not confirm this action. It may have taken effect.",
+            )
         }
     }
 }
@@ -163,25 +250,35 @@ fn redact_value(value: &Value, discovery: &Discovery) -> Value {
     }
 }
 
-/// Check the sender, then the arguments, then send exactly one shared-client read.
-async fn read<A, T, F>(
+/// Check the sender, then the arguments. Every command starts here.
+fn accept<A: DeserializeOwned>(
+    window: &WebviewWindow,
+    request: &Request<'_>,
+) -> Result<A, BridgeError> {
+    check_sender(window.label(), window.url().ok().as_ref())?;
+    parse_args(request.body())
+}
+
+/// Send exactly one shared-client request for an accepted command.
+async fn call<A, T, F>(
     window: &WebviewWindow,
     request: &Request<'_>,
     bridge: &Bridge,
+    failed: fn(&ClientError, &Discovery) -> BridgeError,
     send: impl FnOnce(ApiClient, A) -> F,
 ) -> Result<Reading<T>, BridgeError>
 where
     A: DeserializeOwned,
     F: Future<Output = Result<DataEnvelope<T>, ClientError>>,
 {
-    check_sender(window.label(), window.url().ok().as_ref())?;
-    let args = parse_args(request.body())?;
-    match send(bridge.client.clone(), args).await {
+    let args = accept(window, request)?;
+    let Attached { g, client, .. } = bridge.state().attached.clone();
+    match send(client.clone(), args).await {
         Ok(envelope) => Ok(Reading {
-            g: bridge.g,
+            g,
             data: envelope.data,
         }),
-        Err(err) => Err(BridgeError::from_client(&err, &bridge.client.discovery())),
+        Err(err) => Err(failed(&err, &client.discovery())),
     }
 }
 
@@ -344,31 +441,51 @@ impl SummariesArgs {
     }
 }
 
-/// One command per row of contract 4.2.
-macro_rules! read_commands {
-    ($($name:ident($client:ident, $args:ident: $args_type:ty) -> $data:ty { $call:expr })*) => {
+/// Route the commands. Everything else stays unhandled.
+pub(crate) fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        status_get,
+        projects_list,
+        project_get,
+        sources_list,
+        source_get,
+        run_get,
+        run_summary_get,
+        run_summaries_list,
+        artifact_get,
+        evidence_get,
+        mutations::pick_folder,
+        mutations::pick_sources,
+        mutations::intent_create,
+        mutations::intent_send,
+        mutations::intent_list,
+        mutations::intent_discard,
+        mutations::run_stop,
+        mutations::decision_answer,
+        mutations::project_revoke,
+        mutations::source_revoke,
+    ]
+}
+
+/// Commands that send one service request and return its `data`.
+macro_rules! service_commands {
+    ($failed:path; $($name:ident($client:ident, $args:ident: $args_type:ty) -> $data:ty { $call:expr })*) => {
         $(
             #[tauri::command]
-            async fn $name(
+            pub(super) async fn $name(
                 window: WebviewWindow,
                 request: Request<'_>,
                 bridge: State<'_, Bridge>,
             ) -> Result<Reading<$data>, BridgeError> {
-                read(&window, &request, &bridge, |$client, $args: $args_type| async move {
-                    $call.await
-                })
-                .await
+                let send = |$client: ApiClient, $args: $args_type| async move { $call.await };
+                crate::bridge::call(&window, &request, &bridge, $failed, send).await
             }
         )*
-
-        /// Route the read commands. Everything else stays unhandled.
-        pub(crate) fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
-            tauri::generate_handler![$($name),*]
-        }
     };
 }
+use service_commands;
 
-read_commands! {
+service_commands! { BridgeError::from_client;
     status_get(client, _args: NoArgs) -> Status { client.status() }
     projects_list(client, _args: NoArgs) -> ProjectList { client.list_projects() }
     project_get(client, args: ProjectArgs) -> ProjectRecord { client.get_project(&args.project_id.0) }

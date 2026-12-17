@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 # The Windows shell dependencies (Tauri, Wry) require a newer compiler than the rest of the workspace.
-rust-version = "1.92"
+rust-version = "1.94"
 description = "Apollo Desktop launcher and native shell"
 build = "build.rs"
 
@@ -19,6 +19,10 @@ path = "src/main.rs"
 # Runs each scenario in its own process, because the native event loop needs the main thread.
 [[test]]
 name = "native_read_bridge"
+harness = false
+
+[[test]]
+name = "native_mutation_bridge"
 harness = false
 
 [dependencies]
@@ -37,6 +41,8 @@ tauri-build = { version = "2.8", default-features = false, features = ["config-j
 
 [target.'cfg(windows)'.dependencies]
 tauri = { version = "2.13", default-features = false, features = ["custom-protocol", "isolation", "wry"] }
+# Native file dialogs, opened from Rust only. The renderer has no dialog permission.
+tauri-plugin-dialog = { version = "2.9", default-features = false }
 # Same versions as Wry: the launcher and the shell share one statically linked WebView2 loader.
 webview2-com = "0.39"
 windows = { workspace = true, features = [

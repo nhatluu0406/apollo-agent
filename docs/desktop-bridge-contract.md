@@ -211,20 +211,22 @@ Names are bridge command names owned here. Each command validates arguments into
 | `project_revoke`, `source_revoke` | IDs | `revoke_project`, `revoke_source` | GrantRevocation | Settings Projects |
 | `pick_folder` | — | Native dialog (4.3) | `Pick` | Welcome, Settings |
 | `pick_sources` | `project_id` | Native dialog (4.3) | `Pick[]` | Welcome, Settings |
-| `intent_create` | `kind`, `payload` (4.4) | — | `Intent` | Home, Chat, Welcome |
+| `intent_create` | `kind`, `payload` (4.4) | — | `Intent` in state `ready` | Home, Chat, Welcome |
 | `intent_send` | `intent_id` | `submit_task`, `retry_run`, `register_project`, `register_source` | `IntentResult` | Same |
-| `intent_list`, `intent_discard` | `intent_id` | — | `Intent[]` | Reload restore |
+| `intent_list`, `intent_discard` | —, `intent_id` | — | `Intent[]`, none | Reload restore |
 | `run_get` | `run_id` | `get_run` | Snapshot | Chat, details |
 | `run_summary_get` | `run_id` | `get_run_summary` | RunSummary | Chat header, details |
 | `run_summaries_list` | Filters and cursor as [api-cli](../contracts/v1/api-cli.md#operations) | `list_run_summaries` | RunSummaryPage | History, Load more |
-| `run_stop` | `run_id` | `stop_run` | Snapshot, or `already_terminal` with snapshot | Chat, Inbox |
-| `decision_answer` | `run_id`, `decision_id`, `DecisionResponse` | `decide` | DecisionReceipt | Chat, Inbox |
+| `run_stop` | `run_id` | `stop_run` | Snapshot, or the error `already_terminal` with the snapshot in `details` | Chat, Inbox |
+| `decision_answer` | `run_id`, `decision_id`, `response` (`DecisionResponse`) | `decide` | DecisionReceipt | Chat, Inbox |
 | `artifact_get`, `evidence_get` | `run_id`, `ref_id` | `get_artifact`, `get_evidence` | Content | Report, evidence |
 | `watch_open`, `watch_close` | `run_id` | `watch_from_snapshot` / `open_watch` (4.6) | Subscription ID | Chat |
 | `surfaces_set` | Visible surfaces and window visibility (4.5) | — | — | Home, Inbox badge, History |
 | `diagnostics_copy` | — | (bridge state) | Redacted text (4.7) | About, error panels |
 
 `AttachView`: `{state, g, profile_root_display, profile_id, instance_id, service_version, schema_version, protocol_range, negotiated, features, runner_owned_by_desktop, warnings[]}`. It contains no bearer, CA, discovery path, port or PID.
+
+`run_stop`, `decision_answer` and the revoke commands return `{g, data}` like a read. Pick and intent commands return their own value, because it is bridge state.
 
 Stop run, decision answer and revoke take no idempotency key. They resolve an ambiguous result by an explicit repeat. Stop is idempotent by target. A repeated answer returns the receipt with its replay marker, `decision_conflict` or `decision_closed`. Revoke returns `already_revoked`.
 
@@ -233,7 +235,9 @@ Errors cross IPC as `BridgeError {code, message, details, disposition}`:
 - `code` is the service or client code.
 - `message` is the service message (at most 2048 characters by schema) after redaction (4.7). Attach failures, `internal_error` and answers without a typed envelope get fixed text instead, because their source text is diagnostic.
 - `details` passes through only for codes the screen contract consumes: `cursor_expired`, `already_terminal`, protocol range errors and `invalid_request` field details.
-- `disposition` is `rejected` (definite service answer), `unknown` (`transport_interrupted` on a mutation), or `unavailable` (attach failure).
+- `disposition` is `rejected` (definite service answer), `unknown` (the mutation may have taken effect), or `unavailable` (attach failure).
+  - On a mutation, `transport_interrupted`, `invalid_response` and `internal_error` are `unknown`: none of them rules the effect out.
+  - The shared client also reports `service_draining` and `instance_mismatch` as `transport_interrupted` on a mutation, so they are `unknown` too.
 
 Arguments that fail local validation are `invalid_request` with `rejected`, and no request is sent. That includes a `cursor` outside the base64url alphabet. A well-formed cursor that the service does not accept is `invalid_cursor`.
 
@@ -241,24 +245,36 @@ Bridge-only codes, never on the wire: `invalid_response`, `runner_missing`, `run
 
 ### 4.3 Native pickers (G12)
 
-The dialogs run from Rust through `tauri_plugin_dialog::DialogExt` ([dialog](https://v2.tauri.app/plugin/dialog/)). The renderer has no dialog permission.
+The dialogs run from Rust through `tauri_plugin_dialog::DialogExt` ([dialog](https://v2.tauri.app/plugin/dialog/)). The renderer has no dialog permission. One dialog is open at a time; a second request gets `invalid_request`.
 
-- `pick_folder` returns `Pick {pick_id, display_name, display_path}`. `pick_sources` returns one pick per selected Markdown file. A cancelled dialog returns an empty result, not an error.
+- `pick_folder` returns `Pick {pick_id, display_name, display_path}`. `pick_sources` returns one pick per selected Markdown file. A cancelled dialog returns an empty result (`null` or `[]`), not an error. `display_path` shows the account folder as `%USERPROFILE%`.
 - The bridge holds `pick_id → absolute path` for 10 minutes, bound to the attach profile. Registration payloads reference `pick_id`, never a path from the renderer. The bridge substitutes the path when it builds `RegisterProject` or `RegisterSource`. An unknown or expired pick is `pick_expired`.
+- A pick serves only its own kind of registration. A source pick also keeps its `project_id`. Any other use is `invalid_request`.
+- The path is fixed when `intent_create` succeeds. A later replay needs the same payload, so the expiry does not apply to an existing intent.
+- A dialog that was opened for one profile and answered after a switch to another gives `pick_expired`.
 - Every grant therefore follows a native gesture by the owner. The service remains authoritative for the Windows boundary, containment and Markdown limits ([provisioning](../contracts/v1/api-cli.md#project-and-source-provisioning)).
 
 ### 4.4 Intent custody (G10)
 
 Submit, retry, project registration and source registration need an `Idempotency-Key` ([run identity](../contracts/v1/runs.md#identity-and-admission)). The bridge owns key and payload together:
 
+| `kind` | `payload` |
+| --- | --- |
+| `submit` | `project_id`, `goal`, `source_ids` |
+| `retry` | `run_id` |
+| `register_project` | `project_id`, `pick_id`, `grant_read: true` |
+| `register_source` | `project_id`, `source_id`, `pick_id`, `grant_read: true` |
+
 1. `intent_create(kind, payload)` validates the payload, creates key `d1-<uuid-v4>` (valid against the key pattern), binds it to the canonical payload and the attach `profile_id`, and returns `{intent_id, kind, state: "ready", summary}`. The summary is display-safe: the goal, IDs, and the pick display names.
-2. `intent_send(intent_id)` sends once. Results:
-   - Success, including `replayed: true`: state `settled` with the receipt. The intent is removed after the renderer reads it.
-   - A typed service error: state `rejected` with the code. The intent is removed, and a new attempt needs a new intent.
-   - `transport_interrupted`: state `unknown`. The intent and key stay.
+2. `intent_send(intent_id)` sends once and returns `IntentResult {g, intent_id, state, data | error}`:
+   - Success, including `replayed: true`: state `settled` with the receipt in `data`. The intent stays listed with this result, so a reload cannot lose it, until the renderer calls `intent_discard`. Sending it again returns the same result without a request. The bridge keeps the last 32 settled intents.
+   - A definite service error: state `rejected` with the error. The intent is removed, and a new attempt needs a new intent. An attach failure on the first send counts too, because the runner refused it before admission.
+   - An `unknown` disposition (4.2): state `unknown`. The intent and key stay.
+   - On the replay of an `unknown` intent, an attach failure such as `invalid_credential` keeps it `unknown`. The refusal says nothing about the earlier send.
+   - While a request is in flight the state is `sending`. Other calls for the same intent wait for that request and get its result, including an uncertain one. `intent_discard` is refused. The bridge holds no lock during the request.
 3. For an `unknown` intent the renderer offers "Send again" and "Discard". "Send again" calls `intent_send` on the same intent, which sends the same key and payload: the explicit replay the run contract allows. The bridge never sends again by itself, including after rediscovery or a new attach generation.
 4. Intents live in Rust memory. They survive renderer reload and route changes, and `intent_list` restores them. After Desktop exit, History may locate a previously admitted attempt. An absent or similar History row cannot establish whether the original submit committed. Explain this limitation before quitting with unknown intents. A fresh submission uses a new key and may create another attempt.
-5. At most 32 open intents. Intents never cross profiles: a different `profile_id` on attach clears them.
+5. At most 32 intents that are not settled. Intents and picks never cross profiles: a different `profile_id` on attach clears them. A request in flight at that moment finishes on the runner that received it, and its result carries that `g`.
 
 ### 4.5 Coalesced, visibility-aware polling (G5)
 
@@ -339,12 +355,12 @@ Cadence:
 | V3 | Bridge parity test in `apps/desktop/tests/native_read_bridge.rs` | For status, projects, sources, run, run summary, summary page, artifact and evidence, the bridge result `data` equals CLI `data` as JSON values for the same IDs. Invalid arguments are rejected before any request | D1.1 bridge slice |
 | V4 | Attach and version mismatch | Disjoint minor, different major and newer `schema_version` fixtures give `incompatible` with no mutation request sent. A different `profile_id` in discovery gives `profile_error`. Stale discovery with no listener gives `stale` and Start | D1.1 |
 | V5 | Same-profile restart and cursor recovery | With a watch open on an active run, shut down and restart. The bridge creates a new generation with the same `profile_id`. The watch resumes from `last_applied_seq` with no duplicate or missing `seq`. A forced `cursor_expired` produces a fresh snapshot. An unknown submit intent is not resent until `intent_send` is called | D1.1 |
-| V6 | Intent and pick custody | The renderer cannot supply an idempotency key or path. An unknown intent survives renderer reload. An expired pick gives `pick_expired` | D1.1 |
+| V6 | Intent and pick custody in `apps/desktop/tests/native_mutation_bridge.rs` | The renderer cannot supply an idempotency key or path. An unknown intent survives renderer reload. Concurrent sends of one intent make one request. A lost submit is sent again only by `intent_send`, with the same key and payload, and returns the original receipt. An expired pick gives `pick_expired`. Another profile sees none of it | D1.1 |
 | V7 | Runner survives window close | Launch the Desktop inside a test job with `KILL_ON_JOB_CLOSE \| BREAKAWAY_OK`. Close the window by `WM_CLOSE` and close the job. The runner PID stays alive and `apollo status` succeeds. Repeat in a job without `BREAKAWAY_OK`: the warning `runner_job_bound` is recorded | D1.1 |
 | V8 | Explicit Stop runner from Desktop | The confirmation shows the active counts. The process exits, `owner.lock` can be acquired by a new `apollo serve`, and Start reattaches | D1.1 after G-S |
 | V9 | Paths | Launch `apollo-desktop.exe` from another cwd in a bundle at `<tmp>\Apollo thử nghiệm\apollo-v1.0.0`. Runner, CLI and Desktop report the same root. Verify the effective WebView2 UDF is `data/webview/`. A conflicting UDF and every refused WebView2 setting (2.2) fail with a typed code before the runner or a browser process starts, with no write outside the root. No `%LOCALAPPDATA%` or `%APPDATA%` entry exists for the app identifier. `webview/` and `desktop.lock` exist under `data/` with owner-only DACLs. An inaccessible explicit root gives the same typed code at CLI and Desktop without partial writes | D1.1 |
 | V10 | Competing starts | Two Desktop launches on one fresh root give one runner and one Desktop. The second Desktop shows `desktop_already_open`, and the losing spawn's `profile_locked` attaches to the winner | D1.1 |
-| V11 | IPC containment | From the renderer, a command missing from the allowlist and a command from a non-`main` label are rejected. Navigation to an external URL is cancelled. No renderer-visible value contains the bearer, CA or port | D1.1, renderer test plus native check in D1.3 |
+| V11 | IPC containment in `native_read_bridge.rs` and `native_mutation_bridge.rs` | From the renderer, a command missing from the allowlist and a command from a non-`main` label are rejected. Navigation to an external URL is cancelled. No renderer-visible value contains the bearer, CA or port | D1.1, renderer test plus native check in D1.3 |
 
 Each slice also runs `cargo fmt --check`, `cargo test --workspace --locked`, `python scripts/verify_core_contracts.py`, `python scripts/leanloop/doctor.py --strict` and `git diff --check`.
 
