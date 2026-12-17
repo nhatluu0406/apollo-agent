@@ -55,8 +55,8 @@ fn next_step(code: &str) -> &'static str {
     match code {
         "desktop_already_open" => "Switch to the Apollo window that is already open.",
         "webview2_missing" => "Install the Microsoft Edge WebView2 Runtime, then open Apollo again.",
-        "webview2_user_data_conflict" => {
-            "Remove the WebView2 override named above, then open Apollo again."
+        "webview2_user_data_conflict" | "webview2_override_refused" => {
+            "Remove the WebView2 setting named above, then open Apollo again."
         }
         "runner_missing" => "Extract the full Apollo folder again, keeping your data folder.",
         "invalid_request" => "Check the data folder path, then open Apollo again.",

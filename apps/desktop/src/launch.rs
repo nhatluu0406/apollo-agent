@@ -81,9 +81,10 @@ pub async fn launch(options: LaunchOptions) -> Result<LaunchResult, LaunchError>
     if !options.skip_webview2_check {
         #[cfg(windows)]
         {
+            // Before any spawn or write, so a rejected launch leaves nothing behind. Also before the
+            // runtime lookup, which the same overrides can redirect.
+            crate::webview2::reject_overrides(&profile_root.join("webview"))?;
             crate::webview2::ensure_webview2_runtime()?;
-            // Before any spawn or write, so a rejected launch leaves nothing behind.
-            crate::webview2::reject_conflicting_override(&profile_root.join("webview"))?;
         }
         #[cfg(not(windows))]
         {

@@ -88,10 +88,13 @@ impl Desktop {
         configure: impl FnOnce(&mut Command),
     ) -> Self {
         let mut command = Command::new(bundle.join("apollo-desktop.exe"));
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("WEBVIEW2_") {
+                command.env_remove(name);
+            }
+        }
         command
             .current_dir(cwd)
-            .env_remove("WEBVIEW2_USER_DATA_FOLDER")
-            .env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -126,6 +129,18 @@ impl Desktop {
 
     pub fn pid(&self) -> u32 {
         self.child.id()
+    }
+
+    /// Executable names of the direct child processes: the runner and the WebView2 browser.
+    pub fn children(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        for_each_process(|entry| {
+            if entry.th32ParentProcessID == self.pid() {
+                let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap();
+                names.push(String::from_utf16_lossy(&entry.szExeFile[..len]));
+            }
+        });
+        names
     }
 
     /// The single startup record: window ready or a typed error.
@@ -265,12 +280,7 @@ fn process_image(pid: u32) -> Option<PathBuf> {
     }
 }
 
-/// Running processes whose executable file is inside `dir`.
-pub fn processes_under(dir: &Path) -> Vec<(u32, PathBuf)> {
-    let Ok(dir) = std::fs::canonicalize(dir) else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
+fn for_each_process(mut visit: impl FnMut(&PROCESSENTRY32W)) {
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         assert_ne!(snapshot, INVALID_HANDLE_VALUE, "process snapshot");
@@ -278,16 +288,27 @@ pub fn processes_under(dir: &Path) -> Vec<(u32, PathBuf)> {
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         let mut more = Process32FirstW(snapshot, &mut entry);
         while more != 0 {
-            let pid = entry.th32ProcessID;
-            // Canonical on both sides: a process started through an 8.3 path reports that path.
-            let image = process_image(pid).and_then(|image| std::fs::canonicalize(image).ok());
-            if let Some(image) = image.filter(|image| image.starts_with(&dir)) {
-                found.push((pid, image));
-            }
+            visit(&entry);
             more = Process32NextW(snapshot, &mut entry);
         }
         CloseHandle(snapshot);
     }
+}
+
+/// Running processes whose executable file is inside `dir`.
+pub fn processes_under(dir: &Path) -> Vec<(u32, PathBuf)> {
+    let Ok(dir) = std::fs::canonicalize(dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for_each_process(|entry| {
+        let pid = entry.th32ProcessID;
+        // Canonical on both sides: a process started through an 8.3 path reports that path.
+        let image = process_image(pid).and_then(|image| std::fs::canonicalize(image).ok());
+        if let Some(image) = image.filter(|image| image.starts_with(&dir)) {
+            found.push((pid, image));
+        }
+    });
     found
 }
 

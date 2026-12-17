@@ -125,27 +125,49 @@ fn v9_webview_data_stays_in_the_portable_root() {
 }
 
 #[test]
-fn v9_conflicting_override_is_rejected_before_any_write() {
+fn v9_external_webview2_settings_are_refused_before_any_effect() {
     let dir = TestDir::new();
     let bundle = dir.path().join("bundle");
     stage_portable_bundle(&bundle);
+    let staged = names(&bundle);
     let outside = dir.path().join("outside");
-    let argument = format!("--disk-cache-dir=\"{}\"", outside.display());
     let start = |variable: &str, value: &std::ffi::OsStr| {
         Desktop::start_with(&bundle, dir.path(), Job::kill_on_close(true), |command| {
             command.env(variable, value);
         })
     };
-    let overrides = [
-        ("WEBVIEW2_USER_DATA_FOLDER", outside.as_os_str()),
-        ("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", argument.as_ref()),
+    let cache = format!("--disk-cache-dir=\"{}\"", outside.display());
+    let outside_text = outside.to_str().unwrap();
+    let cases = [
+        ("WEBVIEW2_USER_DATA_FOLDER", outside_text),
+        ("WEBVIEW2_USER_DATA_FOLDER", ""),
+        ("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", cache.as_str()),
+        (
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--remote-debugging-port=0",
+        ),
+        ("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--lang=vi"),
+        ("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", ""),
+        ("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", outside_text),
+        ("WEBVIEW2_RELEASE_CHANNELS", "2"),
+        ("WEBVIEW2_CHANNEL_SEARCH_KIND", "1"),
+        ("WEBVIEW2_RELEASE_CHANNEL_PREFERENCE", "1"),
+        ("WEBVIEW2_USE_EDGE_VIEW", "1"),
+        ("WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER", "apollo-test"),
+        ("WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER", "1"),
     ];
-    for (variable, value) in overrides {
-        let mut desktop = start(variable, value);
-        assert_eq!(desktop.refused(), "webview2_user_data_conflict");
+    for (variable, value) in cases {
+        let mut desktop = start(variable, value.as_ref());
+        let expected = match variable {
+            "WEBVIEW2_USER_DATA_FOLDER" => "webview2_user_data_conflict",
+            _ => "webview2_override_refused",
+        };
+        assert_eq!(desktop.refused(), expected, "{variable}={value}");
+        // Neither the runner nor a browser process was started.
+        assert_eq!(desktop.children(), Vec::<String>::new(), "{variable}");
         assert_eq!(desktop.close(), 3);
-        assert!(!outside.exists(), "{variable} folder was created");
-        assert!(!bundle.join("data").exists(), "{variable} reached the root");
+        assert!(!outside.exists(), "{variable} wrote outside the root");
+        assert_eq!(names(&bundle), staged, "{variable} wrote to the bundle");
         assert!(processes_under(dir.path()).is_empty());
     }
 
@@ -153,6 +175,9 @@ fn v9_conflicting_override_is_rejected_before_any_write() {
     let webview = bundle.join("data").join("webview");
     let mut desktop = start("WEBVIEW2_USER_DATA_FOLDER", webview.as_os_str());
     desktop.ready();
+    let mut children = desktop.children();
+    children.sort();
+    assert_eq!(children, ["apollo.exe", "msedgewebview2.exe"]);
     assert_eq!(desktop.close(), 0);
 }
 

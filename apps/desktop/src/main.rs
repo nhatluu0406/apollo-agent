@@ -62,7 +62,7 @@ fn run(data_dir: Option<PathBuf>) -> Result<i32, apollo_desktop::LaunchError> {
     }
     let profile = DesktopProfile::acquire(&launched.profile_root)?;
     // Repeated here because the runner start can take seconds and policy can change meanwhile.
-    webview2::reject_conflicting_override(profile.user_data_folder())?;
+    webview2::reject_overrides(profile.user_data_folder())?;
     let version = webview2::ensure_webview2_runtime()?;
     let (app, user_data_folder) = shell::open(&profile)?;
     report(&serde_json::json!({

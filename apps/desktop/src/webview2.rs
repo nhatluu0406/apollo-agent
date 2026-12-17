@@ -1,4 +1,4 @@
-//! WebView2 boundary: runtime presence, user data folder overrides and the effective folder.
+//! WebView2 boundary: runtime presence, external overrides and the effective folder.
 //!
 //! The loader is the one statically linked by `webview2-com-sys`, the same copy Wry uses to create
 //! the environment. Apollo therefore resolves no `WebView2Loader.dll` from the bundle, the working
@@ -18,7 +18,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Environment7,
 };
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::{
     RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
@@ -46,65 +46,86 @@ pub fn ensure_webview2_runtime() -> Result<String, LaunchError> {
     }
 }
 
-/// One configured value that WebView2 applies over what Apollo passes.
+/// Settings WebView2 accepts from outside the application that Apollo never allows, as
+/// `(environment variable, policy)`. Any configured value is refused, also an empty one.
+///
+/// They choose the browser executable, add browser switches or attach a debugger. The list is the
+/// union of the [documented overrides] and the names compiled into the pinned loader and runtime.
+///
+/// [documented overrides]: https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/webview2-idl#createcorewebview2environmentwithoptions
+const REFUSED: [(Option<&str>, Option<&str>); 9] = [
+    (
+        Some("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"),
+        Some("AdditionalBrowserArguments"),
+    ),
+    (
+        Some("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"),
+        Some("BrowserExecutableFolder"),
+    ),
+    (Some("WEBVIEW2_RELEASE_CHANNELS"), Some("ReleaseChannels")),
+    (
+        Some("WEBVIEW2_CHANNEL_SEARCH_KIND"),
+        Some("ChannelSearchKind"),
+    ),
+    (
+        Some("WEBVIEW2_RELEASE_CHANNEL_PREFERENCE"),
+        Some("ReleaseChannelPreference"),
+    ),
+    (None, Some("DowngradeVersion")),
+    (Some("WEBVIEW2_USE_EDGE_VIEW"), None),
+    (Some("WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER"), None),
+    (Some("WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER"), None),
+];
+
+/// One configured setting. `value` is `None` when it exists but cannot be read as text.
 struct Override {
     source: String,
-    value: String,
+    value: Option<OsString>,
 }
 
-/// Reject overrides that would put WebView2 data outside `expected`.
+/// Reject WebView2 settings from the environment or policy that Apollo does not control.
 ///
-/// WebView2 checks the environment first and then policy, HKLM before HKCU, by application ID and
-/// executable name ([overrides]). A `*` policy applies to browser arguments but not to the folder.
-/// Every configured source is checked, so a masked conflict is reported as well.
-///
-/// [overrides]: https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/webview2-idl#createcorewebview2environmentwithoptions
-pub fn reject_conflicting_override(expected: &Path) -> Result<(), LaunchError> {
+/// The user data folder may be configured when it names `expected`; everything in [`REFUSED`] may
+/// not be configured at all. WebView2 looks policies up by application ID, executable name and
+/// `*`, except that it ignores `*` for the folder. Every source is checked, not only the one that
+/// wins, so the result does not depend on precedence.
+pub fn reject_overrides(expected: &Path) -> Result<(), LaunchError> {
     let app_ids = application_ids();
-    let folders = configured("WEBVIEW2_USER_DATA_FOLDER", "UserDataFolder", &app_ids);
-    let any_app = [app_ids, vec!["*".to_string()]].concat();
-    let arguments = configured(
-        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-        "AdditionalBrowserArguments",
-        &any_app,
+    let folders = configured(
+        Some("WEBVIEW2_USER_DATA_FOLDER"),
+        Some("UserDataFolder"),
+        &app_ids,
     );
-    let conflict = folders
-        .into_iter()
-        .find(|item| !same_folder(Path::new(&item.value), expected))
-        .or_else(|| {
-            arguments
-                .into_iter()
-                .find(|item| names_a_file_location(&item.value))
-        });
-    match conflict {
-        None => Ok(()),
-        Some(found) => Err(LaunchError::typed_with_details(
-            "webview2_user_data_conflict",
-            format!(
-                "{} sends WebView2 data outside this Apollo folder",
-                found.source
-            ),
-            json!({ "source": found.source, "expected": expected.display().to_string() }),
-        )),
+    for found in folders {
+        // An empty value is a conflict: WebView2 then falls back to a folder beside the executable.
+        let same = found
+            .value
+            .is_some_and(|folder| same_folder(Path::new(&folder), expected));
+        if !same {
+            return Err(LaunchError::typed_with_details(
+                "webview2_user_data_conflict",
+                format!(
+                    "{} sends WebView2 data outside this Apollo folder",
+                    found.source
+                ),
+                json!({ "source": found.source, "expected": expected.display().to_string() }),
+            ));
+        }
     }
-}
-
-/// Browser switches such as `--disk-cache-dir` and `--log-file` write outside the user data folder.
-fn names_a_file_location(arguments: &str) -> bool {
-    arguments.split_whitespace().any(|argument| {
-        // Chromium accepts `--`, `-` and `/` before a switch on Windows.
-        let switch = argument.trim_start_matches(['"', '-', '/']);
-        let Some((name, value)) = switch.split_once('=') else {
-            return false;
-        };
-        let name = name.to_ascii_lowercase();
-        let value = value.trim_start_matches('"');
-        ["-dir", "-file", "-path", "log-net-log"]
-            .iter()
-            .any(|suffix| name.ends_with(suffix))
-            || value.contains('\\')
-            || value.chars().nth(1) == Some(':')
-    })
+    let any_app = [app_ids, vec!["*".to_string()]].concat();
+    for (variable, policy) in REFUSED {
+        if let Some(found) = configured(variable, policy, &any_app).into_iter().next() {
+            return Err(LaunchError::typed_with_details(
+                "webview2_override_refused",
+                format!(
+                    "{} changes how WebView2 runs, which Apollo does not allow",
+                    found.source
+                ),
+                json!({ "source": found.source }),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The folder the running environment reports, which includes any override WebView2 applied.
@@ -150,28 +171,29 @@ fn folder_identity(path: &Path) -> String {
         .to_lowercase()
 }
 
-/// Every non-empty value configured for one WebView2 setting, in WebView2's lookup order.
-fn configured(variable: &str, policy: &str, app_ids: &[String]) -> Vec<Override> {
+/// Every value configured for one WebView2 setting: environment, then HKLM and HKCU policy.
+fn configured(variable: Option<&str>, policy: Option<&str>, app_ids: &[String]) -> Vec<Override> {
     let mut found = Vec::new();
-    if let Some(value) = std::env::var_os(variable) {
-        push_value(&mut found, variable.to_string(), value);
+    if let Some((name, value)) = variable.and_then(|name| Some((name, std::env::var_os(name)?))) {
+        found.push(Override {
+            source: name.to_string(),
+            value: Some(value),
+        });
     }
+    let Some(policy) = policy else {
+        return found;
+    };
     for (root, root_name) in [(HKEY_LOCAL_MACHINE, "HKLM"), (HKEY_CURRENT_USER, "HKCU")] {
         for app_id in app_ids {
             if let Some(value) = read_policy(root, policy, app_id) {
-                let source = format!(r"{root_name}\{POLICY_KEY}\{policy} [{app_id}]");
-                push_value(&mut found, source, value);
+                found.push(Override {
+                    source: format!(r"{root_name}\{POLICY_KEY}\{policy} [{app_id}]"),
+                    value,
+                });
             }
         }
     }
     found
-}
-
-fn push_value(found: &mut Vec<Override>, source: String, value: OsString) {
-    let value = value.to_string_lossy().trim().to_string();
-    if !value.is_empty() {
-        found.push(Override { source, value });
-    }
 }
 
 fn application_ids() -> Vec<String> {
@@ -193,39 +215,35 @@ fn application_ids() -> Vec<String> {
     ids
 }
 
-fn read_policy(root: HKEY, policy: &str, app_id: &str) -> Option<OsString> {
+/// `None` when the value does not exist, `Some(None)` when it exists but is not readable text.
+///
+/// `RRF_RT_REG_SZ` also returns an expanded `REG_EXPAND_SZ`, which WebView2 accepts as well.
+fn read_policy(root: HKEY, policy: &str, app_id: &str) -> Option<Option<OsString>> {
     let key = wide(&format!(r"{POLICY_KEY}\{policy}"));
     let name = wide(app_id);
-    unsafe {
-        let mut bytes = 0u32;
-        let size = RegGetValueW(
+    let read = |buffer: Option<*mut core::ffi::c_void>, bytes: &mut u32| unsafe {
+        RegGetValueW(
             root,
             PCWSTR(key.as_ptr()),
             PCWSTR(name.as_ptr()),
             RRF_RT_REG_SZ,
             None,
-            None,
-            Some(&mut bytes),
-        );
-        if size != ERROR_SUCCESS || bytes == 0 {
-            return None;
-        }
-        let mut buffer = vec![0u16; (bytes as usize).div_ceil(2)];
-        let read = RegGetValueW(
-            root,
-            PCWSTR(key.as_ptr()),
-            PCWSTR(name.as_ptr()),
-            RRF_RT_REG_SZ,
-            None,
-            Some(buffer.as_mut_ptr().cast()),
-            Some(&mut bytes),
-        );
-        if read != ERROR_SUCCESS {
-            return None;
-        }
-        let end = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
-        Some(OsString::from_wide(&buffer[..end]))
+            buffer,
+            Some(bytes),
+        )
+    };
+    let mut bytes = 0u32;
+    match read(None, &mut bytes) {
+        ERROR_SUCCESS => {}
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => return None,
+        _ => return Some(None),
     }
+    let mut buffer = vec![0u16; (bytes as usize).div_ceil(2)];
+    if read(Some(buffer.as_mut_ptr().cast()), &mut bytes) != ERROR_SUCCESS {
+        return Some(None);
+    }
+    let end = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
+    Some(Some(OsString::from_wide(&buffer[..end])))
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -235,27 +253,6 @@ fn wide(text: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_arguments_that_name_a_location_conflict() {
-        for arguments in [
-            r#"--disk-cache-dir="C:\other place\cache""#,
-            "--enable-logging --log-file=relative.log",
-            "-log-net-log=net.json",
-            r"/trace-startup-file=C:\trace",
-            "--some-new-switch=D:/elsewhere",
-            r"--some-new-switch=\\server\share",
-        ] {
-            assert!(names_a_file_location(arguments), "{arguments}");
-        }
-        for arguments in [
-            "--remote-debugging-port=9222 --disable-gpu",
-            "--proxy-server=http://127.0.0.1:8080",
-            "--lang=vi",
-        ] {
-            assert!(!names_a_file_location(arguments), "{arguments}");
-        }
-    }
 
     #[test]
     fn folders_compare_by_location_before_they_exist() {
