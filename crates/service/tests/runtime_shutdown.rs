@@ -324,3 +324,18 @@ async fn shutdown_drop_after_commit_does_not_resend() {
     let _ = err;
     shutdown_with_deadline(svc).await;
 }
+
+#[tokio::test]
+async fn shutdown_foreground_latch_survives_accept_before_wait() {
+    let (_tmp, root) = test_profile_dir("shutdown-latch");
+    let svc = start_service(&root).await.expect("start");
+    let client = ApiClient::connect(&root).await.expect("connect");
+    let ack = client.shutdown().await.expect("shutdown ack").data;
+    assert!(!ack.already_draining);
+    let mut fg = svc.shutdown_foreground();
+    assert!(
+        *fg.borrow_and_update(),
+        "authenticated shutdown must stay latched before serve_foreground waits"
+    );
+    shutdown_with_deadline(svc).await;
+}

@@ -48,8 +48,8 @@ impl RunningService {
         !self.join.is_finished()
     }
 
-    pub fn shutdown_notify(&self) -> Arc<Notify> {
-        self.shutdown.notify()
+    pub fn shutdown_foreground(&self) -> watch::Receiver<bool> {
+        self.shutdown.subscribe_foreground()
     }
 
     pub async fn shutdown(mut self) -> Result<()> {
@@ -141,10 +141,7 @@ pub async fn start_service_with_metrics(
 
     let acceptor = tls_bundle.acceptor.clone();
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
-    let shutdown = Arc::new(ShutdownController::new(
-        shutdown_tx,
-        runtime.shutdown_notify(),
-    ));
+    let shutdown = Arc::new(ShutdownController::new(shutdown_tx));
     let app = router(ApiContext {
         runtime: runtime.clone(),
         store: store.clone(),
@@ -360,7 +357,7 @@ pub async fn serve_foreground(data_root: &Path) -> Result<()> {
         port = service.port,
         "apollo serve ready"
     );
-    let notify = service.shutdown_notify();
+    let mut shutdown_req = service.shutdown_foreground();
     let ctrl_c = async {
         match tokio::signal::ctrl_c().await {
             Ok(()) => {}
@@ -373,9 +370,11 @@ pub async fn serve_foreground(data_root: &Path) -> Result<()> {
             }
         }
     };
-    tokio::select! {
-        _ = ctrl_c => {}
-        _ = notify.notified() => {}
+    if !*shutdown_req.borrow_and_update() {
+        tokio::select! {
+            _ = ctrl_c => {}
+            _ = shutdown_req.changed() => {}
+        }
     }
     service.shutdown().await?;
     Ok(())

@@ -399,7 +399,13 @@ fn inaccessible_explicit_root_typed_failure_no_partial_writes() {
                 err.starts_with("profile_acl_unsafe:"),
                 "cmd {subcommand}: {err}"
             );
-            assert!(out.stdout.is_empty(), "cmd {subcommand}: {out:?}");
+            if subcommand == "serve" {
+                let body: serde_json::Value =
+                    serde_json::from_slice(&out.stdout).expect("serve stdout envelope");
+                assert_eq!(body["error"]["code"], "profile_acl_unsafe");
+            } else {
+                assert!(out.stdout.is_empty(), "cmd {subcommand}: {out:?}");
+            }
         }
     }
     assert_eq!(std::fs::read(&blocker).unwrap(), b"x");
