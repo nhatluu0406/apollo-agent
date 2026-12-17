@@ -1,6 +1,6 @@
 # Desktop bridge and runner lifecycle contract (D1.1)
 
-Status: proposed for Codex review. This contract governs portable launch, runner attach, the authenticated runner shutdown, the Tauri 2 IPC bridge and its recovery behavior. It resolves [G5, G8, G9, G10 and G12](desktop-screen-contract.md#gap-register) of the screen contract. It does not change the [bootstrap](../contracts/v1/runtime-bootstrap.md), [run](../contracts/v1/runs.md) or [API/CLI](../contracts/v1/api-cli.md) contracts until the matching gate in section 6 lands and those files are updated in the same change.
+Status: accepted implementation baseline for D1.1. This contract governs portable launch, runner attach, authenticated runner shutdown, the Tauri 2 IPC bridge and its recovery behavior. It resolves [G5, G8, G9, G10 and G12](desktop-screen-contract.md#gap-register) of the screen contract. The implementation gates in section 6 own the corresponding changes to the [bootstrap](../contracts/v1/runtime-bootstrap.md), [run](../contracts/v1/runs.md) and [API/CLI](../contracts/v1/api-cli.md) contracts.
 
 Sources: [PLAN D1](../PLAN.md#d1-desktop-core), [STACK](../STACK.md#windows-data-location), the [screen contract](desktop-screen-contract.md), the shared client ([`connect.rs`](../crates/client/src/connect.rs), [`watch.rs`](../crates/client/src/watch.rs), [`profile/mod.rs`](../crates/client/src/profile/mod.rs)), and the service lifecycle ([`bootstrap.rs`](../crates/service/src/bootstrap.rs), [`runtime.rs`](../crates/service/src/runtime.rs), [`api.rs`](../crates/service/src/api.rs)). External behavior is cited inline to Tauri 2 and Microsoft Learn documentation, read on 2026-12-17.
 
@@ -42,10 +42,11 @@ A development build may accept `--data-dir PATH` on `apollo-desktop.exe`. The sa
 ### 2.2 Profile root ownership
 
 - The runner creates and validates `data/` on first start ([startup ordering](../contracts/v1/runtime-bootstrap.md#startup-and-lock-ordering)). The Desktop never creates `data/` itself. When `data/` is absent, the launcher starts the runner first (section 2.3).
-- Once the root exists and passes the client path and ACL checks, the Desktop owns two entries beneath it, both created with the shared protected-directory helper (owner-only, protected DACL):
+- Once the root exists and passes the client path and ACL checks, the Desktop owns two entries beneath it. Use protected directory creation for the UDF and protected file creation for the lock. Validate the opened objects and reject reparse points:
   - `data/webview/`, the WebView2 user data folder (UDF). It is already reserved in the [bootstrap layout](../contracts/v1/runtime-bootstrap.md#data-root-selection).
   - `data/desktop.lock`, the Desktop instance lock (section 2.4). This is a layout addition that the bootstrap contract must record at acceptance.
 - The UDF is set explicitly with `WebviewWindowBuilder::data_directory` ([Tauri `WebviewWindowBuilder`](https://docs.rs/tauri/latest/tauri/webview/struct.WebviewWindowBuilder.html)). Without it, WebView2 places the UDF beside the executable or in a per-app folder outside the root ([WebView2 UDF, "The default UDF location"](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder)), which breaks the portable data boundary. The UDF holds cookies, local storage, IndexedDB and cache ([same page, "What kind of data is stored in the UDF"](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder)). Theme and language (G9) persist in its local storage.
+- The upstream [Tauri runtime](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-runtime-wry/src/lib.rs) forwards the data directory into Wry, whose [WebView2 backend](https://github.com/tauri-apps/wry/blob/dev/src/webview2/mod.rs) passes it to WebView2 environment creation. Verify this path against the pinned dependencies. [WebView2 can override the folder through environment or registry settings](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/webview2-idl#createcorewebview2environmentwithoptions). Detect a conflicting effective override before creating the WebView and surface a startup error. V9 must verify the actual UDF and include a conflicting override.
 - No Tauri plugin may persist outside the root, for example window-state or store plugins using app data directories. Verifier V9 checks that no `%LOCALAPPDATA%` or `%APPDATA%` entry is created for the app identifier.
 - WebView2 browser processes can still hold UDF files after the window closes. The UDF can be deleted only after the browser process and its children exit ([WebView2 UDF, "Deleting user data folders"](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder)). R1.0 backup and restore must wait for that.
 
@@ -118,7 +119,7 @@ Effects on runs, from startup recovery in the [run contract](../contracts/v1/run
 
 Desktop confirmation: before sending, read `GET /v1/run-summaries?state=queued,running,waiting_for_input,verifying` (first page) and show "Stopping the runner interrupts N attempts in progress. They will show as Interrupted and can be retried. M attempts waiting for your decision keep waiting, but a decision can expire while the runner is stopped." Use "N+" when the page has a next cursor. With no active attempts the dialog says "No work is in progress."
 
-### 3.2 Shutdown operation (proposed API and CLI)
+### 3.2 Shutdown operation (API and CLI)
 
 | HTTP | CLI | Data |
 | --- | --- | --- |
@@ -131,8 +132,8 @@ Rules:
 - Additive under Core `1.0`, advertised by `features.shutdown: true` in capabilities. The Desktop hides Stop runner when the feature is absent.
 - Full authentication: TLS to the pinned CA, bearer, `X-Apollo-Instance-Id`, exact Host, no Origin or `Sec-Fetch-*` ([authentication](../contracts/v1/runtime-bootstrap.md#loopback-tls-and-authentication)), and `X-Apollo-Protocol-Version` within range. No body (a non-empty body is `400 invalid_request`). No `Idempotency-Key`.
 - **Instance-bound.** The required `X-Apollo-Instance-Id` names the target. A request naming any other instance fails `401 instance_mismatch` before routing, and that runner keeps serving. A stale caller can therefore never stop a newer runner.
-- **Idempotent.** The first accepted request marks draining and returns `already_draining: false`. A later request that still reaches the handler, on a kept-alive connection during drain, returns the same ack with `already_draining: true`. After the listener closes, a repeat sees a connection failure, which the caller treats per 3.3. Shutdown is exempt from the `service_draining` mutation gate.
-- **Acknowledgement before drain completes.** The handler records the request, sets draining and returns 200. The service then runs the existing clean shutdown unchanged: mark draining → stop accepting and drain in-flight with the bounded grace period → remove discovery → close the listener → close SQLite → release the owner lock ([startup and lock ordering](../contracts/v1/runtime-bootstrap.md#startup-and-lock-ordering), [`RunningService::shutdown`](../crates/service/src/bootstrap.rs)). The ack's own connection completes through the graceful connection shutdown. `serve_foreground` waits on Ctrl+C **or** the shutdown request, then calls the same `shutdown()`. It exits with status 0.
+- **Idempotent.** The first accepted request marks draining and returns `already_draining: false`. A later request that reaches the handler returns `already_draining: true`. Drain can close idle connections before they receive another request. Verify the repeat with controlled overlap, without relying on a second real request winning a drain race. Shutdown is exempt from the `service_draining` mutation gate.
+- **Acknowledgement before drain completes.** The handler marks draining and signals a latched, instance-local shutdown request before returning 200. The service then runs the existing clean shutdown order: mark draining → stop accepting and drain in-flight with the bounded grace period → remove discovery → close the listener → close SQLite → release the owner lock ([startup and lock ordering](../contracts/v1/runtime-bootstrap.md#startup-and-lock-ordering), [`RunningService::shutdown`](../crates/service/src/bootstrap.rs)). The ack's connection can complete during graceful drain. A lost ack remains ambiguous. `serve_foreground` waits for authenticated shutdown or Ctrl+C when available. An unavailable console signal handler must not abort the runner. Clean shutdown exits with status 0.
 - From the moment draining is set, other mutations return `503 service_draining` and open watch streams close (current behavior). Reads may complete within the grace period.
 - Errors: `400 invalid_request`, `400 protocol_*`, `401 invalid_credential`, `401 instance_mismatch`, `403 invalid_host`, `403 origin_not_allowed`, `409 capability_unavailable` if the feature is disabled. No new HTTP error code.
 - The shared client sends shutdown through the mutation path. It never resends, including after its single rediscovery (see the [rediscovery rules](../contracts/v1/runtime-bootstrap.md#bounded-reconnect-rediscovery)).
@@ -141,19 +142,20 @@ CLI `apollo shutdown`:
 
 1. Read discovery and open the runner process by `pid` with `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` ([process access rights](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights)) **before** sending. Then send the request.
 2. On a 200 ack whose `instance_id` and `pid` match discovery, the handle is known to refer to the runner. The runner answered after the handle was opened, so the handle cannot belong to a later process that reused the PID. Wait on the handle for `--timeout-secs` (default 30).
-3. Process exit is the release signal. The owner lock is released before the process exits.
+3. A matching ack plus exit of the confirmed process establishes the target is gone. CLI success also requires a zero runner exit status. Verify lock release by restarting against the same root in the acceptance test.
 4. Output and exit codes:
 
 | Result | stdout | Exit |
 | --- | --- | --- |
-| Ack and exit observed | `{"data": ShutdownAck}` | 0 |
+| Ack and zero exit observed | `{"data": ShutdownAck}` | 0 |
+| Ack and nonzero exit observed | Error `shutdown_failed` with `instance_id`, `pid` and runner exit status | 10 |
 | Ack, no exit within the timeout | Error `shutdown_unconfirmed` with `instance_id`, `pid` | 3 |
 | No discovery or no live runner | Client error code (for example `discovery_unreadable`, `transport_interrupted`) | 3 |
 | Lost response | `transport_interrupted`, no resend | 3 |
 | Authentication or protocol rejection | Code | 4 |
 | Invalid usage | `invalid_request` | 2 |
 
-`shutdown_unconfirmed` is a client-side code like `transport_interrupted`, and never appears on the wire. The handle-based wait is Windows-only. Elsewhere, wait for `endpoint.json` removal and a refused connection, and say so in the output.
+`shutdown_unconfirmed` and `shutdown_failed` are client-side codes. D1.1a qualifies the handle-based wait on Windows. A platform without a qualified wait must return an unavailable error before sending the request.
 
 ### 3.3 Desktop Stop runner and Start
 
@@ -161,9 +163,9 @@ CLI `apollo shutdown`:
 2. Attach state becomes `stopping`. Polling and watches pause without showing the error banner, and Send and other mutations are disabled.
 3. On ack, wait on the handle (30 s). On exit, the state becomes `stopped` and Start is enabled. On timeout, show "The runner has not stopped yet" with the PID in Copy diagnostics, and keep Start disabled while the process lives. The Desktop never terminates the runner.
 4. **Ambiguous disconnect** (`transport_interrupted`, no ack): the bridge does not resend. It resolves the outcome by observation:
-   - Handle signalled: stopped.
+   - A previously authenticated and confirmed process handle signals: that instance has exited. A PID-only handle with no matching ack or prior confirmation is insufficient. Re-observe the attached profile before enabling Start.
    - Status on the same instance answers `draining`: wait as in step 3.
-   - Status answers `ready` on the same instance: the request did not take effect. Show "The runner did not confirm the stop" and let the owner press Stop again. A repeat is safe because shutdown is idempotent and instance-bound.
+   - Status answers `ready` on the same instance: show "The runner did not confirm the stop." Allow an explicit repeat against that instance. A ready read alone does not prove the first request cannot still be processed.
    - Discovery names a different instance: a newer runner exists. Attach to it and do not stop it.
 5. Start: the launcher spawn of 2.6. `profile_locked` while the old process is still releasing is handled by 2.6 step 4. Start is enabled only when the attach state is `stopped` or `stale`.
 6. Quitting the Desktop never stops the runner. There is no "stop runner on exit" option in v1.0.0.
@@ -244,7 +246,7 @@ Submit, retry, project registration and source registration need an `Idempotency
    - A typed service error: state `rejected` with the code. The intent is removed, and a new attempt needs a new intent.
    - `transport_interrupted`: state `unknown`. The intent and key stay.
 3. For an `unknown` intent the renderer offers "Send again" and "Discard". "Send again" calls `intent_send` on the same intent, which sends the same key and payload: the explicit replay the run contract allows. The bridge never sends again by itself, including after rediscovery or a new attach generation.
-4. Intents live in Rust memory. They survive renderer reload and route changes, and `intent_list` restores them. They do not survive Desktop exit. After a restart, an unknown submit is resolved by History. This is decision U2.
+4. Intents live in Rust memory. They survive renderer reload and route changes, and `intent_list` restores them. After Desktop exit, History may locate a previously admitted attempt. An absent or similar History row cannot establish whether the original submit committed. Explain this limitation before quitting with unknown intents. A fresh submission uses a new key and may create another attempt.
 5. At most 32 open intents. Intents never cross profiles: a different `profile_id` on attach clears them.
 
 ### 4.5 Coalesced, visibility-aware polling (G5)
@@ -321,7 +323,7 @@ Cadence:
 
 | ID | Verifier | Expected | Gate |
 | --- | --- | --- | --- |
-| V1 | `cargo test -p apollo-service --test runtime_shutdown` (new) | Ack fields match status. A wrong instance gets `instance_mismatch` and the service still serves. A missing bearer, wrong Host or an Origin is rejected and the service keeps running. A repeat on the same connection gets `already_draining: true`. Mutations during drain get `service_draining`. Discovery is removed before the lock is released, and a second `start_service` on the root then succeeds with the same `profile_id` and a new `instance_id`. A running deterministic attempt is `interrupted` with `service_restarted` after restart | G-S |
+| V1 | `cargo test -p apollo-service --test runtime_shutdown` (new) | Ack fields match status. A wrong instance gets `instance_mismatch` and the service still serves. A missing bearer, wrong Host or an Origin is rejected and the service keeps running. A repeat that reaches the handler during drain gets `already_draining: true`; verify with controlled overlap. Mutations during drain get `service_draining`. Discovery is removed before the lock is released, and a second `start_service` on the root then succeeds with the same `profile_id` and a new `instance_id`. A running deterministic attempt with no committed publication is recovered as `interrupted` with `service_restarted` when no effect remains unresolved | G-S |
 | V2 | `cargo test -p apollo-cli --test runner_shutdown_cli` (new) | Spawn real `apollo serve` from another cwd at `<tmp>\Dữ liệu thử nghiệm\data`. `apollo shutdown` exits 0 after the process exits 0. `apollo serve` restarts on the same profile. `apollo shutdown` with no runner exits 3. A fixture that drops the response gives exit 3 `transport_interrupted` with exactly one request observed, then `apollo status` resolves the state. `--timeout-secs 0` on a delayed drain gives `shutdown_unconfirmed` | G-S |
 | V3 | Bridge parity test in `apps/desktop/src-tauri/tests/` | For status, projects, sources, run, run summary, summary page, artifact and evidence, the bridge result `data` equals CLI `data` as JSON values for the same IDs. Invalid arguments are rejected before any request | D1.1 bridge slice |
 | V4 | Attach and version mismatch | Disjoint minor, different major and newer `schema_version` fixtures give `incompatible` with no mutation request sent. A different `profile_id` in discovery gives `profile_error`. Stale discovery with no listener gives `stale` and Start | D1.1 |
@@ -329,7 +331,7 @@ Cadence:
 | V6 | Intent and pick custody | The renderer cannot supply an idempotency key or path. An unknown intent survives renderer reload. An expired pick gives `pick_expired` | D1.1 |
 | V7 | Runner survives window close | Launch the Desktop inside a test job with `KILL_ON_JOB_CLOSE \| BREAKAWAY_OK`. Close the window by `WM_CLOSE` and close the job. The runner PID stays alive and `apollo status` succeeds. Repeat in a job without `BREAKAWAY_OK`: the warning `runner_job_bound` is recorded | D1.1 |
 | V8 | Explicit Stop runner from Desktop | The confirmation shows the active counts. The process exits, `owner.lock` can be acquired by a new `apollo serve`, and Start reattaches | D1.1 after G-S |
-| V9 | Paths | Launch `apollo-desktop.exe` from another cwd in a bundle at `<tmp>\Apollo thử nghiệm\apollo-v1.0.0`. Runner, CLI and Desktop report the same root. No `%LOCALAPPDATA%` or `%APPDATA%` entry exists for the app identifier. `webview/` and `desktop.lock` exist under `data/` with owner-only DACLs. An inaccessible explicit root gives the same typed code at CLI and Desktop without partial writes | D1.1 |
+| V9 | Paths | Launch `apollo-desktop.exe` from another cwd in a bundle at `<tmp>\Apollo thử nghiệm\apollo-v1.0.0`. Runner, CLI and Desktop report the same root. Verify the effective WebView2 UDF is `data/webview/`. A conflicting effective override is rejected before WebView creation, with no writes to the override location. No `%LOCALAPPDATA%` or `%APPDATA%` entry exists for the app identifier. `webview/` and `desktop.lock` exist under `data/` with owner-only DACLs. An inaccessible explicit root gives the same typed code at CLI and Desktop without partial writes | D1.1 |
 | V10 | Competing starts | Two Desktop launches on one fresh root give one runner and one Desktop. The second Desktop shows `desktop_already_open`, and the losing spawn's `profile_locked` attaches to the winner | D1.1 |
 | V11 | IPC containment | From the renderer, a command missing from the allowlist and a command from a non-`main` label are rejected. Navigation to an external URL is cancelled. No renderer-visible value contains the bearer, CA or port | D1.1, renderer test plus native check in D1.3 |
 
@@ -354,14 +356,14 @@ Later slices, in order:
 - Slice 3: the command table, intents and picks (4.2–4.4). Verifiers V3, V6 and V11.
 - Slice 4: polling and watch recovery (4.5–4.7) and the Desktop Stop runner. Verifiers V5 and V8.
 
-## 7. Unresolved decisions
+## 7. Accepted implementation decisions
 
-| ID | Decision | Proposal |
+| ID | Decision | Baseline |
 | --- | --- | --- |
 | U1 | Names `POST /v1/service/shutdown` and `apollo shutdown` | Accept as proposed. They differ from Stop run in both verb and scope |
-| U2 | Intents do not survive Desktop exit | Accept for v1.0.0. History resolves an unknown submit after restart. Persisting keys would add Desktop-owned durable state under the root |
+| U2 | Intents do not survive Desktop exit | Keep intents in memory. History helps locate an admitted run; it does not prove whether an ambiguous request committed |
 | U3 | Second Desktop on the same root exits with a message instead of focusing the first window | Accept for v1.0.0. A per-root focus handoff needs a profile-scoped channel. The single-instance plugin is keyed by app identifier |
-| U4 | Tauri isolation pattern | Enable unless the slice 2 bundle cannot satisfy its Windows limitations. Record the reason if it is disabled |
+| U4 | Tauri isolation pattern | Enable explicitly in slice 2. Bring any required deviation to contract review |
 | U5 | Executable name `apollo-desktop.exe` | Required by NTFS case-insensitivity unless the CLI is renamed |
 | U6 | `desktop.lock` and Desktop-created `webview/` amend the bootstrap rule that clients create no profile state | Accept, limited to these two entries, created only after the root validates |
 | U7 | Polling cadence 5 s focused and 15 s unfocused | Confirm in D1.3 against CPU and battery observations |
