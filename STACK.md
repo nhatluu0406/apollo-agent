@@ -29,6 +29,12 @@
 - Keep fixtures and verifiers on the normal entry points. Name integration-test targets for the behavior they verify and record milestone IDs in the plan or contract that uses the evidence. Define a retirement checkpoint when replacing a route, data path or verifier. Preserve existing callers and historical results until a replacement has parity evidence, then remove the retired path in the same workstream.
 - Store build output, local profiles and reports outside the tracked source. Preserve the delivered Claude package as reference. The prototype's runtime data and historical code remain in `C:/Workspace/apollo`.
 
+## Local Windows build workflow
+
+- Use the workspace Cargo defaults of one build job and disabled incremental compilation. Keep build, test and clippy invocations sequential and reuse the workspace target directory with consistent flags. Use focused tests during implementation and run the locked workspace suite once per final verification candidate.
+- Capture long test output in a file and check Cargo's exit code before reading the tail. Set `--test-threads=1` for suites that need serial execution. This controls test execution after compilation. Cargo's build job limit controls compilation and link concurrency.
+- If a single MSVC link still exhausts memory, measure the failing target before changing debugger or linker flags. An MSVC process name does not establish its linker options. Preserve the normal release verifier.
+
 ## Windows data location
 
 - Distribute Apollo for Windows as a portable ZIP. Extract to a supported local NTFS folder and launch as a standard user. The launcher passes the absolute sibling `data/` directory to the runner, CLI and desktop. Apollo distribution has no installer, Installed Apps registration, Windows service or startup entries. Raw CLI invocations outside the bundle retain the existing `%LOCALAPPDATA%\Apollo\data` default when no explicit root is supplied. A failed or inaccessible explicit root produces an error.

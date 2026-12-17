@@ -1,0 +1,5 @@
+[build]
+# Limit concurrent rustc and linker processes on developer machines.
+jobs = 1
+# Avoid retaining large incremental caches in the local target directory.
+incremental = false
