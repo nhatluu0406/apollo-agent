@@ -99,7 +99,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.1d.1 → D1.1d.2 → D1.2 → D1.3** implement Desktop Core and verify the deterministic Windows journeys. D1.0 through D1.1c.2, including CLI test cleanup, are accepted. Each nested checkbox is a separate handoff.
+1. **D1.1d.2 → D1.2 → D1.3** implement Desktop Core and verify the deterministic Windows journeys. D1.0 through D1.1d.1, including CLI test cleanup, are accepted. Each nested checkbox is a separate handoff.
 2. **X1.3–X1.5 and C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and expose the OpenAI connection after C5.3. Each UI gate depends on its corresponding adapter acceptance.
 3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
 4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
@@ -165,7 +165,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
     - [x] **D1.1c.1** Accepted ten typed Desktop reads at `034d7e2` (272 Windows workspace tests and release launch smoke). Native V3 matched CLI JSON and rejected 37 invalid calls before transport. Native V11 qualified sender restrictions, redaction and tested TCP isolation on WebView2 159. In-executable IPC and network qualification remain in D1.3a.
     - [x] **D1.1c.2** Accepted native picks and mutation intent custody at `8b74531`, with the Stop snapshot closeout at `550716a`. V6/V11 covered reload, explicit same-key replay and profile isolation. Terminal Stop matches the negotiated snapshot, including the v1.1 receipt or null and the frozen v1.0 projection. Focused native and service suites and the locked Windows workspace gate passed.
   - **D1.1d** Live updates and runner controls.
-    - [ ] **D1.1d.1** Qualify bounded polling and per-run watch recovery through disconnect, restart and cursor expiry (V5).
+    - [x] **D1.1d.1** Accepted bounded polling and per-run watch recovery at `1f6312f`. Native V5 covered restart, cursor expiry, instance drift and ordered delivery after reattach. The bridge fenced drifted polling and direct reads. The Windows locked workspace gate passed.
     - [ ] **D1.1d.2** Wire explicit Stop runner and Start. Verify graceful shutdown, lock release and same-profile attach (V8). When a window remains open after Stop, a refused second Desktop launch must leave the runner stopped until explicit Start.
 - **D1.2** Deliver a runnable Desktop development build for the [Desktop Core journeys](docs/desktop-screen-contract.md#5-acceptance-journeys).
   - [ ] **D1.2a** Build the shared shell, Settings, first-project provisioning and goal-first composer. From an empty profile, register the notes and submit a two-input goal with zero approval prompts (J0–J1). Reproduce and resolve the reported Windows Alt/system-menu IPC stall on the native window. Verify that normal keyboard and file-dialog use keeps the bridge responsive without requiring a recovery click.
