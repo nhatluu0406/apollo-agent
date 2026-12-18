@@ -16,6 +16,10 @@ path = "src/lib.rs"
 name = "apollo-desktop"
 path = "src/main.rs"
 
+[features]
+# Enables the interactive keyboard test target. It changes no library or binary code.
+interactive = []
+
 # Runs each scenario in its own process, because the native event loop needs the main thread.
 [[test]]
 name = "native_read_bridge"
@@ -33,9 +37,12 @@ harness = false
 name = "native_runner_bridge"
 harness = false
 
+# Sends real keys to the foreground window, so it needs an unlocked desktop reserved for the run.
+# Run it as its own gate: `cargo test -p apollo-desktop --features interactive --test native_keyboard`.
 [[test]]
 name = "native_keyboard"
 harness = false
+required-features = ["interactive"]
 
 [dependencies]
 anyhow = { workspace = true }
