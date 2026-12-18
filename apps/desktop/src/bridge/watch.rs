@@ -356,13 +356,13 @@ impl Follower<'_> {
             return Ok(());
         }
         state.reattach_wanted = true;
-        drop(state);
-        self.bridge.wake.notify_one();
         self.bridge.emit(
             WATCH_EVENT,
             json!({ "g": self.g, "run_id": self.run_id, "subscription_id": subscription_id,
                     "kind": "state", "state": "recovering" }),
         );
+        drop(state);
+        self.bridge.wake.notify_one();
         Err(End::Lost("instance_changed".into()))
     }
 
@@ -380,8 +380,6 @@ impl Follower<'_> {
                 .filter(|entry| entry.task_g == Some(self.g))
                 .map(|entry| entry.subscription_id);
             state.reattach_wanted = true;
-            drop(state);
-            self.bridge.wake.notify_one();
             if let Some(subscription_id) = subscription_id {
                 self.bridge.emit(
                     WATCH_EVENT,
@@ -389,6 +387,8 @@ impl Follower<'_> {
                             "kind": "state", "state": "recovering" }),
                 );
             }
+            drop(state);
+            self.bridge.wake.notify_one();
             return Err(End::Lost("instance_changed".into()));
         }
         let entry = state.watches.runs.get_mut(&self.run_id);
@@ -399,7 +399,6 @@ impl Follower<'_> {
         payload["g"] = json!(self.g);
         payload["run_id"] = json!(self.run_id);
         payload["subscription_id"] = json!(entry.subscription_id);
-        drop(state);
         self.bridge.emit(WATCH_EVENT, payload);
         self.last = Some(seq);
         Ok(())

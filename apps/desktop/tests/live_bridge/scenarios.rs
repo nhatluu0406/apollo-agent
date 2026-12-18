@@ -59,6 +59,28 @@ fn listen(page: &Page, event: &str) {
     assert!(answer.get("ok").is_some(), "listen {event}: {answer}");
 }
 
+fn listen_ordered(page: &Page, event: &str, channel: &str) {
+    let name = json!(event);
+    let ch = json!(channel);
+    let answer = page.settle(&format!(
+        "(window.__tl ??= [], window.__ev ??= {{}}, window.__ev[{name}] = [],
+          window.__TAURI_INTERNALS__.invoke('plugin:event|listen', {{ event: {name},
+            target: {{ kind: 'Any' }},
+            handler: window.__TAURI_INTERNALS__.transformCallback((m) => {{
+              window.__ev[{name}].push(m.payload);
+              window.__tl.push({{ ch: {ch}, payload: m.payload }});
+            }}) }}))"
+    ));
+    assert!(answer.get("ok").is_some(), "listen {event}: {answer}");
+}
+
+fn timeline(page: &Page) -> Vec<Value> {
+    page.eval("window.__tl ?? []")
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
 fn received(page: &Page, event: &str) -> Vec<Value> {
     let all = page.eval(&format!("window.__ev[{}]", json!(event)));
     all.as_array().cloned().unwrap_or_default()
@@ -615,37 +637,32 @@ fn watch_attach_before_claim(dir: &Path) {
         shell::context(),
         Bridge::new(generation),
         move |page| {
-            listen(&page, WATCH);
+            listen_ordered(&page, WATCH, "watch");
+            listen_ordered(&page, ATTACH, "attach");
             let tester = handle.block_on(ApiClient::connect(&connect_root)).unwrap();
             let run_id = handle.block_on(waiting_run(&tester, "live:claim"));
             page.ok("watch_open", json!({ "run_id": run_id }));
             until("initial snapshot", || {
                 !of_run(&page, run_id, "snapshot").is_empty()
             });
-            let before_switch = of_run(&page, run_id, "snapshot").len();
             let cursor = of_run(&page, run_id, "snapshot")[0]["data"]["cursor_seq"]
                 .as_i64()
                 .unwrap();
             let gen2 = handle.block_on(attach(&connect_root));
             assert!(gen2.g > first_g);
             page.app().state::<Bridge>().attach(gen2);
+            until("attach notification for the new generation", || {
+                timeline(&page).iter().any(|e| {
+                    e["ch"] == "attach" && e["payload"]["g"].as_u64().is_some_and(|g| g > first_g)
+                })
+            });
+            let attach_at = timeline(&page)
+                .iter()
+                .position(|e| {
+                    e["ch"] == "attach" && e["payload"]["g"].as_u64().is_some_and(|g| g > first_g)
+                })
+                .expect("attach index");
             handle.block_on(finish_run(&tester, run_id));
-            std::thread::sleep(QUIET);
-            assert!(
-                of_run(&page, run_id, "closed")
-                    .iter()
-                    .all(|e| e["g"].as_u64().unwrap() != first_g),
-                "old generation must not close the watch"
-            );
-            let snaps: Vec<_> = of_run(&page, run_id, "snapshot")
-                .into_iter()
-                .skip(before_switch)
-                .filter(|e| e["g"] == first_g)
-                .collect();
-            assert!(
-                snaps.is_empty(),
-                "old generation must not publish after attach: {snaps:?}"
-            );
             let new_g = page.ok("attach_get", json!({}))["g"].as_u64().unwrap();
             assert!(new_g > first_g);
             until("watch completes on the new generation", || {
@@ -653,12 +670,45 @@ fn watch_attach_before_claim(dir: &Path) {
                     .iter()
                     .any(|e| e["g"].as_u64() == Some(new_g))
             });
+            let truth = handle.block_on(events_after(&tester, run_id, cursor));
             assert!(
-                of_run(&page, run_id, "event")
-                    .iter()
-                    .filter(|e| e["g"] == new_g)
-                    .all(|e| e["data"]["seq"].as_i64().unwrap() > cursor),
-                "cursor preserved for the replacement generation"
+                !truth.is_empty(),
+                "runner must retain events after the snapshot cursor"
+            );
+            let delivered: Vec<i64> = of_run(&page, run_id, "event")
+                .into_iter()
+                .filter(|e| e["g"].as_u64() == Some(new_g))
+                .map(|e| e["data"]["seq"].as_i64().unwrap())
+                .collect();
+            assert_eq!(
+                delivered, truth,
+                "replacement watch must deliver every retained event exactly once"
+            );
+            for entry in timeline(&page).iter().skip(attach_at) {
+                let payload = &entry["payload"];
+                if entry["ch"] == "watch"
+                    && payload["run_id"] == json!(run_id)
+                    && payload["g"].as_u64() == Some(first_g)
+                    && payload["kind"] == "event"
+                {
+                    let seq = payload["data"]["seq"].as_i64().unwrap_or(0);
+                    panic!("old generation published event {seq} after attach: {payload}");
+                }
+            }
+            let first_seq = truth[0];
+            let first_new = timeline(&page)
+                .iter()
+                .position(|e| {
+                    e["ch"] == "watch"
+                        && e["payload"]["run_id"] == json!(run_id)
+                        && e["payload"]["g"].as_u64() == Some(new_g)
+                        && e["payload"]["kind"] == "event"
+                        && e["payload"]["data"]["seq"].as_i64() == Some(first_seq)
+                })
+                .expect("first retained event on the replacement generation");
+            assert!(
+                attach_at < first_new,
+                "attach must queue before the first post-cursor watch event"
             );
             handle.block_on(service.shutdown()).unwrap();
         },
