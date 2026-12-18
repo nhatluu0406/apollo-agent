@@ -222,6 +222,9 @@ fn welcome_first_project(dir: &Path) {
                 "Thi\u{1ebf}t l\u{1ead}p Apollo"
             );
             ui.wait_focus("pref-lang");
+            // Status lines written before the switch follow the new language too.
+            let status = ui.text("document.querySelector('[data-status=\"notes\"]').textContent");
+            assert_eq!(status, "\u{110}\u{e3} s\u{1eb5}n s\u{e0}ng 2 ghi ch\u{fa}.");
             let theme = |ui: &Ui| ui.text("document.documentElement.dataset.theme");
             ui.click("pref-theme");
             ui.wait_focus("pref-theme");

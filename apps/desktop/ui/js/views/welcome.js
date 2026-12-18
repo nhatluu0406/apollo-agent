@@ -12,12 +12,12 @@ import { focusAfterRender, rerender } from "../render.js";
 import { attached, load, opaqueIdFrom, register, send, discard, sourcesOf, store, unusedId } from "../state.js";
 import { errorNotice, title, versionText } from "./common.js";
 
-/** Presentation state of this Welcome visit. */
+/** Presentation state of this Welcome visit. A status is `[catalog key, vars]`, translated when shown. */
 const ui = {
   /** The project registered or resumed in this visit. */
   projectId: null,
-  folder: { busy: false, status: "", error: null, retry: null },
-  notes: { busy: false, status: "", error: null, retry: null },
+  folder: { busy: false, status: null, error: null, retry: null },
+  notes: { busy: false, status: null, error: null, retry: null },
   runnerBusy: false,
 };
 
@@ -43,14 +43,14 @@ function fileName(source) {
 }
 
 function set(slot, value) {
-  ui[slot] = { busy: false, status: "", error: null, retry: null, ...value };
+  ui[slot] = { busy: false, status: null, error: null, retry: null, ...value };
   rerender();
 }
 
 // ---------- Actions ----------
 
 async function chooseFolder() {
-  set("folder", { busy: true, status: t("welcome.folder.waiting") });
+  set("folder", { busy: true, status: ["welcome.folder.waiting"] });
   let pick;
   try {
     pick = await bridge.pickFolder();
@@ -63,7 +63,7 @@ async function chooseFolder() {
   if (!pick) {
     announce(t("welcome.folder.cancelled"));
     focusAfterRender("folder-choose");
-    set("folder", { status: t("welcome.folder.cancelled") });
+    set("folder", { status: ["welcome.folder.cancelled"] });
     return;
   }
   const taken = new Set((store.projects ?? []).map((project) => project.project_id));
@@ -71,13 +71,13 @@ async function chooseFolder() {
 }
 
 async function registerFolder(pick, projectId) {
-  set("folder", { busy: true, status: t("welcome.folder.registering", { name: pick.display_name }) });
+  set("folder", { busy: true, status: ["welcome.folder.registering", { name: pick.display_name }] });
   const result = await register("register_project", { project_id: projectId, pick_id: pick.pick_id, grant_read: true });
   if (result.data) {
     ui.projectId = projectId;
     await load();
-    const status = t("welcome.folder.done", { name: pick.display_name });
-    announce(status);
+    const status = ["welcome.folder.done", { name: pick.display_name }];
+    announce(t(...status));
     focusAfterRender("notes-choose");
     set("folder", { status });
   } else if (result.error) {
@@ -94,7 +94,7 @@ async function registerFolder(pick, projectId) {
 }
 
 async function chooseNotes(project) {
-  set("notes", { busy: true, status: t("welcome.notes.waiting") });
+  set("notes", { busy: true, status: ["welcome.notes.waiting"] });
   let picks;
   try {
     picks = await bridge.pickSources(project.project_id);
@@ -107,7 +107,7 @@ async function chooseNotes(project) {
   if (picks.length === 0) {
     announce(t("welcome.notes.cancelled"));
     focusAfterRender("notes-choose");
-    set("notes", { status: t("welcome.notes.cancelled") });
+    set("notes", { status: ["welcome.notes.cancelled"] });
     return;
   }
   await registerNotes(project, picks.map((pick) => ({ pick, id: null })));
@@ -119,7 +119,7 @@ async function registerNotes(project, items) {
   for (const [index, item] of items.entries()) {
     const id = item.id ?? unusedId(opaqueIdFrom(item.pick.display_name, "note"), taken);
     taken.add(id);
-    set("notes", { busy: true, status: t("welcome.notes.registering", { name: item.pick.display_name }) });
+    set("notes", { busy: true, status: ["welcome.notes.registering", { name: item.pick.display_name }] });
     const payload = { project_id: project.project_id, source_id: id, pick_id: item.pick.pick_id, grant_read: true };
     const result = await register("register_source", payload);
     if (!result.data) {
@@ -140,15 +140,15 @@ async function registerNotes(project, items) {
   }
   await load();
   const count = sourcesOf(project.project_id).length;
-  const status = count === 1 ? t("welcome.notes.one") : t("welcome.notes.done", { count });
-  announce(status);
+  const status = count === 1 ? ["welcome.notes.one"] : ["welcome.notes.done", { count }];
+  announce(t(...status));
   focusAfterRender(count >= 2 ? "done-continue" : "notes-choose");
   set("notes", { status });
 }
 
 async function sendAgain(intent) {
   const slot = intent.kind === "register_project" ? "folder" : "notes";
-  set(slot, { busy: true, status: "" });
+  set(slot, { busy: true });
   const result = await send(intent.intent_id);
   await load();
   if (result.data) {
@@ -227,7 +227,7 @@ function step(n, key, state, heading, ...body) {
 function statusLine(slot) {
   const { busy, status } = ui[slot];
   if (!status) return null;
-  return h("p", { class: "status-line", "data-status": slot }, busy ? h("span", { class: "spin", "aria-hidden": "true" }) : null, status);
+  return h("p", { class: "status-line", "data-status": slot }, busy ? h("span", { class: "spin", "aria-hidden": "true" }) : null, t(...status));
 }
 
 function intentNotices(kind) {
