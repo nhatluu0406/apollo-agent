@@ -31,5 +31,9 @@ tempfile = "3.14"
 name = "diagnostics_gate_io"
 required-features = ["diag-io-test-hooks"]
 
+[[test]]
+name = "diagnostics_child_probes"
+required-features = ["diag-io-test-hooks"]
+
 [target.'cfg(windows)'.dev-dependencies]
 windows = { workspace = true }

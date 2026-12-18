@@ -1,4 +1,4 @@
-//! Windows diagnostics I/O probes (O1.2a.2 T1, T3–T5).
+//! Windows diagnostics I/O probes (O1.2a.2 T1, T3–T5). T2/T2b live in `diagnostics_child_probes`.
 
 #![cfg(all(windows, feature = "diag-io-test-hooks"))]
 
@@ -10,9 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use apollo_client::diagnostics::{
-    DiagnosticsProducer,
-    create_new_pref, pref_path, read_pref_epoch, try_update_pref_once, DiagnosticsSink,
-    ExclusiveUpdateResult, FileWriterConfig, DIAG_TEST_PIPE_NAME, MAX_SLOT_BYTES,
+    create_new_pref, pref_path, read_pref_epoch, try_update_pref_once, DiagnosticsProducer,
+    DiagnosticsSink, ExclusiveUpdateResult, FileWriterConfig, DIAG_TEST_PIPE_NAME, MAX_SLOT_BYTES,
     TEST_APPEND_GATE_HELD, TEST_APPEND_STALL_MS, TEST_BLOCKING_PIPE, TEST_PIPE_IO_PENDING,
 };
 use apollo_client::profile::win::{create_new_protected_file, create_protected_directory};
@@ -75,7 +74,6 @@ fn wait_until(timeout: Duration, mut f: impl FnMut() -> bool) -> bool {
     }
     false
 }
-
 
 #[test]
 fn t1_pipe_stall_off_unconfirmed_and_shutdown_while_pending() {
@@ -343,10 +341,4 @@ fn t3_slot_directory_rejected_and_sentinel_unchanged() {
     thread::sleep(Duration::from_millis(300));
     drop(sink);
     assert_eq!(std::fs::read(&sentinel).unwrap(), before);
-}
-
-#[test]
-#[ignore = "T2 oplock stall reproduction requires a dedicated helper process; not run in the default gate"]
-fn t2_oplock_stall_reproduction() {
-    // Documented in state/reports/cursor.md: run manually with FSCTL batch oplock helper.
 }
