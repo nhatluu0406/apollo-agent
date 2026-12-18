@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a.1–D1.2a.2 and O1.1 are accepted. The O1.2a.1 design is accepted with [Windows verification conditions](docs/development-diagnostics.md#o12a1-writer-and-preference-design). **O1.2a.2 is next with Composer and Grok before first goal submission.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a.1–D1.2a.2 and O1.0–O1.2a are accepted. **D1.2a.3 first goal submission is next with Claude Code Sonnet.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -203,7 +203,7 @@ Sequence with D1 as listed above. The [development and diagnostics proposal](doc
 - [x] **O1.1** Accepted the [stage-only Windows dev workflow](docs/o1.1-dev-session-runbook.md) at `df47dac`. Verified Desktop reopen with stable CLI profile and instance, CLI relink while the staged runner served, session isolation, scoped shutdown and no write through a reparse ancestor.
 - **O1.2a** Qualify separate bounded Desktop and runner logs and a shared profile preference.
   - [x] **O1.2a.1** Accepted the [writer and preference design](docs/development-diagnostics.md#o12a1-writer-and-preference-design) with Windows verification conditions.
-  - [ ] **O1.2a.2** After O1.1, prove the preference/append gate on Windows before integrating the writers. Verify confirmed Off with the runner live or stopped, restart, denied or stalled I/O, initialization interruption, no backfill, rejection, transport loss, redaction, rotation, unchanged CLI stdout and mutation no-replay. Keep request and response formats unchanged. Own the diagnostics layout update in the bootstrap and Desktop contracts.
+  - [x] **O1.2a.2** Accepted bounded local JSONL writers at `289a1e4`. Verified exact preference read-back, Off/On without backfill, lock custody during stalled I/O on local NTFS, unsafe-path refusal, rotation, and staged runner/Desktop redaction. Windows workspace and NTFS probes passed on the production parent `5db93a3`. The final test-only change passed the focused read-back and preference gates. CLI stdout and mutation no-replay passed. Windows CI explicitly selects the offline Codex fixture test. Directory and file symlink probes were skipped on the local host.
 - **O1.2b** Follow-on candidate. Revisit optional request-ID correlation if O1.2a/O1.3 cannot distinguish concurrent failures. Review compatibility and no-replay after D1.2b.1 before granting an API change slot.
 - [ ] **O1.3** Connect the logging toggle in Settings and qualify the support summary. Remove private paths and raw error text from both Desktop copy actions and CLI support diagnostics. Keep CLI stdout and exit semantics. Sweep synthetic canaries and repeat triage against the portable release in R1.1a.
 
