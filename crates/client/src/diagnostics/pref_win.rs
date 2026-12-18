@@ -118,12 +118,29 @@ mod imp {
             if super::super::test_hooks::PREF_READBACK_MISMATCH
                 .swap(false, std::sync::atomic::Ordering::SeqCst)
             {
-                SetFilePointerEx(_guard.0, 9, None, FILE_BEGIN)
+                let injected = current.to_bytes();
+                if injected.len() != PREF_RECORD_LEN {
+                    return Err(ClientError::api(
+                        "diagnostics_pref_io",
+                        "injected record length",
+                    ));
+                }
+                SetFilePointerEx(_guard.0, 0, None, FILE_BEGIN)
                     .map_err(|e| ClientError::api("diagnostics_pref_io", format!("seek: {e}")))?;
-                let flip = [0x21u8];
-                let mut flipped = 0u32;
-                WriteFile(_guard.0, Some(&flip), Some(&mut flipped), None)
-                    .map_err(|e| ClientError::api("diagnostics_pref_io", format!("flip: {e}")))?;
+                let mut injected_written = 0u32;
+                WriteFile(
+                    _guard.0,
+                    Some(injected.as_slice()),
+                    Some(&mut injected_written),
+                    None,
+                )
+                .map_err(|e| ClientError::api("diagnostics_pref_io", format!("inject: {e}")))?;
+                if injected_written as usize != PREF_RECORD_LEN {
+                    return Err(ClientError::api(
+                        "diagnostics_pref_io",
+                        "injected short write",
+                    ));
+                }
                 FlushFileBuffers(_guard.0)
                     .map_err(|e| ClientError::api("diagnostics_pref_io", format!("flush: {e}")))?;
             }

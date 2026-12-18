@@ -944,7 +944,7 @@ fn t5_runner_and_desktop_rotate_across_restart_and_interrupted_append() {
 fn pref_readback_mismatch_is_not_confirmed() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
-    stage_on(root);
+    let original = stage_on(root);
     PREF_READBACK_MISMATCH.store(true, Ordering::SeqCst);
     let pref = pref_path(root);
     let epoch = read_pref_epoch(&pref).unwrap();
@@ -954,8 +954,20 @@ fn pref_readback_mismatch_is_not_confirmed() {
         updated_utc_secs: epoch.updated_utc_secs + 1,
         generation: epoch.generation,
     };
-    assert!(matches!(
-        try_update_pref_once(&pref, off, epoch.updated_utc_secs + 1),
-        ExclusiveUpdateResult::IoFailed
-    ));
+    let intended = PrefRecord {
+        state: PrefState::Off,
+        writer: PrefWriter::Desktop,
+        updated_utc_secs: epoch.updated_utc_secs + 1,
+        generation: epoch.generation + 1,
+    };
+    let result = try_update_pref_once(&pref, off, epoch.updated_utc_secs + 1);
+    assert!(
+        matches!(result, ExclusiveUpdateResult::IoFailed),
+        "exclusive update must not confirm, got {result:?}"
+    );
+    let stored_bytes = std::fs::read(&pref).unwrap();
+    let stored = PrefRecord::decode(&stored_bytes).expect("stored record decodes");
+    assert_eq!(stored_bytes.len(), stored.to_bytes().len());
+    assert_eq!(stored, original);
+    assert_ne!(stored, intended);
 }
