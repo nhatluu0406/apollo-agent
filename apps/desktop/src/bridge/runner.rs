@@ -7,12 +7,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use apollo_client::connect::ShutdownTransportPin;
+use apollo_client::connect::{ApiClient, ShutdownTransportPin};
 use apollo_client::process::{
     open_process_for_shutdown, verify_shutdown_ack, wait_process_exit, ProcessHandle,
     ShutdownAttachment, WaitOutcome,
 };
-use apollo_client::profile::read_discovery;
+use apollo_core::wire::ServiceState;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Request;
 use tauri::{Manager, State, WebviewWindow};
@@ -119,6 +119,10 @@ pub(super) async fn runner_start(
                 return Err(BridgeError::rejected("shutdown_unconfirmed", message));
             }
         }
+        if state.stop_unresolved {
+            let message = "The runner stop did not finish. Reconnect or try again.";
+            return Err(BridgeError::rejected("shutdown_unconfirmed", message));
+        }
         let startable = matches!(
             state.link,
             Link::Lost {
@@ -215,6 +219,12 @@ async fn wait_for_exit(
             if code != 0 {
                 bridge.record_error("shutdown_failed");
             }
+            {
+                let mut state = bridge.state();
+                state.stop_unresolved = false;
+                state.pending_exit = None;
+                state.unconfirmed_pid = None;
+            }
             settle(bridge, target.attached.g).await;
             (StopOutcome::Stopped, Some(code))
         }
@@ -231,12 +241,33 @@ async fn resolve(bridge: &Bridge, target: &Target) -> (StopOutcome, Option<u32>)
     let root = &attached.profile_root;
     let deadline = Instant::now() + bridge.stop_timeout;
     loop {
+        if let Ok(status) = ApiClient::status_on_pinned_transport(&target.pin).await {
+            match status.data.state {
+                ServiceState::Draining => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    return wait_for_exit(bridge, target, left).await;
+                }
+                ServiceState::Ready => {
+                    let observation = observe(root).await;
+                    if let Some(generation) = observation.generation {
+                        let same = generation.instance_id == attached.instance_id;
+                        let owned = same && bridge.state().runner_owned_by_desktop;
+                        bridge.adopt(generation, owned);
+                        let outcome = if same {
+                            StopOutcome::NotConfirmed
+                        } else {
+                            StopOutcome::Replaced
+                        };
+                        return (outcome, None);
+                    }
+                }
+            }
+        }
+
         let observation = observe(root).await;
         match observation.state {
             AttachState::Attached => {
                 let generation = observation.generation.expect("attached generation");
-                // A newer runner is attached and never stopped. A ready read of the same instance
-                // does not prove the request cannot still be processed: the owner may repeat it.
                 let same = generation.instance_id == attached.instance_id;
                 let owned = same && bridge.state().runner_owned_by_desktop;
                 bridge.adopt(generation, owned);
@@ -247,39 +278,18 @@ async fn resolve(bridge: &Bridge, target: &Target) -> (StopOutcome, Option<u32>)
                 };
                 return (outcome, None);
             }
-            AttachState::Draining => {
-                let discovered = read_discovery(root);
-                if discovered.is_ok_and(|d| d.instance_id == attached.instance_id) {
-                    // The instance answered after the handle opened, so the handle is that runner.
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    return wait_for_exit(bridge, target, left).await;
-                }
-            }
-            AttachState::Stopped => {
-                bridge.settle_lost(&observation);
-                return (StopOutcome::Stopped, None);
-            }
-            AttachState::Stale => {
-                // Discovery outlived its process: the crash case of 2.5.
-                let gone = wait_off_thread(&target.process, Duration::ZERO).await;
-                if let Some(WaitOutcome::Exited { code }) = gone {
-                    bridge.settle_lost(&observation);
-                    return (StopOutcome::Stopped, Some(code));
-                }
-            }
+            AttachState::Draining
+            | AttachState::Stopped
+            | AttachState::Stale
+            | AttachState::Stopping
+            | AttachState::Disconnected => {}
             AttachState::Incompatible | AttachState::ProfileError => {
                 bridge.settle_lost(&observation);
                 return (StopOutcome::Unresolved, None);
             }
-            AttachState::Stopping | AttachState::Disconnected => {}
         }
         if Instant::now() >= deadline {
-            bridge.settle_lost(&AttachObservation {
-                state: AttachState::Disconnected,
-                generation: None,
-                code: Some("shutdown_unconfirmed".into()),
-                message: String::new(),
-            });
+            bridge.settle_unresolved(target);
             return (StopOutcome::Unresolved, None);
         }
         tokio::time::sleep(OBSERVE_INTERVAL).await;
@@ -318,7 +328,7 @@ async fn settle(bridge: &Bridge, g: u64) {
     let observation = observe(&root).await;
     match observation.generation {
         Some(generation) => bridge.adopt(generation, false),
-        None => bridge.settle_lost(&observation),
+        None => bridge.settle_positive_stop(&observation),
     }
 }
 
@@ -389,6 +399,53 @@ impl Bridge {
         self.attach(generation);
     }
 
+    /// Stop settled with positive exit evidence (contract 3.3 step 4).
+    fn settle_positive_stop(&self, observation: &AttachObservation) {
+        let mut state = self.state();
+        state.stop_unresolved = false;
+        drop(state);
+        self.settle_lost(observation);
+    }
+
+    fn settle_unresolved(&self, target: &Target) {
+        let mut state = self.state();
+        if matches!(
+            wait_process_exit(&target.process, Duration::ZERO),
+            Ok(WaitOutcome::TimedOut)
+        ) {
+            state.pending_exit = Some(target.process.clone());
+        }
+        state.stop_unresolved = true;
+        drop(state);
+        self.settle_lost(&AttachObservation {
+            state: AttachState::Disconnected,
+            generation: None,
+            code: Some("shutdown_unconfirmed".into()),
+            message: String::new(),
+        });
+        let process = target.process.clone();
+        let Some(app) = self.app.get().cloned() else {
+            return;
+        };
+        tauri::async_runtime::spawn(async move {
+            loop {
+                match wait_off_thread(&process, EXIT_POLL).await {
+                    Some(WaitOutcome::Exited { .. }) => break,
+                    Some(WaitOutcome::TimedOut) => {}
+                    None => return,
+                }
+            }
+            let bridge = app.state::<Bridge>();
+            let mut state = bridge.state();
+            if state
+                .pending_exit
+                .as_ref()
+                .is_some_and(|pending| Arc::ptr_eq(pending, &process))
+            {
+                state.pending_exit = None;
+            }
+        });
+    }
     /// Show an observation without a generation and keep automatic work paused.
     fn settle_lost(&self, observation: &AttachObservation) {
         let mut state = self.state();

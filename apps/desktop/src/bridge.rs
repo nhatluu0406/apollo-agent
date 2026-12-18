@@ -91,6 +91,8 @@ struct BridgeState {
     unconfirmed_pid: Option<u32>,
     /// The handle of that runner, so Start stays disabled while it lives.
     pending_exit: Option<Arc<apollo_client::process::ProcessHandle>>,
+    /// Lost Stop with no positive exit evidence. Start stays disabled until attach clears it.
+    stop_unresolved: bool,
 }
 
 /// Whether the latest generation still serves. Commands keep using its client either way; only
@@ -166,6 +168,7 @@ impl Bridge {
                 warnings: Vec::new(),
                 unconfirmed_pid: None,
                 pending_exit: None,
+                stop_unresolved: false,
             }),
             dialog: tokio::sync::Mutex::default(),
             pick_lifetime: custody::PICK_LIFETIME,
@@ -226,6 +229,7 @@ impl Bridge {
             };
             state.attached = generation.into();
             state.seen_instance = state.attached.instance_id;
+            state.stop_unresolved = false;
             state.link = Link::Attached;
             let g = state.attached.g;
             state.poll.new_generation(g);

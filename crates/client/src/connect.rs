@@ -166,6 +166,27 @@ impl ApiClient {
         }
     }
 
+    /// Status on the pinned TLS transport only. Used after a lost shutdown response so discovery
+    /// changes cannot substitute for an authenticated answer from the target that received Stop.
+    #[doc(hidden)]
+    pub async fn status_on_pinned_transport(
+        pin: &ShutdownTransportPin,
+    ) -> Result<StatusEnvelope, ClientError> {
+        let status: StatusEnvelope = send_with_state(&pin.state, "/v1/status", None).await?;
+        let data = &status.data;
+        if data.profile_id != pin.profile_id || data.instance_id != pin.instance_id {
+            return Err(ClientError::api_with_details(
+                "instance_mismatch",
+                "pinned status response does not match shutdown transport",
+                serde_json::json!({
+                    "profile_id": data.profile_id,
+                    "instance_id": data.instance_id,
+                }),
+            ));
+        }
+        Ok(status)
+    }
+
     pub async fn capabilities(
         &self,
         version: Version,

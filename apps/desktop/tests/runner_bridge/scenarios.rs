@@ -23,6 +23,7 @@ use crate::page::{attach, with_bridge, Page, Scenario};
 pub const ALL: &[Scenario] = &[
     ("v8_stop_and_start_real_runner", stop_and_start),
     ("v8_unanswered_stop_never_resends", unanswered_stop),
+    ("v8_lost_ack_missing_discovery", lost_ack_missing_discovery),
 ];
 
 /// Long enough for an automatic resend to show up.
@@ -258,6 +259,55 @@ fn shutdowns(fixture: &ApiFixture) -> usize {
 
 /// Contract 3.3 against fixture runners whose process is this test: unanswered requests are never
 /// sent again, a newer instance is attached and not stopped, and Start waits for the process.
+
+/// Lost shutdown with discovery removed while the fixture process is still alive: no stopped outcome
+/// and no Start, including after reconnect.
+fn lost_ack_missing_discovery(dir: &Path) {
+    let runtime = Runtime::new().unwrap();
+    let root = dir.join("data");
+    let fixture = runtime.block_on(async {
+        prepare_profile(&root).await;
+        let profile_id = profile_id_from_root(&root);
+        let a = ApiFixture::start(profile_id).await;
+        a.reply("/v1/capabilities", Reply::Json(200, capabilities()));
+        write_protected_discovery(&root, &a.discovery);
+        let generation = attach(&root).await;
+        (a, generation)
+    });
+    let (a, generation) = fixture;
+    let bridge = Bridge::new(generation)
+        .with_stop_timeout(Duration::from_secs(2))
+        .with_runner(PathBuf::from(dir).join("missing.exe"));
+    let window_root = root.clone();
+    with_bridge(&window_root, shell::context(), bridge, move |page| {
+        listen(&page, ATTACH);
+        let a_id = json!({ "instance_id": a.discovery.instance_id });
+        let endpoint = root.join("runtime").join("endpoint.json");
+        let gate = Arc::new(Semaphore::new(0));
+        a.reply(SHUTDOWN, Reply::Hold(gate.clone(), Box::new(Reply::Drop)));
+        let pending = page.start_invoke("runner_stop", a_id.clone());
+        until("stopping", || page.ok("attach_get", json!({}))["state"] == "stopping");
+        std::fs::remove_file(&endpoint).expect("remove discovery while target lives");
+        gate.add_permits(1);
+        let lost = page.answer_within(pending, Duration::from_secs(10));
+        let lost = &lost["ok"];
+        assert_eq!(lost["outcome"], "unresolved", "{lost}");
+        assert_eq!(lost["attach"]["state"], "disconnected", "{lost}");
+        assert_eq!(lost["attach"]["code"], "shutdown_unconfirmed", "{lost}");
+        let start = page.error("runner_start", json!({}));
+        assert_eq!(start["code"], "shutdown_unconfirmed", "{start}");
+        let view = page.ok("attach_retry", json!({}));
+        assert_eq!(view["state"], "disconnected", "{view}");
+        assert_ne!(view["state"], "stopped");
+        let start = page.error("runner_start", json!({}));
+        assert_eq!(start["code"], "shutdown_unconfirmed", "{start}");
+        std::thread::sleep(QUIET);
+        assert_eq!(shutdowns(&a), 1, "only one shutdown POST");
+        page.assert_no_secret(&a.discovery);
+    });
+    drop(runtime);
+}
+
 fn unanswered_stop(dir: &Path) {
     let runtime = Runtime::new().unwrap();
     let root = dir.join("data");

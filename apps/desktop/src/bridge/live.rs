@@ -126,10 +126,14 @@ async fn reattach_now(bridge: &Bridge) {
     if live && current {
         return;
     }
+    let stop_unresolved = bridge.state().stop_unresolved;
     let observation = try_attach(root).await;
     match observation.generation {
         Some(generation) => bridge.attach(generation),
         None => {
+            if stop_unresolved {
+                return;
+            }
             let code = observation.code.clone();
             {
                 let mut state = bridge.state();

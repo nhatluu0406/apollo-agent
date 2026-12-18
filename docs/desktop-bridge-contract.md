@@ -64,9 +64,10 @@ A development build may accept `--data-dir PATH` on `apollo-desktop.exe`. The sa
 | L1 | Resolve the bundle, runner and root (2.1). | `runner_missing`, `invalid_request` for a bad explicit path |
 | L2 | Check the WebView2 Runtime with `GetAvailableCoreWebView2BrowserVersionString`. Use the loader that Wry links statically on MSVC, so no `WebView2Loader.dll` is resolved from the bundle, the working directory or `PATH`. A null version means it is missing ([distribution, "Detect if a WebView2 Runtime is already installed"](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)). | `webview2_missing`. R1.0 owns the guidance text. `webview2_user_data_conflict` or `webview2_override_refused` for an external setting (2.2), checked first |
 | L3 | If the root exists, validate it with the client checks. | Profile codes (`profile_acl_unsafe`, `profile_path_reparse_point`, …) |
+| L3a | If the root exists, try to open `desktop.lock` without creating it. A held lock fails before L5 so a refused second launch never spawns a runner. | `desktop_already_open` |
 | L4 | Try to attach (2.5). On success skip to L6. | Continue to L5 on `discovery` absent or unreachable |
 | L5 | Start the runner (2.6) once, then attach. | Section 2.6 |
-| L6 | Acquire `desktop.lock` and create `webview/` (2.4). | `desktop_already_open` |
+| L6 | Create `webview/` when needed and acquire `desktop.lock` for this Desktop process (2.4). The probe at L3a already refused a competing Desktop. | `desktop_already_open` if creation or acquisition fails |
 | L7 | Create the single `main` window with the UDF and the security settings of section 4. The route is `#/home`, or `#/welcome` when no active project exists. | — |
 
 Failures before L7 have no UDF to render into. They show a native message dialog with the typed code, one next step and "Copy diagnostics", then exit with a non-zero code. Failures after L7 use the screen contract states (`profile_error`, `incompatible`, `disconnected`).
@@ -169,12 +170,15 @@ CLI `apollo shutdown`:
 1. Settings, Runner: "Stop Apollo runner" opens the confirmation in 3.1. The bridge opens the process handle from the current generation's discovery `pid` before sending, as in the CLI.
 2. Attach state becomes `stopping`. Polling and watches pause without showing the error banner, and Send and other mutations are disabled.
 3. On ack, wait on the handle (30 s). On exit, the state becomes `stopped` and Start is enabled. On timeout, show "The runner has not stopped yet" with the PID in Copy diagnostics, and keep Start disabled while the process lives. The Desktop never terminates the runner.
-4. **Ambiguous disconnect** (`transport_interrupted`, no ack): the bridge does not resend. It resolves the outcome by observation:
-   - A previously authenticated and confirmed process handle signals: that instance has exited. A PID-only handle with no matching ack or prior confirmation is insufficient. Re-observe the attached profile before enabling Start.
-   - Status on the same instance answers `draining`: wait as in step 3.
-   - Status answers `ready` on the same instance: show "The runner did not confirm the stop." Allow an explicit repeat against that instance. A ready read alone does not prove the first request cannot still be processed.
-   - Discovery names a different instance: a newer runner exists. Attach to it and do not stop it.
-5. Start: the launcher spawn of 2.6. `profile_locked` while the old process is still releasing is handled by 2.6 step 4. Start is enabled only when the attach state is `stopped` or `stale`.
+4. **Ambiguous disconnect** (`transport_interrupted`, no ack): the bridge does not resend. It resolves the outcome by observation within the same timeout as step 3:
+   - A **confirmed** process handle signals exit only after a matching shutdown acknowledgement, or after **authenticated status on the pinned transport** to that instance (opened before the POST) answers `draining`. A PID-only handle with no such confirmation is insufficient, including a signalled handle while discovery is missing or stale.
+   - Missing `endpoint.json`, a fresh discovery read alone, or generic reachability failure does not establish exit and does not enable Start. Background observation and `attach_retry` preserve the unresolved result until positive evidence arrives.
+   - If positive exit evidence never arrives, the result stays `unresolved` with attach `disconnected` and code `shutdown_unconfirmed` while the target process may still run. Start stays disabled.
+   - Status `ready` on the pinned transport for the same instance: attach state `attached`, outcome `not_confirmed`. Allow an explicit repeat against that instance.
+   - Discovery names a different live instance: attach to it (outcome `replaced`) with zero shutdown POSTs to that instance.
+5. Start: the launcher spawn of 2.6. `profile_locked` while the old process is still releasing is handled by 2.6 step 4. Start is enabled only when attach state is `stopped` or `stale` and Stop is not unresolved.
+
+`runner_stop` returns `RunnerStopResult { outcome, exit_status?, attach }`. `outcome` is one of `stopped`, `unconfirmed`, `not_confirmed`, `replaced`, `unresolved`. While `link` is `stopping`, polling and watches pause, mutations return `service_draining` (`rejected`), and `runner_start` is refused.
 6. Quitting the Desktop never stops the runner. There is no "stop runner on exit" option in v1.0.0.
 
 ## 4. Native bridge
