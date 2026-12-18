@@ -15,12 +15,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow,
-    GetGUIThreadInfo, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, GA_ROOT,
-    GUITHREADINFO,
+    GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow, IsWindowVisible, SetForegroundWindow,
+    GA_ROOT, GUITHREADINFO,
 };
 
 pub use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VK_CONTROL, VK_ESCAPE, VK_F10, VK_MENU, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
+    VK_APPS, VK_CONTROL, VK_ESCAPE, VK_F10, VK_F4, VK_MENU, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
 };
 
 /// `GetGUIThreadInfo` flags while a thread runs a menu loop.
@@ -70,10 +70,33 @@ fn class_name(window: HWND) -> String {
     String::from_utf16_lossy(&class[..len.max(0) as usize])
 }
 
-fn own_process(window: HWND) -> bool {
+fn process_of(window: HWND) -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(window, &mut pid) };
-    pid == std::process::id()
+    pid
+}
+
+fn own_process(window: HWND) -> bool {
+    process_of(window) == std::process::id()
+}
+
+/// Class and process of `window` for failure messages. Titles are left out: they can name the
+/// owner's files.
+pub fn describe(window: HWND) -> String {
+    if window.is_null() {
+        return "no window (locked or switching desktop?)".into();
+    }
+    let owner = if own_process(window) {
+        "this test".to_string()
+    } else {
+        format!("pid {}", process_of(window))
+    };
+    format!("{window:?} class {:?}, {owner}", class_name(window))
+}
+
+/// Whether `window` still exists.
+pub fn exists(window: HWND) -> bool {
+    unsafe { IsWindow(window) != 0 }
 }
 
 /// The foreground window, once it is a dialog of this process.
@@ -166,9 +189,10 @@ fn unicode(unit: u16, up: bool) -> INPUT {
 /// Send `inputs` only while `expected` is the foreground window.
 fn send(expected: HWND, inputs: &[INPUT]) {
     let now = foreground();
-    assert_eq!(
-        now, expected,
-        "another window is in the foreground; no key sent"
+    assert!(
+        now == expected,
+        "FOREGROUND LOST: {} has the foreground instead of {expected:?}; no key sent",
+        describe(now)
     );
     let sent = unsafe {
         SendInput(

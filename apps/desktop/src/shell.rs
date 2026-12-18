@@ -9,9 +9,7 @@ use tauri::{
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{
-    SetForegroundWindow, SC_KEYMENU, WM_NCDESTROY, WM_SYSCOMMAND,
-};
+use windows::Win32::UI::WindowsAndMessaging::{SC_KEYMENU, WM_NCDESTROY, WM_SYSCOMMAND};
 
 use crate::bridge::{self, Bridge};
 use crate::webview2::{effective_user_data_folder, same_folder};
@@ -85,7 +83,7 @@ pub fn open(
     let hwnd = HWND(window.hwnd().map_err(start_failed)?.0);
     keep_keyboard_menu_closed(hwnd)?;
     window.show().map_err(start_failed)?;
-    activate(hwnd);
+    window.set_focus().map_err(start_failed)?;
     bridge::start_live(app.handle());
     Ok((app, effective))
 }
@@ -128,13 +126,6 @@ unsafe extern "system" fn ignore_bare_key_menu(
 /// `SC_KEYMENU` carries the typed character, or zero for Alt or F10 alone.
 fn is_bare_key_menu(msg: u32, wparam: usize, lparam: isize) -> bool {
     msg == WM_SYSCOMMAND && wparam & 0xFFF0 == SC_KEYMENU as usize && lparam == 0
-}
-
-/// Ask for the foreground without synthetic input. Tao's `set_focus` taps Alt into the current
-/// foreground window when Windows refuses the request, which can open that window's menu loop.
-/// When Windows refuses here, the taskbar button flashes instead.
-fn activate(hwnd: HWND) {
-    let _ = unsafe { SetForegroundWindow(hwnd) };
 }
 
 fn harden_and_inspect(window: &WebviewWindow) -> Result<PathBuf, LaunchError> {
