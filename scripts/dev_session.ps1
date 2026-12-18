@@ -40,11 +40,44 @@ function Get-SessionDir {
     if (-not $full.StartsWith($devFull.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
         throw "Session path escapes state/dev: $full"
     }
-  $item = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+    $item = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
     if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "Session path is a reparse point: $full"
     }
     return $full
+}
+
+function Deny-ReparseUnder {
+    param([string] $Root)
+    if (-not (Test-Path -LiteralPath $Root)) { return }
+    $queue = [System.Collections.Queue]::new()
+    $queue.Enqueue((Get-Item -LiteralPath $Root -Force))
+    while ($queue.Count -gt 0) {
+        $item = $queue.Dequeue()
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Reparse point under session tree: $($item.FullName)"
+        }
+        if ($item.PSIsContainer) {
+            foreach ($child in Get-ChildItem -LiteralPath $item.FullName -Force) {
+                $queue.Enqueue($child)
+            }
+        }
+    }
+}
+
+function Get-SessionPrefix {
+    param([string] $SessionDir)
+    return ([System.IO.Path]::GetFullPath($SessionDir).TrimEnd('\') + '\')
+}
+
+function Get-ProcessesUnderSession {
+    param([string] $SessionDir)
+    $prefix = Get-SessionPrefix -SessionDir $SessionDir
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        if (-not $_.ExecutablePath) { return $false }
+        $full = [System.IO.Path]::GetFullPath($_.ExecutablePath)
+        return $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+    }
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $RepoRoot 'state/dev') | Out-Null
@@ -73,11 +106,16 @@ function Get-RunnerForSession {
     $endpoint = Join-Path $Root 'runtime/endpoint.json'
     try {
         $disc = Get-Content -LiteralPath $endpoint -Raw -Encoding UTF8 | ConvertFrom-Json
-        $pid = [int]$disc.pid
-        $proc = Get-Process -Id $pid -ErrorAction SilentlyContinue
+        $runnerPid = [int]$disc.pid
+        $proc = Get-Process -Id $runnerPid -ErrorAction SilentlyContinue
         if (-not $proc) { return @() }
+        $image = $proc.Path
+        if ($image -and ($image -ne $StagedApollo)) {
+            throw "Refusing reset: discovery pid $runnerPid is not the staged runner image."
+        }
         return @($proc)
     } catch {
+        if ($_.Exception.Message -like 'Refusing reset:*') { throw }
         return @()
     }
 }
@@ -94,6 +132,7 @@ switch ($Action) {
         New-Item -ItemType Directory -Force -Path $sessionDir, $dataRoot,
             (Join-Path $sessionDir 'inputs'), (Join-Path $sessionDir 'captures') | Out-Null
         Protect-SessionTree -Dir $sessionDir
+        Deny-ReparseUnder -Root $sessionDir
         foreach ($src in @($cli, $desktop)) {
             if (-not (Test-Path -LiteralPath $src)) {
                 throw "Missing build output: $src (run cargo build -p apollo-cli -p apollo-desktop --locked)"
@@ -113,12 +152,24 @@ switch ($Action) {
             Write-Output "skip: session directory absent"
             exit 0
         }
+        Deny-ReparseUnder -Root $sessionDir
         $stagedCli = Join-Path $sessionDir 'apollo.exe'
+        $endpoint = Join-Path $dataRoot 'runtime/endpoint.json'
+        if ((Test-Path -LiteralPath $endpoint) -and -not (Test-DiscoveryReadable -Root $dataRoot)) {
+            throw 'Refusing reset: discovery record is present but unreadable.'
+        }
+
         $runners = @(Get-RunnerForSession -Root $dataRoot -StagedApollo $stagedCli)
         if ($runners.Count -gt 0) {
             throw 'Refusing reset: authenticated runner still alive for this session root.'
         }
-        if (Test-DiscoveryReadable -Root $dataRoot) {
+
+        $live = @(Get-ProcessesUnderSession -SessionDir $sessionDir)
+        if (-not (Test-DiscoveryReadable -Root $dataRoot)) {
+            if ($live.Count -gt 0) {
+                throw 'Refusing reset: session processes are still running without readable discovery.'
+            }
+        } else {
             $shut = & $stagedCli --data-dir $dataRoot shutdown 2>&1
             if ($LASTEXITCODE -ne 0) {
                 throw "Refusing reset: shutdown failed or ambiguous (exit $LASTEXITCODE): $shut"
@@ -127,10 +178,17 @@ switch ($Action) {
             if (@(Get-RunnerForSession -Root $dataRoot -StagedApollo $stagedCli).Count -gt 0) {
                 throw 'Refusing reset: runner still alive after shutdown.'
             }
+            $live = @(Get-ProcessesUnderSession -SessionDir $sessionDir)
         }
-        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($sessionDir, [StringComparison]::OrdinalIgnoreCase) } |
-            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
+        foreach ($proc in $live) {
+            Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Seconds 1
+        if (@(Get-ProcessesUnderSession -SessionDir $sessionDir).Count -gt 0) {
+            throw 'Refusing reset: session processes did not exit after shutdown.'
+        }
+
         $deadline = (Get-Date).AddSeconds(30)
         $removed = $false
         while ((Get-Date) -lt $deadline) {
