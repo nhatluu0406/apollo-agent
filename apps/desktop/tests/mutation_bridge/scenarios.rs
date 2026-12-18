@@ -663,9 +663,10 @@ fn targeted_mutations(dir: &Path) {
         let again = page.error("run_stop", target);
         assert_eq!(again["code"], "already_terminal");
         assert_eq!(again["disposition"], "rejected");
-        for field in ["run_id", "state", "cursor_seq", "outcome"] {
-            assert_eq!(again["details"][field], snapshot[field], "{field}");
-        }
+        assert_eq!(
+            again["details"], snapshot,
+            "already_terminal details must match the successful stop snapshot"
+        );
         let late = page.error(
             "decision_answer",
             json!({ "run_id": stopped, "decision_id": Uuid::new_v4(), "response": deny }),

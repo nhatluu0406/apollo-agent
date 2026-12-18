@@ -778,7 +778,33 @@ async fn stop_run(
         tokio::task::spawn_blocking(move || store.stop_run_with_receipt(caller, run_id)).await;
     let (snapshot, execution) = match result {
         Ok(Ok(pair)) => pair,
-        Ok(Err(err)) => return run_error_response(err),
+        Ok(Err(err)) => {
+            if with_receipt && matches!(&err, RunError::AlreadyTerminal(_)) {
+                let store = ctx.store.clone();
+                let caller = CallerContext {
+                    profile_id: ctx.runtime.profile_id,
+                    can_read_history: true,
+                };
+                return match tokio::task::spawn_blocking(move || {
+                    store.get_run_snapshot_with_execution(caller, run_id)
+                })
+                .await
+                {
+                    Ok(Ok((snapshot, execution))) => {
+                        already_terminal_stop_response(snapshot, execution)
+                    }
+                    Ok(Err(inner)) => run_error_response(inner),
+                    Err(err) => error_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal_error",
+                        &format!("already_terminal snapshot task join error: {err}"),
+                        json!({}),
+                        false,
+                    ),
+                };
+            }
+            return run_error_response(err);
+        }
         Err(err) => {
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -1675,6 +1701,24 @@ fn parse_after_query(query: Option<&str>) -> Result<i64, Response> {
 fn execution_error_response(err: &apollo_core::execution::ExecutionError) -> Response {
     let status = StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::CONFLICT);
     error_response(status, err.code(), &err.to_string(), json!({}), false)
+}
+
+fn already_terminal_stop_response(
+    snapshot: apollo_core::wire::Snapshot,
+    execution: Option<ExecutionReceipt>,
+) -> Response {
+    let details = serde_json::to_value(SnapshotV11 {
+        snapshot,
+        execution,
+    })
+    .unwrap_or_else(|_| json!({}));
+    error_response(
+        StatusCode::CONFLICT,
+        "already_terminal",
+        "run is already terminal",
+        details,
+        false,
+    )
 }
 
 fn run_error_response(err: RunError) -> Response {
