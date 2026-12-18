@@ -1,6 +1,6 @@
 # Development workspace and local diagnostics
 
-The [O1 plan](../PLAN.md#o1-development-workspace-and-local-diagnostics) sequences implementation. The decisions below follow the O1.0 read-only review. The writer and shared preference mechanism still require a focused design check before implementation.
+The [O1 plan](../PLAN.md#o1-development-workspace-and-local-diagnostics) sequences implementation. The decisions below follow the O1.0 and O1.2a.1 read-only reviews. O1.2a.2 verifies the design on Windows before integration.
 
 ## O1.0 review decisions
 
@@ -16,6 +16,14 @@ The [O1 plan](../PLAN.md#o1-development-workspace-and-local-diagnostics) sequenc
 - Runner startup uses `tracing` on stderr. The Desktop launcher directs the spawned runner's stderr to a null sink. The CLI keeps stdout for its machine-readable envelopes. See [service bootstrap](../crates/service/src/bootstrap.rs), [Desktop spawn](../apps/desktop/src/spawn.rs) and the [CLI contract](../contracts/v1/api-cli.md#operations).
 - The Desktop bridge keeps up to 20 recent error codes in memory and can copy versions, attach state and recent errors. This helps with an active window. The history disappears on process exit. The [bridge contract](desktop-bridge-contract.md#47-rediscovery-generations-and-diagnostics) lists the data the bridge may disclose.
 - The [portable profile](../contracts/v1/runtime-bootstrap.md) reserves `logs/`. The code paths above do not provide a persistent, correlated Desktop-to-runner trail. Durable run states, events and exact evidence in the runtime store already answer what a run did. Operational diagnostics should explain failures around or before that durable record, including failures that create no run.
+
+## O1.2a.1 writer and preference design
+
+- Use a protected, fixed-length, versioned and checksummed `diagnostics.pref` under the profile root, outside the excluded `logs/` directory. Update the validated file in place under an exclusive Windows share-mode handle and verify the durable write before confirming the selected value. Keep the existing atomic replacement paths for other metadata. Full storage can still cause I/O or flush failure and must be verified. Only Desktop Settings exposes the switch in v1. Keep `diagnostics.pref` with the profile in backup/restore.
+- Reserve initial creation under `owner.lock` in the existing store `meta` table before creating the default-On file. Handle a crash between those operations conservatively: a missing preference after the reservation is Unavailable and collects nothing until an explicit Settings choice. The initializer uses create-new and cannot overwrite a newer user choice. Invalid or unsafe records and paths disable collection. A failed eligible repair must leave them unavailable. Record the layout and these ownership rules in the bootstrap and Desktop contracts during O1.2a.2.
+- At append time the writer holds a validated preference handle that denies concurrent writing and deletion. Hold it through completion of the log write. Confirm Off only after the exclusive update, flush, read-back and close complete. A stall, timeout or ambiguous write gives an unconfirmed or unavailable state and an explicit retry. Prevent late completions from being mistaken for a newer update. Verify both modes on Windows, including a stalled append and update, restarts, and a disabled interval followed by re-enable. Drop stale queued events across preference changes so re-enabling cannot backfill that interval.
+- Use a bounded, nonblocking producer queue per process with at most 256 records of at most 4 KiB. Drop the newest record when full and skip an append on preference sharing conflicts. Start durable logging after the corresponding profile lock and directory validation. Skip the proposed startup buffer. Keep temporary I/O failures off operational request and IPC threads. A cancellation request is best effort. Keep handles and buffers valid until I/O actually completes, and never allow a stale writer to append after its owning lock is released. Verify bounded operational shutdown without relying on a deadline for OS cancellation.
+- O1.3 may show safe runner file count, size and last write time as observed metadata. Those values cannot establish sink health. Show a typed local sink condition where it is directly known and describe runner sink status as unknown unless the evidence supports more. Leave CLI switch commands and status API additions outside this slice.
 
 ## Local development sessions
 

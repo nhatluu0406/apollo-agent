@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1 and D1.2a.1 are accepted. **Opus takes O1.2a.1 next. O1.1 remains the next implementation task.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1 and D1.2a.1 are accepted. The O1.2a.1 design is accepted with [Windows verification conditions](docs/development-diagnostics.md#o12a1-writer-and-preference-design). **O1.1 is next, then Opus leads the Desktop shell and J0.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -111,6 +111,7 @@ Codex grants one writer slot per shared surface. Each brief records the accepted
 | --- | --- |
 | Shared API, schemas and examples | Give D1.2b.1 priority when ready. W1 → S1 publish in dependency order using available slots. Slot C5.6a when its live gate passes. Optional O1.2b stays outside the default queue |
 | Runtime store and migrations | X1.3b → X1.4b → W1.2 → S1.2 for slices that change the store. Reserve a slot after X1.4b for C5.6a if it needs a store change. R1.0a verifies the release store layout |
+| Profile layout and diagnostics preference | O1.2a.2 owns the existing-store initialization marker and bootstrap/Desktop layout amendments. O1.3 owns support copy and Settings behavior. R1.0a verifies preference preservation in backup and restore |
 
 
 - [x] **R0.1** Accept the [v1.0.0 navigation and release scope](docs/v1-design-coverage.md#remaining-product-decisions). Windows baseline `157cc44` passed 215 workspace tests, both contract verifiers, OpenAI offline replay and the portable CLI smoke from an external working directory.
@@ -126,16 +127,16 @@ Use Cursor Composer with Cursor Grok 4.7 for bounded implementation against an a
 | C5.3 | Medium execution, high-impact live action | Cursor Composer prepares the smoke and invokes Grok 4.7 for offline review. Composer records live Windows evidence after owner approval. Codex accepts the result |
 | M1.0 | Follow-on product decision. Delegated authority and spend | Codex with the owner. A scoped implementation brief follows the recorded decision |
 | D1.2a.1 | High. Ambiguous Windows system-menu stall at the native event loop and IPC boundary | Claude Code Opus leads diagnosis and the native fix. Codex reviews the focused reproducer and contract impact |
-| O1.2a.1 | High. Storage safety, shared preferences and disclosure | Claude Code Opus conducts the read-only review. Codex accepts the design and verifier cases |
 | O1.1, O1.2a.2, O1.3 | Medium to high. Repeatable Windows sessions, bounded logging and local support | Cursor Composer with Grok 4.7 implements and verifies against the accepted design. Send unresolved compatibility or redaction choices to Opus |
-| D1.2a.2–D1.2a.3, D1.2b.2–D1.2b.3, D1.2c.2 | Medium to high. Cohesive native journeys, focus, recovery and rendering recorded authority states | Claude Code Sonnet leads. Use a focused Agy review where it adds independent evidence, with Codex or Grok 4.7 as fallback. Send changes to authority, intent custody or containment to Opus |
+| D1.2a.2a | High leverage. Shared visual system, navigation and first-run experience | Claude Code Opus leads the production shell and J0. Codex accepts the WebView2 journey and visual baseline against the Claude design reference |
+| D1.2a.2b–D1.2a.3, D1.2b.2–D1.2b.3, D1.2c.2 | Medium to high. Native journeys over the accepted visual and bridge contracts | Claude Code Sonnet leads. Use a focused Agy review where it adds independent evidence, with Codex or Grok 4.7 as fallback. Send changes to authority, intent custody or containment to Opus |
 | D1.2b.1, D1.2c.3 | Medium. Bounded protocol parity and portable development smoke | Cursor Composer with exact-SHA Grok 4.7 review |
 | D1.2c.1 | High. Untrusted Markdown and exact, revocable content | Claude Code Opus owns the result renderer and its scope boundary. Codex checks the native evidence |
 | X1.5b, C5.6b, W1.3, S1.4 | Medium to high. Native UX over qualified contracts | Claude Code Sonnet leads. Opus reviews new authority or credential boundaries. Require WebView2 evidence |
 | X1.2 live, X1.3a–X1.3c, X1.4a–X1.4c | Very high. Per-CLI controls, account identity and whole-tree Stop and recovery | Cursor Grok 4.7 inventories capabilities and failure cases. Claude Code Opus owns unresolved adapter boundaries. Cursor Composer with Grok 4.7 takes bounded wiring and offline fixtures. Live verification requires the relevant account and approval |
 | C5.4–C5.5, C5.6a, X1.5a | Medium to high. Provider semantics, spend and credential custody | Claude Code Opus takes new authentication, authority or accounting boundaries. Cursor Composer with Grok 4.7 qualifies service and CLI behavior against accepted boundaries |
 | M1.1, F1.2, W1.1–W1.2, S1.1–S1.2 | High to very high. Delegation, file writes, historical evidence and unattended execution | Claude Code Opus takes shared invariants and unresolved failure paths. Cursor Composer with Grok 4.7 implements bounded slices after review |
-| D1.3a.1, D1.3b, S1.3, R1.1a–R1.1b | Medium execution, high release impact. Reproducible native and portable verification | Cursor Composer with Grok 4.7 runs and reviews the Windows matrix. Claude Code Sonnet owns cross-journey UX fixes |
+| D1.3a.1, D1.3b, S1.3, R1.1a–R1.1b | Medium execution, high release impact. Reproducible native and portable verification | Cursor Composer with Grok 4.7 runs the Windows matrix. Opus reviews cross-journey visual consistency at D1.3b. Sonnet owns scoped UX fixes |
 | D1.3a.2 | High. Release-binary IPC and WebView2 network isolation | Cursor Composer with Grok 4.7 runs the bounded V11 verification. Claude Code Opus owns any required containment remediation |
 | R1.0a, R1.0b, R1.2 | High. Backup, restore, rollback and release sign-off | Claude Code Opus owns backup and recovery. Cursor Composer with Grok 4.7 handles packaging. Codex verifies the exact hosted gate and records owner approval |
 
@@ -176,8 +177,8 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 - **D1.2** Deliver a runnable Desktop development build for the [Desktop Core journeys](docs/desktop-screen-contract.md#5-acceptance-journeys).
   - **D1.2a** Qualify native input, then deliver the first project and first goal.
     - [x] **D1.2a.1** Resolve the bare Alt/F10 IPC stall. At `8decf47`, Windows workspace 311/311 and the [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate) 7/7 passed on WebView2 `159.0.4402.55`.
-    - **D1.2a.2** Deliver the shared shell, Welcome and Settings in two Sonnet handoffs.
-      - [ ] **D1.2a.2a** Build the shell and Welcome. From an empty session launched from another cwd, pick the folder and files, show the read-only grant and internal destination, register two notes and match CLI/Desktop IDs (J0).
+    - **D1.2a.2** Establish the shared shell and Welcome with Opus, then extend the accepted UI into Settings with Sonnet.
+      - [ ] **D1.2a.2a** Build the shell and Welcome. From an empty session launched from another cwd, pick the folder and files, show the read-only grant and internal destination, register two notes and match CLI/Desktop IDs (J0). Record native captures at 720/1024/1180/1280 CSS px in Light and Dark. Verify focus return, EN/VI and shared navigation, typography, tokens and states against the design reference.
       - [ ] **D1.2a.2b** Add Settings with theme and language persistence, runner status, Stop and Start. Verify reload, V8 and return to the same profile and sources.
     - [ ] **D1.2a.3** Wire Home summaries, the scoped source picker and goal-first composer. Start with both notes selected in order, submit once with zero approval prompts after setup and land on the exact `run_id` (J1 submission). Verify draft reload and explicit same-intent resend through the bridge when the result is unknown.
   - **D1.2b** Connect Chat, Inbox and run controls after D1.2a.
@@ -201,8 +202,8 @@ Sequence with D1 as listed above. The [development and diagnostics proposal](doc
 - [x] **O1.0** Reviewed scope, sequencing, development sessions and diagnostics with Opus. Recorded the [decisions](docs/development-diagnostics.md#o10-review-decisions).
 - [ ] **O1.1** Stage a disposable portable bundle per `state/dev/` session. Verify launch and reopening from another cwd, a shared profile root, a detached runner using the staged image, rebuilding with that runner active, scoped shutdown, an isolated second session and a preserved synthetic preview sentinel.
 - **O1.2a** Qualify separate bounded Desktop and runner logs and a shared profile preference.
-  - [ ] **O1.2a.1** After O1.0, Opus reviews the preference and writer design against current lock ownership and process lifetimes. Codex accepts documented on/off acknowledgement, restart and failure semantics with verifier cases for each. Read-only and independent of O1.1 and Desktop UI implementation.
-  - [ ] **O1.2a.2** After O1.2a.1 and O1.1, verify both writers stop collecting when disabled and honor the preference after restart. Exercise rejection, transport loss, restart, redaction, rotation, sink failure, unchanged CLI stdout and mutation no-replay. Keep request and response formats unchanged.
+  - [x] **O1.2a.1** Accepted the [writer and preference design](docs/development-diagnostics.md#o12a1-writer-and-preference-design) with Windows verification conditions.
+  - [ ] **O1.2a.2** After O1.1, prove the preference/append gate on Windows before integrating the writers. Verify confirmed Off with the runner live or stopped, restart, denied or stalled I/O, initialization interruption, no backfill, rejection, transport loss, redaction, rotation, unchanged CLI stdout and mutation no-replay. Keep request and response formats unchanged. Own the diagnostics layout update in the bootstrap and Desktop contracts.
 - **O1.2b** Follow-on candidate. Revisit optional request-ID correlation if O1.2a/O1.3 cannot distinguish concurrent failures. Review compatibility and no-replay after D1.2b.1 before granting an API change slot.
 - [ ] **O1.3** Connect the logging toggle in Settings and qualify the support summary. Remove private paths and raw error text from both Desktop copy actions and CLI support diagnostics. Keep CLI stdout and exit semantics. Sweep synthetic canaries and repeat triage against the portable release in R1.1a.
 
