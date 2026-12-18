@@ -99,7 +99,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.1d.2 → D1.2 → D1.3** implement Desktop Core and verify the deterministic Windows journeys. D1.0 through D1.1d.1, including CLI test cleanup, are accepted. Each nested checkbox is a separate handoff.
+1. **D1.2 → D1.3** deliver Desktop Core and verify the deterministic Windows journeys. D1.0 through D1.1, including CLI test cleanup, are accepted. Each nested checkbox is a separate handoff.
 2. **X1.3–X1.5 and C5.6** qualify the remaining CLI adapters, connect the native Agents UI, and expose the OpenAI connection after C5.3. Each UI gate depends on its corresponding adapter acceptance.
 3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
 4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
@@ -155,7 +155,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 
 - [x] **D1.0** Accepted the [Desktop Core screen contract](docs/desktop-screen-contract.md) for the deterministic workflow, including exact attempt routes, authority states and native acceptance journeys.
 - [x] **D1.0a** Qualified paged and exact run summaries through the [Core API and CLI](contracts/v1/api-cli.md#operations), including revoked History rows and authorized pending-decision pagination. Windows locked workspace gate passed at `84fd755` (224 tests).
-- **D1.1** Implement the [Desktop bridge and runner lifecycle contract](docs/desktop-bridge-contract.md) in order. The design is reviewed. Implementation and verification remain open.
+- **D1.1** Accepted the [Desktop bridge and runner lifecycle contract](docs/desktop-bridge-contract.md) and its implementation gates below.
   - [x] **D1.1a** Qualified authenticated runner shutdown via service and CLI at `c084d78` (235 Windows workspace tests). The pinned-transport regression observed zero shutdown POSTs to the replacement instance after rediscovery.
   - [x] **D1.1a cleanup** Accepted four CLI integration-target renames at `13e0002`. Cargo discovered all four targets and the Windows suites passed 12 tests.
   - **D1.1b** Portable Tauri shell and launcher.
@@ -166,7 +166,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
     - [x] **D1.1c.2** Accepted native picks and mutation intent custody at `8b74531`, with the Stop snapshot closeout at `550716a`. V6/V11 covered reload, explicit same-key replay and profile isolation. Terminal Stop matches the negotiated snapshot, including the v1.1 receipt or null and the frozen v1.0 projection. Focused native and service suites and the locked Windows workspace gate passed.
   - **D1.1d** Live updates and runner controls.
     - [x] **D1.1d.1** Accepted bounded polling and per-run watch recovery at `1f6312f`. Native V5 covered restart, cursor expiry, instance drift and ordered delivery after reattach. The bridge fenced drifted polling and direct reads. The Windows locked workspace gate passed.
-    - [ ] **D1.1d.2** Wire explicit Stop runner and Start. Verify graceful shutdown, lock release and same-profile attach (V8). When a window remains open after Stop, a refused second Desktop launch must leave the runner stopped until explicit Start.
+    - [x] **D1.1d.2** Accepted explicit Stop runner and Start at `cd6d284`. Native V8 (5/5) covered graceful shutdown, same-profile restart, and refusal of a second Desktop launch without spawning. Lost-ack resolution uses one bounded observation window, preserves uncertainty across reconnect, and never resends shutdown. The Windows locked workspace gate passed.
 - **D1.2** Deliver a runnable Desktop development build for the [Desktop Core journeys](docs/desktop-screen-contract.md#5-acceptance-journeys).
   - [ ] **D1.2a** Build the shared shell, Settings, first-project provisioning and goal-first composer. From an empty profile, register the notes and submit a two-input goal with zero approval prompts (J0–J1). Reproduce and resolve the reported Windows Alt/system-menu IPC stall on the native window. Verify that normal keyboard and file-dialog use keeps the bridge responsive without requiring a recovery click.
   - [ ] **D1.2b** Connect Chat, Inbox and run controls. Verify one necessary decision with the same run ID, stale answers, Stop, eligible Retry and recovery without automatic resubmit (J2–J3, J5). Before wiring Retry, Cursor Composer with Grok 4.7 must qualify the shared API's terminal Retry snapshot against the negotiated version. Keep the v1.0 projection and preserve the v1.1 receipt or null.
