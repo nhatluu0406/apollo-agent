@@ -328,6 +328,13 @@ impl Follower<'_> {
         if state.attached.g != self.g {
             return Err(End::Superseded);
         }
+        // A read rediscovered onto another instance: the next generation resumes this watch.
+        if self.client.discovery().instance_id != state.attached.instance_id {
+            state.reattach_wanted = true;
+            drop(state);
+            self.bridge.wake.notify_one();
+            return Err(End::Superseded);
+        }
         let entry = state.watches.runs.get_mut(&self.run_id);
         let Some(entry) = entry.filter(|entry| entry.task_g == Some(self.g)) else {
             return Err(End::Superseded);
