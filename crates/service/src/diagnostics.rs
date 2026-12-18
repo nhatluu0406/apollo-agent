@@ -7,8 +7,7 @@ use apollo_client::diagnostics::{
     ensure_logs_dir, pref_path, read_pref_epoch, DiagnosticsSink, FileWriterConfig,
 };
 use apollo_core::diagnostics::{
-    DiagComponent, DiagEvent, DiagEventName, DiagFields, PrefRecord, PrefState, PrefWriter,
-    META_DIAG_PREF_CREATED,
+    DiagComponent, DiagEvent, DiagEventName, DiagFields, PrefRecord, META_DIAG_PREF_CREATED,
 };
 use chrono::Utc;
 
@@ -87,7 +86,7 @@ fn initialize_pref_file(data_root: &Path, store: &StateStore) -> bool {
     #[cfg(windows)]
     {
         let secs = utc_secs();
-        let bytes = PrefRecord::encode(PrefState::On, PrefWriter::RunnerInit, secs);
+        let bytes = PrefRecord::encode_on_runner_init(secs);
         if create_new_pref(&path, &bytes).is_err() {
             return false;
         }

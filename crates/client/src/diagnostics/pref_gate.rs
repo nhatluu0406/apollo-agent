@@ -17,9 +17,18 @@ pub static TEST_APPEND_GATE_HELD: std::sync::atomic::AtomicBool =
 pub struct PrefEpoch {
     pub state: PrefState,
     pub updated_utc_secs: u32,
+    pub generation: u32,
 }
 
 impl PrefEpoch {
+    pub fn from_record(record: PrefRecord) -> Self {
+        Self {
+            state: record.state,
+            updated_utc_secs: record.updated_utc_secs,
+            generation: record.generation,
+        }
+    }
+
     pub fn allows_append(self) -> bool {
         self.state == PrefState::On
     }
@@ -52,10 +61,7 @@ pub fn append_gate_check(path: &Path) -> Result<GateOutcome, ClientError> {
         Ok(r) => r,
         Err(_) => return Ok(GateOutcome::DropOffOrInvalid),
     };
-    let epoch = PrefEpoch {
-        state: record.state,
-        updated_utc_secs: record.updated_utc_secs,
-    };
+    let epoch = PrefEpoch::from_record(record);
     if epoch.allows_append() {
         Ok(GateOutcome::Append { epoch })
     } else {
@@ -89,10 +95,7 @@ pub fn with_append_gate<R>(
         Ok(r) => r,
         Err(_) => return Ok(None),
     };
-    let epoch = PrefEpoch {
-        state: record.state,
-        updated_utc_secs: record.updated_utc_secs,
-    };
+    let epoch = PrefEpoch::from_record(record);
     if epoch != expected || !epoch.allows_append() {
         return Ok(None);
     }
@@ -121,14 +124,9 @@ pub fn try_update_pref_once(
     record: PrefRecord,
     updated_utc_secs: u32,
 ) -> ExclusiveUpdateResult {
-    use apollo_core::diagnostics::PrefRecord as Rec;
-
-    let bytes = Rec::encode(record.state, record.writer, updated_utc_secs);
-    match super::pref_win::try_exclusive_update(path, &bytes) {
-        Ok(epoch) => ExclusiveUpdateResult::Confirmed(PrefEpoch {
-            state: epoch.state,
-            updated_utc_secs: epoch.updated_utc_secs,
-        }),
+    match super::pref_win::try_exclusive_update(path, record.state, record.writer, updated_utc_secs)
+    {
+        Ok(epoch) => ExclusiveUpdateResult::Confirmed(PrefEpoch::from_record(epoch)),
         Err(e) if e.code() == "diagnostics_pref_sharing" => ExclusiveUpdateResult::SharingExhausted,
         Err(_) => ExclusiveUpdateResult::IoFailed,
     }
@@ -152,19 +150,16 @@ pub fn update_pref_exclusive(
     use std::thread;
     use std::time::Duration;
 
-    use apollo_core::diagnostics::PrefRecord as Rec;
-
-    let bytes = Rec::encode(record.state, record.writer, updated_utc_secs);
     const MAX_TRIES: u32 = 20;
     const RETRY_MS: u64 = 50;
     for attempt in 0..MAX_TRIES {
-        match super::pref_win::try_exclusive_update(path, &bytes) {
-            Ok(epoch) => {
-                return ExclusiveUpdateResult::Confirmed(PrefEpoch {
-                    state: epoch.state,
-                    updated_utc_secs: epoch.updated_utc_secs,
-                });
-            }
+        match super::pref_win::try_exclusive_update(
+            path,
+            record.state,
+            record.writer,
+            updated_utc_secs,
+        ) {
+            Ok(epoch) => return ExclusiveUpdateResult::Confirmed(PrefEpoch::from_record(epoch)),
             Err(e) if e.code() == "diagnostics_pref_sharing" => {
                 if attempt + 1 == MAX_TRIES {
                     return ExclusiveUpdateResult::SharingExhausted;
@@ -211,12 +206,14 @@ mod tests {
     fn epoch_on_allows_append() {
         assert!(PrefEpoch {
             state: PrefState::On,
-            updated_utc_secs: 1
+            updated_utc_secs: 1,
+            generation: 1,
         }
         .allows_append());
         assert!(!PrefEpoch {
             state: PrefState::Off,
-            updated_utc_secs: 1
+            updated_utc_secs: 1,
+            generation: 1,
         }
         .allows_append());
     }

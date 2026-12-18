@@ -141,10 +141,7 @@ pub fn read_pref_epoch(path: &Path) -> Option<PrefEpoch> {
         let handle = super::pref_win::open_pref_read_gate(path).ok()?;
         let _g = HandleGuard(handle);
         let record = super::pref_win::read_pref_handle(handle).ok()?;
-        return Some(PrefEpoch {
-            state: record.state,
-            updated_utc_secs: record.updated_utc_secs,
-        });
+        return Some(super::pref_gate::PrefEpoch::from_record(record));
     }
     #[cfg(not(windows))]
     {

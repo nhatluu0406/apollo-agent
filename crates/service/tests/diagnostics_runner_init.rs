@@ -1,0 +1,48 @@
+//! Runner diagnostics bootstrap (O1.2a.2).
+
+#![cfg(windows)]
+
+use std::path::Path;
+
+use apollo_client::diagnostics::pref_path;
+use apollo_client::profile::win::create_protected_directory;
+use apollo_core::diagnostics::META_DIAG_PREF_CREATED;
+use apollo_service::diagnostics::RunnerDiagnostics;
+use apollo_service::runtime::SystemClock;
+use apollo_service::store::{migrate, StateStore};
+use rusqlite::Connection;
+use std::sync::Arc;
+use tempfile::TempDir;
+use uuid::Uuid;
+
+fn store_for(root: &Path) -> StateStore {
+    create_protected_directory(root).expect("root");
+    for sub in ["runtime", "evidence", "artifacts", "staging"] {
+        create_protected_directory(&root.join(sub)).expect(sub);
+    }
+    let profile_id = Uuid::new_v4();
+    let db_path = root.join("state.sqlite");
+    let mut conn = Connection::open(&db_path).expect("sqlite");
+    migrate(&mut conn, profile_id).expect("migrate");
+    StateStore::new_with_root_and_clock(conn, profile_id, root.to_path_buf(), Arc::new(SystemClock))
+}
+
+#[test]
+fn meta_marker_without_pref_creates_no_logs() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let store = store_for(root);
+    store
+        .with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, '1')",
+                rusqlite::params![META_DIAG_PREF_CREATED],
+            )?;
+            Ok(())
+        })
+        .expect("meta");
+    let diag = RunnerDiagnostics::initialize(root, &store);
+    assert!(diag.sink().is_none());
+    assert!(!pref_path(root).exists());
+    assert!(!root.join("logs").exists());
+}

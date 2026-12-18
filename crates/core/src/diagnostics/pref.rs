@@ -22,34 +22,38 @@ pub struct PrefRecord {
     pub state: PrefState,
     pub updated_utc_secs: u32,
     pub writer: PrefWriter,
+    pub generation: u32,
 }
 
 impl PrefRecord {
     pub const VERSION: u8 = 1;
 
-    pub fn encode_on_runner_init() -> [u8; PREF_RECORD_LEN] {
+    pub fn encode_on_runner_init(updated_utc_secs: u32) -> [u8; PREF_RECORD_LEN] {
         Self {
             state: PrefState::On,
-            updated_utc_secs: 0,
+            updated_utc_secs,
             writer: PrefWriter::RunnerInit,
+            generation: 1,
         }
-        .encode_with_timestamp(0)
+        .to_bytes()
     }
 
     pub fn encode(
         state: PrefState,
         writer: PrefWriter,
         updated_utc_secs: u32,
+        generation: u32,
     ) -> [u8; PREF_RECORD_LEN] {
         Self {
             state,
             updated_utc_secs,
             writer,
+            generation,
         }
-        .encode_with_timestamp(updated_utc_secs)
+        .to_bytes()
     }
 
-    fn encode_with_timestamp(self, updated_utc_secs: u32) -> [u8; PREF_RECORD_LEN] {
+    pub fn to_bytes(self) -> [u8; PREF_RECORD_LEN] {
         let mut buf = [b' '; PREF_RECORD_LEN];
         buf[..8].copy_from_slice(MAGIC);
         buf[8] = b'0' + Self::VERSION;
@@ -57,7 +61,7 @@ impl PrefRecord {
             PrefState::On => b'O',
             PrefState::Off => b'F',
         };
-        write_ascii_u32(&mut buf[10..20], updated_utc_secs);
+        write_ascii_u32(&mut buf[10..20], self.updated_utc_secs);
         let writer_tag = match self.writer {
             PrefWriter::RunnerInit => b"runner_init",
             PrefWriter::Desktop => b"desktop    ",
@@ -66,6 +70,7 @@ impl PrefRecord {
         buf[31] = b'\n';
         let crc = crc32fast::hash(&buf[..32]);
         buf[32..36].copy_from_slice(&crc.to_le_bytes());
+        write_ascii_u32(&mut buf[36..46], self.generation);
         buf
     }
 
@@ -99,15 +104,13 @@ impl PrefRecord {
         if expected_crc != actual_crc {
             return Err(PrefDecodeError::Crc);
         }
+        let generation = parse_ascii_u32(&bytes[36..46]).unwrap_or(0);
         Ok(Self {
             state,
             updated_utc_secs,
             writer,
+            generation,
         })
-    }
-
-    pub fn epoch(self) -> u32 {
-        self.updated_utc_secs
     }
 }
 
@@ -147,7 +150,7 @@ mod tests {
 
     #[test]
     fn round_trip_on_runner() {
-        let encoded = PrefRecord::encode(PrefState::On, PrefWriter::RunnerInit, 1_700_000_000);
+        let encoded = PrefRecord::encode(PrefState::On, PrefWriter::RunnerInit, 1_700_000_000, 1);
         let decoded = PrefRecord::decode(&encoded).unwrap();
         assert_eq!(decoded.state, PrefState::On);
         assert_eq!(decoded.writer, PrefWriter::RunnerInit);
@@ -156,7 +159,7 @@ mod tests {
 
     #[test]
     fn bad_crc_rejected() {
-        let mut encoded = PrefRecord::encode(PrefState::Off, PrefWriter::Desktop, 2);
+        let mut encoded = PrefRecord::encode(PrefState::Off, PrefWriter::Desktop, 2, 3);
         encoded[32] ^= 0xFF;
         assert_eq!(PrefRecord::decode(&encoded), Err(PrefDecodeError::Crc));
     }

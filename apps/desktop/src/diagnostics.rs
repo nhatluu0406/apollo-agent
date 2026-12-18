@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use apollo_client::diagnostics::{read_pref_epoch, DiagnosticsSink, FileWriterConfig};
+use apollo_client::diagnostics::{
+    open_validated_logs_dir, read_pref_epoch, DiagnosticsSink, FileWriterConfig,
+};
 
 pub struct DesktopDiagnostics {
     sink: Option<DiagnosticsSink>,
@@ -10,10 +12,9 @@ pub struct DesktopDiagnostics {
 
 impl DesktopDiagnostics {
     pub fn start(root: &Path) -> Self {
-        let logs = root.join("logs");
-        if !logs.is_dir() {
+        let Ok(logs) = open_validated_logs_dir(root) else {
             return Self { sink: None };
-        }
+        };
         let sink = DiagnosticsSink::start(
             root.to_path_buf(),
             logs,

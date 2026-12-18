@@ -65,8 +65,12 @@ mod imp {
 
     pub fn try_exclusive_update(
         path: &Path,
-        bytes: &[u8; PREF_RECORD_LEN],
+        state: apollo_core::diagnostics::PrefState,
+        writer: apollo_core::diagnostics::PrefWriter,
+        updated_utc_secs: u32,
     ) -> Result<PrefRecord, ClientError> {
+        use apollo_core::diagnostics::PrefRecord as Rec;
+
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         let handle = unsafe {
             CreateFileW(
@@ -83,7 +87,13 @@ mod imp {
         let _guard = HandleGuard(handle);
         verify_regular_file(_guard.0)?;
         verify_owner_and_dacl(_guard.0)?;
+        let current = read_pref_handle(_guard.0)
+            .map_err(|_| ClientError::api("diagnostics_pref_io", "read before update failed"))?;
+        let generation = current.generation.saturating_add(1);
+        let bytes = Rec::encode(state, writer, updated_utc_secs, generation);
         unsafe {
+            SetFilePointerEx(_guard.0, 0, None, FILE_BEGIN)
+                .map_err(|e| ClientError::api("diagnostics_pref_io", format!("seek: {e}")))?;
             let mut written = 0u32;
             WriteFile(_guard.0, Some(bytes.as_slice()), Some(&mut written), None)
                 .map_err(|e| ClientError::api("diagnostics_pref_io", format!("write: {e}")))?;

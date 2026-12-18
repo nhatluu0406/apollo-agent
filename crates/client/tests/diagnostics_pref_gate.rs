@@ -30,8 +30,16 @@ fn stage_profile_root() -> TempDir {
 }
 
 fn write_on_pref(root: &Path, secs: u32) {
-    let bytes = PrefRecord::encode(PrefState::On, PrefWriter::RunnerInit, secs);
+    let bytes = PrefRecord::encode_on_runner_init(secs);
     create_new_pref(&pref_path(root), &bytes).expect("create pref");
+}
+
+fn epoch_on(secs: u32, generation: u32) -> PrefEpoch {
+    PrefEpoch {
+        state: PrefState::On,
+        updated_utc_secs: secs,
+        generation,
+    }
 }
 
 #[test]
@@ -63,6 +71,7 @@ fn exclusive_off_waits_for_contended_handle_then_confirms() {
         state: PrefState::Off,
         updated_utc_secs: 0,
         writer: PrefWriter::Desktop,
+        generation: 0,
     };
     assert_eq!(
         try_update_pref_once(&path, off, 2),
@@ -91,14 +100,7 @@ fn stalled_append_gate_serializes_with_update() {
     let path = pref_path(dir.path());
     let path2 = path.clone();
     let append = thread::spawn(move || {
-        let _ = with_append_gate(
-            &path2,
-            PrefEpoch {
-                state: PrefState::On,
-                updated_utc_secs: 5,
-            },
-            || (),
-        );
+        let _ = with_append_gate(&path2, epoch_on(5, 1), || ());
     });
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while !TEST_APPEND_GATE_HELD.load(Ordering::SeqCst) {
@@ -112,6 +114,7 @@ fn stalled_append_gate_serializes_with_update() {
                 state: PrefState::Off,
                 updated_utc_secs: 0,
                 writer: PrefWriter::Desktop,
+                generation: 0,
             },
             6,
         ),
@@ -130,18 +133,11 @@ fn no_append_after_off_even_if_queued_with_old_epoch() {
         state: PrefState::Off,
         updated_utc_secs: 0,
         writer: PrefWriter::Desktop,
+        generation: 0,
     };
     let off = update_pref_exclusive(&path, off_rec, 11);
     assert!(matches!(off, ExclusiveUpdateResult::Confirmed(_)));
-    let wrote = with_append_gate(
-        &path,
-        PrefEpoch {
-            state: PrefState::On,
-            updated_utc_secs: 10,
-        },
-        || true,
-    )
-    .expect("gate call");
+    let wrote = with_append_gate(&path, epoch_on(10, 1), || true).expect("gate call");
     assert!(wrote.is_none());
 }
 
@@ -186,32 +182,52 @@ fn reenable_does_not_accept_stale_on_epoch() {
         state: PrefState::Off,
         updated_utc_secs: 0,
         writer: PrefWriter::Desktop,
+        generation: 0,
     };
     let on_rec = PrefRecord {
         state: PrefState::On,
         updated_utc_secs: 0,
         writer: PrefWriter::Desktop,
+        generation: 0,
     };
     let _ = update_pref_exclusive(&path, off_rec, 101);
     let _ = update_pref_exclusive(&path, on_rec, 102);
-    let stale = with_append_gate(
-        &path,
-        PrefEpoch {
-            state: PrefState::On,
-            updated_utc_secs: 100,
-        },
-        || true,
-    )
-    .expect("gate");
+    let stale = with_append_gate(&path, epoch_on(102, 1), || true).expect("gate");
     assert!(stale.is_none());
-    let current = with_append_gate(
-        &path,
-        PrefEpoch {
-            state: PrefState::On,
-            updated_utc_secs: 102,
-        },
-        || true,
-    )
-    .expect("gate");
+    let current = with_append_gate(&path, epoch_on(102, 3), || true).expect("gate");
     assert!(current.is_some());
+}
+
+#[test]
+fn same_utc_second_new_generation_rejects_stale_queue_epoch() {
+    let dir = stage_profile_root();
+    write_on_pref(dir.path(), 50);
+    let path = pref_path(dir.path());
+    let off = PrefRecord {
+        state: PrefState::Off,
+        updated_utc_secs: 0,
+        writer: PrefWriter::Desktop,
+        generation: 0,
+    };
+    let on = PrefRecord {
+        state: PrefState::On,
+        updated_utc_secs: 0,
+        writer: PrefWriter::Desktop,
+        generation: 0,
+    };
+    let ts = 77;
+    assert!(matches!(
+        update_pref_exclusive(&path, off, ts),
+        ExclusiveUpdateResult::Confirmed(_)
+    ));
+    assert!(matches!(
+        update_pref_exclusive(&path, on, ts),
+        ExclusiveUpdateResult::Confirmed(_)
+    ));
+    assert!(with_append_gate(&path, epoch_on(ts, 1), || true)
+        .expect("gate")
+        .is_none());
+    assert!(with_append_gate(&path, epoch_on(ts, 3), || true)
+        .expect("gate")
+        .is_some());
 }
