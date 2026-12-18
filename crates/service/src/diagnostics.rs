@@ -111,7 +111,7 @@ fn initialize_pref_file(data_root: &Path, store: &StateStore) -> Option<u32> {
         if create_new_pref(&path, &bytes).is_err() {
             return None;
         }
-        return Some(secs);
+        Some(secs)
     }
     #[cfg(not(windows))]
     {

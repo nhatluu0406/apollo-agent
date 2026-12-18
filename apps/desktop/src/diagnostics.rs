@@ -1,6 +1,6 @@
 //! Desktop bounded diagnostics writer (O1.2a.2). Settings toggle wiring is O1.3.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use apollo_client::diagnostics::{
     pref_path, read_pref_epoch, DiagnosticsProducer, DiagnosticsSink, FileWriterConfig, PrefEpoch,
@@ -9,7 +9,6 @@ use apollo_core::diagnostics::{DiagComponent, DiagEvent, DiagEventName, DiagFiel
 use chrono::Utc;
 
 struct DiagnosticsInner {
-    data_root: PathBuf,
     sink: DiagnosticsSink,
     producer: DiagnosticsProducer,
 }
@@ -35,11 +34,7 @@ impl DesktopDiagnostics {
             false,
             initial_epoch,
         )
-        .map(|(sink, producer)| DiagnosticsInner {
-            data_root,
-            sink,
-            producer,
-        });
+        .map(|(sink, producer)| DiagnosticsInner { sink, producer });
         Self { inner }
     }
 
@@ -58,11 +53,7 @@ impl DesktopDiagnostics {
                 ..Default::default()
             },
         };
-        if let Some(epoch) = read_pref_epoch(&pref_path(&inner.data_root)) {
-            inner.producer.try_emit_with_epoch(epoch, &event);
-        } else {
-            inner.producer.try_emit(&event);
-        }
+        inner.producer.try_emit(&event);
     }
 }
 

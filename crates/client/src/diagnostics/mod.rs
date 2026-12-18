@@ -1,16 +1,14 @@
-#[cfg(feature = "diag-io-test-hooks")]
-mod test_hooks;
+mod epoch_snapshot;
 #[cfg(windows)]
 mod gate_writer;
-mod epoch_snapshot;
 mod pref_gate;
 #[cfg(windows)]
 mod pref_win;
 mod sink;
+#[cfg(feature = "diag-io-test-hooks")]
+mod test_hooks;
 mod writer;
 
-#[cfg(all(windows, feature = "diag-io-test-hooks"))]
-pub use test_hooks::{BLOCKING_PIPE as TEST_BLOCKING_PIPE, DIAG_TEST_PIPE_NAME, PIPE_IO_PENDING as TEST_PIPE_IO_PENDING};
 pub use epoch_snapshot::EpochSnapshot;
 pub use pref_gate::{
     append_gate_check, decode_pref_bytes, pref_path, try_update_pref_once, update_pref_exclusive,
@@ -18,6 +16,11 @@ pub use pref_gate::{
     TEST_APPEND_GATE_HELD, TEST_APPEND_STALL_MS,
 };
 pub use sink::{read_pref_epoch, DiagnosticsProducer, DiagnosticsSink};
+#[cfg(all(windows, feature = "diag-io-test-hooks"))]
+pub use test_hooks::{
+    BLOCKING_PIPE as TEST_BLOCKING_PIPE, DIAG_TEST_PIPE_NAME,
+    PIPE_IO_PENDING as TEST_PIPE_IO_PENDING,
+};
 pub use writer::FileWriterConfig;
 
 #[cfg(windows)]

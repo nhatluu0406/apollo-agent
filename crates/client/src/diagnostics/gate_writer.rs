@@ -10,7 +10,7 @@ use std::sync::Arc;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
-    GetFileSizeEx, SetEndOfFile, SetFilePointerEx, WriteFile, FILE_BEGIN, FILE_SHARE_READ,
+    GetFileSizeEx, SetEndOfFile, SetFilePointerEx, WriteFile, FILE_BEGIN,
 };
 use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::Win32::System::IO::CancelSynchronousIo;
@@ -26,11 +26,23 @@ use super::writer::FileWriterConfig;
 
 pub const MAX_SLOT_BYTES: i64 = 1024 * 1024;
 
+/// Win32 `ERROR_OPERATION_ABORTED` as HRESULT (`HRESULT_FROM_WIN32(995)`).
+const HRESULT_OPERATION_ABORTED: u32 = 0x8007_03E3;
+
+fn is_operation_aborted_win32(e: &windows::core::Error) -> bool {
+    matches!(e.code().0 as u32, HRESULT_OPERATION_ABORTED | 0x0000_03E3)
+}
+
+pub(crate) fn is_io_cancelled(err: &ClientError) -> bool {
+    err.code() == "diag_io_cancelled"
+}
+
 #[derive(Debug)]
 pub enum GateWriteError {
     Stopping,
     OperationAborted,
     SlotUnsafe,
+    #[allow(dead_code)]
     Io(ClientError),
 }
 
@@ -162,6 +174,7 @@ impl GatedFileWriter {
                         let _ = windows::Win32::Foundation::CloseHandle(handle);
                     }
                 }
+                Err(e) if is_io_cancelled(&e) => return Err(GateWriteError::OperationAborted),
                 Err(e) if e.code() == "log_slot_unsafe" => return Err(GateWriteError::SlotUnsafe),
                 Err(e) if e.code() == "diag_slot_missing" => {}
                 Err(_) => return Err(GateWriteError::SlotUnsafe),
@@ -194,13 +207,7 @@ impl GatedFileWriter {
         let logs_final = self.logs_final.as_ref().expect("logs").clone();
         let name = slot_name(self.config.prefix, index);
         let path = logs_final.join(&name);
-        let handle = open_or_create_slot(&path, &name, &logs_final).map_err(|e| {
-            if e.code() == "log_slot_unsafe" {
-                GateWriteError::SlotUnsafe
-            } else {
-                GateWriteError::Io(e)
-            }
-        })?;
+        let handle = open_or_create_slot(&path, &name, &logs_final).map_err(map_open_slot_err)?;
         let mut size = 0i64;
         unsafe {
             GetFileSizeEx(handle, &mut size).map_err(|e| {
@@ -254,7 +261,7 @@ fn open_existing_slot(logs_final: &Path, name: &str) -> Result<(HANDLE, i64), Cl
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
-        OPEN_EXISTING,
+        FILE_SHARE_MODE, OPEN_EXISTING,
     };
 
     let path = logs_final.join(name);
@@ -263,7 +270,7 @@ fn open_existing_slot(logs_final: &Path, name: &str) -> Result<(HANDLE, i64), Cl
         CreateFileW(
             PCWSTR(wide.as_ptr()),
             (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0,
-            FILE_SHARE_READ,
+            FILE_SHARE_MODE(0),
             None,
             OPEN_EXISTING,
             FILE_FLAG_OPEN_REPARSE_POINT,
@@ -271,7 +278,9 @@ fn open_existing_slot(logs_final: &Path, name: &str) -> Result<(HANDLE, i64), Cl
         )
     }
     .map_err(|e| {
-        if e.code().0 as u32 == 0x80070002 {
+        if is_operation_aborted_win32(&e) {
+            ClientError::api("diag_io_cancelled", "open slot")
+        } else if e.code().0 as u32 == 0x80070002 {
             ClientError::api("diag_slot_missing", "slot absent")
         } else {
             ClientError::api("log_slot_unsafe", e.to_string())
@@ -285,8 +294,7 @@ fn open_existing_slot(logs_final: &Path, name: &str) -> Result<(HANDLE, i64), Cl
     }
     let mut size = 0i64;
     unsafe {
-        GetFileSizeEx(handle, &mut size)
-            .map_err(|e| ClientError::api("diag_io", format!("{e}")))?;
+        GetFileSizeEx(handle, &mut size).map_err(|e| map_io_cancel(e, "size"))?;
     }
     Ok((handle, size))
 }
@@ -332,10 +340,20 @@ fn write_all_handle(handle: HANDLE, offset: i64, bytes: &[u8]) -> Result<(), Cli
 }
 
 fn map_io_cancel(e: windows::core::Error, op: &str) -> ClientError {
-    if e.code().0 as u32 == 0x000000DF {
+    if is_operation_aborted_win32(&e) {
         ClientError::api("diag_io_cancelled", op)
     } else {
         ClientError::api("diag_io", format!("{op}: {e}"))
+    }
+}
+
+fn map_open_slot_err(e: ClientError) -> GateWriteError {
+    if is_io_cancelled(&e) {
+        GateWriteError::OperationAborted
+    } else if e.code() == "log_slot_unsafe" {
+        GateWriteError::SlotUnsafe
+    } else {
+        GateWriteError::Io(e)
     }
 }
 
@@ -376,11 +394,7 @@ fn open_logs_directory_pin(path: &Path) -> Result<HANDLE, ClientError> {
 }
 
 fn map_write_err(err: ClientError) -> GateWriteError {
-    if err.code() == "diag_io_cancelled"
-        || err.message().contains("OPERATION_ABORTED")
-        || err.message().contains("operation was canceled")
-        || err.message().contains("aborted")
-    {
+    if is_io_cancelled(&err) {
         GateWriteError::OperationAborted
     } else {
         GateWriteError::Io(err)
@@ -390,8 +404,9 @@ fn map_write_err(err: ClientError) -> GateWriteError {
 #[cfg(feature = "diag-io-test-hooks")]
 fn write_blocking_pipe(line: &[u8], stopping: &Arc<AtomicBool>) -> Result<(), GateWriteError> {
     use super::test_hooks::{DIAG_TEST_PIPE_NAME, PIPE_IO_PENDING};
-    use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_GENERIC_WRITE, OPEN_EXISTING};
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING,
+    };
 
     if stopping.load(Ordering::SeqCst) {
         return Err(GateWriteError::Stopping);

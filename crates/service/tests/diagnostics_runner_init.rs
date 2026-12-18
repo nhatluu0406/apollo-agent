@@ -5,9 +5,9 @@
 use std::path::Path;
 
 use apollo_client::diagnostics::pref_path;
+use apollo_client::diagnostics::DiagnosticsProducer;
 use apollo_client::profile::win::create_protected_directory;
 use apollo_core::diagnostics::META_DIAG_PREF_CREATED;
-use apollo_client::diagnostics::DiagnosticsProducer;
 use apollo_service::diagnostics::{emit_provider_failure, RunnerDiagnostics};
 use apollo_service::runtime::SystemClock;
 use apollo_service::store::{migrate, StateStore};

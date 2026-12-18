@@ -26,8 +26,7 @@ impl EpochSnapshot {
     pub fn publish(&self, epoch: PrefEpoch) {
         self.on
             .store(epoch.state == PrefState::On, Ordering::Release);
-        self.generation
-            .store(epoch.generation, Ordering::Release);
+        self.generation.store(epoch.generation, Ordering::Release);
         self.updated_utc_secs
             .store(epoch.updated_utc_secs, Ordering::Release);
     }

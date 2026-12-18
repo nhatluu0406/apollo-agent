@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use apollo_core::diagnostics::{PrefDecodeError, PrefRecord, PrefState, PREF_RECORD_LEN};
+use apollo_core::diagnostics::{PrefDecodeError, PrefRecord, PrefState};
 
 use crate::error::ClientError;
 

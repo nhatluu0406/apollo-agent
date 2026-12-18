@@ -2,7 +2,7 @@
 
 #![cfg(feature = "diag-io-test-hooks")]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 pub const DIAG_TEST_PIPE_NAME: &str = r"\\.\pipe\apollo-diag-test-block";
 

@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
-use std::time::Duration;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use apollo_core::diagnostics::DiagEvent;
 
@@ -137,6 +137,7 @@ fn refresh_snapshot(snapshot: &EpochSnapshot, pref_path: &Path) {
 }
 
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 fn worker_loop(
     rx: std::sync::mpsc::Receiver<QueuedRecord>,
     pref_path: PathBuf,
@@ -178,13 +179,22 @@ fn worker_loop(
                     Ok(None) => {
                         writer.close_active_slot();
                         refresh_snapshot(&snapshot, &pref_path);
+                        if snapshot.load().allows_append() {
+                            disabled.store(false, Ordering::Relaxed);
+                        }
                     }
                     Ok(Some(Ok(()))) => {
                         snapshot.publish(epoch);
+                        disabled.store(false, Ordering::Relaxed);
                     }
                 }
             }
-            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Timeout) => {
+                refresh_snapshot(&snapshot, &pref_path);
+                if snapshot.load().allows_append() {
+                    disabled.store(false, Ordering::Relaxed);
+                }
+            }
             Err(RecvTimeoutError::Disconnected) => {
                 writer.close_active_slot();
                 return;
@@ -224,7 +234,7 @@ pub fn read_pref_epoch(path: &Path) -> Option<PrefEpoch> {
         let handle = super::pref_win::open_pref_read_gate(path).ok()?;
         let _g = HandleGuard(handle);
         let record = super::pref_win::read_pref_handle(handle).ok()?;
-        return Some(super::pref_gate::PrefEpoch::from_record(record));
+        Some(super::pref_gate::PrefEpoch::from_record(record))
     }
     #[cfg(not(windows))]
     {
