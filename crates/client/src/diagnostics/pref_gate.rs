@@ -111,6 +111,41 @@ pub fn with_append_gate<R>(
     Ok(None)
 }
 
+/// Runs `append` while On; does not match generation (bootstrap events only).
+#[cfg(windows)]
+pub fn with_append_gate_on<R>(
+    path: &Path,
+    append: impl FnOnce(PrefEpoch) -> R,
+) -> Result<Option<R>, ClientError> {
+    use crate::profile::win::HandleGuard;
+
+    let handle = match super::pref_win::open_pref_read_gate(path) {
+        Ok(h) => h,
+        Err(e) if e.code() == "diagnostics_pref_sharing" => return Ok(None),
+        Err(e) if e.code() == "diagnostics_pref_missing" => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let _guard = HandleGuard(handle);
+    stall_if_requested();
+    let record = match super::pref_win::read_pref_handle(handle) {
+        Ok(r) => r,
+        Err(_) => return Ok(None),
+    };
+    let epoch = PrefEpoch::from_record(record);
+    if !epoch.allows_append() {
+        return Ok(None);
+    }
+    Ok(Some(append(epoch)))
+}
+
+#[cfg(not(windows))]
+pub fn with_append_gate_on<R>(
+    _path: &Path,
+    _append: impl FnOnce(PrefEpoch) -> R,
+) -> Result<Option<R>, ClientError> {
+    Ok(None)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExclusiveUpdateResult {
     Confirmed(PrefEpoch),

@@ -17,7 +17,8 @@ mod imp {
 
     use crate::error::ClientError;
     use crate::profile::win::{
-        create_new_protected_file, verify_owner_and_dacl, verify_regular_file, HandleGuard,
+        create_new_protected_file, verify_link_count_one, verify_owner_and_dacl,
+        verify_regular_file, HandleGuard,
     };
 
     pub fn create_new_pref(path: &Path, bytes: &[u8; PREF_RECORD_LEN]) -> Result<(), ClientError> {
@@ -51,6 +52,7 @@ mod imp {
     pub fn read_pref_handle(handle: HANDLE) -> Result<PrefRecord, PrefDecodeError> {
         verify_regular_file(handle).map_err(|_| PrefDecodeError::Layout)?;
         verify_owner_and_dacl(handle).map_err(|_| PrefDecodeError::Layout)?;
+        verify_link_count_one(handle).map_err(|_| PrefDecodeError::Layout)?;
         let mut buf = [0u8; PREF_RECORD_LEN];
         unsafe {
             let mut read = 0u32;
@@ -87,6 +89,7 @@ mod imp {
         let _guard = HandleGuard(handle);
         verify_regular_file(_guard.0)?;
         verify_owner_and_dacl(_guard.0)?;
+        verify_link_count_one(_guard.0)?;
         let current = read_pref_handle(_guard.0)
             .map_err(|_| ClientError::api("diagnostics_pref_io", "read before update failed"))?;
         let generation = current.generation.saturating_add(1);

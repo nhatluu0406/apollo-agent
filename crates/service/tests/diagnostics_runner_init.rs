@@ -46,3 +46,21 @@ fn meta_marker_without_pref_creates_no_logs() {
     assert!(!pref_path(root).exists());
     assert!(!root.join("logs").exists());
 }
+
+#[test]
+fn provider_timeout_emits_typed_jsonl_without_canary() {
+    const CANARY: &str = "Bearer sk-synthetic-canary-token";
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let store = store_for(root);
+    let diag = RunnerDiagnostics::initialize(root, &store);
+    diag.sink().expect("sink");
+    apollo_service::diagnostics::note_provider_failure("provider_timeout");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    drop(diag);
+    let body = std::fs::read_to_string(root.join("logs").join("runner.0.jsonl")).expect("log");
+    assert!(body.contains("provider_failure"));
+    assert!(body.contains("provider_timeout"));
+    assert!(!body.contains(CANARY));
+    assert!(!body.contains("sk-synthetic"));
+}

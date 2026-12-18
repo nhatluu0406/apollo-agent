@@ -294,6 +294,19 @@ pub mod win {
         }
     }
 
+    pub fn verify_link_count_one(handle: HANDLE) -> Result<(), ClientError> {
+        unsafe {
+            let mut info =
+                windows::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION::default();
+            windows::Win32::Storage::FileSystem::GetFileInformationByHandle(handle, &mut info)
+                .map_err(|e| ClientError::api("log_slot_unsafe", format!("file info: {e}")))?;
+            if info.nNumberOfLinks != 1 {
+                return Err(ClientError::api("log_slot_unsafe", "link count not one"));
+            }
+            Ok(())
+        }
+    }
+
     pub fn verify_owner_and_dacl(handle: HANDLE) -> Result<(), ClientError> {
         unsafe {
             let mut owner = PSID(std::ptr::null_mut());

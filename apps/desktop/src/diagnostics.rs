@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use apollo_client::diagnostics::{
-    open_validated_logs_dir, read_pref_epoch, DiagnosticsSink, FileWriterConfig,
-};
+use apollo_client::diagnostics::{DiagnosticsSink, FileWriterConfig};
+use apollo_core::diagnostics::{DiagComponent, DiagEvent, DiagEventName, DiagFields};
+use chrono::Utc;
 
 pub struct DesktopDiagnostics {
     sink: Option<DiagnosticsSink>,
@@ -12,21 +12,33 @@ pub struct DesktopDiagnostics {
 
 impl DesktopDiagnostics {
     pub fn start(root: &Path) -> Self {
-        let Ok(logs) = open_validated_logs_dir(root) else {
-            return Self { sink: None };
-        };
         let sink = DiagnosticsSink::start(
             root.to_path_buf(),
-            logs,
             FileWriterConfig {
                 prefix: "desktop",
                 slots: 2,
             },
+            false,
         );
-        if sink.is_some() {
-            let _epoch = read_pref_epoch(&apollo_client::diagnostics::pref_path(root));
-        }
         Self { sink }
+    }
+
+    pub fn emit_attach(&self, attach_gen: u64) {
+        let Some(sink) = self.sink.as_ref() else {
+            return;
+        };
+        let event = DiagEvent {
+            v: DiagEvent::SCHEMA_V,
+            ts: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            c: DiagComponent::Desktop,
+            ev: DiagEventName::Attach,
+            fields: DiagFields {
+                pid: Some(std::process::id()),
+                attach_gen: u32::try_from(attach_gen).ok(),
+                ..Default::default()
+            },
+        };
+        sink.try_emit_worker_fence(&event);
     }
 }
 

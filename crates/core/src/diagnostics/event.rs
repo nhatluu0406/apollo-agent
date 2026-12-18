@@ -92,3 +92,28 @@ impl DiagEvent {
         Ok(line)
     }
 }
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::*;
+
+    #[test]
+    fn encoded_line_has_no_free_text_secret_field() {
+        let event = DiagEvent {
+            v: DiagEvent::SCHEMA_V,
+            ts: "2026-01-01T00:00:00.000Z".into(),
+            c: DiagComponent::Runner,
+            ev: DiagEventName::ProviderFailure,
+            fields: DiagFields {
+                code: Some("provider_timeout"),
+                provider: Some("openai"),
+                ..Default::default()
+            },
+        };
+        let line = String::from_utf8(event.encode_line().unwrap()).unwrap();
+        assert!(!line.contains("Bearer"));
+        assert!(!line.contains("sk-"));
+        assert!(line.contains("provider_timeout"));
+        assert!(!line.contains("prompt"));
+    }
+}

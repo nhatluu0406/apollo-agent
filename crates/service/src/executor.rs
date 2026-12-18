@@ -405,6 +405,7 @@ fn execute_one_run(
                         return;
                     }
                     Err(err) => {
+                        crate::diagnostics::note_provider_failure(err.outcome_reason());
                         let _ = store.settle_run_terminal(
                             run_id,
                             RunState::Failed,

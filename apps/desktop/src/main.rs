@@ -70,6 +70,7 @@ fn run(data_dir: Option<PathBuf>) -> Result<i32, apollo_desktop::LaunchError> {
         .generation
         .take()
         .ok_or_else(|| LaunchError::typed("internal_error", "attached without a runner"))?;
+    profile.emit_diag_attach(generation.g);
     let bridge = Bridge::new(generation)
         .with_launch(
             launched.runner_owned_by_desktop,

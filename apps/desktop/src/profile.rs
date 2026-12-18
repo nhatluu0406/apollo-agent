@@ -57,6 +57,10 @@ impl DesktopProfile {
     pub fn user_data_folder(&self) -> &Path {
         &self.user_data_folder
     }
+
+    pub fn emit_diag_attach(&self, attach_gen: u64) {
+        self._diagnostics.emit_attach(attach_gen);
+    }
 }
 
 /// Refuse a second Desktop before it attaches or starts a runner. The window that holds the lock may

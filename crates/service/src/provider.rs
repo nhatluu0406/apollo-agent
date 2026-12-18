@@ -178,6 +178,7 @@ impl OpenAiResponsesAdapter {
                             category = err.diagnostic_category(),
                             "provider transport or status failure"
                         );
+                        crate::diagnostics::note_provider_failure(err.outcome_reason());
                         return Err(err);
                     }
                     Err(_) => {
@@ -189,6 +190,7 @@ impl OpenAiResponsesAdapter {
                             category = "timeout",
                             "provider request timed out"
                         );
+                        crate::diagnostics::note_provider_failure("provider_timeout");
                         return Err(ProviderError::Timeout);
                     }
                 }
