@@ -2,9 +2,7 @@
 
 use std::path::Path;
 
-use apollo_client::diagnostics::{
-    ensure_logs_dir, read_pref_epoch, DiagnosticsSink, FileWriterConfig,
-};
+use apollo_client::diagnostics::{read_pref_epoch, DiagnosticsSink, FileWriterConfig};
 
 pub struct DesktopDiagnostics {
     sink: Option<DiagnosticsSink>,
