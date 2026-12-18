@@ -99,12 +99,19 @@ impl ForegroundServe {
         if endpoint.exists() {
             std::fs::remove_file(&endpoint).unwrap();
         }
-        let child = Command::new(env!("CARGO_BIN_EXE_apollo"))
-            .args(["serve", "--data-dir"])
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_apollo"));
+        cmd.args(["serve", "--data-dir"])
             .arg(root)
+            .env_clear()
             .env("APOLLO_CODEX_CLI_EXECUTABLE", exe)
             .env(FIXTURE_PIN_ENV, sha256_hex(&std::fs::read(exe).unwrap()))
-            .env("CODEX_HOME", codex_home)
+            .env("CODEX_HOME", codex_home);
+        for key in ALLOWED_ENV_KEYS {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        let child = cmd
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

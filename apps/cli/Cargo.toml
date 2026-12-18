@@ -22,6 +22,10 @@ uuid = { workspace = true }
 # Developer-only: enables TLS replay overrides for offline smoke orchestration.
 qualification-fixture = ["apollo-service/qualification-fixture"]
 
+[[test]]
+name = "codex_cli_headless"
+required-features = ["qualification-fixture"]
+
 [dev-dependencies]
 apollo-service = { path = "../../crates/service", features = ["qualification-fixture"] }
 openai-smoke-setup = { path = "../../scripts/openai-smoke-setup" }

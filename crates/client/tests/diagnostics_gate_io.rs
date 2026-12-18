@@ -2,8 +2,10 @@
 
 #![cfg(all(windows, feature = "diag-io-test-hooks"))]
 
+use std::ffi::OsStr;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -11,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use apollo_client::diagnostics::{
     create_new_pref, pref_path, read_pref_epoch, try_update_pref_once, DiagnosticsProducer,
-    DiagnosticsSink, ExclusiveUpdateResult, FileWriterConfig, DIAG_TEST_PIPE_NAME, MAX_SLOT_BYTES,
-    TEST_APPEND_GATE_HELD, TEST_APPEND_STALL_MS, TEST_BLOCKING_PIPE, TEST_PIPE_IO_PENDING,
+    DiagnosticsSink, ExclusiveUpdateResult, FileWriterConfig, PrefEpoch, DIAG_TEST_PIPE_NAME,
+    MAX_SLOT_BYTES, TEST_APPEND_GATE_HELD, TEST_APPEND_STALL_MS, TEST_BLOCKING_PIPE,
+    TEST_PIPE_IO_PENDING,
 };
 use apollo_client::profile::win::{create_new_protected_file, create_protected_directory};
 use apollo_core::diagnostics::{
@@ -62,6 +65,125 @@ fn start_pipe_server(ready: Arc<AtomicBool>) -> thread::JoinHandle<()> {
             let _ = CloseHandle(handle);
         }
     })
+}
+
+fn junction(link: &Path, target: &Path) {
+    if link.exists() {
+        if link.is_dir() {
+            std::fs::remove_dir(link).unwrap();
+        } else {
+            std::fs::remove_file(link).unwrap();
+        }
+    }
+    let system_root = std::env::var_os("SystemRoot").expect("SystemRoot");
+    let status = Command::new(Path::new(&system_root).join(r"System32\cmd.exe"))
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("mklink /J");
+    assert!(
+        status.success(),
+        "junction {} -> {}",
+        link.display(),
+        target.display()
+    );
+}
+
+fn try_directory_symlink(link: &Path, target: &Path) -> Result<(), &'static str> {
+    if link.exists() {
+        if link.is_dir() {
+            std::fs::remove_dir(link).unwrap();
+        } else {
+            std::fs::remove_file(link).unwrap();
+        }
+    }
+    let system_root = std::env::var_os("SystemRoot").expect("SystemRoot");
+    let status = Command::new(Path::new(&system_root).join(r"System32\cmd.exe"))
+        .args(["/d", "/c", "mklink", "/D"])
+        .arg(link)
+        .arg(target)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("mklink /D");
+    if status.success() {
+        Ok(())
+    } else {
+        Err("directory_symlink_unavailable")
+    }
+}
+
+fn try_file_symlink(link: &Path, target: &Path) -> Result<(), &'static str> {
+    if link.exists() {
+        std::fs::remove_file(link).unwrap();
+    }
+    let system_root = std::env::var_os("SystemRoot").expect("SystemRoot");
+    let status = Command::new(Path::new(&system_root).join(r"System32\cmd.exe"))
+        .args(["/d", "/c", "mklink"])
+        .arg(link)
+        .arg(target)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("mklink file");
+    if status.success() {
+        Ok(())
+    } else {
+        Err("file_symlink_unavailable")
+    }
+}
+
+fn write_sentinel(dir: &Path) -> (PathBuf, Vec<u8>) {
+    let path = dir.join("sentinel.dat");
+    let bytes = b"sentinel-bytes-untrusted".to_vec();
+    std::fs::write(&path, &bytes).unwrap();
+    (path, bytes)
+}
+
+fn emit_probe(producer: &DiagnosticsProducer, epoch: PrefEpoch) {
+    producer.try_emit_with_epoch(
+        epoch,
+        &DiagEvent {
+            v: DiagEvent::SCHEMA_V,
+            ts: "2026-01-01T00:00:00.000Z".into(),
+            c: DiagComponent::Runner,
+            ev: DiagEventName::RunnerStart,
+            fields: DiagFields::default(),
+        },
+    );
+    thread::sleep(Duration::from_millis(400));
+}
+
+fn total_jsonl_bytes(logs: &Path) -> u64 {
+    if !logs.is_dir() {
+        return 0;
+    }
+    std::fs::read_dir(logs)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("jsonl"))
+        .map(|p| p.metadata().map(|m| m.len()).unwrap_or(0))
+        .sum()
+}
+
+fn assert_all_slots_within_cap(logs: &Path) {
+    if !logs.is_dir() {
+        return;
+    }
+    for entry in std::fs::read_dir(logs).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+            assert!(
+                path.metadata().unwrap().len() <= MAX_SLOT_BYTES as u64,
+                "cap: {}",
+                path.display()
+            );
+        }
+    }
 }
 
 fn wait_until(timeout: Duration, mut f: impl FnMut() -> bool) -> bool {
@@ -341,4 +463,298 @@ fn t3_slot_directory_rejected_and_sentinel_unchanged() {
     thread::sleep(Duration::from_millis(300));
     drop(sink);
     assert_eq!(std::fs::read(&sentinel).unwrap(), before);
+}
+
+#[test]
+fn t3_logs_junction_to_sentinel_dir_unchanged() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    stage_on(root);
+    let outside = root.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let (sentinel, before) = write_sentinel(&outside);
+    let logs = root.join("logs");
+    junction(&logs, &outside);
+    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
+    let (sink, producer) = DiagnosticsSink::start(
+        root.to_path_buf(),
+        FileWriterConfig {
+            prefix: "runner",
+            slots: 4,
+        },
+        true,
+        epoch,
+    )
+    .expect("sink");
+    emit_probe(&producer, epoch);
+    drop(sink);
+    assert_eq!(std::fs::read(&sentinel).unwrap(), before);
+}
+
+#[test]
+fn t3_logs_directory_symlink_or_skip() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    stage_on(root);
+    let outside = root.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let (sentinel, before) = write_sentinel(&outside);
+    let logs = root.join("logs");
+    match try_directory_symlink(&logs, &outside) {
+        Ok(()) => {}
+        Err(reason) => {
+            eprintln!("skip: {reason}");
+            return;
+        }
+    }
+    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
+    let (sink, producer) = DiagnosticsSink::start(
+        root.to_path_buf(),
+        FileWriterConfig {
+            prefix: "runner",
+            slots: 4,
+        },
+        true,
+        epoch,
+    )
+    .expect("sink");
+    emit_probe(&producer, epoch);
+    drop(sink);
+    assert_eq!(std::fs::read(&sentinel).unwrap(), before);
+}
+
+#[test]
+fn t3_slot_hardlink_and_symlink_sentinel_unchanged() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    stage_on(root);
+    create_protected_directory(&root.join("logs")).expect("logs");
+    let vault = root.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let (sentinel, before) = write_sentinel(&vault);
+    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
+
+    let hard_slot = root.join("logs").join("runner.0.jsonl");
+    std::fs::hard_link(&sentinel, &hard_slot).unwrap();
+    let (sink, producer) = DiagnosticsSink::start(
+        root.to_path_buf(),
+        FileWriterConfig {
+            prefix: "runner",
+            slots: 4,
+        },
+        true,
+        epoch,
+    )
+    .expect("sink");
+    emit_probe(&producer, epoch);
+    drop(sink);
+    assert_eq!(std::fs::read(&sentinel).unwrap(), before);
+
+    std::fs::remove_file(&hard_slot).ok();
+    match try_file_symlink(&hard_slot, &sentinel) {
+        Ok(()) => {}
+        Err(reason) => {
+            eprintln!("skip file symlink: {reason}");
+            return;
+        }
+    }
+    let epoch2 = read_pref_epoch(&pref_path(root)).unwrap();
+    let (sink2, producer2) = DiagnosticsSink::start(
+        root.to_path_buf(),
+        FileWriterConfig {
+            prefix: "runner",
+            slots: 4,
+        },
+        true,
+        epoch2,
+    )
+    .expect("sink2");
+    emit_probe(&producer2, epoch2);
+    drop(sink2);
+    assert_eq!(std::fs::read(&sentinel).unwrap(), before);
+}
+
+#[test]
+fn t3_slot_everyone_ace_rejected_and_sentinel_unchanged() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    stage_on(root);
+    create_protected_directory(&root.join("logs")).expect("logs");
+    let (sentinel, before) = write_sentinel(root);
+    let slot = root.join("logs").join("runner.0.jsonl");
+    create_new_protected_file(&slot).unwrap();
+    let system_root = std::env::var_os("SystemRoot").expect("SystemRoot");
+    let status = Command::new(Path::new(&system_root).join(r"System32\icacls.exe"))
+        .args([
+            &*slot.as_os_str(),
+            OsStr::new("/grant"),
+            OsStr::new("Everyone:R"),
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("icacls");
+    if !status.success() {
+        eprintln!("skip: icacls Everyone grant unavailable");
+        return;
+    }
+    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
+    let (sink, producer) = DiagnosticsSink::start(
+        root.to_path_buf(),
+        FileWriterConfig {
+            prefix: "runner",
+            slots: 4,
+        },
+        true,
+        epoch,
+    )
+    .expect("sink");
+    emit_probe(&producer, epoch);
+    drop(sink);
+    assert_eq!(std::fs::read(&sentinel).unwrap(), before);
+}
+
+#[test]
+fn t3_pref_hardlink_blocks_exclusive_update() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    stage_on(root);
+    let vault = root.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let (sentinel, before) = write_sentinel(&vault);
+    let pref = pref_path(root);
+    let epoch = read_pref_epoch(&pref).unwrap();
+    let shadow = vault.join("shadow.pref");
+    std::fs::copy(&pref, &shadow).unwrap();
+    std::fs::remove_file(&pref).unwrap();
+    std::fs::hard_link(&shadow, &pref).unwrap();
+    let off = PrefRecord {
+        state: PrefState::Off,
+        writer: PrefWriter::Desktop,
+        updated_utc_secs: epoch.updated_utc_secs + 1,
+        generation: epoch.generation,
+    };
+    assert!(matches!(
+        try_update_pref_once(&pref, off, epoch.updated_utc_secs + 1),
+        ExclusiveUpdateResult::SharingExhausted | ExclusiveUpdateResult::IoFailed
+    ));
+    assert_eq!(std::fs::read(&sentinel).unwrap(), before);
+}
+
+#[test]
+fn t3_create_collision_opens_existing_slot_without_truncate() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    stage_on(root);
+    create_protected_directory(&root.join("logs")).expect("logs");
+    let slot = root.join("logs").join("runner.0.jsonl");
+    let marker = b"preexisting-slot-marker";
+    {
+        let mut f = create_new_protected_file(&slot).unwrap();
+        f.write_all(marker).unwrap();
+    }
+    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
+    let (sink, producer) = DiagnosticsSink::start(
+        root.to_path_buf(),
+        FileWriterConfig {
+            prefix: "runner",
+            slots: 4,
+        },
+        true,
+        epoch,
+    )
+    .expect("sink");
+    emit_probe(&producer, epoch);
+    drop(sink);
+    let body = std::fs::read(&slot).unwrap();
+    assert!(
+        body.starts_with(marker),
+        "collision must not truncate existing slot"
+    );
+}
+
+#[test]
+fn t5_rotation_writer_caps_across_restart_and_interrupted_append() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    create_protected_directory(root).expect("root");
+    create_protected_directory(&root.join("logs")).expect("logs");
+    let bytes = PrefRecord::encode_on_runner_init(1);
+    create_new_pref(&pref_path(root), &bytes).expect("pref");
+    let oversize_path = root.join("logs").join("runner.2.jsonl");
+    {
+        let mut f = create_new_protected_file(&oversize_path).unwrap();
+        f.write_all(&vec![b'z'; (MAX_SLOT_BYTES as usize) + 400])
+            .unwrap();
+    }
+    let mut epoch = read_pref_epoch(&pref_path(root)).unwrap();
+    let large_line = {
+        let mut ev = DiagEvent {
+            v: DiagEvent::SCHEMA_V,
+            ts: "2026-01-01T00:00:00.000Z".into(),
+            c: DiagComponent::Runner,
+            ev: DiagEventName::RunnerStart,
+            fields: DiagFields {
+                count: Some(1),
+                ..Default::default()
+            },
+        };
+        ev.encode_line().unwrap()
+    };
+
+    for cycle in 0..3 {
+        let (sink, producer) = DiagnosticsSink::start(
+            root.to_path_buf(),
+            FileWriterConfig {
+                prefix: "runner",
+                slots: 4,
+            },
+            true,
+            epoch,
+        )
+        .expect("sink");
+        for n in 0..6 {
+            producer.try_emit_with_epoch(
+                epoch,
+                &DiagEvent {
+                    v: DiagEvent::SCHEMA_V,
+                    ts: format!("2026-01-01T00:00:{n:02}.000Z"),
+                    c: DiagComponent::Runner,
+                    ev: DiagEventName::RunTransition,
+                    fields: DiagFields {
+                        count: Some(n),
+                        ..Default::default()
+                    },
+                },
+            );
+        }
+        if cycle == 1 {
+            TEST_APPEND_STALL_MS.store(2_000, Ordering::SeqCst);
+            producer.try_emit_with_epoch(
+                epoch,
+                &DiagEvent {
+                    v: DiagEvent::SCHEMA_V,
+                    ts: "2026-01-01T00:00:10.000Z".into(),
+                    c: DiagComponent::Runner,
+                    ev: DiagEventName::SinkDropped,
+                    fields: DiagFields::default(),
+                },
+            );
+            thread::sleep(Duration::from_millis(300));
+            TEST_APPEND_STALL_MS.store(0, Ordering::SeqCst);
+        }
+        thread::sleep(Duration::from_millis(600));
+        drop(sink);
+        epoch = read_pref_epoch(&pref_path(root)).unwrap();
+        assert_all_slots_within_cap(&root.join("logs"));
+        assert!(
+            total_jsonl_bytes(&root.join("logs")) <= 4 * MAX_SLOT_BYTES as u64,
+            "runner total cap"
+        );
+        let _ = large_line;
+    }
+    assert!(
+        std::fs::metadata(&oversize_path).unwrap().len() <= MAX_SLOT_BYTES as u64,
+        "inactive oversized slot repaired on rotation"
+    );
 }
