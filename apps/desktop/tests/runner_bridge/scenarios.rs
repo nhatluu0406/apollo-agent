@@ -265,11 +265,11 @@ fn shutdowns(fixture: &ApiFixture) -> usize {
     posts.filter(|post| post.target == target).count()
 }
 
-/// Contract 3.3 against fixture runners whose process is this test: unanswered requests are never
-/// sent again, a newer instance is attached and not stopped, and Start waits for the process.
+// Contract 3.3 against fixture runners whose process is this test: unanswered requests are never
+// sent again, a newer instance is attached and not stopped, and Start waits for the process.
 
-/// Lost shutdown with discovery removed while the fixture process is still alive: no stopped outcome
-/// and no Start, including after reconnect.
+// Lost shutdown with discovery removed while the fixture process is still alive: no stopped outcome
+// and no Start, including after reconnect.
 
 fn status_major_mismatch(fixture: &ApiFixture) -> Reply {
     Reply::Json(
@@ -377,7 +377,9 @@ fn resolve_honors_stop_deadline(dir: &Path) {
             "no profile observation after deadline: {seen:?}"
         );
         assert_eq!(
-            seen.iter().filter(|target| target.as_str() == "POST /v1/service/shutdown").count(),
+            seen.iter()
+                .filter(|target| target.as_str() == "POST /v1/service/shutdown")
+                .count(),
             1,
             "single shutdown POST: {seen:?}"
         );
