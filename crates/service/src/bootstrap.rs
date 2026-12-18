@@ -37,8 +37,8 @@ pub struct RunningService {
     pub work_notify: Arc<Notify>,
     pub store: StateStore,
     // Dropped after the serve task finishes and store drops so SQLite closes and the profile lock releases last.
-    _session: ProfileSession,
     _runner_diagnostics: crate::diagnostics::RunnerDiagnostics,
+    _session: ProfileSession,
     pub data_root: std::path::PathBuf,
     pub profile_id: Uuid,
     pub instance_id: Uuid,
@@ -76,6 +76,7 @@ impl RunningService {
             .await
             .context("join sqlite close task")?;
         drop(self.store);
+        drop(self._runner_diagnostics);
         drop(self._session);
         result
     }
@@ -278,8 +279,8 @@ pub async fn start_service_with_metrics(
         executor_join: Some(executor_join),
         work_notify,
         store,
-        _session: session,
         _runner_diagnostics: runner_diagnostics,
+        _session: session,
         data_root: stored_root,
         profile_id,
         instance_id,

@@ -12,10 +12,10 @@ pub struct DesktopDiagnostics {
 
 impl DesktopDiagnostics {
     pub fn start(root: &Path) -> Self {
-        let logs = match ensure_logs_dir(root) {
-            Ok(dir) if dir.exists() => dir,
-            _ => return Self { sink: None },
-        };
+        let logs = root.join("logs");
+        if !logs.is_dir() {
+            return Self { sink: None };
+        }
         let sink = DiagnosticsSink::start(
             root.to_path_buf(),
             logs,

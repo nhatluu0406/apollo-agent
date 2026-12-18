@@ -23,8 +23,10 @@ pub struct RunnerDiagnostics {
 
 impl RunnerDiagnostics {
     pub fn initialize(data_root: &Path, store: &StateStore) -> Self {
-        let pref_ok = initialize_pref_file(data_root, store).is_ok();
-        if !pref_ok {
+        if !initialize_pref_file(data_root, store) {
+            return Self { sink: None };
+        }
+        if !pref_path(data_root).exists() {
             return Self { sink: None };
         }
         let Ok(logs) = ensure_logs_dir(data_root) else {
@@ -59,36 +61,43 @@ impl Drop for RunnerDiagnostics {
     }
 }
 
-fn initialize_pref_file(data_root: &Path, store: &StateStore) -> Result<()> {
+fn initialize_pref_file(data_root: &Path, store: &StateStore) -> bool {
     let path = pref_path(data_root);
-    let reserved = store.with_connection(|conn| {
-        let exists: bool = conn
-            .prepare("SELECT 1 FROM meta WHERE key = ?1 LIMIT 1")?
-            .exists(rusqlite::params![META_DIAG_PREF_CREATED])
-            .context("meta lookup")?;
-        Ok(exists)
-    })?;
+    let reserved = store
+        .with_connection(|conn| {
+            let exists: bool = conn
+                .prepare("SELECT 1 FROM meta WHERE key = ?1 LIMIT 1")?
+                .exists(rusqlite::params![META_DIAG_PREF_CREATED])
+                .context("meta lookup")?;
+            Ok(exists)
+        })
+        .unwrap_or(false);
     if path.exists() {
         if !reserved {
-            reserve_meta(store)?;
+            let _ = reserve_meta(store);
         }
-        return Ok(());
+        return true;
     }
     if reserved {
-        return Ok(());
+        return false;
     }
-    reserve_meta(store)?;
+    if reserve_meta(store).is_err() {
+        return false;
+    }
     #[cfg(windows)]
     {
         let secs = utc_secs();
         let bytes = PrefRecord::encode(PrefState::On, PrefWriter::RunnerInit, secs);
-        create_new_pref(&path, &bytes).context("create diagnostics.pref")?;
+        if create_new_pref(&path, &bytes).is_err() {
+            return false;
+        }
     }
     #[cfg(not(windows))]
     {
         let _ = path;
+        return false;
     }
-    Ok(())
+    true
 }
 
 fn reserve_meta(store: &StateStore) -> Result<()> {

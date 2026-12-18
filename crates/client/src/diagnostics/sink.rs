@@ -86,14 +86,8 @@ fn worker_loop(
         disabled.store(true, Ordering::Relaxed);
         return;
     };
-    let deadline = Instant::now() + SHUTDOWN_DRAIN;
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            while rx.try_recv().is_ok() {}
-            return;
-        }
-        match rx.recv_timeout(remaining) {
+        match rx.recv() {
             Ok(record) => {
                 if disabled.load(Ordering::Relaxed) {
                     continue;
@@ -115,10 +109,25 @@ fn worker_loop(
                     disabled.store(true, Ordering::Relaxed);
                 }
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                while rx.try_recv().is_ok() {}
-                return;
+            Err(_) => {
+                let deadline = Instant::now() + SHUTDOWN_DRAIN;
+                loop {
+                    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                        Ok(record) => {
+                            if disabled.load(Ordering::Relaxed) {
+                                continue;
+                            }
+                            let _ = with_append_gate(&pref_path, record.epoch, || {
+                                files.append_line(&record.line)
+                            });
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            while rx.try_recv().is_ok() {}
+                            return;
+                        }
+                    }
+                }
             }
         }
     }
