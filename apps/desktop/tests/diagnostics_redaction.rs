@@ -4,7 +4,10 @@
 
 mod common;
 
-use common::prepare_profile;
+use std::time::{Duration, Instant};
+
+use apollo_service::bootstrap::start_service;
+use common::shutdown_service;
 
 const CANARY: &str = "sk-synthetic-canary-token";
 
@@ -12,12 +15,23 @@ const CANARY: &str = "sk-synthetic-canary-token";
 async fn desktop_attach_omits_profile_path_canary() {
     let dir = common::TestDir::new();
     let root = dir.path().join(format!("profile-{CANARY}"));
-    prepare_profile(&root).await;
+    let service = start_service(&root).await.expect("runner");
+    let logs = root.join("logs");
+    let started = Instant::now();
+    while !logs.is_dir() {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "runner did not create logs while live"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    shutdown_service(service).await;
+    assert!(logs.is_dir(), "logs disappeared after runner exit");
     let profile = apollo_desktop::DesktopProfile::acquire(&root).expect("acquire");
     profile.emit_diag_attach(7);
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(500));
     drop(profile);
-    let log = root.join("logs").join("desktop.0.jsonl");
+    let log = logs.join("desktop.0.jsonl");
     let body = std::fs::read_to_string(&log).expect("desktop jsonl");
     assert!(body.contains("\"ev\":\"attach\""), "{body}");
     assert!(body.contains("\"attach_gen\":7"), "{body}");

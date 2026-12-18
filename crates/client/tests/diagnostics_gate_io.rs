@@ -12,10 +12,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use apollo_client::diagnostics::{
-    create_new_pref, pref_path, read_pref_epoch, try_update_pref_once, DiagnosticsProducer,
-    DiagnosticsSink, ExclusiveUpdateResult, FileWriterConfig, PrefEpoch, DIAG_TEST_PIPE_NAME,
-    MAX_SLOT_BYTES, SLOT_RACE_SENTINEL, TEST_APPEND_GATE_HELD, TEST_APPEND_STALL_MS,
-    TEST_BLOCKING_PIPE, TEST_PIPE_IO_PENDING,
+    append_gate_check, create_new_pref, pref_path, read_pref_epoch, try_update_pref_once,
+    DiagnosticsProducer, DiagnosticsSink, ExclusiveUpdateResult, FileWriterConfig, GateOutcome,
+    PrefEpoch, DIAG_TEST_PIPE_NAME, MAX_SLOT_BYTES, PREF_READBACK_MISMATCH, SLOT_RACE_SENTINEL,
+    TEST_APPEND_GATE_HELD, TEST_APPEND_STALL_MS, TEST_BLOCKING_PIPE, TEST_PIPE_IO_PENDING,
 };
 use apollo_client::profile::win::{create_new_protected_file, create_protected_directory};
 use apollo_core::diagnostics::{
@@ -23,7 +23,7 @@ use apollo_core::diagnostics::{
 };
 use tempfile::TempDir;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -38,7 +38,6 @@ fn stage_on(root: &Path) -> PrefRecord {
 
 fn start_pipe_server(ready: Arc<AtomicBool>) -> thread::JoinHandle<()> {
     thread::spawn(move || {
-        use std::os::windows::ffi::OsStrExt;
         let wide: Vec<u16> = DIAG_TEST_PIPE_NAME.encode_utf16().chain([0]).collect();
         let handle = unsafe {
             CreateNamedPipeW(
@@ -143,6 +142,32 @@ fn write_sentinel(dir: &Path) -> (PathBuf, Vec<u8>) {
     (path, bytes)
 }
 
+fn jsonl_names(logs: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(logs)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".jsonl"))
+        .collect();
+    names.sort();
+    names
+}
+
+fn assert_no_writer_files(logs: &Path) {
+    for entry in std::fs::read_dir(logs).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let meta = path.symlink_metadata().unwrap();
+        assert!(
+            meta.is_dir() || meta.len() == 0,
+            "writer output at {}",
+            path.display()
+        );
+    }
+}
+
 fn assert_no_jsonl(dir: &Path) {
     let found = std::fs::read_dir(dir)
         .unwrap()
@@ -215,7 +240,7 @@ fn t1_pipe_stall_off_unconfirmed_and_shutdown_while_pending() {
         .load(Ordering::SeqCst)));
 
     let epoch = read_pref_epoch(&pref_path(dir.path())).unwrap();
-    let (mut sink, producer) = DiagnosticsSink::start(
+    let (sink, producer) = DiagnosticsSink::start(
         dir.path().to_path_buf(),
         FileWriterConfig {
             prefix: "runner",
@@ -443,9 +468,6 @@ fn t5_oversized_slot_untouched_under_off() {
 fn t3_slot_directory_rejected_and_sentinel_unchanged() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
-    let sentinel = dir.path().join("sentinel.dat");
-    std::fs::write(&sentinel, b"sentinel-bytes").unwrap();
-    let before = std::fs::read(&sentinel).unwrap();
     stage_on(root);
     create_protected_directory(&root.join("logs")).expect("logs");
     create_protected_directory(&root.join("logs").join("runner.0.jsonl")).expect("bad slot");
@@ -470,7 +492,13 @@ fn t3_slot_directory_rejected_and_sentinel_unchanged() {
     producer.try_emit_with_epoch(epoch, &event);
     thread::sleep(Duration::from_millis(300));
     drop(sink);
-    assert_eq!(std::fs::read(&sentinel).unwrap(), before);
+    let slot = root.join("logs").join("runner.0.jsonl");
+    assert!(slot.is_dir(), "directory slot changed type");
+    assert!(
+        std::fs::read_dir(&slot).unwrap().next().is_none(),
+        "directory slot gained entries"
+    );
+    assert_no_writer_files(&root.join("logs"));
 }
 
 #[test]
@@ -558,6 +586,7 @@ fn t3_slot_hardlink_and_symlink_sentinel_unchanged() {
     .expect("sink");
     emit_probe(&producer, epoch);
     drop(sink);
+    assert_eq!(std::fs::read(&hard_slot).unwrap(), before);
     assert_eq!(std::fs::read(&sentinel).unwrap(), before);
 
     std::fs::remove_file(&hard_slot).ok();
@@ -590,13 +619,12 @@ fn t3_slot_everyone_ace_rejected_and_sentinel_unchanged() {
     let root = dir.path();
     stage_on(root);
     create_protected_directory(&root.join("logs")).expect("logs");
-    let (sentinel, before) = write_sentinel(root);
     let slot = root.join("logs").join("runner.0.jsonl");
     create_new_protected_file(&slot).unwrap();
     let system_root = std::env::var_os("SystemRoot").expect("SystemRoot");
     let status = Command::new(Path::new(&system_root).join(r"System32\icacls.exe"))
         .args([
-            &*slot.as_os_str(),
+            slot.as_os_str(),
             OsStr::new("/grant"),
             OsStr::new("Everyone:R"),
         ])
@@ -619,9 +647,14 @@ fn t3_slot_everyone_ace_rejected_and_sentinel_unchanged() {
         epoch,
     )
     .expect("sink");
+    let before_slot = std::fs::read(&slot).unwrap();
     emit_probe(&producer, epoch);
     drop(sink);
-    assert_eq!(std::fs::read(&sentinel).unwrap(), before);
+    assert_eq!(std::fs::read(&slot).unwrap(), before_slot);
+    assert_eq!(
+        jsonl_names(&root.join("logs")),
+        vec!["runner.0.jsonl".to_string()]
+    );
 }
 
 #[test]
@@ -631,7 +664,6 @@ fn t3_pref_hardlink_blocks_exclusive_update() {
     stage_on(root);
     let vault = root.join("vault");
     std::fs::create_dir_all(&vault).unwrap();
-    let (sentinel, before) = write_sentinel(&vault);
     let pref = pref_path(root);
     let epoch = read_pref_epoch(&pref).unwrap();
     let shadow = vault.join("shadow.pref");
@@ -644,11 +676,20 @@ fn t3_pref_hardlink_blocks_exclusive_update() {
         updated_utc_secs: epoch.updated_utc_secs + 1,
         generation: epoch.generation,
     };
+    let before_pref = std::fs::read(&shadow).unwrap();
     assert!(matches!(
         try_update_pref_once(&pref, off, epoch.updated_utc_secs + 1),
         ExclusiveUpdateResult::SharingExhausted | ExclusiveUpdateResult::IoFailed
     ));
-    assert_eq!(std::fs::read(&sentinel).unwrap(), before);
+    assert_eq!(std::fs::read(&shadow).unwrap(), before_pref);
+    assert_eq!(std::fs::read(&pref).unwrap(), before_pref);
+    assert!(
+        !matches!(
+            append_gate_check(&pref).unwrap(),
+            GateOutcome::Append { .. }
+        ),
+        "append gate accepted a hard-linked preference"
+    );
 }
 
 #[test]
@@ -897,4 +938,24 @@ fn run_writer_rotation(prefix: &'static str, slots: u32, may_create_logs: bool) 
 fn t5_runner_and_desktop_rotate_across_restart_and_interrupted_append() {
     run_writer_rotation("runner", 4, true);
     run_writer_rotation("desktop", 2, false);
+}
+
+#[test]
+fn pref_readback_mismatch_is_not_confirmed() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    stage_on(root);
+    PREF_READBACK_MISMATCH.store(true, Ordering::SeqCst);
+    let pref = pref_path(root);
+    let epoch = read_pref_epoch(&pref).unwrap();
+    let off = PrefRecord {
+        state: PrefState::Off,
+        writer: PrefWriter::Desktop,
+        updated_utc_secs: epoch.updated_utc_secs + 1,
+        generation: epoch.generation,
+    };
+    assert!(matches!(
+        try_update_pref_once(&pref, off, epoch.updated_utc_secs + 1),
+        ExclusiveUpdateResult::IoFailed
+    ));
 }

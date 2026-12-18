@@ -231,3 +231,56 @@ fn same_utc_second_new_generation_rejects_stale_queue_epoch() {
         .expect("gate")
         .is_some());
 }
+
+#[test]
+fn trailing_bytes_reject_append_and_exclusive_update() {
+    use std::io::Write;
+
+    let dir = stage_profile_root();
+    write_on_pref(dir.path(), 1);
+    let path = pref_path(dir.path());
+    {
+        let mut extra = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("append trailer");
+        extra.write_all(b"TRAIL").expect("trailer");
+    }
+    let before = std::fs::read(&path).expect("read oversized pref");
+    assert!(before.len() > 64);
+    assert!(matches!(
+        append_gate_check(&path).expect("gate"),
+        GateOutcome::DropOffOrInvalid
+    ));
+    let off = PrefRecord {
+        state: PrefState::Off,
+        writer: PrefWriter::Desktop,
+        updated_utc_secs: 2,
+        generation: 1,
+    };
+    assert!(matches!(
+        try_update_pref_once(&path, off, 2),
+        ExclusiveUpdateResult::IoFailed
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn generation_overflow_does_not_confirm() {
+    let dir = stage_profile_root();
+    let bytes = PrefRecord::encode(PrefState::On, PrefWriter::RunnerInit, 1, u32::MAX);
+    create_new_pref(&pref_path(dir.path()), &bytes).expect("pref");
+    let path = pref_path(dir.path());
+    let before = std::fs::read(&path).unwrap();
+    let off = PrefRecord {
+        state: PrefState::Off,
+        writer: PrefWriter::Desktop,
+        updated_utc_secs: 2,
+        generation: u32::MAX,
+    };
+    assert!(matches!(
+        try_update_pref_once(&path, off, 2),
+        ExclusiveUpdateResult::IoFailed
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}

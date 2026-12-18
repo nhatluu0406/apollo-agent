@@ -19,7 +19,7 @@ pub use sink::{read_pref_epoch, DiagnosticsProducer, DiagnosticsSink};
 #[cfg(all(windows, feature = "diag-io-test-hooks"))]
 pub use test_hooks::{
     take_slot_race_sentinel, BLOCKING_PIPE as TEST_BLOCKING_PIPE, DIAG_TEST_PIPE_NAME,
-    PIPE_IO_PENDING as TEST_PIPE_IO_PENDING, SLOT_RACE_SENTINEL,
+    PIPE_IO_PENDING as TEST_PIPE_IO_PENDING, PREF_READBACK_MISMATCH, SLOT_RACE_SENTINEL,
 };
 pub use writer::FileWriterConfig;
 

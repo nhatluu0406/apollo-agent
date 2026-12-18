@@ -10,9 +10,9 @@ mod imp {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{ERROR_SHARING_VIOLATION, HANDLE};
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FlushFileBuffers, ReadFile, SetFilePointerEx, WriteFile, FILE_BEGIN,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
-        OPEN_EXISTING,
+        CreateFileW, FlushFileBuffers, GetFileSizeEx, ReadFile, SetFilePointerEx, WriteFile,
+        FILE_BEGIN, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+        FILE_SHARE_READ, OPEN_EXISTING,
     };
 
     use crate::error::ClientError;
@@ -55,6 +55,12 @@ mod imp {
         verify_link_count_one(handle).map_err(|_| PrefDecodeError::Layout)?;
         let mut buf = [0u8; PREF_RECORD_LEN];
         unsafe {
+            let mut size = 0i64;
+            GetFileSizeEx(handle, &mut size).map_err(|_| PrefDecodeError::Length)?;
+            if size != PREF_RECORD_LEN as i64 {
+                return Err(PrefDecodeError::Length);
+            }
+            SetFilePointerEx(handle, 0, None, FILE_BEGIN).map_err(|_| PrefDecodeError::Length)?;
             let mut read = 0u32;
             ReadFile(handle, Some(&mut buf), Some(&mut read), None)
                 .map_err(|_| PrefDecodeError::Length)?;
@@ -92,7 +98,10 @@ mod imp {
         verify_link_count_one(_guard.0)?;
         let current = read_pref_handle(_guard.0)
             .map_err(|_| ClientError::api("diagnostics_pref_io", "read before update failed"))?;
-        let generation = current.generation.saturating_add(1);
+        let generation = current
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| ClientError::api("diagnostics_pref_io", "generation overflow"))?;
         let bytes = Rec::encode(state, writer, updated_utc_secs, generation);
         unsafe {
             SetFilePointerEx(_guard.0, 0, None, FILE_BEGIN)
@@ -105,11 +114,35 @@ mod imp {
             }
             FlushFileBuffers(_guard.0)
                 .map_err(|e| ClientError::api("diagnostics_pref_io", format!("flush: {e}")))?;
-            SetFilePointerEx(_guard.0, 0, None, FILE_BEGIN)
-                .map_err(|e| ClientError::api("diagnostics_pref_io", format!("seek: {e}")))?;
+            #[cfg(feature = "diag-io-test-hooks")]
+            if super::super::test_hooks::PREF_READBACK_MISMATCH
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                SetFilePointerEx(_guard.0, 9, None, FILE_BEGIN)
+                    .map_err(|e| ClientError::api("diagnostics_pref_io", format!("seek: {e}")))?;
+                let flip = [0x21u8];
+                let mut flipped = 0u32;
+                WriteFile(_guard.0, Some(&flip), Some(&mut flipped), None)
+                    .map_err(|e| ClientError::api("diagnostics_pref_io", format!("flip: {e}")))?;
+                FlushFileBuffers(_guard.0)
+                    .map_err(|e| ClientError::api("diagnostics_pref_io", format!("flush: {e}")))?;
+            }
         }
-        read_pref_handle(_guard.0)
-            .map_err(|_| ClientError::api("diagnostics_pref_io", "read-back validation failed"))
+        let confirmed = read_pref_handle(_guard.0)
+            .map_err(|_| ClientError::api("diagnostics_pref_io", "read-back validation failed"))?;
+        let expected = Rec {
+            state,
+            updated_utc_secs,
+            writer,
+            generation,
+        };
+        if confirmed != expected {
+            return Err(ClientError::api(
+                "diagnostics_pref_io",
+                "read-back mismatch",
+            ));
+        }
+        Ok(confirmed)
     }
 
     fn map_sharing(
