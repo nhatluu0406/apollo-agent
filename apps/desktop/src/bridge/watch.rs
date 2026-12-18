@@ -187,7 +187,7 @@ fn finish(bridge: &Bridge, run_id: Uuid, g: u64, end: End) {
         match end {
             End::Superseded => return,
             End::Closed(reason) => {
-                if owns(&state) {
+                if owns(&state) && state.attached.g == g {
                     let entry = state.watches.runs.remove(&run_id).unwrap();
                     let closed = Closed {
                         run_id,
@@ -200,7 +200,7 @@ fn finish(bridge: &Bridge, run_id: Uuid, g: u64, end: End) {
             End::Lost(code) => {
                 // Stop the generation first, so the engine does not restart the watch on it.
                 super::lose(&mut state, g, &code);
-                if owns(&state) {
+                if owns(&state) && state.attached.g == g {
                     let entry = state.watches.runs.get_mut(&run_id).unwrap();
                     entry.task_g = None;
                     entry.task = None;
@@ -302,6 +302,7 @@ impl Follower<'_> {
         self.production_fence()?;
         let caught_up = self.last.is_some_and(|last| snapshot.cursor_seq <= last);
         if snapshot.state.is_terminal() && caught_up {
+            self.assert_may_close_terminal()?;
             return Err(End::Closed("terminal".into()));
         }
         self.quiet += 1;
@@ -328,37 +329,68 @@ impl Follower<'_> {
 
     /// After any shared-client read, refuse to use the body if the client moved to another instance.
     fn production_fence(&mut self) -> Result<(), End> {
-        let subscription_id = {
-            let mut state = self.bridge.state();
-            if state.attached.g != self.g {
-                return Err(End::Superseded);
-            }
-            if self.client.discovery().instance_id == state.attached.instance_id {
-                return Ok(());
-            }
-            state.reattach_wanted = true;
-            state
-                .watches
-                .runs
-                .get(&self.run_id)
-                .filter(|entry| entry.task_g == Some(self.g))
-                .map(|entry| entry.subscription_id)
-        };
-        self.bridge.wake.notify_one();
-        if let Some(subscription_id) = subscription_id {
-            self.bridge.emit(
-                WATCH_EVENT,
-                json!({ "g": self.g, "run_id": self.run_id, "subscription_id": subscription_id,
-                        "kind": "state", "state": "recovering" }),
-            );
+        self.gate_commit()
+    }
+
+    /// Generation, instance, and task ownership for a terminal close.
+    fn assert_may_close_terminal(&mut self) -> Result<(), End> {
+        self.gate_commit()
+    }
+
+    /// One lock covers ownership and drift so an attach between checks cannot commit.
+    fn gate_commit(&mut self) -> Result<(), End> {
+        let mut state = self.bridge.state();
+        if state.attached.g != self.g {
+            return Err(End::Superseded);
         }
+        let subscription_id = match state
+            .watches
+            .runs
+            .get(&self.run_id)
+            .filter(|entry| entry.task_g == Some(self.g))
+        {
+            Some(entry) => entry.subscription_id,
+            None => return Err(End::Superseded),
+        };
+        if self.client.discovery().instance_id == state.attached.instance_id {
+            return Ok(());
+        }
+        state.reattach_wanted = true;
+        drop(state);
+        self.bridge.wake.notify_one();
+        self.bridge.emit(
+            WATCH_EVENT,
+            json!({ "g": self.g, "run_id": self.run_id, "subscription_id": subscription_id,
+                    "kind": "state", "state": "recovering" }),
+        );
         Err(End::Lost("instance_changed".into()))
     }
 
     /// Emit on the current generation only, and move the cursor with the emission.
     fn deliver(&mut self, seq: i64, mut payload: Value) -> Result<(), End> {
-        self.production_fence()?;
         let mut state = self.bridge.state();
+        if state.attached.g != self.g {
+            return Err(End::Superseded);
+        }
+        if self.client.discovery().instance_id != state.attached.instance_id {
+            let subscription_id = state
+                .watches
+                .runs
+                .get(&self.run_id)
+                .filter(|entry| entry.task_g == Some(self.g))
+                .map(|entry| entry.subscription_id);
+            state.reattach_wanted = true;
+            drop(state);
+            self.bridge.wake.notify_one();
+            if let Some(subscription_id) = subscription_id {
+                self.bridge.emit(
+                    WATCH_EVENT,
+                    json!({ "g": self.g, "run_id": self.run_id, "subscription_id": subscription_id,
+                            "kind": "state", "state": "recovering" }),
+                );
+            }
+            return Err(End::Lost("instance_changed".into()));
+        }
         let entry = state.watches.runs.get_mut(&self.run_id);
         let Some(entry) = entry.filter(|entry| entry.task_g == Some(self.g)) else {
             return Err(End::Superseded);
@@ -367,6 +399,7 @@ impl Follower<'_> {
         payload["g"] = json!(self.g);
         payload["run_id"] = json!(self.run_id);
         payload["subscription_id"] = json!(entry.subscription_id);
+        drop(state);
         self.bridge.emit(WATCH_EVENT, payload);
         self.last = Some(seq);
         Ok(())

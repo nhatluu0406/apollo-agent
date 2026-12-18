@@ -1,7 +1,7 @@
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use apollo_client::profile::read_discovery;
 use apollo_desktop::{launch, shell, LaunchOptions};
@@ -10,8 +10,11 @@ use tauri::Manager;
 use tokio::runtime::Runtime;
 use uuid::Uuid;
 
+use crate::common::api_fixture::ApiFixture;
 use crate::common::api_fixture::Reply;
 use crate::common::stage_portable_bundle;
+use crate::common::{prepare_profile, profile_id_from_root, write_protected_discovery};
+use crate::page::attach;
 use crate::page::{attached_to_fixture, second_window, with_window, Scenario};
 
 pub const ALL: &[Scenario] = &[
@@ -20,6 +23,7 @@ pub const ALL: &[Scenario] = &[
     ("v3_failures_stay_typed_without_secrets", typed_failures),
     ("v11_shipped_window_is_contained", contained),
     ("v11_rust_rejects_a_second_window", second_window_rejected),
+    ("v3_direct_read_instance_drift", direct_read_instance_drift),
 ];
 
 struct Cli {
@@ -506,5 +510,70 @@ fn second_window_rejected(dir: &Path) {
         assert_eq!(api.take_connections(), 0);
         page.data("projects_list", json!({}));
         assert_eq!(api.take_requests(), ["GET /v1/projects"]);
+    });
+}
+
+/// A shared client can answer from runner B while the bridge generation still names runner A.
+fn direct_read_instance_drift(dir: &Path) {
+    let runtime = Runtime::new().unwrap();
+    let root = dir.join("data");
+    runtime.block_on(prepare_profile(&root));
+    let profile_id = profile_id_from_root(&root);
+    let api_a = runtime.block_on(ApiFixture::start(profile_id));
+    write_protected_discovery(&root, &api_a.discovery);
+    let generation = runtime.block_on(attach(&root));
+    let first_g = generation.g;
+    let api_b = runtime.block_on(ApiFixture::start(profile_id));
+    let project_b = json!({
+        "project_id": "runner-b",
+        "scope_root": null,
+        "grant_active": true,
+        "created_at": "2020-01-01T00:00:00Z",
+        "updated_at": "2020-01-01T00:00:00Z",
+    });
+    let projects_b = json!({ "data": { "projects": [project_b] } });
+    let status_b = json!({ "data": {
+        "profile_id": profile_id,
+        "instance_id": api_b.discovery.instance_id,
+        "service_version": "fixture-runner-b",
+        "protocol_range": apollo_core::protocol::PROTOCOL_RANGE,
+        "schema_version": apollo_core::DB_SCHEMA_VERSION,
+        "started_at": "2020-01-01T00:00:00Z",
+        "state": "ready",
+    }});
+    api_a.reply("/v1/projects", Reply::Drop);
+    api_a.reply("/v1/status", Reply::Drop);
+    api_b.reply("/v1/projects", Reply::Json(200, projects_b));
+    api_b.reply("/v1/status", Reply::Json(200, status_b));
+    write_protected_discovery(&root, &api_b.discovery);
+    with_window(&root, shell::context(), generation, move |page| {
+        let drifted = page.error("projects_list", json!({}));
+        assert_eq!(drifted["code"], "service_unavailable");
+        assert_eq!(drifted["disposition"], "unavailable");
+        assert!(
+            !drifted.to_string().contains("runner-b"),
+            "drifted body must not leak to the renderer"
+        );
+        let status_drifted = page.error("status_get", json!({}));
+        assert_eq!(status_drifted["code"], "service_unavailable");
+        assert!(!status_drifted.to_string().contains("fixture-runner-b"));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while page.ok("attach_get", json!({}))["g"]
+            .as_u64()
+            .is_none_or(|g| g <= first_g)
+        {
+            assert!(Instant::now() < deadline, "timed out: reattach");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let new_g = page.ok("attach_get", json!({}))["g"].as_u64().unwrap();
+        let projects = page.data("projects_list", json!({}));
+        assert_eq!(projects["projects"][0]["project_id"], "runner-b");
+        let status = page.data("status_get", json!({}));
+        assert_eq!(status["service_version"], "fixture-runner-b");
+        let view = page.ok("attach_get", json!({}));
+        assert_eq!(view["g"], new_g);
+        assert_eq!(view["instance_id"], json!(api_b.discovery.instance_id));
+        page.assert_no_secret(&api_a.discovery);
+        page.assert_no_secret(&api_b.discovery);
     });
 }

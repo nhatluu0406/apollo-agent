@@ -466,6 +466,17 @@ where
     match result {
         Ok(envelope) => {
             bridge.observe(&attached, None);
+            if kind == Kind::Read && attached.client.discovery().instance_id != attached.instance_id
+            {
+                let error = BridgeError::rejected(
+                    "service_unavailable",
+                    "The Apollo runner is not available.",
+                );
+                return Err(BridgeError {
+                    disposition: Disposition::Unavailable,
+                    ..error
+                });
+            }
             if kind == Kind::Mutation {
                 bridge.mutation_acknowledged();
             }

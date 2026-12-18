@@ -9,6 +9,7 @@ use apollo_desktop::{shell, Bridge};
 use apollo_service::api::{FixtureHooks, MutationFaultControl, MutationFaultKind};
 use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics};
 use serde_json::{json, Value};
+use tauri::Manager;
 use tokio::runtime::Handle;
 use tokio::runtime::Runtime;
 use uuid::Uuid;
@@ -29,6 +30,7 @@ pub const ALL: &[Scenario] = &[
         "v5_poll_in_place_rediscovery_fenced",
         poll_in_place_rediscovery,
     ),
+    ("v5_watch_attach_before_claim", watch_attach_before_claim),
 ];
 
 /// Long enough for an automatic resend or a stray poll to show up.
@@ -586,4 +588,79 @@ fn poll_in_place_rediscovery(dir: &Path) {
         page.assert_no_secret(&api_a.discovery);
         page.assert_no_secret(&api_b.discovery);
     });
+}
+
+/// Same-profile attach bumps `attached.g` before `claim_pending` moves `task_g`. An old task
+/// must not advance the cursor or close the watch for the new generation.
+fn watch_attach_before_claim(dir: &Path) {
+    let scope = notes(dir);
+    let runtime = Runtime::new().unwrap();
+    let root = dir.join("data");
+    let service = runtime
+        .block_on(start_service_with_metrics(
+            &root,
+            ListenerMetrics::default(),
+        ))
+        .unwrap();
+    let generation = runtime.block_on(async {
+        let generation = attach(&root).await;
+        register(&generation.client, &scope).await;
+        generation
+    });
+    let first_g = generation.g;
+    let handle: Handle = runtime.handle().clone();
+    let connect_root = root.clone();
+    with_bridge(
+        &root.clone(),
+        shell::context(),
+        Bridge::new(generation),
+        move |page| {
+            listen(&page, WATCH);
+            let tester = handle.block_on(ApiClient::connect(&connect_root)).unwrap();
+            let run_id = handle.block_on(waiting_run(&tester, "live:claim"));
+            page.ok("watch_open", json!({ "run_id": run_id }));
+            until("initial snapshot", || {
+                !of_run(&page, run_id, "snapshot").is_empty()
+            });
+            let before_switch = of_run(&page, run_id, "snapshot").len();
+            let cursor = of_run(&page, run_id, "snapshot")[0]["data"]["cursor_seq"]
+                .as_i64()
+                .unwrap();
+            let gen2 = handle.block_on(attach(&connect_root));
+            assert!(gen2.g > first_g);
+            page.app().state::<Bridge>().attach(gen2);
+            handle.block_on(finish_run(&tester, run_id));
+            std::thread::sleep(QUIET);
+            assert!(
+                of_run(&page, run_id, "closed")
+                    .iter()
+                    .all(|e| e["g"].as_u64().unwrap() != first_g),
+                "old generation must not close the watch"
+            );
+            let snaps: Vec<_> = of_run(&page, run_id, "snapshot")
+                .into_iter()
+                .skip(before_switch)
+                .filter(|e| e["g"] == first_g)
+                .collect();
+            assert!(
+                snaps.is_empty(),
+                "old generation must not publish after attach: {snaps:?}"
+            );
+            let new_g = page.ok("attach_get", json!({}))["g"].as_u64().unwrap();
+            assert!(new_g > first_g);
+            until("watch completes on the new generation", || {
+                of_run(&page, run_id, "closed")
+                    .iter()
+                    .any(|e| e["g"].as_u64() == Some(new_g))
+            });
+            assert!(
+                of_run(&page, run_id, "event")
+                    .iter()
+                    .filter(|e| e["g"] == new_g)
+                    .all(|e| e["data"]["seq"].as_i64().unwrap() > cursor),
+                "cursor preserved for the replacement generation"
+            );
+            handle.block_on(service.shutdown()).unwrap();
+        },
+    );
 }
