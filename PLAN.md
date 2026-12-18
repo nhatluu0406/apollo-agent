@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a.1–D1.2a.2a and O1.1 are accepted. The O1.2a.1 design is accepted with [Windows verification conditions](docs/development-diagnostics.md#o12a1-writer-and-preference-design). **D1.2a.2b is next with Sonnet on Settings and runner controls.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a.1–D1.2a.2 and O1.1 are accepted. The O1.2a.1 design is accepted with [Windows verification conditions](docs/development-diagnostics.md#o12a1-writer-and-preference-design). **O1.2a.2 is next with Composer and Grok before first goal submission.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -179,7 +179,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
     - [x] **D1.2a.1** Resolve the bare Alt/F10 IPC stall. At `8decf47`, Windows workspace 311/311 and the [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate) 7/7 passed on WebView2 `159.0.4402.55`.
     - **D1.2a.2** Establish the shared shell and Welcome with Opus, then extend the accepted UI into Settings with Sonnet.
       - [x] **D1.2a.2a** Accepted the production shell and setup portion of [J0](docs/desktop-screen-contract.md#j0-fresh-profile-to-first-goal) at `076ae3c`. Native Desktop and CLI matched profile, instance, project and two source IDs. WebView2 captures covered Light/Dark at 720/1024/1180/1280 CSS px with EN/VI samples. Native keyboard journey 14/14 and Windows workspace 313/313 passed.
-      - [ ] **D1.2a.2b** Add Settings with theme and language persistence, runner status, Stop and Start. Verify reload, V8 and return to the same profile and sources.
+      - [x] **D1.2a.2b** Accepted Settings General and Runner at `f78d86d`. Verified preference reload and reopen, live System theme, V8 Stop and Start, and the same profile and sources with a new runner instance. Native Settings 4/4, staged journey 32/32 and Windows workspace 317/317 passed.
     - [ ] **D1.2a.3** Wire Home summaries, the scoped source picker and goal-first composer. Start with both notes selected in order, submit once with zero approval prompts after setup and land on the exact `run_id` (J1 submission). Verify draft reload and explicit same-intent resend through the bridge when the result is unknown.
   - **D1.2b** Connect Chat, Inbox and run controls after D1.2a.
     - [ ] **D1.2b.1** Qualify the shared API's terminal Retry snapshot before wiring Retry. Exercise the negotiated v1.0 projection and v1.1 receipt or null through service and CLI.
@@ -191,9 +191,9 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
     - [ ] **D1.2c.3** Smoke the portable Desktop development build from another cwd on a disposable profile through J0 and J1. After acceptance refresh the single `artifacts/apollo-v1.0.0/` preview, record its build SHA and preserve its `data/` root.
 - **D1.3** Qualify native Windows WebView2 on disposable profiles.
   - **D1.3a** Verify end-to-end parity and the release executable.
-    - [ ] **D1.3a.1** Run J0–J6 end to end. Record approval counts, recovery and exact CLI/Desktop IDs and digests after restart. Compare each in-scope journey against the Claude design using the [Desktop acceptance criteria](docs/v1-design-coverage.md#desktop-acceptance).
+    - [ ] **D1.3a.1** Run J0–J6 end to end. Record approval counts, recovery and exact CLI/Desktop IDs and digests after restart. Close the [V4 mismatch detail gap](docs/desktop-bridge-contract.md#25-attach) and verify the production UI keeps Start unavailable for unresolved Stop. Compare each in-scope journey against the Claude design using the [Desktop acceptance criteria](docs/v1-design-coverage.md#desktop-acceptance).
     - [ ] **D1.3a.2** Exercise IPC through the release Desktop executable and repeat V11 on its supported WebView2 Runtime, including observable TCP and DNS behavior with disposable fixtures. Record the Runtime version and repeat V11 when it changes. Qualify the network boundary before release because the Chromium flag has no supported compatibility guarantee.
-  - [ ] **D1.3b** Verify keyboard and focus return, NVDA reading order, reduced motion, contrast and Light/Dark at 720/1024/1180/1280 CSS px. Verify EN/VI copy, locale-aware dates and native Telex/VNI without premature submit. Record owner review of the Vietnamese permission copy and rerun any impacted D1.3 checks after fixes.
+  - [ ] **D1.3b** Verify keyboard and focus return, NVDA reading order, reduced motion, contrast and Light/Dark at 720/1024/1180/1280 CSS px. Verify visible runner status text at 720 px, EN/VI copy, locale-aware dates and native Telex/VNI without premature submit. Record owner review of the Vietnamese permission copy and rerun any impacted D1.3 checks after fixes.
 
 ### O1. Development workspace and local diagnostics
 

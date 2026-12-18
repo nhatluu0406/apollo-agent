@@ -97,6 +97,8 @@ Attach is `ApiClient::connect(root)` from the shared client. It reads discovery 
 
 The Desktop and runner from one bundle share the workspace version. A different `service_version` with a compatible protocol is allowed and shown in Settings, Runner.
 
+At D1.2a.2b, the incompatible panel shows the typed code and Reconnect. D1.3a.1 closes the V4 detail gap. Display the Desktop range and the rejected handshake's runner metadata when verified. Show unavailable fields as unknown and never present the last attached runner's values as the rejected runner's. Verify a compatible attach followed by an incompatible replacement and no mutation to that replacement.
+
 ### 2.6 Runner start
 
 1. Spawn `apollo.exe --data-dir <root> serve` with:

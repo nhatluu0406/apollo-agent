@@ -10,7 +10,7 @@ Out of scope: Desktop code, service or CLI additions, bridge command names, nati
 
 | Concern | Owner | Rule |
 | --- | --- | --- |
-| Presentation state: route, selection, draft text, open panels, scroll, theme, language, density, focus | Renderer | Lives in the URL when it identifies a resource, otherwise in memory. Preferences persist in WebView2 storage beneath the profile `webview/` root. No policy or evidence lives here. |
+| Presentation state: route, selection, draft text, open panels, scroll, theme, language, focus | Renderer | Lives in the URL when it identifies a resource, otherwise in memory. Preferences persist in WebView2 storage beneath the profile `webview/` root. No policy or evidence lives here. |
 | Discovery, TLS pinning, bearer, rediscovery, idempotency-key custody for in-flight intents, native dialogs, launcher and runner lifecycle, the Tauri capability allowlist | Rust bridge (D1.1) | The WebView never sees the bearer token, certificate, discovery file or absolute data path beyond what Settings displays. The bridge replays nothing automatically. It exposes typed, schema-validated results from the [shared client](../crates/client/src). |
 | Grants, admission, run state, decisions, Stop/retry eligibility, outcome, reports, evidence, retention | Service | Authoritative. The renderer never derives permission or outcome. It shows the service answer and its typed error code. |
 | Policy text shown to the user | Renderer catalog | Keyed by contract codes. For an unknown reason, show the authoritative state and its code. |
@@ -235,10 +235,12 @@ States: `denied` after revocation shows the metadata card: run ID, state, digest
 
 | Section | Fields | Source |
 | --- | --- | --- |
-| `general` | Language (EN, VI), theme (System, Light, Dark), density, local date and time preview | Renderer preference |
+| `general` | Language (EN, VI), theme (System, Light, Dark), local date and time preview | Renderer preference |
 | `runner` | Attached or detached, profile root, runner version, protocol range and selected version, schema version, started time, draining, Start, Reconnect, Stop runner | Status, capabilities, bridge. Stop runner is [G8](#gap-register) |
 | `projects` | Projects and sources with grant state, read-only scope, Add folder or note, Revoke | Project and source lists, `POST .../revoke` |
 | `about` | Desktop version, copy diagnostics | Bridge |
+
+Desktop Core uses the shared responsive layout and control sizing. A user-selectable density preference is follow-on work.
 
 Revoke names the effect: "Apollo will stop reading this note. New work is blocked and past reports and evidence from it can no longer be opened. Running attempts are not changed except for the final check, and Stop still works." The service operation is idempotent and returns `already_revoked`. Reports remain stored but unreadable until authority is restored by a new registration under a new key.
 
