@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1 and D1.2a.1 are accepted. The O1.2a.1 design is accepted with [Windows verification conditions](docs/development-diagnostics.md#o12a1-writer-and-preference-design). **O1.1 is next, then Opus leads the Desktop shell and J0.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a.1 and O1.1 are accepted. The O1.2a.1 design is accepted with [Windows verification conditions](docs/development-diagnostics.md#o12a1-writer-and-preference-design). **D1.2a.2a is next with Opus on the Desktop shell and J0.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -200,7 +200,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 Sequence with D1 as listed above. The [development and diagnostics proposal](docs/development-diagnostics.md) records the current gaps, design choices and failure cases. Keep support data local and preserve the API/CLI output and portable storage boundaries.
 
 - [x] **O1.0** Reviewed scope, sequencing, development sessions and diagnostics with Opus. Recorded the [decisions](docs/development-diagnostics.md#o10-review-decisions).
-- [ ] **O1.1** Stage a disposable portable bundle per `state/dev/` session. Verify launch and reopening from another cwd, a shared profile root, a detached runner using the staged image, rebuilding with that runner active, scoped shutdown, an isolated second session and a preserved synthetic preview sentinel.
+- [x] **O1.1** Accepted the [stage-only Windows dev workflow](docs/o1.1-dev-session-runbook.md) at `df47dac`. Verified Desktop reopen with stable CLI profile and instance, CLI relink while the staged runner served, session isolation, scoped shutdown and no write through a reparse ancestor.
 - **O1.2a** Qualify separate bounded Desktop and runner logs and a shared profile preference.
   - [x] **O1.2a.1** Accepted the [writer and preference design](docs/development-diagnostics.md#o12a1-writer-and-preference-design) with Windows verification conditions.
   - [ ] **O1.2a.2** After O1.1, prove the preference/append gate on Windows before integrating the writers. Verify confirmed Off with the runner live or stopped, restart, denied or stalled I/O, initialization interruption, no backfill, rejection, transport loss, redaction, rotation, unchanged CLI stdout and mutation no-replay. Keep request and response formats unchanged. Own the diagnostics layout update in the bootstrap and Desktop contracts.
