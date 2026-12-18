@@ -369,6 +369,12 @@ Cadence:
 
 Each slice also runs `cargo fmt --check`, `cargo test --workspace --locked`, `python scripts/verify_core_contracts.py`, `python scripts/leanloop/doctor.py --strict` and `git diff --check`.
 
+#### Interactive Windows keyboard gate
+
+In the main Desktop window, pressing Alt or F10 alone delivers the key to the page without opening the native system menu or stalling IPC. Alt+Space still opens the Windows system menu. IPC may pause while that menu is open and must resume when it closes. Alt+F4 closes the window normally. Shift+F10 and the Menu key deliver a context-menu event to the focused page element. Keyboard navigation and native file and folder dialogs preserve focus return and IPC responsiveness.
+
+Run `cargo test --locked -p apollo-desktop --features interactive --test native_keyboard` on an unlocked Windows desktop reserved for the run. The default workspace suite omits this target. A session without usable foreground input or with interfering input leaves the gate pending until a valid rerun passes. D1.2a.1 acceptance and R1.2 release qualification require passing workspace and interactive keyboard evidence for the same candidate. Record its SHA, Windows build, WebView2 Runtime version and both results.
+
 ### 6.3 First slice for Composer
 
 Slice 1 is G-S only. It needs no Tauri dependency. Start with:

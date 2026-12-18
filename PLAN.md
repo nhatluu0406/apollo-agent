@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1 and D1.0–D1.1 are accepted. **D1.2a.1 is next.** X1.2 live and C5.3 live remain open and gate their provider surfaces and release. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1 and D1.2a.1 are accepted. **O1.0 is next.** X1.2 live and C5.3 live remain open and gate their provider surfaces and release. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -168,7 +168,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
   - Poll/watch recovery `1f6312f` and Stop/Start `cd6d284`. Native V5 and V8 (5/5) covered cursor and generation recovery, same-profile restart, bounded lost-ack observation and refusal of a second launch without spawning.
 - **D1.2** Deliver a runnable Desktop development build for the [Desktop Core journeys](docs/desktop-screen-contract.md#5-acceptance-journeys).
   - **D1.2a** Qualify native input, then deliver the first project and first goal.
-    - [ ] **D1.2a.1** Diagnose and resolve the Windows Alt/system-menu IPC stall in the native shell. Capture a focused reproduction and verify keyboard navigation and real file-dialog use on WebView2 without a recovery click. Preserve the qualified IPC and process boundaries.
+    - [x] **D1.2a.1** Resolve the bare Alt/F10 IPC stall. At `8decf47`, Windows workspace 311/311 and the [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate) 7/7 passed on WebView2 `159.0.4402.55`.
     - [ ] **D1.2a.2** Build the shared shell, Settings and Welcome. From an empty profile launched from another cwd, use native folder/file picks, show the read-only grant and internal destination, and register two notes. Verify the same project and source IDs in CLI and Desktop (J0). Exercise theme/language persistence and runner status, Stop and Start from Settings via V8.
     - [ ] **D1.2a.3** Wire Home summaries, the scoped source picker and goal-first composer. Start with both notes selected in order, submit once with zero approval prompts after setup and land on the exact `run_id` (J1 submission). Verify draft reload and explicit same-intent resend through the bridge when the result is unknown.
   - **D1.2b** Connect Chat, Inbox and run controls after D1.2a.
@@ -241,4 +241,4 @@ After D1, X1, live OpenAI acceptance (C5.3), C5.6, headless Wiki and schedules, 
 - **R1.1** Rehearse the extracted release candidate as a standard Windows user.
   - [ ] **R1.1a** Verify clean launch from another cwd, the shared sibling `data/` root, a first verified result, missing WebView2 and absence of Installed Apps registration, startup entries, Windows service or separate profile. Verify local diagnostics and redaction in the portable bundle (O1.3). On a disposable Windows host, exercise actual HKCU/HKLM WebView2 policy against the packaged executable and verify typed refusal with no runner start or writes outside the profile.
   - [ ] **R1.1b** Verify binary replacement, backup/restore and rollback across schema versions. Compare exact evidence and diagnostics and confirm restored schedules stay paused.
-- [ ] **R1.2** Record release evidence, green hosted Windows checks for the exact candidate, and license review for redistributed dependencies, fonts and assets. Confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
+- [ ] **R1.2** Record green hosted Windows checks and a passing [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate) for the exact candidate, and review licenses for redistributed dependencies, fonts and assets. Confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
