@@ -243,6 +243,10 @@ fn slot_name(prefix: &str, index: u32) -> String {
 }
 
 fn open_or_create_slot(path: &Path, name: &str, logs_final: &Path) -> Result<HANDLE, ClientError> {
+    #[cfg(feature = "diag-io-test-hooks")]
+    if let Some(sentinel) = super::test_hooks::take_slot_race_sentinel() {
+        let _ = std::fs::hard_link(&sentinel, path);
+    }
     if let Ok(file) = create_new_protected_file(path) {
         let handle = HANDLE(file.as_raw_handle() as _);
         std::mem::forget(file);

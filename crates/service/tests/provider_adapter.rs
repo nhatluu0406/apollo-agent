@@ -820,6 +820,25 @@ async fn c5_2_provider_unavailable_redirect_timeout_oversize_and_redacted_diagno
     }
 
     svc.shutdown().await.unwrap();
+    let mut jsonl = String::new();
+    if let Ok(entries) = std::fs::read_dir(root.join("logs")) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
+                jsonl.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+    }
+    assert!(
+        jsonl.contains("provider_failure"),
+        "production JSONL missing provider_failure"
+    );
+    assert!(
+        jsonl.contains("provider_unavailable") || jsonl.contains("provider_timeout"),
+        "production JSONL missing typed provider code"
+    );
+    assert!(!jsonl.contains(SYNTH_API_KEY));
+    assert!(!jsonl.contains(PROVIDER_ERR_BODY_SENTINEL));
 }
 
 #[tokio::test]

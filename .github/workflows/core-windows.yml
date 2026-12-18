@@ -35,6 +35,9 @@ jobs:
       - name: Workspace tests
         run: cargo test --locked --workspace
 
+      - name: Codex fixture qualification
+        run: cargo test --locked -p apollo-cli --features qualification-fixture --test codex_cli_headless
+
       - name: Core contract verifier
         run: python scripts/verify_core_contracts.py
 
