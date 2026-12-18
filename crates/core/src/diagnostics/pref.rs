@@ -68,9 +68,9 @@ impl PrefRecord {
         };
         buf[20..31].copy_from_slice(writer_tag);
         buf[31] = b'\n';
-        let crc = crc32fast::hash(&buf[..32]);
-        buf[32..36].copy_from_slice(&crc.to_le_bytes());
-        write_ascii_u32(&mut buf[36..46], self.generation);
+        write_ascii_u32(&mut buf[32..42], self.generation);
+        let crc = crc32fast::hash(&buf[..42]);
+        buf[42..46].copy_from_slice(&crc.to_le_bytes());
         buf
     }
 
@@ -99,12 +99,15 @@ impl PrefRecord {
         if bytes[31] != b'\n' {
             return Err(PrefDecodeError::Layout);
         }
-        let expected_crc = u32::from_le_bytes(bytes[32..36].try_into().unwrap());
-        let actual_crc = crc32fast::hash(&bytes[..32]);
+        let generation = parse_ascii_u32(&bytes[32..42]).ok_or(PrefDecodeError::Generation)?;
+        if generation == 0 {
+            return Err(PrefDecodeError::Generation);
+        }
+        let expected_crc = u32::from_le_bytes(bytes[42..46].try_into().unwrap());
+        let actual_crc = crc32fast::hash(&bytes[..42]);
         if expected_crc != actual_crc {
             return Err(PrefDecodeError::Crc);
         }
-        let generation = parse_ascii_u32(&bytes[36..46]).unwrap_or(0);
         Ok(Self {
             state,
             updated_utc_secs,
@@ -132,6 +135,8 @@ pub enum PrefDecodeError {
     Layout,
     #[error("checksum mismatch")]
     Crc,
+    #[error("invalid generation")]
+    Generation,
 }
 
 fn write_ascii_u32(dst: &mut [u8], value: u32) {
@@ -155,12 +160,13 @@ mod tests {
         assert_eq!(decoded.state, PrefState::On);
         assert_eq!(decoded.writer, PrefWriter::RunnerInit);
         assert_eq!(decoded.updated_utc_secs, 1_700_000_000);
+        assert_eq!(decoded.generation, 1);
     }
 
     #[test]
     fn bad_crc_rejected() {
         let mut encoded = PrefRecord::encode(PrefState::Off, PrefWriter::Desktop, 2, 3);
-        encoded[32] ^= 0xFF;
+        encoded[42] ^= 0xFF;
         assert_eq!(PrefRecord::decode(&encoded), Err(PrefDecodeError::Crc));
     }
 }

@@ -4,7 +4,8 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use apollo_client::diagnostics::{
-    ensure_logs_dir, pref_path, read_pref_epoch, DiagnosticsSink, FileWriterConfig,
+    ensure_logs_dir, open_validated_logs_dir, pref_path, read_pref_epoch, DiagnosticsSink,
+    FileWriterConfig,
 };
 use apollo_core::diagnostics::{
     DiagComponent, DiagEvent, DiagEventName, DiagFields, PrefRecord, META_DIAG_PREF_CREATED,
@@ -28,8 +29,16 @@ impl RunnerDiagnostics {
         if !pref_path(data_root).exists() {
             return Self { sink: None };
         }
-        let Ok(logs) = ensure_logs_dir(data_root) else {
-            return Self { sink: None };
+        let logs = if data_root.join("logs").exists() {
+            match open_validated_logs_dir(data_root) {
+                Ok(path) => path,
+                Err(_) => return Self { sink: None },
+            }
+        } else {
+            match ensure_logs_dir(data_root) {
+                Ok(path) => path,
+                Err(_) => return Self { sink: None },
+            }
         };
         let sink = DiagnosticsSink::start(
             data_root.to_path_buf(),
