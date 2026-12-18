@@ -50,6 +50,7 @@ pub struct ExecutorConfig {
     pub provider: Option<OpenAiResponsesAdapter>,
     /// Profile-selected execution adapters and fixture barriers (C6.2). Empty by default.
     pub execution: ExecutionRuntime,
+    pub diagnostics: Option<apollo_client::diagnostics::DiagnosticsProducer>,
 }
 
 impl Default for ExecutorConfig {
@@ -59,6 +60,7 @@ impl Default for ExecutorConfig {
             hooks: None,
             provider: None,
             execution: ExecutionRuntime::default(),
+            diagnostics: None,
         }
     }
 }
@@ -405,7 +407,9 @@ fn execute_one_run(
                         return;
                     }
                     Err(err) => {
-                        crate::diagnostics::note_provider_failure(err.outcome_reason());
+                        if let Some(ref diag) = config.diagnostics {
+                            crate::diagnostics::emit_provider_failure(diag, err.outcome_reason());
+                        }
                         let _ = store.settle_run_terminal(
                             run_id,
                             RunState::Failed,

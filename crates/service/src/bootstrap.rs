@@ -127,6 +127,11 @@ pub async fn start_service_with_metrics(
     );
     let store = session.store.clone();
     let work_notify = Arc::new(Notify::new());
+    let runner_diagnostics =
+        crate::diagnostics::RunnerDiagnostics::initialize(&session.data_root, &store);
+    if let Some(producer) = runner_diagnostics.producer() {
+        executor_config.diagnostics = Some(producer);
+    }
     let (executor_shutdown_tx, executor_shutdown_rx) = watch::channel(false);
     let executor_join = spawn_executor(
         store.clone(),
@@ -268,8 +273,6 @@ pub async fn start_service_with_metrics(
 
     let profile_id = session.profile_id;
     let stored_root = session.data_root.clone();
-    let runner_diagnostics =
-        crate::diagnostics::RunnerDiagnostics::initialize(&stored_root, &store);
     Ok(RunningService {
         shutdown,
         _shutdown_foreground_hold: shutdown_foreground_hold,

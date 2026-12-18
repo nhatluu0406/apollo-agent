@@ -74,7 +74,8 @@ impl GatedFileWriter {
         if stopping.load(Ordering::SeqCst) {
             return Err(GateWriteError::Stopping);
         }
-        if TEST_BLOCKING_PIPE.load(Ordering::SeqCst) {
+        #[cfg(feature = "diag-io-test-hooks")]
+        if super::test_hooks::BLOCKING_PIPE.load(Ordering::SeqCst) {
             write_blocking_pipe(line, stopping)?;
             return Ok(());
         }
@@ -386,12 +387,9 @@ fn map_write_err(err: ClientError) -> GateWriteError {
     }
 }
 
-pub const DIAG_TEST_PIPE_NAME: &str = r"\\.\pipe\apollo-diag-test-block";
-
-pub static TEST_BLOCKING_PIPE: AtomicBool = AtomicBool::new(false);
-pub static TEST_PIPE_IO_PENDING: AtomicBool = AtomicBool::new(false);
-
+#[cfg(feature = "diag-io-test-hooks")]
 fn write_blocking_pipe(line: &[u8], stopping: &Arc<AtomicBool>) -> Result<(), GateWriteError> {
+    use super::test_hooks::{DIAG_TEST_PIPE_NAME, PIPE_IO_PENDING};
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_GENERIC_WRITE, OPEN_EXISTING};
 
@@ -412,7 +410,7 @@ fn write_blocking_pipe(line: &[u8], stopping: &Arc<AtomicBool>) -> Result<(), Ga
     }
     .map_err(|e| GateWriteError::Io(ClientError::api("diag_io", format!("pipe open: {e}"))))?;
     let _guard = HandleGuard(handle);
-    TEST_PIPE_IO_PENDING.store(true, Ordering::SeqCst);
+    PIPE_IO_PENDING.store(true, Ordering::SeqCst);
     let mut buf = line.to_vec();
     if buf.len() < 512 * 1024 {
         buf.resize(512 * 1024, b'x');
@@ -421,6 +419,7 @@ fn write_blocking_pipe(line: &[u8], stopping: &Arc<AtomicBool>) -> Result<(), Ga
     Ok(())
 }
 
+#[cfg(feature = "diag-io-test-hooks")]
 fn write_pipe_no_seek(handle: HANDLE, bytes: &[u8]) -> Result<(), ClientError> {
     unsafe {
         let mut written = 0u32;

@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use apollo_client::diagnostics::{
+    DiagnosticsProducer,
     create_new_pref, pref_path, read_pref_epoch, DiagnosticsSink, FileWriterConfig,
 };
 use apollo_client::profile::win::create_protected_directory;
@@ -20,20 +21,33 @@ fn stage(root: &Path) {
     create_new_pref(&pref_path(root), &bytes).expect("pref");
 }
 
-#[test]
-fn sink_stays_alive_beyond_shutdown_drain_window() {
-    let dir = TempDir::new().unwrap();
-    stage(dir.path());
-    let epoch = read_pref_epoch(&pref_path(dir.path())).unwrap();
-    let sink = DiagnosticsSink::start(
-        dir.path().to_path_buf(),
+
+fn start_runner_sink(
+    root: &Path,
+) -> (
+    apollo_client::diagnostics::DiagnosticsSink,
+    apollo_client::diagnostics::DiagnosticsProducer,
+) {
+    let epoch = read_pref_epoch(&pref_path(root)).expect("epoch");
+    let (sink, producer) = DiagnosticsSink::start(
+        root.to_path_buf(),
         FileWriterConfig {
             prefix: "runner",
             slots: 4,
         },
         true,
+        epoch,
     )
     .expect("sink");
+    (sink, producer)
+}
+
+#[test]
+fn sink_stays_alive_beyond_shutdown_drain_window() {
+    let dir = TempDir::new().unwrap();
+    stage(dir.path());
+    let epoch = read_pref_epoch(&pref_path(dir.path())).unwrap();
+    let (mut sink, producer) = start_runner_sink(dir.path());
     thread::sleep(Duration::from_millis(600));
     let event = DiagEvent {
         v: DiagEvent::SCHEMA_V,
@@ -45,9 +59,8 @@ fn sink_stays_alive_beyond_shutdown_drain_window() {
             ..Default::default()
         },
     };
-    sink.try_emit(epoch, &event);
+    producer.try_emit_with_epoch(epoch, &event);
     thread::sleep(Duration::from_millis(100));
-    let mut sink = sink;
     sink.shutdown();
     let log_file = dir.path().join("logs").join("runner.0.jsonl");
     let body = std::fs::read_to_string(log_file).expect("log");
@@ -55,19 +68,25 @@ fn sink_stays_alive_beyond_shutdown_drain_window() {
 }
 
 #[test]
+fn producer_clone_held_does_not_block_sink_shutdown_join() {
+    let dir = TempDir::new().unwrap();
+    stage(dir.path());
+    let (sink, producer) = start_runner_sink(dir.path());
+    let _hold = producer.clone();
+    let start = std::time::Instant::now();
+    drop(sink);
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "sink shutdown did not join promptly"
+    );
+}
+
+#[test]
 fn queued_stale_epoch_dropped_without_rewrite() {
     let dir = TempDir::new().unwrap();
     stage(dir.path());
     let epoch_v1 = read_pref_epoch(&pref_path(dir.path())).unwrap();
-    let sink = DiagnosticsSink::start(
-        dir.path().to_path_buf(),
-        FileWriterConfig {
-            prefix: "runner",
-            slots: 4,
-        },
-        true,
-    )
-    .expect("sink");
+    let (mut sink, producer) = start_runner_sink(dir.path());
     let stale = DiagEvent {
         v: DiagEvent::SCHEMA_V,
         ts: "2026-01-01T00:00:01.000Z".into(),
@@ -78,7 +97,7 @@ fn queued_stale_epoch_dropped_without_rewrite() {
             ..Default::default()
         },
     };
-    sink.try_emit(epoch_v1, &stale);
+    producer.try_emit_with_epoch(epoch_v1, &stale);
     let bump = apollo_core::diagnostics::PrefRecord {
         state: apollo_core::diagnostics::PrefState::On,
         writer: apollo_core::diagnostics::PrefWriter::Desktop,
@@ -98,9 +117,8 @@ fn queued_stale_epoch_dropped_without_rewrite() {
         ev: DiagEventName::RunnerStart,
         fields: DiagFields::default(),
     };
-    sink.try_emit(epoch_v2, &fresh);
+    producer.try_emit_with_epoch(epoch_v2, &fresh);
     thread::sleep(Duration::from_millis(400));
-    let mut sink = sink;
     sink.shutdown();
     let body =
         std::fs::read_to_string(dir.path().join("logs").join("runner.0.jsonl")).expect("log");

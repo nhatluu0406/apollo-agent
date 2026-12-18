@@ -2,12 +2,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
+use std::time::Duration;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use apollo_core::diagnostics::DiagEvent;
 
+use super::epoch_snapshot::EpochSnapshot;
 use super::pref_gate::{pref_path, PrefEpoch};
 use super::writer::FileWriterConfig;
 
@@ -15,8 +17,6 @@ const QUEUE_CAP: usize = 256;
 
 enum EpochBinding {
     Exact(PrefEpoch),
-    /// Worker reads On inside the append gate (bootstrap; generation matched at write time).
-    WorkerFence,
 }
 
 struct QueuedRecord {
@@ -24,10 +24,48 @@ struct QueuedRecord {
     epoch: EpochBinding,
 }
 
+/// Profile-scoped enqueue handle: clones channel + snapshot only (does not own the writer thread).
+#[derive(Clone)]
+pub struct DiagnosticsProducer {
+    tx: SyncSender<QueuedRecord>,
+    snapshot: EpochSnapshot,
+    stopping: Arc<AtomicBool>,
+}
+
+impl DiagnosticsProducer {
+    pub fn try_emit(&self, event: &DiagEvent) {
+        if self.stopping.load(Ordering::SeqCst) {
+            return;
+        }
+        let epoch = self.snapshot.load();
+        if !epoch.allows_append() {
+            return;
+        }
+        self.enqueue(epoch, event);
+    }
+
+    pub fn try_emit_with_epoch(&self, epoch: PrefEpoch, event: &DiagEvent) {
+        if self.stopping.load(Ordering::SeqCst) || !epoch.allows_append() {
+            return;
+        }
+        self.enqueue(epoch, event);
+    }
+
+    fn enqueue(&self, epoch: PrefEpoch, event: &DiagEvent) {
+        let Ok(line) = event.encode_line() else {
+            return;
+        };
+        let record = QueuedRecord {
+            line,
+            epoch: EpochBinding::Exact(epoch),
+        };
+        let _ = self.tx.try_send(record);
+    }
+}
+
 pub struct DiagnosticsSink {
     tx: Option<SyncSender<QueuedRecord>>,
     stopping: Arc<AtomicBool>,
-    disabled: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -36,13 +74,21 @@ impl DiagnosticsSink {
         data_root: PathBuf,
         writer_config: FileWriterConfig,
         runner_may_create_logs: bool,
-    ) -> Option<Self> {
+        initial_epoch: PrefEpoch,
+    ) -> Option<(Self, DiagnosticsProducer)> {
+        let snapshot = EpochSnapshot::new();
+        snapshot.publish(initial_epoch);
         let (tx, rx) = sync_channel(QUEUE_CAP);
         let stopping = Arc::new(AtomicBool::new(false));
         let stopping_worker = stopping.clone();
-        let disabled = Arc::new(AtomicBool::new(false));
-        let disabled_worker = disabled.clone();
+        let disabled_worker = Arc::new(AtomicBool::new(false));
+        let snapshot_worker = snapshot.clone();
         let pref = pref_path(&data_root);
+        let producer = DiagnosticsProducer {
+            tx: tx.clone(),
+            snapshot: snapshot.clone(),
+            stopping: stopping.clone(),
+        };
         let join = thread::Builder::new()
             .name("apollo-diagnostics".into())
             .spawn(move || {
@@ -54,52 +100,16 @@ impl DiagnosticsSink {
                     runner_may_create_logs,
                     stopping_worker,
                     disabled_worker,
+                    snapshot_worker,
                 )
             })
             .ok()?;
-        Some(Self {
+        let sink = Self {
             tx: Some(tx),
-            disabled,
             stopping,
             join: Some(join),
-        })
-    }
-
-    pub fn try_emit(&self, epoch: PrefEpoch, event: &DiagEvent) {
-        self.enqueue(epoch, event, EpochBinding::Exact(epoch));
-    }
-
-    /// Queue a bootstrap event without reading `diagnostics.pref` on the caller thread.
-    /// Queue bootstrap/attach diagnostics without reading `diagnostics.pref` on the caller thread.
-    pub fn try_emit_worker_fence(&self, event: &DiagEvent) {
-        self.enqueue(
-            PrefEpoch {
-                state: apollo_core::diagnostics::PrefState::Off,
-                updated_utc_secs: 0,
-                generation: 0,
-            },
-            event,
-            EpochBinding::WorkerFence,
-        );
-    }
-
-    fn enqueue(&self, epoch: PrefEpoch, event: &DiagEvent, binding: EpochBinding) {
-        if self.stopping.load(Ordering::SeqCst) || self.disabled.load(Ordering::Relaxed) {
-            return;
-        }
-        if !epoch.allows_append() && matches!(binding, EpochBinding::Exact(_)) {
-            return;
-        }
-        let Ok(line) = event.encode_line() else {
-            return;
         };
-        let record = QueuedRecord {
-            line,
-            epoch: binding,
-        };
-        if let Some(tx) = &self.tx {
-            let _ = tx.try_send(record);
-        }
+        Some((sink, producer))
     }
 
     pub fn shutdown(&mut self) {
@@ -120,6 +130,12 @@ impl Drop for DiagnosticsSink {
     }
 }
 
+fn refresh_snapshot(snapshot: &EpochSnapshot, pref_path: &Path) {
+    if let Some(epoch) = read_pref_epoch(pref_path) {
+        snapshot.publish(epoch);
+    }
+}
+
 #[cfg(windows)]
 fn worker_loop(
     rx: std::sync::mpsc::Receiver<QueuedRecord>,
@@ -129,34 +145,28 @@ fn worker_loop(
     runner_may_create_logs: bool,
     stopping: Arc<AtomicBool>,
     disabled: Arc<AtomicBool>,
+    snapshot: EpochSnapshot,
 ) {
     use super::gate_writer::{GateWriteError, GatedFileWriter};
 
     let mut writer = GatedFileWriter::new(data_root, writer_config, runner_may_create_logs);
     loop {
-        match rx.recv() {
+        if stopping.load(Ordering::SeqCst) {
+            writer.close_active_slot();
+            return;
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(record) => {
                 if stopping.load(Ordering::SeqCst) {
                     continue;
                 }
-                let gate = match record.epoch {
-                    EpochBinding::Exact(epoch) => {
-                        if disabled.load(Ordering::Relaxed) || !epoch.allows_append() {
-                            continue;
-                        }
-                        super::pref_gate::with_append_gate(&pref_path, epoch, || {
-                            writer.append_line(&record.line, &stopping)
-                        })
-                    }
-                    EpochBinding::WorkerFence => {
-                        super::pref_gate::with_append_gate_on(&pref_path, |_epoch| {
-                            if disabled.load(Ordering::Relaxed) {
-                                return Ok(());
-                            }
-                            writer.append_line(&record.line, &stopping)
-                        })
-                    }
-                };
+                let EpochBinding::Exact(epoch) = record.epoch;
+                if disabled.load(Ordering::Relaxed) || !epoch.allows_append() {
+                    continue;
+                }
+                let gate = super::pref_gate::with_append_gate(&pref_path, epoch, || {
+                    writer.append_line(&record.line, &stopping)
+                });
                 match gate {
                     Ok(Some(Err(GateWriteError::Stopping | GateWriteError::OperationAborted))) => {
                         writer.close_active_slot();
@@ -165,11 +175,17 @@ fn worker_loop(
                         disabled.store(true, Ordering::Relaxed);
                         writer.close_active_slot();
                     }
-                    Ok(None) => writer.close_active_slot(),
-                    Ok(Some(Ok(()))) => {}
+                    Ok(None) => {
+                        writer.close_active_slot();
+                        refresh_snapshot(&snapshot, &pref_path);
+                    }
+                    Ok(Some(Ok(()))) => {
+                        snapshot.publish(epoch);
+                    }
                 }
             }
-            Err(_) => {
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
                 writer.close_active_slot();
                 return;
             }
@@ -186,8 +202,18 @@ fn worker_loop(
     _runner_may_create_logs: bool,
     _stopping: Arc<AtomicBool>,
     _disabled: Arc<AtomicBool>,
+    _snapshot: EpochSnapshot,
 ) {
-    while rx.recv().is_ok() {}
+    loop {
+        if _stopping.load(Ordering::SeqCst) {
+            return;
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
 }
 
 pub fn read_pref_epoch(path: &Path) -> Option<PrefEpoch> {

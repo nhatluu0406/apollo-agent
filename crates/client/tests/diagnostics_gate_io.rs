@@ -1,6 +1,6 @@
 //! Windows diagnostics I/O probes (O1.2a.2 T1, T3–T5).
 
-#![cfg(windows)]
+#![cfg(all(windows, feature = "diag-io-test-hooks"))]
 
 use std::io::Write;
 use std::path::Path;
@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use apollo_client::diagnostics::{
+    DiagnosticsProducer,
     create_new_pref, pref_path, read_pref_epoch, try_update_pref_once, DiagnosticsSink,
     ExclusiveUpdateResult, FileWriterConfig, DIAG_TEST_PIPE_NAME, MAX_SLOT_BYTES,
     TEST_APPEND_GATE_HELD, TEST_APPEND_STALL_MS, TEST_BLOCKING_PIPE, TEST_PIPE_IO_PENDING,
@@ -75,6 +76,7 @@ fn wait_until(timeout: Duration, mut f: impl FnMut() -> bool) -> bool {
     false
 }
 
+
 #[test]
 fn t1_pipe_stall_off_unconfirmed_and_shutdown_while_pending() {
     let dir = TempDir::new().unwrap();
@@ -84,16 +86,17 @@ fn t1_pipe_stall_off_unconfirmed_and_shutdown_while_pending() {
     assert!(wait_until(Duration::from_secs(5), || server_ready
         .load(Ordering::SeqCst)));
 
-    let sink = DiagnosticsSink::start(
+    let epoch = read_pref_epoch(&pref_path(dir.path())).unwrap();
+    let (mut sink, producer) = DiagnosticsSink::start(
         dir.path().to_path_buf(),
         FileWriterConfig {
             prefix: "runner",
             slots: 4,
         },
         true,
+        epoch,
     )
     .expect("sink");
-    let epoch = read_pref_epoch(&pref_path(dir.path())).unwrap();
     let pref = pref_path(dir.path());
     let off_record = PrefRecord {
         state: PrefState::Off,
@@ -104,7 +107,7 @@ fn t1_pipe_stall_off_unconfirmed_and_shutdown_while_pending() {
 
     TEST_APPEND_STALL_MS.store(3_000, Ordering::SeqCst);
     TEST_APPEND_GATE_HELD.store(false, Ordering::SeqCst);
-    sink.try_emit(
+    producer.try_emit_with_epoch(
         epoch,
         &DiagEvent {
             v: DiagEvent::SCHEMA_V,
@@ -125,7 +128,7 @@ fn t1_pipe_stall_off_unconfirmed_and_shutdown_while_pending() {
 
     TEST_PIPE_IO_PENDING.store(false, Ordering::SeqCst);
     TEST_BLOCKING_PIPE.store(true, Ordering::SeqCst);
-    sink.try_emit(
+    producer.try_emit_with_epoch(
         epoch,
         &DiagEvent {
             v: DiagEvent::SCHEMA_V,
@@ -171,16 +174,17 @@ fn t4_off_invalid_missing_create_no_logs() {
     create_protected_directory(root).expect("root");
     let bytes = PrefRecord::encode(PrefState::Off, PrefWriter::Desktop, 1, 1);
     create_new_pref(&pref_path(root), &bytes).expect("pref");
-    let sink = DiagnosticsSink::start(
+    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
+    let (sink, producer) = DiagnosticsSink::start(
         root.to_path_buf(),
         FileWriterConfig {
             prefix: "runner",
             slots: 4,
         },
         true,
+        epoch,
     )
     .expect("sink");
-    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
     let event = DiagEvent {
         v: DiagEvent::SCHEMA_V,
         ts: "2026-01-01T00:00:00.000Z".into(),
@@ -188,7 +192,7 @@ fn t4_off_invalid_missing_create_no_logs() {
         ev: DiagEventName::SinkDropped,
         fields: DiagFields::default(),
     };
-    sink.try_emit(epoch, &event);
+    producer.try_emit_with_epoch(epoch, &event);
     thread::sleep(Duration::from_millis(200));
     drop(sink);
     assert!(!root.join("logs").exists());
@@ -199,16 +203,17 @@ fn t4_off_invalid_missing_create_no_logs() {
     let on = PrefRecord::encode_on_runner_init(2);
     create_new_pref(&pref_path(root2), &on).expect("pref2");
     let epoch2 = read_pref_epoch(&pref_path(root2)).unwrap();
-    let desk = DiagnosticsSink::start(
+    let (desk, producer_desk) = DiagnosticsSink::start(
         root2.to_path_buf(),
         FileWriterConfig {
             prefix: "desktop",
             slots: 2,
         },
         false,
+        epoch2,
     )
     .expect("desk");
-    desk.try_emit(epoch2, &event);
+    producer_desk.try_emit_with_epoch(epoch2, &event);
     thread::sleep(Duration::from_millis(200));
     drop(desk);
     assert!(!root2.join("logs").exists());
@@ -232,16 +237,17 @@ fn t5_oversized_inactive_slot_truncated_under_on() {
         let payload = vec![b'x'; (MAX_SLOT_BYTES as usize) + 512];
         f.write_all(&payload).unwrap();
     }
-    let sink = DiagnosticsSink::start(
+    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
+    let (sink, producer) = DiagnosticsSink::start(
         root.to_path_buf(),
         FileWriterConfig {
             prefix: "runner",
             slots: 4,
         },
         true,
+        epoch,
     )
     .expect("sink");
-    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
     let event = DiagEvent {
         v: DiagEvent::SCHEMA_V,
         ts: "2026-01-01T00:00:00.000Z".into(),
@@ -249,7 +255,7 @@ fn t5_oversized_inactive_slot_truncated_under_on() {
         ev: DiagEventName::RunnerStart,
         fields: DiagFields::default(),
     };
-    sink.try_emit(epoch, &event);
+    producer.try_emit_with_epoch(epoch, &event);
     thread::sleep(Duration::from_millis(400));
     drop(sink);
     for entry in std::fs::read_dir(root.join("logs")).unwrap() {
@@ -278,16 +284,17 @@ fn t5_oversized_slot_untouched_under_off() {
         let mut f = create_new_protected_file(&oversize_path).unwrap();
         f.write_all(&vec![b'y'; payload_len]).unwrap();
     }
-    let sink = DiagnosticsSink::start(
+    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
+    let (sink, producer) = DiagnosticsSink::start(
         root.to_path_buf(),
         FileWriterConfig {
             prefix: "runner",
             slots: 4,
         },
         true,
+        epoch,
     )
     .expect("sink");
-    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
     let event = DiagEvent {
         v: DiagEvent::SCHEMA_V,
         ts: "2026-01-01T00:00:00.000Z".into(),
@@ -295,7 +302,7 @@ fn t5_oversized_slot_untouched_under_off() {
         ev: DiagEventName::RunnerStart,
         fields: DiagFields::default(),
     };
-    sink.try_emit(epoch, &event);
+    producer.try_emit_with_epoch(epoch, &event);
     thread::sleep(Duration::from_millis(200));
     drop(sink);
     assert_eq!(
@@ -314,16 +321,17 @@ fn t3_slot_directory_rejected_and_sentinel_unchanged() {
     stage_on(root);
     create_protected_directory(&root.join("logs")).expect("logs");
     create_protected_directory(&root.join("logs").join("runner.0.jsonl")).expect("bad slot");
-    let sink = DiagnosticsSink::start(
+    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
+    let (sink, producer) = DiagnosticsSink::start(
         root.to_path_buf(),
         FileWriterConfig {
             prefix: "runner",
             slots: 4,
         },
         true,
+        epoch,
     )
     .expect("sink");
-    let epoch = read_pref_epoch(&pref_path(root)).unwrap();
     let event = DiagEvent {
         v: DiagEvent::SCHEMA_V,
         ts: "2026-01-01T00:00:00.000Z".into(),
@@ -331,7 +339,7 @@ fn t3_slot_directory_rejected_and_sentinel_unchanged() {
         ev: DiagEventName::SinkDropped,
         fields: DiagFields::default(),
     };
-    sink.try_emit(epoch, &event);
+    producer.try_emit_with_epoch(epoch, &event);
     thread::sleep(Duration::from_millis(300));
     drop(sink);
     assert_eq!(std::fs::read(&sentinel).unwrap(), before);

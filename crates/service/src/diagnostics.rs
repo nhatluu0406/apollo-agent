@@ -1,11 +1,10 @@
 //! Runner-owned diagnostics preference and file sink bootstrap.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use apollo_client::diagnostics::{
-    pref_path, read_pref_epoch, DiagnosticsSink, FileWriterConfig, PrefEpoch,
+    pref_path, read_pref_epoch, DiagnosticsProducer, DiagnosticsSink, FileWriterConfig, PrefEpoch,
 };
 use apollo_core::diagnostics::{
     DiagComponent, DiagEvent, DiagEventName, DiagFields, PrefRecord, PrefState,
@@ -18,96 +17,68 @@ use crate::store::StateStore;
 #[cfg(windows)]
 use apollo_client::diagnostics::create_new_pref;
 
-struct DiagHub {
-    root: PathBuf,
-    sink: Weak<DiagnosticsSink>,
+struct DiagnosticsInner {
+    sink: DiagnosticsSink,
+    producer: DiagnosticsProducer,
 }
 
-static DIAG_HUB: OnceLock<Mutex<DiagHub>> = OnceLock::new();
-
 pub struct RunnerDiagnostics {
-    sink: Option<Arc<DiagnosticsSink>>,
+    inner: Option<DiagnosticsInner>,
 }
 
 impl RunnerDiagnostics {
     pub fn initialize(data_root: &Path, store: &StateStore) -> Self {
         let Some(init_secs) = initialize_pref_file(data_root, store) else {
-            return Self { sink: None };
+            return Self { inner: None };
         };
-        let Some(sink) = DiagnosticsSink::start(
+        let initial_epoch = read_pref_epoch(&pref_path(data_root)).unwrap_or(PrefEpoch {
+            state: PrefState::On,
+            updated_utc_secs: init_secs,
+            generation: 1,
+        });
+        let Some((sink, producer)) = DiagnosticsSink::start(
             data_root.to_path_buf(),
             FileWriterConfig {
                 prefix: "runner",
                 slots: 4,
             },
             true,
+            initial_epoch,
         ) else {
-            return Self { sink: None };
+            return Self { inner: None };
         };
-        let arc = Arc::new(sink);
-        install_runner_sink(data_root, Arc::clone(&arc));
-        let epoch = read_pref_epoch(&pref_path(data_root)).unwrap_or(PrefEpoch {
-            state: PrefState::On,
-            updated_utc_secs: init_secs,
-            generation: 1,
-        });
-        emit_runner_start(&arc, epoch);
-        Self { sink: Some(arc) }
+        emit_runner_start(&producer, initial_epoch);
+        Self {
+            inner: Some(DiagnosticsInner { sink, producer }),
+        }
     }
 
-    pub fn sink(&self) -> Option<&DiagnosticsSink> {
-        self.sink.as_deref()
+    pub fn producer(&self) -> Option<DiagnosticsProducer> {
+        self.inner.as_ref().map(|i| i.producer.clone())
     }
 }
 
 impl Drop for RunnerDiagnostics {
     fn drop(&mut self) {
-        clear_runner_sink();
-        if let Some(sink) = self.sink.take() {
-            if let Ok(mut unique) = Arc::try_unwrap(sink) {
-                unique.shutdown();
-            }
+        if let Some(mut inner) = self.inner.take() {
+            inner.sink.shutdown();
         }
     }
 }
 
-fn install_runner_sink(root: &Path, sink: Arc<DiagnosticsSink>) {
-    let hub = DiagHub {
-        root: root.to_path_buf(),
-        sink: Arc::downgrade(&sink),
+/// Typed runner operational diagnostic (executor thread only; no `diagnostics.pref` read).
+pub fn emit_provider_failure(producer: &DiagnosticsProducer, code: &'static str) {
+    let event = DiagEvent {
+        v: DiagEvent::SCHEMA_V,
+        ts: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        c: DiagComponent::Runner,
+        ev: DiagEventName::ProviderFailure,
+        fields: DiagFields {
+            code: Some(code),
+            ..Default::default()
+        },
     };
-    if let Some(lock) = DIAG_HUB.get() {
-        if let Ok(mut existing) = lock.lock() {
-            *existing = hub;
-        }
-    } else {
-        let _ = DIAG_HUB.set(Mutex::new(hub));
-    }
-}
-
-fn clear_runner_sink() {
-    if let Some(lock) = DIAG_HUB.get() {
-        if let Ok(mut hub) = lock.lock() {
-            hub.sink = Weak::new();
-        }
-    }
-}
-
-/// Typed runner operational diagnostic from executor/provider threads (not HTTP handlers).
-pub fn note_provider_failure(code: &'static str) {
-    let Some(lock) = DIAG_HUB.get() else {
-        return;
-    };
-    let Ok(hub) = lock.lock() else {
-        return;
-    };
-    let Some(sink) = hub.sink.upgrade() else {
-        return;
-    };
-    let Some(epoch) = read_pref_epoch(&pref_path(&hub.root)) else {
-        return;
-    };
-    emit_runner_operational(&sink, epoch, DiagEventName::ProviderFailure, code);
+    producer.try_emit(&event);
 }
 
 fn initialize_pref_file(data_root: &Path, store: &StateStore) -> Option<u32> {
@@ -177,26 +148,7 @@ fn utc_secs() -> u32 {
         .unwrap_or(0)
 }
 
-pub fn emit_runner_operational(
-    sink: &DiagnosticsSink,
-    epoch: PrefEpoch,
-    name: DiagEventName,
-    code: &'static str,
-) {
-    let event = DiagEvent {
-        v: DiagEvent::SCHEMA_V,
-        ts: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-        c: DiagComponent::Runner,
-        ev: name,
-        fields: DiagFields {
-            code: Some(code),
-            ..Default::default()
-        },
-    };
-    sink.try_emit(epoch, &event);
-}
-
-fn emit_runner_start(sink: &DiagnosticsSink, epoch: PrefEpoch) {
+fn emit_runner_start(producer: &DiagnosticsProducer, epoch: PrefEpoch) {
     let event = DiagEvent {
         v: DiagEvent::SCHEMA_V,
         ts: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -208,5 +160,5 @@ fn emit_runner_start(sink: &DiagnosticsSink, epoch: PrefEpoch) {
             ..Default::default()
         },
     };
-    sink.try_emit(epoch, &event);
+    producer.try_emit_with_epoch(epoch, &event);
 }

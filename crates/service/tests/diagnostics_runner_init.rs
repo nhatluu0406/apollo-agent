@@ -7,7 +7,8 @@ use std::path::Path;
 use apollo_client::diagnostics::pref_path;
 use apollo_client::profile::win::create_protected_directory;
 use apollo_core::diagnostics::META_DIAG_PREF_CREATED;
-use apollo_service::diagnostics::RunnerDiagnostics;
+use apollo_client::diagnostics::DiagnosticsProducer;
+use apollo_service::diagnostics::{emit_provider_failure, RunnerDiagnostics};
 use apollo_service::runtime::SystemClock;
 use apollo_service::store::{migrate, StateStore};
 use rusqlite::Connection;
@@ -42,7 +43,7 @@ fn meta_marker_without_pref_creates_no_logs() {
         })
         .expect("meta");
     let diag = RunnerDiagnostics::initialize(root, &store);
-    assert!(diag.sink().is_none());
+    assert!(diag.producer().is_none());
     assert!(!pref_path(root).exists());
     assert!(!root.join("logs").exists());
 }
@@ -54,8 +55,8 @@ fn provider_timeout_emits_typed_jsonl_without_canary() {
     let root = dir.path();
     let store = store_for(root);
     let diag = RunnerDiagnostics::initialize(root, &store);
-    diag.sink().expect("sink");
-    apollo_service::diagnostics::note_provider_failure("provider_timeout");
+    let producer = diag.producer().expect("producer");
+    emit_provider_failure(&producer, "provider_timeout");
     std::thread::sleep(std::time::Duration::from_millis(600));
     drop(diag);
     let body = std::fs::read_to_string(root.join("logs").join("runner.0.jsonl")).expect("log");
