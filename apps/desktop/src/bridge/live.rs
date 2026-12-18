@@ -160,8 +160,15 @@ async fn fetch(app: AppHandle<Wry>, query: Query, attached: Attached) {
             })
         }
     };
+    let drifted = attached.client.discovery().instance_id != attached.instance_id;
     {
         let mut state = bridge.state();
+        if drifted || attached.g != state.attached.g {
+            state.poll.abandon_in_flight(query, attached.g);
+            drop(state);
+            bridge.wake.notify_one();
+            return;
+        }
         let changed = state
             .poll
             .complete(Instant::now(), query, attached.g, outcome);

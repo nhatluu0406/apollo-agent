@@ -13,12 +13,22 @@ use tokio::runtime::Handle;
 use tokio::runtime::Runtime;
 use uuid::Uuid;
 
+use crate::common::api_fixture::ApiFixture;
 use crate::common::api_fixture::Reply;
+use crate::common::{prepare_profile, profile_id_from_root, write_protected_discovery};
 use crate::page::{attach, attached_to_fixture, with_bridge, with_window, Page, Scenario};
 
 pub const ALL: &[Scenario] = &[
     ("v5_watch_recovers_through_restart", watch_through_restart),
     ("v5_polling_follows_visibility_and_generations", polling),
+    (
+        "v5_watch_in_place_rediscovery_fenced",
+        watch_in_place_rediscovery,
+    ),
+    (
+        "v5_poll_in_place_rediscovery_fenced",
+        poll_in_place_rediscovery,
+    ),
 ];
 
 /// Long enough for an automatic resend or a stray poll to show up.
@@ -422,5 +432,158 @@ fn polling(dir: &Path) {
         assert_eq!(badge["g"], g);
         assert_eq!(badge["partial"], false);
         page.assert_no_secret(&api.discovery);
+    });
+}
+
+/// While generation `g` is still current, an in-place client rediscovery on `get_run` must not
+/// classify the run as terminal or emit a foreign snapshot under the old `g`.
+fn watch_in_place_rediscovery(dir: &Path) {
+    let scope = notes(dir);
+    let runtime = Runtime::new().unwrap();
+    let root = dir.join("data");
+    let first = runtime
+        .block_on(start_service_with_metrics(
+            &root,
+            ListenerMetrics::default(),
+        ))
+        .unwrap();
+    let generation = runtime.block_on(async {
+        let generation = attach(&root).await;
+        register(&generation.client, &scope).await;
+        generation
+    });
+    let (first_g, first_instance) = (generation.g, generation.instance_id);
+    let handle: Handle = runtime.handle().clone();
+    let connect_root = root.clone();
+    let service_root = root.clone();
+    with_bridge(
+        &root.clone(),
+        shell::context(),
+        Bridge::new(generation),
+        move |page| {
+            listen(&page, WATCH);
+            listen(&page, ATTACH);
+            page.ok(
+                "surfaces_set",
+                json!({ "surfaces": ["home_running"], "visible": true }),
+            );
+            let tester = handle.block_on(ApiClient::connect(&connect_root)).unwrap();
+            let run_id = handle.block_on(waiting_run(&tester, "live:inplace"));
+            page.ok("watch_open", json!({ "run_id": run_id }));
+            until("initial snapshot", || {
+                !of_run(&page, run_id, "snapshot").is_empty()
+            });
+            let cursor = of_run(&page, run_id, "snapshot")[0]["data"]["cursor_seq"]
+                .as_i64()
+                .unwrap();
+            assert_eq!(of_run(&page, run_id, "snapshot")[0]["g"], first_g);
+
+            handle.block_on(first.shutdown()).unwrap();
+            let second = handle
+                .block_on(start_service_with_metrics(
+                    &service_root,
+                    ListenerMetrics::default(),
+                ))
+                .unwrap();
+            until("recovering on the old generation", || {
+                of_run(&page, run_id, "state")
+                    .iter()
+                    .any(|e| e["state"] == "recovering" && e["g"] == first_g)
+            });
+            assert!(
+                of_run(&page, run_id, "closed").is_empty(),
+                "must not close under the drifted read"
+            );
+            let snaps = of_run(&page, run_id, "snapshot");
+            assert_eq!(snaps.len(), 1, "no foreign snapshot under old g: {snaps:?}");
+            until("reattach to the replacement runner", || {
+                let view = page.ok("attach_get", json!({}));
+                view["state"] == "attached"
+                    && view["g"].as_u64().unwrap() > first_g
+                    && view["instance_id"] != json!(first_instance)
+                    && view["instance_id"] == json!(second.instance_id)
+            });
+            let g = page.ok("attach_get", json!({}))["g"].as_u64().unwrap();
+            handle.block_on(finish_run(&tester, run_id));
+            until("watch completes on the new generation", || {
+                !of_run(&page, run_id, "closed").is_empty()
+            });
+            assert!(of_run(&page, run_id, "event").iter().all(|e| e["g"] == g));
+            assert!(
+                of_run(&page, run_id, "event")
+                    .iter()
+                    .all(|e| e["data"]["seq"].as_i64().unwrap() > cursor),
+                "cursor preserved across reattach"
+            );
+            handle.block_on(second.shutdown()).unwrap();
+        },
+    );
+}
+
+/// Summary polling must not publish a page under the old `g` after in-place client rediscovery.
+fn poll_in_place_rediscovery(dir: &Path) {
+    let runtime = Runtime::new().unwrap();
+    let root = dir.join("data");
+    runtime.block_on(prepare_profile(&root));
+    let profile_id = profile_id_from_root(&root);
+    let api_a = runtime.block_on(ApiFixture::start(profile_id));
+    write_protected_discovery(&root, &api_a.discovery);
+    let generation = runtime.block_on(attach(&root));
+    let first_g = generation.g;
+    let api_b = runtime.block_on(ApiFixture::start(profile_id));
+    let inbox = "/v1/run-summaries?pending_decisions=true&limit=20";
+    let page_b = json!({ "data": { "items": [], "has_more": true, "next_cursor": "b-page" } });
+    let empty = json!({ "data": { "items": [], "has_more": false } });
+    api_a.reply(inbox, Reply::Drop);
+    api_b.reply(inbox, Reply::Json(200, page_b.clone()));
+    for path in [
+        "/v1/run-summaries?state=queued,running,verifying&limit=20",
+        "/v1/run-summaries?terminal_only=true&limit=5",
+        "/v1/run-summaries",
+    ] {
+        api_a.reply(path, Reply::Json(200, empty.clone()));
+        api_b.reply(path, Reply::Json(200, empty.clone()));
+    }
+    write_protected_discovery(&root, &api_b.discovery);
+    with_window(&root, shell::context(), generation, move |page| {
+        listen(&page, SUMMARIES);
+        listen(&page, ATTACH);
+        let before = received(&page, SUMMARIES).len();
+        page.ok(
+            "surfaces_set",
+            json!({ "surfaces": ["inbox_badge"], "visible": true }),
+        );
+        until("reattach after drift", || {
+            page.ok("attach_get", json!({}))["g"]
+                .as_u64()
+                .is_some_and(|g| g > first_g)
+        });
+        let new_g = page.ok("attach_get", json!({}))["g"].as_u64().unwrap();
+        page.ok(
+            "surfaces_set",
+            json!({ "surfaces": ["inbox_badge"], "visible": true, "refresh": true }),
+        );
+        until("inbox on the new generation", || {
+            summaries(&page, "inbox")
+                .iter()
+                .any(|e| e["g"].as_u64() == Some(new_g))
+        });
+        let mut saw_old_g = false;
+        for event in received(&page, SUMMARIES).iter().skip(before) {
+            if event["g"] == first_g {
+                saw_old_g = true;
+            }
+        }
+        assert!(
+            !saw_old_g,
+            "drifted fetch must not publish under the old generation"
+        );
+        let inbox = summaries(&page, "inbox")
+            .into_iter()
+            .find(|e| e["g"].as_u64() == Some(new_g))
+            .unwrap();
+        assert_eq!(inbox["partial"], true);
+        page.assert_no_secret(&api_a.discovery);
+        page.assert_no_secret(&api_b.discovery);
     });
 }

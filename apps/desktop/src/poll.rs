@@ -274,6 +274,18 @@ impl Scheduler {
         started
     }
 
+    /// Release an in-flight slot without recording a page or emitting (generation/instance fence).
+    pub fn abandon_in_flight(&mut self, query: Query, g: u64) {
+        let slot = &mut self.slots[query.index()];
+        if slot.in_flight != Some(g) {
+            return;
+        }
+        slot.in_flight = None;
+        if std::mem::take(&mut slot.follow_up) {
+            slot.pending = true;
+        }
+    }
+
     /// Record the answer of a request started under generation `g`. Returns the page to emit when
     /// it differs from the last emitted one. An answer from an older generation is discarded.
     pub fn complete(
@@ -285,6 +297,9 @@ impl Scheduler {
     ) -> Option<Value> {
         let current = self.g;
         let slot = &mut self.slots[query.index()];
+        if slot.in_flight != Some(g) {
+            return None;
+        }
         slot.in_flight = None;
         if std::mem::take(&mut slot.follow_up) {
             slot.pending = true;
@@ -545,6 +560,24 @@ mod tests {
         s.set_surfaces(&[], true, false);
         s.set_surfaces(&[Surface::History], true, false);
         assert_eq!(s.start(t0 + S * 124), [Query::History], "entry again");
+    }
+
+    #[test]
+    fn abandon_in_flight_releases_the_slot_and_honors_follow_up() {
+        let t0 = Instant::now();
+        let mut s = Scheduler::new(1);
+        s.set_surfaces(&[Surface::InboxBadge, Surface::HomeRunning], true, false);
+        assert_eq!(s.start(t0).len(), 2);
+        assert_eq!(s.in_flight(), 2);
+        s.abandon_in_flight(Query::Inbox, 1);
+        assert_eq!(s.in_flight(), 1);
+        assert_eq!(
+            s.complete(t0, Query::Inbox, 1, Ok(page(99))),
+            None,
+            "completion after abandon is ignored"
+        );
+        s.mutation_acknowledged();
+        assert_eq!(s.start(t0 + S), [Query::Inbox]);
     }
 
     #[test]

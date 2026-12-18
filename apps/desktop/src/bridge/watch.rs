@@ -299,6 +299,7 @@ impl Follower<'_> {
             Ok(envelope) => envelope.data,
             Err(err) => return Err(self.classify(&err)),
         };
+        self.production_fence()?;
         let caught_up = self.last.is_some_and(|last| snapshot.cursor_seq <= last);
         if snapshot.state.is_terminal() && caught_up {
             return Err(End::Closed("terminal".into()));
@@ -311,7 +312,10 @@ impl Follower<'_> {
         Ok(())
     }
 
-    fn classify(&self, err: &ClientError) -> End {
+    fn classify(&mut self, err: &ClientError) -> End {
+        if let Err(end) = self.production_fence() {
+            return end;
+        }
         let error = BridgeError::from_client(err, &self.client.discovery());
         if matches!(error.code.as_str(), "grant_revoked" | "not_found") {
             return End::Closed(error.code);
@@ -322,19 +326,39 @@ impl Follower<'_> {
         End::Closed(error.code)
     }
 
+    /// After any shared-client read, refuse to use the body if the client moved to another instance.
+    fn production_fence(&mut self) -> Result<(), End> {
+        let subscription_id = {
+            let mut state = self.bridge.state();
+            if state.attached.g != self.g {
+                return Err(End::Superseded);
+            }
+            if self.client.discovery().instance_id == state.attached.instance_id {
+                return Ok(());
+            }
+            state.reattach_wanted = true;
+            state
+                .watches
+                .runs
+                .get(&self.run_id)
+                .filter(|entry| entry.task_g == Some(self.g))
+                .map(|entry| entry.subscription_id)
+        };
+        self.bridge.wake.notify_one();
+        if let Some(subscription_id) = subscription_id {
+            self.bridge.emit(
+                WATCH_EVENT,
+                json!({ "g": self.g, "run_id": self.run_id, "subscription_id": subscription_id,
+                        "kind": "state", "state": "recovering" }),
+            );
+        }
+        Err(End::Lost("instance_changed".into()))
+    }
+
     /// Emit on the current generation only, and move the cursor with the emission.
     fn deliver(&mut self, seq: i64, mut payload: Value) -> Result<(), End> {
+        self.production_fence()?;
         let mut state = self.bridge.state();
-        if state.attached.g != self.g {
-            return Err(End::Superseded);
-        }
-        // A read rediscovered onto another instance: the next generation resumes this watch.
-        if self.client.discovery().instance_id != state.attached.instance_id {
-            state.reattach_wanted = true;
-            drop(state);
-            self.bridge.wake.notify_one();
-            return Err(End::Superseded);
-        }
         let entry = state.watches.runs.get_mut(&self.run_id);
         let Some(entry) = entry.filter(|entry| entry.task_g == Some(self.g)) else {
             return Err(End::Superseded);
