@@ -51,8 +51,8 @@ pub fn main(scenarios: &[Scenario]) -> ExitCode {
     let started = Instant::now();
     println!("\nrunning {} tests", selected.len());
     let mut failed = 0;
-    // One window at a time. Tao taps ALT to focus a new window, which puts another window that has
-    // the focus into its menu loop. That window then answers nothing until a key or a click.
+    // One window at a time. Windows that open together compete for the foreground, which the
+    // keyboard scenarios need.
     for name in &selected {
         match run_child(name) {
             Ok(()) => println!("test {name} ... ok"),

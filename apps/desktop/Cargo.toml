@@ -33,6 +33,10 @@ harness = false
 name = "native_runner_bridge"
 harness = false
 
+[[test]]
+name = "native_keyboard"
+harness = false
+
 [dependencies]
 anyhow = { workspace = true }
 apollo-client = { path = "../../crates/client" }
@@ -73,6 +77,7 @@ apollo-core = { path = "../../crates/core" }
 apollo-service = { path = "../../crates/service" }
 windows-sys = { workspace = true, features = [
     "Win32_System_Registry",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 chrono = { workspace = true }

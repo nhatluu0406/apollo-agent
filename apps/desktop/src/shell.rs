@@ -7,6 +7,11 @@ use tauri::webview::{NewWindowResponse, PermissionResponse};
 use tauri::{
     App, Context, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry,
 };
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SetForegroundWindow, SC_KEYMENU, WM_NCDESTROY, WM_SYSCOMMAND,
+};
 
 use crate::bridge::{self, Bridge};
 use crate::webview2::{effective_user_data_folder, same_folder};
@@ -77,10 +82,59 @@ pub fn open(
             _ => {}
         }
     });
+    let hwnd = HWND(window.hwnd().map_err(start_failed)?.0);
+    keep_keyboard_menu_closed(hwnd)?;
     window.show().map_err(start_failed)?;
-    window.set_focus().map_err(start_failed)?;
+    activate(hwnd);
     bridge::start_live(app.handle());
     Ok((app, effective))
+}
+
+/// Subclass id of [`ignore_bare_key_menu`].
+const KEY_MENU_SUBCLASS: usize = 1;
+
+/// A bare Alt or F10 must not put the window into its menu loop.
+///
+/// In that loop WebView2 holds back its work for the host until the loop ends, so the page and the
+/// IPC wait for another key or a click although nothing is shown. Alt+Space still opens the
+/// system menu, and the page still receives every key.
+fn keep_keyboard_menu_closed(hwnd: HWND) -> Result<(), LaunchError> {
+    // Runs on the window thread, which `open` is called on.
+    let set = unsafe { SetWindowSubclass(hwnd, Some(ignore_bare_key_menu), KEY_MENU_SUBCLASS, 0) };
+    if set.as_bool() {
+        Ok(())
+    } else {
+        Err(start_failed("the window keyboard handler could not be set"))
+    }
+}
+
+unsafe extern "system" fn ignore_bare_key_menu(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if is_bare_key_menu(msg, wparam.0, lparam.0) {
+        return LRESULT(0);
+    }
+    if msg == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(hwnd, Some(ignore_bare_key_menu), KEY_MENU_SUBCLASS);
+    }
+    DefSubclassProc(hwnd, msg, wparam, lparam)
+}
+
+/// `SC_KEYMENU` carries the typed character, or zero for Alt or F10 alone.
+fn is_bare_key_menu(msg: u32, wparam: usize, lparam: isize) -> bool {
+    msg == WM_SYSCOMMAND && wparam & 0xFFF0 == SC_KEYMENU as usize && lparam == 0
+}
+
+/// Ask for the foreground without synthetic input. Tao's `set_focus` taps Alt into the current
+/// foreground window when Windows refuses the request, which can open that window's menu loop.
+/// When Windows refuses here, the taskbar button flashes instead.
+fn activate(hwnd: HWND) {
+    let _ = unsafe { SetForegroundWindow(hwnd) };
 }
 
 fn harden_and_inspect(window: &WebviewWindow) -> Result<PathBuf, LaunchError> {
@@ -126,5 +180,18 @@ mod tests {
         assert!(!allowed("http://tauri.localhost.example.com/"));
         assert!(!allowed("http://tauri.localhost:8080/"));
         assert!(!allowed("file:///C:/Windows/win.ini"));
+    }
+
+    #[test]
+    fn only_a_bare_key_menu_is_ignored() {
+        let key_menu = SC_KEYMENU as usize;
+        assert!(is_bare_key_menu(WM_SYSCOMMAND, key_menu, 0));
+        // The low four bits are used by the system.
+        assert!(is_bare_key_menu(WM_SYSCOMMAND, key_menu | 0x3, 0));
+        // Alt+Space opens the system menu. Alt with a character keeps its default handling.
+        assert!(!is_bare_key_menu(WM_SYSCOMMAND, key_menu, 0x20));
+        assert!(!is_bare_key_menu(WM_SYSCOMMAND, key_menu, 'f' as isize));
+        assert!(!is_bare_key_menu(WM_SYSCOMMAND, 0xF060, 0), "SC_CLOSE");
+        assert!(!is_bare_key_menu(WM_NCDESTROY, key_menu, 0));
     }
 }

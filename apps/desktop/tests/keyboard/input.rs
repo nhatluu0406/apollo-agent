@@ -1,0 +1,199 @@
+//! Real keyboard input for the focused native window, and what the window thread reports.
+//!
+//! Every key goes through `SendInput`, so it reaches the window exactly as a key on the keyboard
+//! does. Keys are only sent while the expected window is in the foreground, so a test never types
+//! into another program.
+
+use std::time::{Duration, Instant};
+
+use tauri::WebviewWindow;
+use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+    VIRTUAL_KEY,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    BringWindowToTop, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow,
+    GetGUIThreadInfo, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, GA_ROOT,
+    GUITHREADINFO,
+};
+
+pub use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    VK_CONTROL, VK_ESCAPE, VK_F10, VK_MENU, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
+};
+
+/// `GetGUIThreadInfo` flags while a thread runs a menu loop.
+pub const GUI_INMENUMODE: u32 = 0x4;
+pub const GUI_SYSTEMMENUMODE: u32 = 0x8;
+pub const GUI_POPUPMENUMODE: u32 = 0x10;
+
+const FOREGROUND_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub fn hwnd(window: &WebviewWindow) -> HWND {
+    window.hwnd().expect("window handle").0 as HWND
+}
+
+pub fn foreground() -> HWND {
+    unsafe { GetForegroundWindow() }
+}
+
+fn thread_of(window: HWND) -> u32 {
+    unsafe { GetWindowThreadProcessId(window, std::ptr::null_mut()) }
+}
+
+fn thread_info(window: HWND) -> GUITHREADINFO {
+    let mut info: GUITHREADINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+    let ok = unsafe { GetGUIThreadInfo(thread_of(window), &mut info) };
+    assert_ne!(ok, 0, "GetGUIThreadInfo");
+    info
+}
+
+/// Menu-loop flags of the thread that owns `window`.
+pub fn menu_flags(window: HWND) -> u32 {
+    thread_info(window).flags & (GUI_INMENUMODE | GUI_SYSTEMMENUMODE | GUI_POPUPMENUMODE)
+}
+
+/// The window that has the keyboard focus on the thread of `window`, as its top-level window.
+pub fn focus_root(window: HWND) -> HWND {
+    let focus = thread_info(window).hwndFocus;
+    if focus.is_null() {
+        return focus;
+    }
+    unsafe { GetAncestor(focus, GA_ROOT) }
+}
+
+fn class_name(window: HWND) -> String {
+    let mut class = [0u16; 256];
+    let len = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
+    String::from_utf16_lossy(&class[..len.max(0) as usize])
+}
+
+fn own_process(window: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    pid == std::process::id()
+}
+
+/// The foreground window, once it is a dialog of this process.
+pub fn foreground_dialog() -> HWND {
+    let deadline = Instant::now() + FOREGROUND_TIMEOUT;
+    loop {
+        let now = foreground();
+        if !now.is_null() && own_process(now) && class_name(now) == "#32770" {
+            return now;
+        }
+        assert!(Instant::now() < deadline, "no dialog in the foreground");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether this process shows a popup menu now.
+pub fn menu_popup_visible() -> bool {
+    let mut found = false;
+    unsafe { EnumWindows(Some(find_menu), &mut found as *mut bool as LPARAM) };
+    found
+}
+
+unsafe extern "system" fn find_menu(window: HWND, found: LPARAM) -> i32 {
+    if IsWindowVisible(window) != 0 && own_process(window) && class_name(window) == "#32768" {
+        *(found as *mut bool) = true;
+        return 0;
+    }
+    1
+}
+
+/// Bring `window` to the foreground as a test setup step.
+///
+/// Windows lets only the foreground thread change the foreground. The calling thread shares the
+/// input state of the current foreground thread for the call, which is the documented way for a
+/// helper to hand the foreground to a window. No key or click is sent.
+pub fn bring_to_front(window: HWND) -> bool {
+    let deadline = Instant::now() + FOREGROUND_TIMEOUT;
+    loop {
+        if foreground() == window {
+            return true;
+        }
+        unsafe {
+            let own = GetCurrentThreadId();
+            let current = thread_of(foreground());
+            let attached =
+                current != 0 && current != own && AttachThreadInput(own, current, 1) != 0;
+            BringWindowToTop(window);
+            SetForegroundWindow(window);
+            if attached {
+                AttachThreadInput(own, current, 0);
+            }
+        }
+        if Instant::now() >= deadline {
+            return foreground() == window;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+fn unicode(unit: u16, up: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: 0,
+                wScan: unit,
+                dwFlags: KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { 0 },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// Send `inputs` only while `expected` is the foreground window.
+fn send(expected: HWND, inputs: &[INPUT]) {
+    let now = foreground();
+    assert_eq!(
+        now, expected,
+        "another window is in the foreground; no key sent"
+    );
+    let sent = unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        )
+    };
+    assert_eq!(sent as usize, inputs.len(), "SendInput");
+    // Let the window thread take the keys before the next step looks at it.
+    std::thread::sleep(Duration::from_millis(150));
+}
+
+/// Press the keys of `chord` in order, then release them in reverse order.
+pub fn chord(expected: HWND, chord: &[VIRTUAL_KEY]) {
+    let mut inputs: Vec<INPUT> = chord.iter().map(|vk| key(*vk, false)).collect();
+    inputs.extend(chord.iter().rev().map(|vk| key(*vk, true)));
+    send(expected, &inputs);
+}
+
+/// Type `text` as characters.
+pub fn type_text(expected: HWND, text: &str) {
+    let inputs: Vec<INPUT> = text
+        .encode_utf16()
+        .flat_map(|unit| [unicode(unit, false), unicode(unit, true)])
+        .collect();
+    send(expected, &inputs);
+}
