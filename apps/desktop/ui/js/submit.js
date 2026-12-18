@@ -1,0 +1,247 @@
+// The goal draft and the submit intent (bridge contract 4.4, screen contract 4.2).
+//
+// The draft survives reload in session storage. The idempotency key and payload stay in the bridge.
+// `intent_send` runs only for the owner's Send or Send again, never on reload, reconnect or timer:
+// an uncertain result stays visible until the owner decides.
+
+import { bridge, BridgeError } from "./bridge.js";
+import { confirmDialog } from "./dialog.js";
+import { announce } from "./dom.js";
+import { t } from "./i18n.js";
+import { focusAfterRender, rerender } from "./render.js";
+import { attached, load, loadIntents, sourcesOf, store } from "./state.js";
+
+const DRAFT_KEY = "apollo.draft";
+const PROJECT_KEY = "apollo.lastProject";
+export const MAX_SOURCES = 2;
+/** How often to look again at a send that an earlier page started. */
+const SENDING_POLL_MS = 500;
+
+/** `error` is the last definite refusal. `replayed` is the run that an earlier send had admitted. */
+export const submitUi = { busy: false, error: null, replayed: null };
+
+let draft = null;
+
+function read(storage, key) {
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function write(storage, key, value) {
+  try {
+    storage.setItem(key, value);
+  } catch {
+    // The value then lasts until the page reloads.
+  }
+}
+
+/** The draft of the attached profile. Another profile starts empty. */
+export function currentDraft() {
+  const profile = store.attach?.profile_id ?? null;
+  if (draft && (profile === null || draft.profile === profile)) return draft;
+  let stored = null;
+  try {
+    stored = JSON.parse(read(sessionStorage, DRAFT_KEY) ?? "null");
+  } catch {
+    // Unreadable: start empty.
+  }
+  const usable = stored && stored.v === 1 && stored.profile === profile && typeof stored.goal === "string";
+  draft = usable
+    ? { v: 1, profile, goal: stored.goal, projectId: stored.projectId ?? null, sourceIds: Array.isArray(stored.sourceIds) ? stored.sourceIds : null }
+    : { v: 1, profile, goal: "", projectId: null, sourceIds: null };
+  return draft;
+}
+
+function saveDraft() {
+  write(sessionStorage, DRAFT_KEY, JSON.stringify(currentDraft()));
+}
+
+export function setGoal(goal) {
+  currentDraft().goal = goal;
+  saveDraft();
+}
+
+/** The chosen project: the draft's, else the last used, else the first with notes. */
+export function selectedProject() {
+  const projects = store.projects ?? [];
+  const find = (id) => projects.find((project) => project.project_id === id);
+  return (
+    find(currentDraft().projectId) ??
+    find(read(localStorage, PROJECT_KEY)) ??
+    projects.find((project) => sourcesOf(project.project_id).length > 0) ??
+    projects[0] ??
+    null
+  );
+}
+
+export function chooseProject(projectId) {
+  Object.assign(currentDraft(), { projectId, sourceIds: null });
+  submitUi.error = null;
+  saveDraft();
+}
+
+/** Active notes of the project in the runner's list order, which `apollo source list` shows too. */
+export function availableSources(projectId) {
+  return sourcesOf(projectId).filter((source) => source.grant_active);
+}
+
+/** The notes to send, in send order. The first two are chosen until the owner changes them. */
+export function selectedSources(projectId) {
+  const available = availableSources(projectId).map((source) => source.source_id);
+  const chosen = currentDraft().sourceIds;
+  return chosen ? chosen.filter((id) => available.includes(id)) : available.slice(0, MAX_SOURCES);
+}
+
+export function toggleSource(projectId, sourceId, on) {
+  const chosen = selectedSources(projectId).filter((id) => id !== sourceId);
+  if (on && chosen.length < MAX_SOURCES) chosen.push(sourceId);
+  Object.assign(currentDraft(), { projectId, sourceIds: chosen });
+  submitUi.error = null;
+  saveDraft();
+}
+
+/** The submit intent that still needs a result or a decision: `ready`, `sending` or `unknown`. */
+export function openSubmit() {
+  return store.submitIntents?.find((intent) => intent.state !== "settled") ?? null;
+}
+
+export function canSend() {
+  const project = selectedProject();
+  return Boolean(
+    attached() &&
+      !submitUi.busy &&
+      store.submitIntents !== null &&
+      !openSubmit() &&
+      project &&
+      currentDraft().goal !== "" &&
+      selectedSources(project.project_id).length > 0,
+  );
+}
+
+function onComposer() {
+  return location.hash === "#/home" || location.hash === "#/chat";
+}
+
+/** Forget a sent draft, drop the receipt and open the exact attempt. */
+async function accept(intentId, payload, admission) {
+  const current = currentDraft();
+  if (current.goal === payload.goal) {
+    Object.assign(current, { goal: "", sourceIds: null });
+    saveDraft();
+  }
+  write(localStorage, PROJECT_KEY, payload.project_id);
+  submitUi.replayed = admission.replayed ? admission.run_id : null;
+  await bridge.intentDiscard(intentId).catch(() => {});
+  await loadIntents();
+  if (onComposer()) location.hash = `#/chat/${admission.run_id}`;
+}
+
+async function settle(intentId, payload) {
+  let result;
+  try {
+    result = await bridge.intentSend(intentId);
+  } catch (error) {
+    // `intent_unknown`: the bridge no longer holds it, so nothing can be resent.
+    await loadIntents();
+    return refuse(error);
+  }
+  if (result.state === "settled") return accept(intentId, payload, result.data);
+  await loadIntents();
+  if (result.state === "rejected") {
+    const error = new BridgeError(result.error);
+    // The picker must stop offering notes that lost their grant.
+    if (error.code === "grant_revoked") await load();
+    return refuse(error);
+  }
+  announce(t("intent.unknown"));
+  focusAfterRender("submit-again");
+}
+
+function refuse(error) {
+  submitUi.error = error instanceof BridgeError ? error : new BridgeError(null);
+  announce(t("error.code", { code: submitUi.error.code }));
+  focusAfterRender("goal");
+}
+
+async function run(action) {
+  submitUi.busy = true;
+  submitUi.error = null;
+  rerender();
+  try {
+    await action();
+  } finally {
+    submitUi.busy = false;
+    rerender();
+  }
+}
+
+/** A normal Send: one intent, sent once. */
+export async function submit() {
+  if (!canSend()) return;
+  const project = selectedProject();
+  const payload = {
+    project_id: project.project_id,
+    goal: currentDraft().goal,
+    source_ids: selectedSources(project.project_id),
+  };
+  await run(async () => {
+    let intent;
+    try {
+      intent = await bridge.intentCreate("submit", payload);
+    } catch (error) {
+      return refuse(error);
+    }
+    await settle(intent.intent_id, payload);
+  });
+}
+
+/** The owner's explicit repeat: the same intent, so the same key and payload. */
+export async function sendAgain(intent) {
+  if (submitUi.busy || !attached()) return;
+  await run(() => settle(intent.intent_id, intent.summary));
+}
+
+export async function discardSubmit(intent) {
+  const choice = await confirmDialog({
+    title: t("intent.discard.title"),
+    body: t("submit.discard.body"),
+    actions: [
+      { id: "discard", label: t("intent.discard"), kind: "danger" },
+      { id: "keep", label: t("intent.keep"), kind: "primary", autofocus: true },
+    ],
+    restore: () => document.querySelector('[data-k="submit-discard"]'),
+  });
+  if (choice !== "discard") return;
+  await bridge.intentDiscard(intent.intent_id).catch(() => {});
+  await loadIntents();
+  focusAfterRender("goal");
+  rerender();
+}
+
+let watching = false;
+
+/**
+ * Follow up on a send that this page did not start, after a reload. A settled receipt opens its
+ * attempt. A send in flight is only observed: calling `intent_send` for it could repeat it.
+ */
+export async function reconcileSubmit() {
+  if (submitUi.busy || watching || !onComposer()) return;
+  const settled = store.submitIntents?.find((intent) => intent.state === "settled");
+  const sending = store.submitIntents?.some((intent) => intent.state === "sending");
+  if (!settled && !sending) return;
+  watching = true;
+  try {
+    if (settled) {
+      await accept(settled.intent_id, settled.summary, settled.result.data);
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, SENDING_POLL_MS));
+      await loadIntents();
+    }
+  } finally {
+    watching = false;
+  }
+  rerender();
+}

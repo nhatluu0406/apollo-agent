@@ -30,6 +30,7 @@ export function listen(event, handler) {
 }
 
 export const ATTACH_EVENT = "apollo://attach";
+export const SUMMARIES_EVENT = "apollo://summaries";
 
 export const bridge = {
   attachGet: () => call("attach_get"),
@@ -40,6 +41,9 @@ export const bridge = {
   statusGet: () => call("status_get"),
   /** First page of run summaries in the given states. */
   runSummariesList: (states) => call("run_summaries_list", { state: states }),
+  /** One summary page. `args` are the `run_summaries_list` filters. */
+  runSummariesQuery: (args) => call("run_summaries_list", args),
+  runSummaryGet: (runId) => call("run_summary_get", { run_id: runId }),
   /** The renderer reports which polled surfaces are visible (contract 4.5). */
   surfacesSet: (surfaces, visible) => call("surfaces_set", { surfaces, visible }),
   projectsList: () => call("projects_list"),

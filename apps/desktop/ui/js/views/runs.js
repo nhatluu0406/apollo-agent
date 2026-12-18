@@ -1,0 +1,29 @@
+// Run state presentation shared by Home and the attempt view (screen contract section 3).
+
+import { h, icon } from "../dom.js";
+import { t } from "../i18n.js";
+
+const STATE_TONE = {
+  queued: ["run", null],
+  running: ["run", null],
+  verifying: ["run", null],
+  waiting_for_input: ["warn", "info"],
+  succeeded: ["ok", "check"],
+  failed: ["err", "x"],
+  cancelled: ["off", "stop"],
+  interrupted: ["warn", "alert"],
+};
+const TERMINAL = ["succeeded", "failed", "cancelled", "interrupted"];
+
+/** State text with an icon, never colour alone. An unknown state shows its code. */
+export function stateChip(run) {
+  const stopping = run.cancel_requested && !TERMINAL.includes(run.state);
+  const known = stopping || run.state in STATE_TONE;
+  const [tone, glyph] = stopping ? ["warn", "stop"] : STATE_TONE[run.state] ?? ["off", "info"];
+  return h(
+    "span",
+    { class: `st ${tone}`, "data-run-state": stopping ? "stopping" : run.state },
+    glyph ? icon(glyph) : h("span", { class: "spin", "aria-hidden": "true" }),
+    known ? t(`run.${stopping ? "stopping" : run.state}`) : run.state,
+  );
+}

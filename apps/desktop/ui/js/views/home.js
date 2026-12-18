@@ -1,14 +1,51 @@
-// Home after setup. D1.2a.3 adds the goal composer, the scoped source picker and run summaries.
-// Until then Home lists the read grants the owner gave in Welcome.
+// Home after setup: the goal composer first, then Needs you, Running and Recent results
+// (screen contract 4.2). Rows link to the exact attempt.
 
 import { h, icon } from "../dom.js";
-import { t } from "../i18n.js";
-import { sourcesOf, store } from "../state.js";
+import { dateTime, t } from "../i18n.js";
+import { attached, store } from "../state.js";
+import { summaries } from "../summaries.js";
 import { errorNotice, loadingView, title } from "./common.js";
+import { composer } from "./composer.js";
+import { stateChip } from "./runs.js";
 
-function lastPart(path) {
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? path;
+function detail(run) {
+  const parts = [t("run.attempt", { n: run.attempt_number })];
+  if (run.pending_decision) parts.push(t("run.expires", { time: dateTime(run.pending_decision.expires_at) }));
+  else parts.push(dateTime(run.settled_at ?? run.admitted_at));
+  if (run.outcome_reason) parts.push(run.outcome_reason);
+  return parts.join(" · ");
+}
+
+function row(run) {
+  return h(
+    "li",
+    {},
+    h(
+      "a",
+      { class: "li run-row", href: `#/chat/${run.run_id}`, "data-k": `run-${run.run_id}`, "data-run": run.run_id },
+      h("span", { class: "stack grow" }, h("span", { class: "t ell" }, run.goal ?? t("run.goal_hidden")), h("span", { class: "xs faint" }, detail(run))),
+      stateChip(run),
+      icon("chev-r", "xs"),
+    ),
+  );
+}
+
+function section(query, key, empty) {
+  const slot = summaries[query];
+  const items = slot?.page?.items;
+  const count = items?.length ? `${items.length}${slot.page.next_cursor ? "+" : ""}` : null;
+  let body;
+  if (items?.length) body = h("ul", { class: "clean list card" }, items.map(row));
+  else if (items) body = h("p", { class: "faint small", "data-empty": query }, t(empty));
+  else if (slot?.error) body = errorNotice(slot.error, { k: `summaries-error-${query}` });
+  else body = h("p", { class: "faint small", "data-pending": query }, t(attached() ? "loading.generic" : "home.unavailable"));
+  return h(
+    "section",
+    { "aria-labelledby": `home-${query}`, "data-section": query },
+    h("h2", { class: "h2", id: `home-${query}` }, t(key), count ? h("span", { class: "tag ml-8" }, count) : null),
+    h("div", { class: "mt-8" }, body),
+  );
 }
 
 export function homeView(actions) {
@@ -20,40 +57,24 @@ export function homeView(actions) {
     store.loadError
       ? errorNotice(store.loadError, { k: "load-error", actions: [h("button", { class: "btn sm", type: "button", "data-k": "load-retry", onclick: actions.reload }, t("action.retry"))] })
       : null,
+    composer(),
     h(
-      "section",
-      { "aria-labelledby": "home-projects" },
-      h("h2", { class: "h2", id: "home-projects" }, t("home.projects")),
-      store.projects.map((project) => {
-        const sources = sourcesOf(project.project_id);
-        return h(
-          "div",
-          { class: "card mt-12", "data-project": project.project_id },
-          h(
-            "div",
-            { class: "li" },
-            icon("folder", "s"),
-            h("span", { class: "stack grow" }, h("span", { class: "t ell" }, lastPart(project.scope_root)), h("span", { class: "xs faint wrap-any" }, project.scope_root)),
-            h("span", { class: "small faint" }, sources.length === 1 ? t("home.note") : t("home.notes", { count: sources.length })),
-            h("span", { class: "tag ok" }, icon("lock", "xs"), t("welcome.read_only")),
-          ),
-          sources.length
-            ? h(
-                "ul",
-                { class: "clean list" },
-                sources.map((source) =>
-                  h(
-                    "li",
-                    { class: "li", "data-source": source.source_id },
-                    icon("file", "s"),
-                    h("span", { class: "grow ell" }, lastPart(source.path)),
-                    h("span", { class: "xs faint" }, t("welcome.id", { id: source.source_id })),
-                  ),
-                ),
-              )
-            : null,
-        );
-      }),
+      "div",
+      { class: "mt-24" },
+      section("inbox", "home.needs_you", "home.needs_you.empty"),
+      section("running", "home.running", "home.running.empty"),
+      section("recent", "home.recent", "home.recent.empty"),
     ),
+  );
+}
+
+/** `#/chat`: the composer alone, for the next goal. */
+export function newGoalView() {
+  if (store.projects === null) return loadingView(t("loading.generic"));
+  return h(
+    "div",
+    { class: "page narrow", "data-state": "ready" },
+    h("div", { class: "page-head" }, h("div", { class: "grow" }, title(t("chat.new")), h("p", { class: "sub" }, t("home.sub")))),
+    composer(),
   );
 }

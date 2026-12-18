@@ -3,7 +3,7 @@
 // Routes are hash-addressable (screen contract section 1). Rendering rebuilds the view from the
 // store and restores keyboard focus by `data-k`, so a refresh never strands focus.
 
-import { ATTACH_EVENT, bridge, listen } from "./bridge.js";
+import { ATTACH_EVENT, bridge, listen, SUMMARIES_EVENT } from "./bridge.js";
 import { dialogOpen } from "./dialog.js";
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
@@ -11,14 +11,23 @@ import { apply, onPrefChange, pref, setPref } from "./prefs.js";
 import { focusAfterRender, setRenderer, takeFocusRequest } from "./render.js";
 import { bareFrame, frame, sidebarCollapsed } from "./shell.js";
 import { attached, changed, load, onChange, setAttach, setupComplete, store } from "./state.js";
+import { reconcileSubmit } from "./submit.js";
+import { applySummaries, HOME_SURFACES, readSummaries, syncProfile } from "./summaries.js";
+import { attemptView, forgetAttempt } from "./views/attempt.js";
 import { blockingPanel, loadingView, notFoundView } from "./views/common.js";
-import { homeView } from "./views/home.js";
+import { holdRender } from "./views/composer.js";
+import { homeView, newGoalView } from "./views/home.js";
 import { settingsTitle, settingsView } from "./views/settings.js";
 import { welcomeView } from "./views/welcome.js";
 
 const ROUTES = {
   welcome: { bare: true, title: () => t("welcome.title"), view: welcomeView },
   home: { bare: false, title: () => t("home.title"), view: homeView },
+  chat: {
+    bare: false,
+    title: (route) => t(route.parts[1] ? "attempt.title" : "chat.new"),
+    view: (actions, route) => (route.parts[1] ? attemptView(actions, route) : newGoalView()),
+  },
   settings: { bare: false, title: (route) => settingsTitle(route.parts[1]), view: settingsView },
 };
 
@@ -26,6 +35,8 @@ let booted = false;
 /** True while the owner is inside a Welcome visit that started with setup incomplete. */
 let welcomeVisit = false;
 let lastRoute = null;
+/** What was last reported to the bridge: whether Home is up and the document is visible. */
+let reported = "";
 /** Whether the last render showed an `incompatible` or `profile_error` panel. */
 let lastBlocked = false;
 
@@ -77,7 +88,20 @@ const actions = {
   },
 };
 
+/** Tell the bridge what is visible, and read the Home pages when Home appears. */
+function reportSurfaces() {
+  const home = parse().name === "home" && attached();
+  const visible = document.visibilityState === "visible";
+  const key = `${home}:${visible}`;
+  if (key === reported) return;
+  reported = key;
+  bridge.surfacesSet(home ? HOME_SURFACES : [], visible).catch(() => {});
+  if (home && visible) readSummaries(changed);
+}
+
 function render() {
+  // A composition in the goal field finishes before the view is rebuilt.
+  if (holdRender()) return;
   const route = resolve();
   if (route.name === "welcome" && !setupComplete()) welcomeVisit = true;
   const navigated = lastRoute !== route.hash;
@@ -109,7 +133,10 @@ function render() {
   document.body.dataset.route = route.hash;
   document.title = `${routeInfo.title} · Apollo`;
   document.querySelector(".skip").textContent = t("skip");
+  const scroll = navigated ? 0 : (app.querySelector(".view")?.scrollTop ?? 0);
+  if (navigated && route.name !== "chat") forgetAttempt();
   app.replaceChildren(...(bare ? bareFrame(routeInfo, view) : frame(routeInfo, view, actions)));
+  if (scroll) app.querySelector(".view").scrollTop = scroll;
 
   const requested = takeFocusRequest();
   const target =
@@ -117,10 +144,10 @@ function render() {
     ((navigated || enteredBlock) && booted && app.querySelector("[data-title]")) ||
     (activeKey && app.querySelector(`[data-k="${CSS.escape(activeKey)}"]`));
   if (target && !dialogOpen()) target.focus({ preventScroll: !requested });
-}
-
-function reportVisibility() {
-  bridge.surfacesSet([], document.visibilityState === "visible").catch(() => {});
+  if (booted) {
+    reportSurfaces();
+    reconcileSubmit();
+  }
 }
 
 async function boot() {
@@ -134,7 +161,7 @@ async function boot() {
   window.addEventListener("resize", () => {
     if (pref("sidebarCollapsed") === null) render();
   });
-  document.addEventListener("visibilitychange", reportVisibility);
+  document.addEventListener("visibilitychange", reportSurfaces);
   document.querySelector(".skip").addEventListener("click", (event) => {
     event.preventDefault();
     document.getElementById("main")?.focus();
@@ -149,15 +176,23 @@ async function boot() {
   await listen(ATTACH_EVENT, async (view) => {
     const wasAttached = attached();
     setAttach(view);
-    if (!wasAttached && attached()) await load();
+    syncProfile();
+    if (!wasAttached && attached()) {
+      // A new attach reads Home again.
+      reported = "";
+      await load();
+    }
     changed();
+  }).catch(() => {});
+  await listen(SUMMARIES_EVENT, (event) => {
+    if (applySummaries(event)) changed();
   }).catch(() => {});
   try {
     setAttach(await bridge.attachGet());
   } catch {
     // Without an attach view the Welcome runner step offers Reconnect.
   }
-  reportVisibility();
+  syncProfile();
   if (attached()) await load();
   else store.projects = store.projects ?? [];
   booted = true;

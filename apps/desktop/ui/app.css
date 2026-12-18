@@ -148,6 +148,21 @@ section + section { margin-top: 24px; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .status-line { color: var(--text-2); font-size: var(--fs-sm); display: flex; align-items: center; gap: 6px; min-height: 18px; }
 
+/* ---------- Composer and runs ---------- */
+.composer { display: grid; gap: 10px; }
+.goal { width: 100%; min-height: 76px; resize: vertical; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--panel); }
+.field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.field select { height: var(--ctl); max-width: 100%; min-width: 0; padding: 0 8px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--panel); color: var(--text); }
+.picker { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 6px; }
+.picker legend { padding: 0 0 6px; }
+.pick { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
+.pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
+.quote { white-space: pre-wrap; display: block; max-height: 9em; overflow: auto; }
+.run-row { text-decoration: none; }
+.run-row:hover { background: var(--panel-2); }
+.run-row:focus-visible { outline-offset: -2px; }
+.ml-8 { margin-left: 8px; }
+
 /* ---------- Settings ---------- */
 .hint { font-size: var(--fs-sm); color: var(--text-3); }
 .seg { display: inline-flex; flex: none; padding: 2px; gap: 2px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }

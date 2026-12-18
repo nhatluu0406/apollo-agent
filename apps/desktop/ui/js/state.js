@@ -17,6 +17,8 @@ export const store = {
   sources: {},
   /** Registration intents that are not settled: `ready` or `unknown`. */
   intents: [],
+  /** Submit intents held by the bridge, or `null` before they were read. */
+  submitIntents: null,
   /** The last read failure, shown in place of data that could not load. */
   loadError: null,
 };
@@ -45,6 +47,7 @@ export function setAttach(view) {
     store.projects = null;
     store.sources = {};
     store.intents = [];
+    store.submitIntents = null;
   }
 }
 
@@ -73,6 +76,7 @@ export async function loadIntents() {
     // A settled registration is already reflected by the lists read above.
     for (const intent of settled) await bridge.intentDiscard(intent.intent_id).catch(() => {});
     store.intents = intents.filter((intent) => REGISTER_KINDS.has(intent.kind) && ["ready", "unknown"].includes(intent.state));
+    store.submitIntents = intents.filter((intent) => intent.kind === "submit");
   } catch {
     // Keep the last known intents. The banner already reports a lost runner.
   }
