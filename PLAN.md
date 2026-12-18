@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a.1 and O1.1 are accepted. The O1.2a.1 design is accepted with [Windows verification conditions](docs/development-diagnostics.md#o12a1-writer-and-preference-design). **D1.2a.2a is next with Opus on the Desktop shell and J0.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a.1–D1.2a.2a and O1.1 are accepted. The O1.2a.1 design is accepted with [Windows verification conditions](docs/development-diagnostics.md#o12a1-writer-and-preference-design). **D1.2a.2b is next with Sonnet on Settings and runner controls.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -178,7 +178,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
   - **D1.2a** Qualify native input, then deliver the first project and first goal.
     - [x] **D1.2a.1** Resolve the bare Alt/F10 IPC stall. At `8decf47`, Windows workspace 311/311 and the [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate) 7/7 passed on WebView2 `159.0.4402.55`.
     - **D1.2a.2** Establish the shared shell and Welcome with Opus, then extend the accepted UI into Settings with Sonnet.
-      - [ ] **D1.2a.2a** Build the shell and Welcome. From an empty session launched from another cwd, pick the folder and files, show the read-only grant and internal destination, register two notes and match CLI/Desktop IDs (J0). Record native captures at 720/1024/1180/1280 CSS px in Light and Dark. Verify focus return, EN/VI and shared navigation, typography, tokens and states against the design reference.
+      - [x] **D1.2a.2a** Accepted the production shell and setup portion of [J0](docs/desktop-screen-contract.md#j0-fresh-profile-to-first-goal) at `076ae3c`. Native Desktop and CLI matched profile, instance, project and two source IDs. WebView2 captures covered Light/Dark at 720/1024/1180/1280 CSS px with EN/VI samples. Native keyboard journey 14/14 and Windows workspace 313/313 passed.
       - [ ] **D1.2a.2b** Add Settings with theme and language persistence, runner status, Stop and Start. Verify reload, V8 and return to the same profile and sources.
     - [ ] **D1.2a.3** Wire Home summaries, the scoped source picker and goal-first composer. Start with both notes selected in order, submit once with zero approval prompts after setup and land on the exact `run_id` (J1 submission). Verify draft reload and explicit same-intent resend through the bridge when the result is unknown.
   - **D1.2b** Connect Chat, Inbox and run controls after D1.2a.

@@ -129,6 +129,8 @@ Purpose: attach to one profile, then give the owner a first project with two Mar
 
 States: `loading` while attaching. `empty` is the folder prompt. `disconnected` offers Start runner. `incompatible` and `profile_error` use the panels in section 3. `denied`: `scope_escape` shows "That file is outside the chosen folder." Windows boundary failures (network drive, reparse point, non-UTF-8 or oversized Markdown) are `invalid_request` details and display the service message. Registration is never retried silently.
 
+Show the owner-selected folder's authorized path in the local grant view. Use the bridge's display field for the profile root. Support copies exclude both paths under the [diagnostics policy](development-diagnostics.md#o10-review-decisions).
+
 Safe copy for the deterministic workflow: "Apollo reads the notes selected for this attempt. Reports stay inside Apollo's data folder on this PC."
 
 ### 4.2 Home (`#/home`)
