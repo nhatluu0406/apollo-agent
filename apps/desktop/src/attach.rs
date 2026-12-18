@@ -1,6 +1,6 @@
 //! L4 attach — ApiClient::connect mapped to AttachState (contract 2.5).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use apollo_client::connect::ApiClient;
@@ -19,6 +19,8 @@ static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 pub struct AttachGeneration {
     pub g: u64,
     pub client: ApiClient,
+    /// The root that was attached. A later generation attaches the same root again.
+    pub profile_root: PathBuf,
     pub profile_id: Uuid,
     pub instance_id: Uuid,
     pub runner_pid: u32,
@@ -208,6 +210,7 @@ pub async fn try_attach(root: &Path) -> AttachObservation {
         generation: Some(AttachGeneration {
             g,
             client,
+            profile_root: root.to_path_buf(),
             profile_id: discovery.profile_id,
             instance_id: discovery.instance_id,
             runner_pid: discovery.pid,

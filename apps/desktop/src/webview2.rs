@@ -21,7 +21,7 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::{
-    RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 use windows::Win32::UI::Shell::GetCurrentProcessExplicitAppUserModelID;
 use windows_core::Interface;
@@ -244,6 +244,50 @@ fn read_policy(root: HKEY, policy: &str, app_id: &str) -> Option<Option<OsString
     }
     let end = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
     Some(Some(OsString::from_wide(&buffer[..end])))
+}
+
+/// The Windows build and update revision, such as `26100.4061`, for diagnostics.
+pub fn windows_build() -> Option<String> {
+    let key = wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let read = |name: &str, kind, buffer: *mut core::ffi::c_void, bytes: &mut u32| {
+        let name = wide(name);
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                PCWSTR(key.as_ptr()),
+                PCWSTR(name.as_ptr()),
+                kind,
+                None,
+                Some(buffer),
+                Some(bytes),
+            )
+        };
+        status == ERROR_SUCCESS
+    };
+    let mut build = [0u16; 32];
+    let mut bytes = std::mem::size_of_val(&build) as u32;
+    if !read(
+        "CurrentBuild",
+        RRF_RT_REG_SZ,
+        build.as_mut_ptr().cast(),
+        &mut bytes,
+    ) {
+        return None;
+    }
+    let end = build.iter().position(|c| *c == 0).unwrap_or(build.len());
+    let build = String::from_utf16_lossy(&build[..end]);
+    let mut revision = 0u32;
+    let mut bytes = std::mem::size_of_val(&revision) as u32;
+    let revision_read = read(
+        "UBR",
+        RRF_RT_REG_DWORD,
+        (&mut revision as *mut u32).cast(),
+        &mut bytes,
+    );
+    Some(match revision_read {
+        true => format!("{build}.{revision}"),
+        false => build,
+    })
 }
 
 fn wide(text: &str) -> Vec<u16> {

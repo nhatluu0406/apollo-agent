@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 
 use tauri::webview::{NewWindowResponse, PermissionResponse};
-use tauri::{App, Context, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
+use tauri::{
+    App, Context, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry,
+};
 
 use crate::bridge::{self, Bridge};
 use crate::webview2::{effective_user_data_folder, same_folder};
@@ -63,8 +65,21 @@ pub fn open(
             "WebView2 did not use the Apollo data folder",
         ));
     }
+    let handle = app.handle().clone();
+    window.on_window_event(move |event| {
+        let bridge = handle.state::<Bridge>();
+        match event {
+            WindowEvent::Focused(focused) => bridge.window_focused(*focused),
+            // Windows reports a minimized window with an empty client area.
+            WindowEvent::Resized(size) => {
+                bridge.window_minimized(size.width == 0 && size.height == 0)
+            }
+            _ => {}
+        }
+    });
     window.show().map_err(start_failed)?;
     window.set_focus().map_err(start_failed)?;
+    bridge::start_live(app.handle());
     Ok((app, effective))
 }
 

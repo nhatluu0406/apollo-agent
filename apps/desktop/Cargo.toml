@@ -25,10 +25,15 @@ harness = false
 name = "native_mutation_bridge"
 harness = false
 
+[[test]]
+name = "native_live_bridge"
+harness = false
+
 [dependencies]
 anyhow = { workspace = true }
 apollo-client = { path = "../../crates/client" }
 apollo-core = { path = "../../crates/core" }
+chrono = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

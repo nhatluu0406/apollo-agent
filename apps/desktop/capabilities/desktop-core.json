@@ -1,6 +1,6 @@
 {
   "identifier": "desktop-core",
-  "description": "Typed commands for the bundled main window. No remote origin, plugin or core permission.",
+  "description": "Typed commands for the bundled main window, plus event listening for live updates. No remote origin and no other plugin or core permission.",
   "windows": [
     "main"
   ],
@@ -27,6 +27,14 @@
     "allow-run-stop",
     "allow-decision-answer",
     "allow-project-revoke",
-    "allow-source-revoke"
+    "allow-source-revoke",
+    "allow-attach-get",
+    "allow-attach-retry",
+    "allow-surfaces-set",
+    "allow-diagnostics-copy",
+    "allow-watch-open",
+    "allow-watch-close",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }

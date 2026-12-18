@@ -360,14 +360,12 @@ fn contained(dir: &Path) {
     with_window(&root, shell::context(), generation, move |page| {
         // Commands outside the allowlist, from the main window.
         for command in [
-            "attach_retry",
             "runner_start",
             "runner_stop",
-            "watch_open",
-            "diagnostics_copy",
             "request",
             "fetch",
-            "plugin:event|listen",
+            "plugin:event|emit",
+            "plugin:event|emit_to",
             "plugin:webview|create_webview_window",
             "plugin:window|create",
             "plugin:app|version",
@@ -464,6 +462,30 @@ fn contained(dir: &Path) {
         page.data("projects_list", json!({}));
         assert_eq!(page.eval("window.__marker"), 1);
         assert_eq!(api.take_requests(), ["GET /v1/projects"]);
+
+        // Bridge state and live-update commands answer from Rust without a request.
+        let view = page.ok("attach_get", json!({}));
+        assert_eq!(view["state"], "attached", "{view}");
+        assert_eq!(view["instance_id"], json!(api.discovery.instance_id));
+        let text = page.ok("diagnostics_copy", json!({}));
+        let text = text.as_str().unwrap();
+        assert!(
+            text.contains(&format!("generation: {}", view["g"])),
+            "{text}"
+        );
+        assert!(!text.contains(&api.discovery.port.to_string()), "{text}");
+        let listen = "window.__TAURI_INTERNALS__.invoke('plugin:event|listen', { event: 'apollo://watch',
+           target: { kind: 'Any' }, handler: window.__TAURI_INTERNALS__.transformCallback(() => {}) })";
+        assert!(page.settle(listen).get("ok").is_some());
+        let error = page.error(
+            "surfaces_set",
+            json!({ "surfaces": ["inbox"], "visible": true }),
+        );
+        assert_eq!(error["code"], "invalid_request");
+        let error = page.error("watch_open", json!({ "run_id": "x" }));
+        assert_eq!(error["code"], "invalid_request");
+        assert_eq!(api.take_requests(), Vec::<String>::new());
+        page.assert_no_secret(&api.discovery);
     });
 }
 

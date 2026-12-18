@@ -21,6 +21,12 @@ const COMMANDS: &[&str] = &[
     "decision_answer",
     "project_revoke",
     "source_revoke",
+    "attach_get",
+    "attach_retry",
+    "surfaces_set",
+    "diagnostics_copy",
+    "watch_open",
+    "watch_close",
 ];
 
 fn main() {

@@ -1,17 +1,22 @@
-//! Typed commands between the bundled renderer and the shared client (contract 4.1 to 4.4, 4.7).
+//! Typed commands between the bundled renderer and the shared client (contract 4.1 to 4.7).
 //!
 //! The command list is repeated in `build.rs` and `capabilities/desktop-core.json`. A command that
 //! is missing from either one is rejected before it reaches this module.
 
 mod custody;
+mod live;
 mod mutations;
+mod watch;
 
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use apollo_client::connect::ApiClient;
 use apollo_client::ClientError;
+use apollo_core::protocol::{Range, Version};
 use apollo_core::provisioning::validate_opaque_id;
 use apollo_core::wire::{
     Content, DataEnvelope, Discovery, ProjectList, ProjectRecord, RunState, RunSummary,
@@ -21,16 +26,23 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::ipc::{Invoke, InvokeBody, Request};
-use tauri::{State, Url, WebviewWindow, Wry};
+use tauri::{AppHandle, State, Url, WebviewWindow, Wry};
 use uuid::Uuid;
 
 use self::custody::Custody;
+use self::watch::Watches;
 use crate::attach::AttachGeneration;
+use crate::error::AttachState;
+use crate::poll::Scheduler;
 use crate::shell::{is_bundled_origin, MAIN_WINDOW};
+
+pub(crate) use self::live::start as start_live;
 
 const MAX_MESSAGE_CHARS: usize = 2048;
 const MAX_SUMMARY_LIMIT: i64 = 100;
 const MAX_CURSOR_LEN: usize = 512;
+/// Error codes kept for `diagnostics_copy`.
+const MAX_RECENT_ERRORS: usize = 20;
 
 /// The attached runner that serves every command, and what the owner started on its profile.
 pub struct Bridge {
@@ -38,20 +50,68 @@ pub struct Bridge {
     /// Held while a native dialog is open.
     dialog: tokio::sync::Mutex<()>,
     pick_lifetime: Duration,
+    launch: LaunchFacts,
+    /// Set once the window exists. Events go nowhere before that.
+    app: OnceLock<AppHandle<Wry>>,
+    /// Wakes the live engine after any change of the schedule, the watches or the attachment.
+    wake: tokio::sync::Notify,
+    /// One attach attempt at a time.
+    reattach: tokio::sync::Mutex<()>,
 }
 
-/// One lock for both parts, so the custody always belongs to the attached profile.
+/// What the launch found out. It does not change while the window is open.
+#[derive(Default)]
+struct LaunchFacts {
+    runner_owned_by_desktop: bool,
+    warnings: Vec<&'static str>,
+    webview2_version: Option<String>,
+}
+
+/// One lock for every part, so the custody, the schedule and the watches always belong to the
+/// attached profile and generation.
 struct BridgeState {
     attached: Attached,
     custody: Custody,
+    link: Link,
+    poll: Scheduler,
+    watches: Watches,
+    /// Discovery instance at the last check, so only a change starts a generation.
+    seen_instance: Uuid,
+    discovery_checked: Option<Instant>,
+    reattach_wanted: bool,
+    attach_changed: bool,
+    recent_errors: VecDeque<(String, String)>,
+}
+
+/// Whether the latest generation still serves. Commands keep using its client either way; only
+/// automatic work stops.
+#[derive(Clone)]
+enum Link {
+    Attached,
+    Lost {
+        state: AttachState,
+        code: Option<String>,
+    },
 }
 
 #[derive(Clone)]
 struct Attached {
     g: u64,
     client: ApiClient,
+    profile_root: PathBuf,
     profile_id: Uuid,
+    instance_id: Uuid,
     max_request_bytes: usize,
+    runner: Arc<RunnerFacts>,
+}
+
+/// The display-safe part of a generation's status and capabilities.
+struct RunnerFacts {
+    service_version: String,
+    schema_version: i64,
+    protocol_range: Range,
+    negotiated: Version,
+    features: BTreeMap<String, bool>,
 }
 
 impl From<AttachGeneration> for Attached {
@@ -60,21 +120,43 @@ impl From<AttachGeneration> for Attached {
         Self {
             g: generation.g,
             client: generation.client,
+            profile_root: generation.profile_root,
             profile_id: generation.profile_id,
+            instance_id: generation.instance_id,
             max_request_bytes: usize::try_from(limit).unwrap_or(0),
+            runner: Arc::new(RunnerFacts {
+                service_version: generation.service_version,
+                schema_version: generation.schema_version,
+                protocol_range: generation.protocol_range,
+                negotiated: generation.negotiated,
+                features: generation.capabilities.features,
+            }),
         }
     }
 }
 
 impl Bridge {
     pub fn new(generation: AttachGeneration) -> Self {
+        let attached = Attached::from(generation);
         Self {
             state: Mutex::new(BridgeState {
-                attached: generation.into(),
+                seen_instance: attached.instance_id,
+                poll: Scheduler::new(attached.g),
+                attached,
                 custody: Custody::default(),
+                link: Link::Attached,
+                watches: Watches::default(),
+                discovery_checked: None,
+                reattach_wanted: false,
+                attach_changed: false,
+                recent_errors: VecDeque::new(),
             }),
             dialog: tokio::sync::Mutex::default(),
             pick_lifetime: custody::PICK_LIFETIME,
+            launch: LaunchFacts::default(),
+            app: OnceLock::new(),
+            wake: tokio::sync::Notify::new(),
+            reattach: tokio::sync::Mutex::default(),
         }
     }
 
@@ -84,20 +166,120 @@ impl Bridge {
         self
     }
 
-    /// Serve a new attach generation. This sends nothing. Picks and intents stay with their profile,
-    /// so a different profile starts without any.
+    /// Record what the launch found, for `attach_get` and `diagnostics_copy`.
+    pub fn with_launch(
+        mut self,
+        runner_owned_by_desktop: bool,
+        warnings: Vec<&'static str>,
+        webview2_version: Option<String>,
+    ) -> Self {
+        self.launch = LaunchFacts {
+            runner_owned_by_desktop,
+            warnings,
+            webview2_version,
+        };
+        self
+    }
+
+    /// Serve a new attach generation. This sends nothing: polling and watches resume on it, and
+    /// mutations are never repeated. Picks, intents and watch cursors stay with their profile, so a
+    /// different profile starts without any.
     pub fn attach(&self, generation: AttachGeneration) {
-        let mut state = self.state();
-        if state.attached.profile_id != generation.profile_id {
-            state.custody = Custody::default();
+        let (closed, old_g) = {
+            let mut state = self.state();
+            let old_g = state.attached.g;
+            let closed = if state.attached.profile_id != generation.profile_id {
+                state.custody = Custody::default();
+                state.poll.forget_pages();
+                state.watches.close_all()
+            } else {
+                Vec::new()
+            };
+            state.attached = generation.into();
+            state.seen_instance = state.attached.instance_id;
+            state.link = Link::Attached;
+            let g = state.attached.g;
+            state.poll.new_generation(g);
+            state.attach_changed = true;
+            (closed, old_g)
+        };
+        for closed in closed {
+            watch::emit_closed(self, old_g, &closed, "profile_changed");
         }
-        state.attached = generation.into();
+        self.wake.notify_one();
+    }
+
+    /// Close every watch as `paused`, for a runner shutdown that the owner asked for.
+    pub fn pause_watches(&self) {
+        let (closed, g) = {
+            let mut state = self.state();
+            (state.watches.close_all(), state.attached.g)
+        };
+        for closed in closed {
+            watch::emit_closed(self, g, &closed, "paused");
+        }
     }
 
     /// Never hold this guard across an await.
     fn state(&self) -> MutexGuard<'_, BridgeState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Bookkeeping after a request on `attached`. An attach failure stops automatic work on that
+    /// generation, and a client that moved to another runner instance asks for a new generation.
+    fn observe(&self, attached: &Attached, error: Option<&BridgeError>) {
+        if let Some(error) = error {
+            self.record_error(&error.code);
+            if error.disposition == Disposition::Unavailable {
+                self.connection_lost(attached.g, &error.code);
+            }
+        }
+        if attached.client.discovery().instance_id != attached.instance_id {
+            let mut state = self.state();
+            if state.attached.g == attached.g {
+                state.reattach_wanted = true;
+                drop(state);
+                self.wake.notify_one();
+            }
+        }
+    }
+
+    fn record_error(&self, code: &str) {
+        let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let mut state = self.state();
+        if state.recent_errors.len() == MAX_RECENT_ERRORS {
+            state.recent_errors.pop_front();
+        }
+        state.recent_errors.push_back((at, code.to_string()));
+    }
+
+    /// The runner of generation `g` stopped answering. Later generations are not affected.
+    fn connection_lost(&self, g: u64, code: &str) {
+        if lose(&mut self.state(), g, code) {
+            self.wake.notify_one();
+        }
+    }
+
+    /// A settled intent, Stop, decision or revoke refreshes the visible summaries.
+    fn mutation_acknowledged(&self) {
+        self.state().poll.mutation_acknowledged();
+        self.wake.notify_one();
+    }
+}
+
+/// Mark generation `g` as disconnected and pause polling. Returns whether `g` was serving.
+fn lose(state: &mut BridgeState, g: u64, code: &str) -> bool {
+    if state.attached.g != g || !matches!(state.link, Link::Attached) {
+        return false;
+    }
+    state.link = Link::Lost {
+        state: AttachState::Disconnected,
+        code: Some(code.to_string()),
+    };
+    state.poll.pause();
+    state.discovery_checked = None;
+    state.attach_changed = true;
+    true
 }
 
 /// The service `data` value with the attach generation that produced it.
@@ -259,12 +441,19 @@ fn accept<A: DeserializeOwned>(
     parse_args(request.body())
 }
 
+/// Whether a command only reads or can change state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Read,
+    Mutation,
+}
+
 /// Send exactly one shared-client request for an accepted command.
 async fn call<A, T, F>(
     window: &WebviewWindow,
     request: &Request<'_>,
     bridge: &Bridge,
-    failed: fn(&ClientError, &Discovery) -> BridgeError,
+    kind: Kind,
     send: impl FnOnce(ApiClient, A) -> F,
 ) -> Result<Reading<T>, BridgeError>
 where
@@ -272,13 +461,28 @@ where
     F: Future<Output = Result<DataEnvelope<T>, ClientError>>,
 {
     let args = accept(window, request)?;
-    let Attached { g, client, .. } = bridge.state().attached.clone();
-    match send(client.clone(), args).await {
-        Ok(envelope) => Ok(Reading {
-            g,
-            data: envelope.data,
-        }),
-        Err(err) => Err(failed(&err, &client.discovery())),
+    let attached = bridge.state().attached.clone();
+    let result = send(attached.client.clone(), args).await;
+    match result {
+        Ok(envelope) => {
+            bridge.observe(&attached, None);
+            if kind == Kind::Mutation {
+                bridge.mutation_acknowledged();
+            }
+            Ok(Reading {
+                g: attached.g,
+                data: envelope.data,
+            })
+        }
+        Err(err) => {
+            let discovery = attached.client.discovery();
+            let error = match kind {
+                Kind::Read => BridgeError::from_client(&err, &discovery),
+                Kind::Mutation => BridgeError::from_mutation(&err, &discovery),
+            };
+            bridge.observe(&attached, Some(&error));
+            Err(error)
+        }
     }
 }
 
@@ -464,12 +668,18 @@ pub(crate) fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static 
         mutations::decision_answer,
         mutations::project_revoke,
         mutations::source_revoke,
+        live::attach_get,
+        live::attach_retry,
+        live::surfaces_set,
+        live::diagnostics_copy,
+        watch::watch_open,
+        watch::watch_close,
     ]
 }
 
 /// Commands that send one service request and return its `data`.
 macro_rules! service_commands {
-    ($failed:path; $($name:ident($client:ident, $args:ident: $args_type:ty) -> $data:ty { $call:expr })*) => {
+    ($kind:ident; $($name:ident($client:ident, $args:ident: $args_type:ty) -> $data:ty { $call:expr })*) => {
         $(
             #[tauri::command]
             pub(super) async fn $name(
@@ -478,14 +688,15 @@ macro_rules! service_commands {
                 bridge: State<'_, Bridge>,
             ) -> Result<Reading<$data>, BridgeError> {
                 let send = |$client: ApiClient, $args: $args_type| async move { $call.await };
-                crate::bridge::call(&window, &request, &bridge, $failed, send).await
+                let kind = crate::bridge::Kind::$kind;
+                crate::bridge::call(&window, &request, &bridge, kind, send).await
             }
         )*
     };
 }
 use service_commands;
 
-service_commands! { BridgeError::from_client;
+service_commands! { Read;
     status_get(client, _args: NoArgs) -> Status { client.status() }
     projects_list(client, _args: NoArgs) -> ProjectList { client.list_projects() }
     project_get(client, args: ProjectArgs) -> ProjectRecord { client.get_project(&args.project_id.0) }

@@ -5,6 +5,7 @@ pub mod attach;
 pub mod error;
 pub mod launch;
 pub mod paths;
+pub mod poll;
 pub mod spawn;
 
 #[cfg(windows)]

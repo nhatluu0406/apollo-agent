@@ -56,7 +56,7 @@ pub(super) struct DecisionArgs {
 }
 
 // These carry no idempotency key. The target itself makes an explicit repeat safe.
-service_commands! { BridgeError::from_mutation;
+service_commands! { Mutation;
     run_stop(client, args: RunArgs) -> Snapshot { client.stop_run(args.run_id) }
     decision_answer(client, args: DecisionArgs) -> DecisionReceipt {
         client.decide(args.run_id, args.decision_id, &args.response.wire())
@@ -191,9 +191,13 @@ pub(super) async fn intent_send(
     };
     let client: &ApiClient = &attached.client;
     settlement.result.outcome = match attempt.payload.send(client, &attempt.key).await {
-        Ok(data) => Outcome::Settled { data },
+        Ok(data) => {
+            bridge.observe(&attached, None);
+            Outcome::Settled { data }
+        }
         Err(err) => {
             let mut error = BridgeError::from_mutation(&err, &client.discovery());
+            bridge.observe(&attached, Some(&error));
             // A refusal of the connection says nothing about an earlier send of the same key.
             if attempt.replay && unavailable_message(&error.code).is_some() {
                 error.disposition = Disposition::Unknown;
@@ -204,7 +208,13 @@ pub(super) async fn intent_send(
             }
         }
     };
-    Ok(settlement.result.clone())
+    let settled = matches!(settlement.result.outcome, Outcome::Settled { .. });
+    let result = settlement.result.clone();
+    drop(settlement);
+    if settled {
+        bridge.mutation_acknowledged();
+    }
+    Ok(result)
 }
 
 /// Records the result and wakes the joined callers, also when the request task ends early.
