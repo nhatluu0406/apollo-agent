@@ -1,0 +1,50 @@
+// Typed access to the Rust bridge (docs/desktop-bridge-contract.md section 4.2).
+// The renderer sees no bearer, certificate, discovery path, port or PID. Every command is
+// allowlisted in capabilities/desktop-core.json and checked again in Rust.
+
+const internals = () => window.__TAURI_INTERNALS__;
+
+/** A `BridgeError {code, message, details, disposition}` or a local stand-in with the same shape. */
+export class BridgeError extends Error {
+  constructor(value) {
+    const known = value && typeof value === "object" && typeof value.code === "string";
+    super(known && typeof value.message === "string" ? value.message : "");
+    this.code = known ? value.code : "internal_error";
+    this.details = known ? value.details ?? null : null;
+    this.disposition = known ? value.disposition ?? "rejected" : "unavailable";
+  }
+}
+
+async function call(command, args = {}) {
+  try {
+    return await internals().invoke(command, args);
+  } catch (error) {
+    throw new BridgeError(error);
+  }
+}
+
+/** Register a bridge event handler. Returns a promise of the listener id. */
+export function listen(event, handler) {
+  const callback = internals().transformCallback((message) => handler(message.payload));
+  return internals().invoke("plugin:event|listen", { event, target: { kind: "Any" }, handler: callback });
+}
+
+export const ATTACH_EVENT = "apollo://attach";
+
+export const bridge = {
+  attachGet: () => call("attach_get"),
+  attachRetry: () => call("attach_retry"),
+  runnerStart: () => call("runner_start"),
+  /** The renderer reports which polled surfaces are visible (contract 4.5). */
+  surfacesSet: (surfaces, visible) => call("surfaces_set", { surfaces, visible }),
+  projectsList: () => call("projects_list"),
+  sourcesList: (projectId) => call("sources_list", { project_id: projectId }),
+  /** `Pick` or `null` when the owner cancels. */
+  pickFolder: () => call("pick_folder"),
+  /** `Pick[]`, empty when the owner cancels. */
+  pickSources: (projectId) => call("pick_sources", { project_id: projectId }),
+  intentCreate: (kind, payload) => call("intent_create", { kind, payload }),
+  intentSend: (intentId) => call("intent_send", { intent_id: intentId }),
+  intentList: () => call("intent_list"),
+  intentDiscard: (intentId) => call("intent_discard", { intent_id: intentId }),
+};

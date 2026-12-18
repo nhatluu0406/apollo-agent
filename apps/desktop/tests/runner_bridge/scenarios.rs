@@ -7,7 +7,7 @@ use apollo_core::protocol::PROTOCOL_RANGE;
 use apollo_core::wire::{RegisterProject, RegisterSource, RunState, Submit};
 use apollo_core::DB_SCHEMA_VERSION;
 use apollo_desktop::spawn::{spawn_runner, wait_for_attach_after_spawn};
-use apollo_desktop::{shell, Bridge};
+use apollo_desktop::Bridge;
 use serde_json::{json, Value};
 use tokio::runtime::Runtime;
 use tokio::sync::Semaphore;
@@ -18,7 +18,7 @@ use crate::common::native::{processes_under, Desktop};
 use crate::common::{
     prepare_profile, profile_id_from_root, stage_portable_bundle, write_protected_discovery,
 };
-use crate::page::{attach, with_bridge, Page, Scenario};
+use crate::page::{attach, bridge_context, with_bridge, Page, Scenario};
 
 pub const ALL: &[Scenario] = &[
     ("v8_stop_and_start_real_runner", stop_and_start),
@@ -148,7 +148,7 @@ fn stop_and_start(dir: &Path) {
     let profile_id = generation.profile_id;
     let bridge = Bridge::new(generation).with_runner(runner);
     let dir = dir.to_path_buf();
-    with_bridge(&root.clone(), shell::context(), bridge, move |page| {
+    with_bridge(&root.clone(), bridge_context(), bridge, move |page| {
         listen(&page, ATTACH);
         listen(&page, WATCH);
         page.ok("watch_open", json!({ "run_id": run_id }));
@@ -306,7 +306,7 @@ fn stop_unresolved_profile_reconnect(dir: &Path) {
         .with_stop_timeout(Duration::from_secs(2))
         .with_runner(PathBuf::from(dir).join("missing.exe"));
     let window_root = root.clone();
-    with_bridge(&window_root, shell::context(), bridge, move |page| {
+    with_bridge(&window_root, bridge_context(), bridge, move |page| {
         let a_id = json!({ "instance_id": a.discovery.instance_id });
         a.reply(SHUTDOWN, Reply::Drop);
         a.reply("/v1/status", status_major_mismatch(&a));
@@ -352,7 +352,7 @@ fn resolve_honors_stop_deadline(dir: &Path) {
         .with_stop_timeout(stop_wait)
         .with_runner(PathBuf::from(dir).join("missing.exe"));
     let window_root = root.clone();
-    with_bridge(&window_root, shell::context(), bridge, move |page| {
+    with_bridge(&window_root, bridge_context(), bridge, move |page| {
         let gate = Arc::new(Semaphore::new(0));
         fixture.take_requests();
         fixture.reply(SHUTDOWN, Reply::Drop);
@@ -406,7 +406,7 @@ fn lost_ack_missing_discovery(dir: &Path) {
         .with_stop_timeout(Duration::from_secs(2))
         .with_runner(PathBuf::from(dir).join("missing.exe"));
     let window_root = root.clone();
-    with_bridge(&window_root, shell::context(), bridge, move |page| {
+    with_bridge(&window_root, bridge_context(), bridge, move |page| {
         listen(&page, ATTACH);
         let a_id = json!({ "instance_id": a.discovery.instance_id });
         let endpoint = root.join("runtime").join("endpoint.json");
@@ -456,7 +456,7 @@ fn unanswered_stop(dir: &Path) {
         .with_stop_timeout(Duration::from_secs(2))
         .with_runner(PathBuf::from(dir).join("missing.exe"));
     let window_root = root.clone();
-    with_bridge(&window_root, shell::context(), bridge, move |page| {
+    with_bridge(&window_root, bridge_context(), bridge, move |page| {
         listen(&page, ATTACH);
         let a_id = json!({ "instance_id": a.discovery.instance_id });
         let b_id = json!({ "instance_id": b.discovery.instance_id });

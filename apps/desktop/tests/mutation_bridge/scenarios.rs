@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use apollo_client::connect::ApiClient;
 use apollo_core::wire::{RegisterProject, RegisterSource};
-use apollo_desktop::{shell, AttachGeneration, Bridge};
+use apollo_desktop::{AttachGeneration, Bridge};
 use apollo_service::api::{FixtureHooks, MutationFaultControl, MutationFaultKind};
 use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics, RunningService};
 use serde_json::{json, Value};
@@ -17,7 +17,9 @@ use uuid::Uuid;
 use crate::common::api_fixture::{ApiFixture, Reply};
 use crate::common::native::{own_dialogs, FileDialog};
 use crate::common::{prepare_profile, profile_id_from_root, write_protected_discovery};
-use crate::page::{attach, attached_to_fixture, second_window, with_bridge, Page, Scenario};
+use crate::page::{
+    attach, attached_to_fixture, bridge_context, second_window, with_bridge, Page, Scenario,
+};
 
 pub const ALL: &[Scenario] = &[
     ("v6_picks_come_from_the_native_dialog", native_picks),
@@ -119,7 +121,7 @@ fn native_picks(dir: &Path) {
     let generation = runtime.block_on(attach(&root));
     let discovery = generation.client.discovery();
     let bridge = Bridge::new(generation);
-    with_bridge(&root, shell::context(), bridge, move |page| {
+    with_bridge(&root, bridge_context(), bridge, move |page| {
         let project = json!({ "project_id": "policies" });
 
         // Cancelled dialogs are empty results. Only one dialog opens at a time.
@@ -206,7 +208,7 @@ fn expired_pick(dir: &Path) {
     let (_runtime, root, api, generation) = attached_to_fixture(dir);
     let scope = notes(dir);
     let bridge = Bridge::new(generation).with_pick_lifetime(Duration::from_secs(1));
-    with_bridge(&root, shell::context(), bridge, move |page| {
+    with_bridge(&root, bridge_context(), bridge, move |page| {
         let register = |pick_id: &Value| {
             json!({ "kind": "register_project", "payload":
                 { "project_id": "policies", "pick_id": pick_id, "grant_read": true } })
@@ -231,7 +233,7 @@ fn invalid_arguments(dir: &Path) {
     let (_runtime, root, api, mut generation) = attached_to_fixture(dir);
     generation.capabilities.limits.max_request_bytes = 20_000;
     let bridge = Bridge::new(generation);
-    with_bridge(&root, shell::context(), bridge, move |page| {
+    with_bridge(&root, bridge_context(), bridge, move |page| {
         let id = Uuid::new_v4();
         let path = "C:\\Windows";
         let with = |mut base: Value, pointer: &str, name: &str, value: Value| {
@@ -397,7 +399,7 @@ fn concurrent_sends(dir: &Path) {
     let (_runtime, root, api, generation) = attached_to_fixture(dir);
     let g = generation.g;
     let bridge = Bridge::new(generation);
-    with_bridge(&root, shell::context(), bridge, move |page| {
+    with_bridge(&root, bridge_context(), bridge, move |page| {
         let receipt =
             json!({ "task_id": Uuid::new_v4(), "run_id": Uuid::new_v4(), "replayed": false });
         let gate = Arc::new(Semaphore::new(0));
@@ -486,7 +488,7 @@ fn lost_submit(dir: &Path) {
         generation
     });
     let bridge = Bridge::new(generation);
-    with_bridge(&root, shell::context(), bridge, move |page| {
+    with_bridge(&root, bridge_context(), bridge, move |page| {
         let sent = || posts.load(Ordering::SeqCst);
         let runs = || page.data("run_summaries_list", json!({}))["items"].take();
         let intent = create(&page, submit("Compare retention", json!(["old", "new"])));
@@ -537,7 +539,7 @@ fn profile_switch(dir: &Path) {
     let window_root = root.clone();
     let other_root = dir.join("other-data");
     let bridge = Bridge::new(generation);
-    with_bridge(&window_root, shell::context(), bridge, move |page| {
+    with_bridge(&window_root, bridge_context(), bridge, move |page| {
         // Start a runner fixture for `root` and attach the open window to it.
         let runner = |root: &Path| -> (ApiFixture, AttachGeneration) {
             handle.block_on(async {
@@ -625,7 +627,7 @@ fn targeted_mutations(dir: &Path) {
         generation
     });
     let bridge = Bridge::new(generation);
-    with_bridge(&root, shell::context(), bridge, move |page| {
+    with_bridge(&root, bridge_context(), bridge, move |page| {
         let send = |args: Value| page.ok("intent_send", create(&page, args));
         let run = |run_id: &Value| page.data("run_get", json!({ "run_id": run_id }));
         let waiting = || {
@@ -705,7 +707,7 @@ fn targeted_mutations(dir: &Path) {
 fn typed_failures(dir: &Path) {
     let (_runtime, root, api, generation) = attached_to_fixture(dir);
     let bridge = Bridge::new(generation);
-    with_bridge(&root, shell::context(), bridge, move |page| {
+    with_bridge(&root, bridge_context(), bridge, move |page| {
         let secret = api.discovery.clone();
         let leaky = format!("{} at 127.0.0.1:{}", secret.bearer_token, secret.port);
         let typed = |status: u16, code: &str| {
@@ -809,7 +811,7 @@ fn second_window_rejected(dir: &Path) {
     let (_runtime, root, api, generation) = attached_to_fixture(dir);
     // Cargo runs the compiler from the workspace root, which is where this path starts.
     let context = tauri::generate_context!(
-        "tauri.conf.json",
+        "tests/bridge_page/tauri.conf.json",
         capabilities = ["apps/desktop/tests/read_bridge/any-window.json"]
     );
     let other_folder = dir.join("other-webview");

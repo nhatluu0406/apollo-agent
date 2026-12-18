@@ -1,0 +1,163 @@
+// Boot, hash routing and the render loop.
+//
+// Routes are hash-addressable (screen contract section 1). Rendering rebuilds the view from the
+// store and restores keyboard focus by `data-k`, so a refresh never strands focus.
+
+import { ATTACH_EVENT, bridge, listen } from "./bridge.js";
+import { dialogOpen } from "./dialog.js";
+import { h } from "./dom.js";
+import { t } from "./i18n.js";
+import { apply, onPrefChange, pref, setPref } from "./prefs.js";
+import { focusAfterRender, setRenderer, takeFocusRequest } from "./render.js";
+import { bareFrame, frame, sidebarCollapsed } from "./shell.js";
+import { attached, changed, load, onChange, setAttach, setupComplete, store } from "./state.js";
+import { blockingPanel, loadingView, notFoundView } from "./views/common.js";
+import { homeView } from "./views/home.js";
+import { welcomeView } from "./views/welcome.js";
+
+const ROUTES = {
+  welcome: { bare: true, title: () => t("welcome.title"), view: welcomeView },
+  home: { bare: false, title: () => t("home.title"), view: homeView },
+};
+
+let booted = false;
+/** True while the owner is inside a Welcome visit that started with setup incomplete. */
+let welcomeVisit = false;
+let lastRoute = null;
+
+function parse() {
+  const hash = location.hash;
+  if (!hash.startsWith("#/")) return { name: "", hash };
+  const [name] = hash.slice(2).split("?")[0].split("/");
+  return { name, hash };
+}
+
+function replace(hash) {
+  history.replaceState(null, "", hash);
+}
+
+/** Welcome while setup is incomplete, Home otherwise. Never Welcome over valid state. */
+function resolve() {
+  const route = parse();
+  if (!booted || store.projects === null) return route;
+  const complete = setupComplete();
+  if (route.name === "" || (route.name === "home" && !complete)) {
+    replace(complete ? "#/home" : "#/welcome");
+    return parse();
+  }
+  if (route.name === "welcome" && complete && !welcomeVisit) {
+    replace("#/home");
+    return parse();
+  }
+  return route;
+}
+
+const actions = {
+  async reconnect() {
+    try {
+      setAttach(await bridge.attachRetry());
+    } catch (error) {
+      // The banner keeps the last attach state.
+      void error;
+    }
+    if (attached()) await load();
+    changed();
+  },
+  reload: () => load(),
+  toggleSidebar() {
+    setPref("sidebarCollapsed", !sidebarCollapsed());
+    focusAfterRender("sidebar-toggle");
+  },
+  leaveWelcome() {
+    welcomeVisit = false;
+  },
+};
+
+function render() {
+  const route = resolve();
+  if (route.name === "welcome" && !setupComplete()) welcomeVisit = true;
+  const navigated = lastRoute !== route.hash;
+  lastRoute = route.hash;
+
+  const activeKey = document.activeElement?.dataset?.k;
+  const state = store.attach?.state;
+  const blocked = state === "incompatible" || state === "profile_error";
+  const spec = ROUTES[route.name];
+  const app = document.getElementById("app");
+
+  let view;
+  let bare = true;
+  const routeInfo = { name: route.name, title: spec ? spec.title() : t("notfound.title") };
+  if (!booted) view = loadingView(t("loading.attach"));
+  else if (blocked) view = blockingPanel(state, actions);
+  else if (!spec) {
+    view = notFoundView();
+    bare = false;
+  } else {
+    view = spec.view(actions);
+    bare = spec.bare;
+  }
+
+  app.className = bare ? "app bare" : sidebarCollapsed() ? "app mini" : "app";
+  app.dataset.state = view.dataset.state ?? "ready";
+  document.body.dataset.route = route.hash;
+  document.title = `${routeInfo.title} · Apollo`;
+  document.querySelector(".skip").textContent = t("skip");
+  app.replaceChildren(...(bare ? bareFrame(routeInfo, view) : frame(routeInfo, view, actions)));
+
+  const requested = takeFocusRequest();
+  const target =
+    (requested && app.querySelector(`[data-k="${CSS.escape(requested)}"]`)) ||
+    (navigated && booted && app.querySelector("[data-title]")) ||
+    (activeKey && app.querySelector(`[data-k="${CSS.escape(activeKey)}"]`));
+  if (target && !dialogOpen()) target.focus({ preventScroll: !requested });
+}
+
+function reportVisibility() {
+  bridge.surfacesSet([], document.visibilityState === "visible").catch(() => {});
+}
+
+async function boot() {
+  apply();
+  setRenderer(render);
+  onChange(render);
+  onPrefChange(render);
+  render();
+
+  window.addEventListener("hashchange", render);
+  window.addEventListener("resize", () => {
+    if (pref("sidebarCollapsed") === null) render();
+  });
+  document.addEventListener("visibilitychange", reportVisibility);
+  document.querySelector(".skip").addEventListener("click", (event) => {
+    event.preventDefault();
+    document.getElementById("main")?.focus();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b" && !document.querySelector(".app.bare")) {
+      event.preventDefault();
+      actions.toggleSidebar();
+    }
+  });
+
+  await listen(ATTACH_EVENT, async (view) => {
+    const wasAttached = attached();
+    setAttach(view);
+    if (!wasAttached && attached()) await load();
+    changed();
+  }).catch(() => {});
+  try {
+    setAttach(await bridge.attachGet());
+  } catch {
+    // Without an attach view the Welcome runner step offers Reconnect.
+  }
+  reportVisibility();
+  if (attached()) await load();
+  else store.projects = store.projects ?? [];
+  booted = true;
+  render();
+}
+
+boot().catch((error) => {
+  document.getElementById("app").replaceChildren(h("div", { class: "page narrow", "data-state": "error" }, h("h1", { class: "title" }, "Apollo"), h("p", { class: "sub" }, String(error))));
+});

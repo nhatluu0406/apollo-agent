@@ -1,0 +1,160 @@
+// Renderer state. The runner is authoritative for grants and IDs; this module only mirrors its
+// answers and holds presentation state. Registration goes through bridge intents (contract 4.4):
+// the bridge owns the idempotency key and never resends on its own.
+
+import { bridge, BridgeError } from "./bridge.js";
+
+const REGISTER_KINDS = new Set(["register_project", "register_source"]);
+
+export const store = {
+  /** Latest `AttachView`. */
+  attach: null,
+  /** When the runner last answered as attached. */
+  lastSeen: null,
+  /** `ProjectRecord[]` with active grants, or `null` before the first read. */
+  projects: null,
+  /** `project_id` to `SourceRecord[]`. */
+  sources: {},
+  /** Registration intents that are not settled: `ready` or `unknown`. */
+  intents: [],
+  /** The last read failure, shown in place of data that could not load. */
+  loadError: null,
+};
+
+const listeners = new Set();
+
+export function onChange(listener) {
+  listeners.add(listener);
+}
+
+export function changed() {
+  listeners.forEach((listener) => listener());
+}
+
+export function attached() {
+  return store.attach?.state === "attached";
+}
+
+export function setAttach(view) {
+  if (!view) return;
+  const before = store.attach;
+  store.attach = view;
+  if (view.state === "attached") store.lastSeen = new Date();
+  // A different profile clears everything that belonged to the old one (contract 4.4, item 5).
+  if (before?.profile_id && view.profile_id && before.profile_id !== view.profile_id) {
+    store.projects = null;
+    store.sources = {};
+    store.intents = [];
+  }
+}
+
+/** Read projects, their sources and open registration intents. */
+export async function load() {
+  try {
+    const projects = (await bridge.projectsList()).data.projects;
+    const sources = {};
+    for (const project of projects) {
+      sources[project.project_id] = (await bridge.sourcesList(project.project_id)).data.sources;
+    }
+    store.projects = projects;
+    store.sources = sources;
+    store.loadError = null;
+  } catch (error) {
+    store.loadError = error instanceof BridgeError ? error : new BridgeError(null);
+  }
+  await loadIntents();
+  changed();
+}
+
+export async function loadIntents() {
+  try {
+    const intents = await bridge.intentList();
+    const settled = intents.filter((intent) => REGISTER_KINDS.has(intent.kind) && intent.state === "settled");
+    // A settled registration is already reflected by the lists read above.
+    for (const intent of settled) await bridge.intentDiscard(intent.intent_id).catch(() => {});
+    store.intents = intents.filter((intent) => REGISTER_KINDS.has(intent.kind) && ["ready", "unknown"].includes(intent.state));
+  } catch {
+    // Keep the last known intents. The banner already reports a lost runner.
+  }
+}
+
+export function sourcesOf(projectId) {
+  return store.sources[projectId] ?? [];
+}
+
+/** Setup is complete once an active project has at least one active note. */
+export function setupComplete() {
+  return (store.projects ?? []).some((project) => sourcesOf(project.project_id).length > 0);
+}
+
+/**
+ * Create an intent and send it once.
+ * Returns `{data}` when settled, `{error}` when definitely rejected and `{unknown}` otherwise.
+ */
+export async function register(kind, payload) {
+  let intent;
+  try {
+    intent = await bridge.intentCreate(kind, payload);
+  } catch (error) {
+    return { error };
+  }
+  return send(intent.intent_id);
+}
+
+/** Send an existing intent: the first send, or the explicit replay of an uncertain one. */
+export async function send(intentId) {
+  let result;
+  try {
+    result = await bridge.intentSend(intentId);
+  } catch (error) {
+    // `intent_unknown`: the bridge no longer holds it, so nothing can be resent.
+    await loadIntents();
+    return { error };
+  }
+  if (result.state === "settled") {
+    await bridge.intentDiscard(intentId).catch(() => {});
+    store.intents = store.intents.filter((intent) => intent.intent_id !== intentId);
+    return { data: result.data };
+  }
+  if (result.state === "rejected") {
+    store.intents = store.intents.filter((intent) => intent.intent_id !== intentId);
+    return { error: new BridgeError(result.error) };
+  }
+  await loadIntents();
+  return { unknown: new BridgeError(result.error) };
+}
+
+export async function discard(intentId) {
+  try {
+    await bridge.intentDiscard(intentId);
+  } finally {
+    await loadIntents();
+  }
+}
+
+/**
+ * An `OpaqueId` (`[A-Za-z0-9._:-]{1,128}`, not `.` or `..`) derived from a display name.
+ * Vietnamese letters lose their marks: "Tài liệu" becomes "tai-lieu".
+ */
+export function opaqueIdFrom(name, fallback) {
+  const base = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/\.md$/i, "")
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "")
+    .slice(0, 64);
+  return base && base !== "." && base !== ".." ? base : fallback;
+}
+
+/** `base`, or `base-2`, `base-3`… when `taken` already holds it. */
+export function unusedId(base, taken) {
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n += 1) {
+    const candidate = `${base}-${n}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}

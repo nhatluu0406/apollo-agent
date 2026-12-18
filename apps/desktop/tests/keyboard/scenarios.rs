@@ -16,7 +16,7 @@ use crate::input::{
     self, VK_APPS, VK_CONTROL, VK_ESCAPE, VK_F10, VK_F4, VK_MENU, VK_RETURN, VK_SHIFT, VK_SPACE,
     VK_TAB,
 };
-use crate::page::{attached_to_fixture, with_window, Page, Scenario};
+use crate::page::{attached_to_fixture, bridge_context, with_window, Page, Scenario};
 
 pub const ALL: &[Scenario] = &[
     ("alt_and_f10_leave_the_bridge_answering", alt_and_f10),
@@ -60,7 +60,7 @@ fn kept_foreground(hwnd: isize, after: &str) {
 /// The window of a fixture-attached Desktop, in the foreground, with the page recording its keys.
 fn focused(dir: &Path, scenario: impl FnOnce(&Page, isize) + Send + 'static) {
     let (_runtime, root, _fixture, generation) = attached_to_fixture(dir);
-    with_window(&root, shell::context(), generation, move |page| {
+    with_window(&root, bridge_context(), generation, move |page| {
         let hwnd = input::hwnd(&page.window);
         take_foreground(hwnd as isize);
         page.eval(
@@ -202,7 +202,7 @@ fn shift_f10(dir: &Path) {
 fn alt_f4(dir: &Path) {
     let (_runtime, root, _fixture, generation) = attached_to_fixture(dir);
     let profile = DesktopProfile::acquire(&root).unwrap();
-    let (app, _) = shell::open(shell::context(), &profile, Bridge::new(generation)).unwrap();
+    let (app, _) = shell::open(bridge_context(), &profile, Bridge::new(generation)).unwrap();
     let handle = app.handle().clone();
     let (sent, sent_at) = channel();
     std::thread::spawn(move || {

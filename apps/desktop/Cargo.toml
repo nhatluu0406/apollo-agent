@@ -37,6 +37,11 @@ harness = false
 name = "native_runner_bridge"
 harness = false
 
+# J0 through the production UI with a real runner and the native pickers. No foreground input.
+[[test]]
+name = "native_welcome"
+harness = false
+
 # Sends real keys to the foreground window, so it needs an unlocked desktop reserved for the run.
 # Run it as its own gate: `cargo test -p apollo-desktop --features interactive --test native_keyboard`.
 [[test]]

@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use apollo_client::profile::read_discovery;
-use apollo_desktop::{launch, shell, LaunchOptions};
+use apollo_desktop::{launch, LaunchOptions};
 use serde_json::{json, Value};
 use tauri::Manager;
 use tokio::runtime::Runtime;
@@ -15,7 +15,7 @@ use crate::common::api_fixture::Reply;
 use crate::common::stage_portable_bundle;
 use crate::common::{prepare_profile, profile_id_from_root, write_protected_discovery};
 use crate::page::attach;
-use crate::page::{attached_to_fixture, second_window, with_window, Scenario};
+use crate::page::{attached_to_fixture, bridge_context, second_window, with_window, Scenario};
 
 pub const ALL: &[Scenario] = &[
     ("v3_reads_match_the_cli", reads_match_the_cli),
@@ -114,7 +114,7 @@ fn reads_match_the_cli(dir: &Path) {
     assert_eq!(done["state"], "succeeded");
     assert_eq!(waiting["state"], "waiting_for_input");
 
-    with_window(&root.clone(), shell::context(), generation, move |page| {
+    with_window(&root.clone(), bridge_context(), generation, move |page| {
         let same = |command: &str, args: Value, line: &str| {
             let data = page.data(command, args);
             assert_eq!(data, cli.data(line), "{command}");
@@ -222,7 +222,7 @@ fn reads_match_the_cli(dir: &Path) {
 
 fn invalid_arguments(dir: &Path) {
     let (_runtime, root, api, generation) = attached_to_fixture(dir);
-    with_window(&root, shell::context(), generation, move |page| {
+    with_window(&root, bridge_context(), generation, move |page| {
         let id = Uuid::new_v4();
         let list = "run_summaries_list";
         let cases = [
@@ -306,7 +306,7 @@ fn invalid_arguments(dir: &Path) {
 
 fn typed_failures(dir: &Path) {
     let (_runtime, root, api, generation) = attached_to_fixture(dir);
-    with_window(&root, shell::context(), generation, move |page| {
+    with_window(&root, bridge_context(), generation, move |page| {
         let secret = api.discovery.clone();
         let home = std::env::var("USERPROFILE").unwrap();
         let leaky = format!(
@@ -361,7 +361,7 @@ fn typed_failures(dir: &Path) {
 fn contained(dir: &Path) {
     let (_runtime, root, api, generation) = attached_to_fixture(dir);
     let other_folder = dir.join("other-webview");
-    with_window(&root, shell::context(), generation, move |page| {
+    with_window(&root, bridge_context(), generation, move |page| {
         // Commands outside the allowlist, from the main window.
         for command in [
             "runner_kill",
@@ -498,7 +498,7 @@ fn second_window_rejected(dir: &Path) {
     let (_runtime, root, api, generation) = attached_to_fixture(dir);
     // Cargo runs the compiler from the workspace root, which is where this path starts.
     let context = tauri::generate_context!(
-        "tauri.conf.json",
+        "tests/bridge_page/tauri.conf.json",
         capabilities = ["apps/desktop/tests/read_bridge/any-window.json"]
     );
     let other_folder = dir.join("other-webview");
@@ -546,7 +546,7 @@ fn direct_read_instance_drift(dir: &Path) {
     api_b.reply("/v1/projects", Reply::Json(200, projects_b));
     api_b.reply("/v1/status", Reply::Json(200, status_b));
     write_protected_discovery(&root, &api_b.discovery);
-    with_window(&root, shell::context(), generation, move |page| {
+    with_window(&root, bridge_context(), generation, move |page| {
         let drifted = page.error("projects_list", json!({}));
         assert_eq!(drifted["code"], "service_unavailable");
         assert_eq!(drifted["disposition"], "unavailable");

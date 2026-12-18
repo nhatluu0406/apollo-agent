@@ -1,0 +1,78 @@
+/* Apollo semantic tokens, carried from the v0 design handoff (artifacts/apollo-v0/design/apollo-v0/assets/tokens.css).
+   Components use these roles and never raw colours. Without an explicit theme the system preference applies. */
+@font-face { font-family: "Be Vietnam Pro"; src: url("fonts/BeVietnamPro-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Be Vietnam Pro"; src: url("fonts/BeVietnamPro-Medium.ttf") format("truetype"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Be Vietnam Pro"; src: url("fonts/BeVietnamPro-SemiBold.ttf") format("truetype"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Be Vietnam Pro"; src: url("fonts/BeVietnamPro-Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+
+:root {
+  color-scheme: light;
+  --bg: #F7F7F8;
+  --panel: #FFFFFF;
+  --panel-2: #F2F3F5;
+  --panel-3: #E8EAEE;
+  --line: #E4E6EA;
+  --line-2: #D2D5DB;
+  --text: #15171C;
+  --text-2: #4B5160;
+  --text-3: #6B7180;
+  --brand: #EF6A2E;
+  --brand-ink: #B84A16;
+  --brand-soft: #FDEEE6;
+  --accent: #3D4ED8;
+  --accent-soft: #EBEDFC;
+  --primary: #15171C;
+  --on-primary: #FFFFFF;
+  --ok: #1F7A4D;   --ok-soft: #E3F3EA;
+  --warn: #8A5A00; --warn-soft: #FBF0D9;
+  --err: #B42318;  --err-soft: #FDE8E6;
+  --run: #3D4ED8;  --run-soft: #EBEDFC;
+  --off: #6B7180;  --off-soft: #EEF0F3;
+  --scrim: rgba(12, 14, 20, .38);
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, .06);
+  --shadow-2: 0 1px 2px rgba(16, 24, 40, .06), 0 8px 24px -12px rgba(16, 24, 40, .22);
+  --shadow-3: 0 4px 10px rgba(16, 24, 40, .08), 0 24px 56px -18px rgba(16, 24, 40, .35);
+  --focus: #3D4ED8;
+}
+
+/* The dark roles, applied by an explicit Dark choice or by System when Windows uses dark mode. */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0F1013;
+  --panel: #17181C;
+  --panel-2: #131417;
+  --panel-3: #22242A;
+  --line: #26282E;
+  --line-2: #363941;
+  --text: #EDEEF0;
+  --text-2: #B6BAC3;
+  --text-3: #8F95A1;
+  --brand: #FF7A3D;
+  --brand-ink: #FFA37A;
+  --brand-soft: #2E2019;
+  --accent: #9AA6FF;
+  --accent-soft: #232848;
+  --primary: #EDEEF0;
+  --on-primary: #111216;
+  --ok: #6FD09A;   --ok-soft: #16301F;
+  --warn: #F0C062; --warn-soft: #362A12;
+  --err: #FF8B80;  --err-soft: #3E1C19;
+  --run: #9AA6FF;  --run-soft: #232848;
+  --off: #9AA0AB;  --off-soft: #24262B;
+  --scrim: rgba(0, 0, 0, .6);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .5);
+  --shadow-2: 0 1px 2px rgba(0, 0, 0, .5), 0 8px 24px -12px rgba(0, 0, 0, .8);
+  --shadow-3: 0 4px 10px rgba(0, 0, 0, .5), 0 24px 56px -18px rgba(0, 0, 0, .9);
+  --focus: #9AA6FF;
+}
+
+:root {
+  --font: "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  --fs-xs: 11px; --fs-sm: 12px; --fs: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 26px;
+  --lh: 1.5;
+  --r-sm: 6px; --r: 8px; --r-lg: 12px; --r-xl: 16px;
+  --ctl: 32px; --top: 48px;
+  --side: 236px; --side-mini: 60px;
+  --read: 760px;
+}

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use apollo_client::connect::ApiClient;
 use apollo_core::wire::{DecisionResponse, RegisterProject, RegisterSource, RunState, Submit};
-use apollo_desktop::{shell, Bridge};
+use apollo_desktop::Bridge;
 use apollo_service::api::{FixtureHooks, MutationFaultControl, MutationFaultKind};
 use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics};
 use serde_json::{json, Value};
@@ -17,7 +17,9 @@ use uuid::Uuid;
 use crate::common::api_fixture::ApiFixture;
 use crate::common::api_fixture::Reply;
 use crate::common::{prepare_profile, profile_id_from_root, write_protected_discovery};
-use crate::page::{attach, attached_to_fixture, with_bridge, with_window, Page, Scenario};
+use crate::page::{
+    attach, attached_to_fixture, bridge_context, with_bridge, with_window, Page, Scenario,
+};
 
 pub const ALL: &[Scenario] = &[
     ("v5_watch_recovers_through_restart", watch_through_restart),
@@ -207,7 +209,7 @@ fn watch_through_restart(dir: &Path) {
     let window_root = root.clone();
     with_bridge(
         &window_root,
-        shell::context(),
+        bridge_context(),
         Bridge::new(generation),
         move |page| {
             listen(&page, WATCH);
@@ -365,7 +367,7 @@ fn polling(dir: &Path) {
     for path in [running, recent, history] {
         api.reply(path, Reply::Json(200, empty.clone()));
     }
-    with_window(&root, shell::context(), generation, move |page| {
+    with_window(&root, bridge_context(), generation, move |page| {
         listen(&page, SUMMARIES);
         let polls = || -> Vec<String> {
             let requests = api.take_requests().into_iter();
@@ -482,7 +484,7 @@ fn watch_in_place_rediscovery(dir: &Path) {
     let service_root = root.clone();
     with_bridge(
         &root.clone(),
-        shell::context(),
+        bridge_context(),
         Bridge::new(generation),
         move |page| {
             listen(&page, WATCH);
@@ -569,7 +571,7 @@ fn poll_in_place_rediscovery(dir: &Path) {
         api_b.reply(path, Reply::Json(200, empty.clone()));
     }
     write_protected_discovery(&root, &api_b.discovery);
-    with_window(&root, shell::context(), generation, move |page| {
+    with_window(&root, bridge_context(), generation, move |page| {
         listen(&page, SUMMARIES);
         listen(&page, ATTACH);
         let before = received(&page, SUMMARIES).len();
@@ -634,7 +636,7 @@ fn watch_attach_before_claim(dir: &Path) {
     let connect_root = root.clone();
     with_bridge(
         &root.clone(),
-        shell::context(),
+        bridge_context(),
         Bridge::new(generation),
         move |page| {
             listen_ordered(&page, WATCH, "watch");

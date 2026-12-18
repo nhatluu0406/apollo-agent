@@ -28,6 +28,14 @@ const SCENARIO_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub type Scenario = (&'static str, fn(&Path));
 
+/// The production window configuration with an inert page instead of the Desktop UI.
+///
+/// The bridge scenarios count every request and key the page causes. The Desktop UI reads projects
+/// and reports visibility on load, so they drive this page instead. `native_welcome` covers the UI.
+pub fn bridge_context() -> Context<Wry> {
+    tauri::generate_context!("tests/bridge_page/tauri.conf.json")
+}
+
 /// Accepts the libtest arguments that `cargo test` passes: a name filter and `--list`.
 pub fn main(scenarios: &[Scenario]) -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
