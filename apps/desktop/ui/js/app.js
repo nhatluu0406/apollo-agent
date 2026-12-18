@@ -13,23 +13,27 @@ import { bareFrame, frame, sidebarCollapsed } from "./shell.js";
 import { attached, changed, load, onChange, setAttach, setupComplete, store } from "./state.js";
 import { blockingPanel, loadingView, notFoundView } from "./views/common.js";
 import { homeView } from "./views/home.js";
+import { settingsTitle, settingsView } from "./views/settings.js";
 import { welcomeView } from "./views/welcome.js";
 
 const ROUTES = {
   welcome: { bare: true, title: () => t("welcome.title"), view: welcomeView },
   home: { bare: false, title: () => t("home.title"), view: homeView },
+  settings: { bare: false, title: (route) => settingsTitle(route.parts[1]), view: settingsView },
 };
 
 let booted = false;
 /** True while the owner is inside a Welcome visit that started with setup incomplete. */
 let welcomeVisit = false;
 let lastRoute = null;
+/** Whether the last render showed an `incompatible` or `profile_error` panel. */
+let lastBlocked = false;
 
 function parse() {
   const hash = location.hash;
-  if (!hash.startsWith("#/")) return { name: "", hash };
-  const [name] = hash.slice(2).split("?")[0].split("/");
-  return { name, hash };
+  if (!hash.startsWith("#/")) return { name: "", parts: [], hash };
+  const parts = hash.slice(2).split("?")[0].split("/").filter(Boolean);
+  return { name: parts[0] ?? "", parts, hash };
 }
 
 function replace(hash) {
@@ -82,19 +86,21 @@ function render() {
   const activeKey = document.activeElement?.dataset?.k;
   const state = store.attach?.state;
   const blocked = state === "incompatible" || state === "profile_error";
+  const enteredBlock = blocked && !lastBlocked;
+  lastBlocked = blocked;
   const spec = ROUTES[route.name];
   const app = document.getElementById("app");
 
   let view;
   let bare = true;
-  const routeInfo = { name: route.name, title: spec ? spec.title() : t("notfound.title") };
+  const routeInfo = { name: route.name, title: spec ? spec.title(route) : t("notfound.title") };
   if (!booted) view = loadingView(t("loading.attach"));
   else if (blocked) view = blockingPanel(state, actions);
   else if (!spec) {
     view = notFoundView();
     bare = false;
   } else {
-    view = spec.view(actions);
+    view = spec.view(actions, route);
     bare = spec.bare;
   }
 
@@ -108,7 +114,7 @@ function render() {
   const requested = takeFocusRequest();
   const target =
     (requested && app.querySelector(`[data-k="${CSS.escape(requested)}"]`)) ||
-    (navigated && booted && app.querySelector("[data-title]")) ||
+    ((navigated || enteredBlock) && booted && app.querySelector("[data-title]")) ||
     (activeKey && app.querySelector(`[data-k="${CSS.escape(activeKey)}"]`));
   if (target && !dialogOpen()) target.focus({ preventScroll: !requested });
 }

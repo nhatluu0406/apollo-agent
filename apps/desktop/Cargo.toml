@@ -42,6 +42,10 @@ harness = false
 name = "native_welcome"
 harness = false
 
+[[test]]
+name = "native_settings"
+harness = false
+
 # Sends real keys to the foreground window, so it needs an unlocked desktop reserved for the run.
 # Run it as its own gate: `cargo test -p apollo-desktop --features interactive --test native_keyboard`.
 [[test]]

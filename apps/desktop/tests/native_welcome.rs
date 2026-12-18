@@ -8,6 +8,9 @@ mod page;
 #[cfg(windows)]
 #[path = "welcome/scenarios.rs"]
 mod scenarios;
+#[cfg(windows)]
+#[path = "production_ui/ui.rs"]
+mod ui;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {

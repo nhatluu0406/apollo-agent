@@ -29,7 +29,7 @@ export function confirmDialog({ title, body, actions, restore }) {
       "div",
       { class: "dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "dialog-title", "aria-describedby": "dialog-body" },
       h("h2", { id: "dialog-title" }, title),
-      h("div", { class: "db", id: "dialog-body" }, h("p", {}, body)),
+      h("div", { class: "db", id: "dialog-body" }, (Array.isArray(body) ? body : [body]).map((text) => h("p", {}, text))),
       h("div", { class: "df" }, buttons),
     );
     const overlay = h("div", { class: "overlay", "data-state": "dialog" }, dialog);

@@ -9,6 +9,7 @@ import { confirmDialog } from "../dialog.js";
 import { announce, h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { focusAfterRender, rerender } from "../render.js";
+import { runnerUi, startable, startRunner, stopUnresolved } from "../runner.js";
 import { attached, load, opaqueIdFrom, register, send, discard, sourcesOf, store, unusedId } from "../state.js";
 import { errorNotice, title, versionText } from "./common.js";
 
@@ -18,7 +19,6 @@ const ui = {
   projectId: null,
   folder: { busy: false, status: null, error: null, retry: null },
   notes: { busy: false, status: null, error: null, retry: null },
-  runnerBusy: false,
 };
 
 /** The project Welcome works on: this visit's, else the first without notes, else the first. */
@@ -184,18 +184,6 @@ async function discardIntent(intent, index) {
   rerender();
 }
 
-async function startRunner() {
-  ui.runnerBusy = true;
-  rerender();
-  try {
-    await bridge.runnerStart();
-  } catch (error) {
-    announce(error.message || error.code);
-  }
-  ui.runnerBusy = false;
-  await load();
-}
-
 // ---------- View ----------
 
 function stepState(done, locked, busy) {
@@ -260,11 +248,11 @@ function intentNotices(kind) {
 function runnerStep() {
   const attach = store.attach;
   const ok = attached();
-  const startable = !ok && ["disconnected", "stopped"].includes(attach?.state);
+  const busy = runnerUi.busy !== null;
   return step(
     1,
     "runner",
-    stepState(ok, false, ui.runnerBusy),
+    stepState(ok, false, busy),
     t("welcome.runner.title"),
     ok
       ? h(
@@ -278,12 +266,14 @@ function runnerStep() {
       : h(
           "div",
           { class: "stack" },
-          h("span", {}, t("welcome.runner.down")),
+          h("span", {}, t(startable() ? "welcome.runner.stopped" : "welcome.runner.down")),
+          stopUnresolved() ? h("span", { class: "small faint", "data-warning": "shutdown_unconfirmed" }, t("runner.unresolved")) : null,
+          runnerUi.error ? errorNotice(runnerUi.error, { k: "runner-error" }) : null,
           h(
             "div",
             { class: "actions mt-8" },
-            startable ? h("button", { class: "btn primary", type: "button", "data-k": "runner-start", disabled: ui.runnerBusy, onclick: startRunner }, icon("play", "s"), t("action.start_runner")) : null,
-            h("button", { class: "btn", type: "button", "data-k": "runner-reconnect", disabled: ui.runnerBusy, onclick: () => reconnect() }, icon("refresh", "s"), t("action.reconnect")),
+            startable() ? h("button", { class: "btn primary", type: "button", "data-k": "runner-start", disabled: busy, onclick: () => startRunner("step-runner") }, icon("play", "s"), t("action.start_runner")) : null,
+            h("button", { class: "btn", type: "button", "data-k": "runner-reconnect", disabled: busy, onclick: () => reconnect() }, icon("refresh", "s"), t("action.reconnect")),
           ),
         ),
   );

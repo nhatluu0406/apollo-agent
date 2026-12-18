@@ -1,15 +1,15 @@
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use apollo_core::wire::{RegisterProject, RegisterSource};
 use apollo_desktop::{shell, Bridge};
 use apollo_service::bootstrap::{start_service, RunningService};
-use serde_json::{json, Value};
-use tauri::LogicalSize;
+use serde_json::json;
 use tokio::runtime::Runtime;
 
 use crate::common::native::FileDialog;
-use crate::page::{attach, with_bridge, Page, Scenario};
+use crate::page::{attach, with_bridge, Scenario};
+use crate::ui::{english, Ui};
 
 pub const ALL: &[Scenario] = &[
     ("welcome_first_project", welcome_first_project),
@@ -40,78 +40,6 @@ fn real_runner(dir: &Path) -> (Runtime, PathBuf, RunningService) {
     let root = dir.join("data");
     let service = runtime.block_on(start_service(&root)).unwrap();
     (runtime, root, service)
-}
-
-/// The production page, driven through its own controls.
-struct Ui<'a>(&'a Page);
-
-impl Ui<'_> {
-    fn eval(&self, script: &str) -> Value {
-        self.0.eval(script)
-    }
-
-    fn text(&self, script: &str) -> String {
-        self.eval(script).as_str().unwrap_or_default().to_string()
-    }
-
-    fn wait(&self, condition: &str) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while self.eval(&format!("!!({condition})")) != true {
-            assert!(Instant::now() < deadline, "timed out: {condition}");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    /// Focus and click, as a pointer or Enter would.
-    fn click(&self, key: &str) {
-        let clicked = self.eval(&format!(
-            "(() => {{ const e = document.querySelector('[data-k=\"{key}\"]');
-               if (!e || e.disabled) return false; e.focus(); e.click(); return true; }})()"
-        ));
-        assert_eq!(clicked, true, "no enabled control {key}");
-    }
-
-    fn wait_focus(&self, key: &str) {
-        self.wait(&format!("document.activeElement?.dataset?.k === '{key}'"));
-    }
-
-    fn state(&self) -> String {
-        self.text("document.getElementById('app').dataset.state")
-    }
-
-    fn step_state(&self, step: &str) -> String {
-        self.text(&format!(
-            "document.querySelector('[data-step=\"{step}\"]').dataset.stepState"
-        ))
-    }
-
-    fn values(&self, selector: &str, field: &str) -> Vec<String> {
-        let script =
-            format!("[...document.querySelectorAll('{selector}')].map((e) => e.dataset.{field})");
-        serde_json::from_value(self.eval(&script)).unwrap()
-    }
-
-    /// No document-level or view-level horizontal overflow at this width in CSS px.
-    fn fits(&self, width: f64) {
-        let window = &self.0.window;
-        window.set_size(LogicalSize::new(width, 640.0)).unwrap();
-        self.wait(&format!("window.innerWidth === {width}"));
-        // Let the resize listener render the collapsed or expanded sidebar.
-        std::thread::sleep(Duration::from_millis(150));
-        let overflow = self.eval(
-            "[document.documentElement, ...document.querySelectorAll('.view, .topbar, .bare-head')]
-               .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName)",
-        );
-        assert_eq!(overflow, json!([]), "overflow at {width} CSS px");
-    }
-}
-
-/// The default follows the Windows display language. The assertions below read English copy.
-fn english(ui: &Ui) {
-    if ui.text("document.documentElement.lang") == "vi" {
-        ui.click("pref-lang");
-        ui.wait("document.documentElement.lang === 'en'");
-    }
 }
 
 fn quoted(scope: &Path, names: &[&str]) -> String {
@@ -241,7 +169,7 @@ fn welcome_first_project(dir: &Path) {
             ui.wait("location.hash === '#/home' && document.getElementById('app').dataset.state === 'ready'");
             ui.wait_focus("page-title");
             assert_eq!(ui.values(".view [data-source]", "source").len(), 2);
-            assert_eq!(ui.values(".nav a", "k"), ["nav-home"]);
+            assert_eq!(ui.values(".nav a", "k"), ["nav-home", "nav-settings"]);
             for width in [720.0, 1024.0, 1180.0, 1280.0] {
                 ui.fits(width);
             }

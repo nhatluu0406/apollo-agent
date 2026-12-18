@@ -71,17 +71,10 @@ export function versionText(version) {
   return version ? `${version.major}.${version.minor}` : "?";
 }
 
-/** `Range {major, min_minor, max_minor}` as `1.0–1.2`. */
-function rangeText(range) {
-  return range ? `${range.major}.${range.min_minor}–${range.major}.${range.max_minor}` : "?";
-}
-
-function versions() {
-  const attach = store.attach;
-  return t("panel.versions", { service: attach?.service_version ?? "?", range: rangeText(attach?.protocol_range) });
-}
-
-/** `incompatible` and `profile_error` block the app: no mutation, no stale data. */
+/**
+ * `incompatible` and `profile_error` block the app: no mutation, no stale data. The attach view of
+ * a lost runner keeps the versions of the last attached one, so the panel shows only the code.
+ */
 export function blockingPanel(state, actions) {
   const key = state === "incompatible" ? "panel.incompatible" : "panel.profile_error";
   return h(
@@ -97,7 +90,6 @@ export function blockingPanel(state, actions) {
         { class: "kv card pad" },
         h("dt", {}, t("panel.code")),
         h("dd", { class: "mono" }, store.attach?.code ?? state),
-        state === "incompatible" ? [h("dt", {}, t("runner.label")), h("dd", {}, versions())] : null,
       ),
       h("div", { class: "actions" }, h("button", { class: "btn primary", type: "button", "data-k": "panel-reconnect", onclick: actions.reconnect }, icon("refresh", "s"), t("action.reconnect"))),
     ),

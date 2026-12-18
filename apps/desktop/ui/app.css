@@ -148,6 +148,30 @@ section + section { margin-top: 24px; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .status-line { color: var(--text-2); font-size: var(--fs-sm); display: flex; align-items: center; gap: 6px; min-height: 18px; }
 
+/* ---------- Settings ---------- */
+.hint { font-size: var(--fs-sm); color: var(--text-3); }
+.seg { display: inline-flex; flex: none; padding: 2px; gap: 2px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.seg button { height: 26px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font-weight: 500; font-size: var(--fs-sm); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"] { background: var(--panel); color: var(--text); box-shadow: var(--shadow-1), 0 0 0 1px var(--line-2); }
+.split { display: flex; height: 100%; min-height: 0; }
+.listpane { width: 260px; flex: none; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+.listpane .lp-h { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); min-height: 49px; }
+.listpane .lp-h h1, .listpane .lp-h h2 { font-size: var(--fs-md); font-weight: 600; line-height: 1.35; letter-spacing: 0; flex: 1; min-width: 0; }
+.listpane .lp-b { flex: 1; overflow: auto; }
+.listpane .li { text-decoration: none; color: var(--text); padding: 10px 14px; }
+.listpane .li:hover { background: var(--panel-2); }
+.listpane .li[aria-current="page"] { background: var(--panel-3); }
+.listpane .li svg.i { color: var(--text-3); }
+.listpane .li:focus-visible { outline-offset: -2px; border-radius: 0; }
+.detail { flex: 1; min-width: 0; overflow: auto; }
+.backlink { display: none; margin-bottom: 8px; }
+.set-row { flex-wrap: wrap; }
+.set-row > .stack { flex: 1 1 220px; }
+.clock { color: var(--text-2); }
+.runner-card { display: grid; gap: 14px; }
+.runner-card .kv { grid-template-columns: 140px minmax(0, 1fr); }
+
 /* ---------- Dialog ---------- */
 .overlay { position: fixed; inset: 0; z-index: 100; background: var(--scrim); display: grid; justify-items: center; align-items: start; padding: 12vh 16px 16px; }
 .dialog { width: min(480px, 100%); background: var(--panel); border-radius: var(--r-xl); box-shadow: var(--shadow-3); border: 1px solid var(--line); }
@@ -165,6 +189,11 @@ section + section { margin-top: 24px; }
 @media (max-width: 1023px) {
   .page { padding: 20px 18px 40px; }
   .kv { grid-template-columns: 100px minmax(0, 1fr); }
+  .split .listpane { width: 100%; border-right: 0; }
+  .split[data-detail="true"] .listpane { display: none; }
+  .split[data-detail="false"] .detail { display: none; }
+  .backlink { display: inline-flex; }
+  .runner-card .kv { grid-template-columns: 120px minmax(0, 1fr); }
 }
 @media (max-width: 799px) {
   .hide-800 { display: none !important; }

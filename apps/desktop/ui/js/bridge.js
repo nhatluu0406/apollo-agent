@@ -35,6 +35,11 @@ export const bridge = {
   attachGet: () => call("attach_get"),
   attachRetry: () => call("attach_retry"),
   runnerStart: () => call("runner_start"),
+  /** `RunnerStopResult {outcome, exit_status?, attach}` for the named instance (contract 3.3). */
+  runnerStop: (instanceId) => call("runner_stop", { instance_id: instanceId }),
+  statusGet: () => call("status_get"),
+  /** First page of run summaries in the given states. */
+  runSummariesList: (states) => call("run_summaries_list", { state: states }),
   /** The renderer reports which polled surfaces are visible (contract 4.5). */
   surfacesSet: (surfaces, visible) => call("surfaces_set", { surfaces, visible }),
   projectsList: () => call("projects_list"),

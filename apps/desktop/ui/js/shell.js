@@ -3,12 +3,13 @@
 import { announce, h, icon, mark } from "./dom.js";
 import { t, time } from "./i18n.js";
 import { pref, setPref, THEMES } from "./prefs.js";
+import { runnerUi, startable, startRunner } from "./runner.js";
 import { store } from "./state.js";
 
 /**
  * Navigation in screen-contract order (section 2). An entry is listed only when its route is
  * delivered and its gate has passed; a hidden entry is absent, not disabled. Later tasks set
- * `ready` as they deliver the route: Settings in D1.2a.2b, Chat, Inbox and History in D1.2b.
+ * `ready` as they deliver the route: Chat, Inbox and History in D1.2b.
  */
 export const NAV = [
   { id: "home", href: "#/home", label: "nav.home", icon: "home", ready: true },
@@ -16,7 +17,7 @@ export const NAV = [
   { id: "inbox", href: "#/inbox", label: "nav.inbox", icon: "inbox", ready: false },
   { id: "history", href: "#/history", label: "nav.history", icon: "clock", ready: false },
 ];
-export const FOOT_NAV = [{ id: "settings", href: "#/settings/general", label: "nav.settings", icon: "gear", ready: false }];
+export const FOOT_NAV = [{ id: "settings", href: "#/settings/general", label: "nav.settings", icon: "gear", ready: true }];
 
 const RUNNER_TONE = { attached: "ok", stopping: "warn", draining: "warn", stale: "warn" };
 const THEME_ICON = { system: "monitor", light: "sun", dark: "moon" };
@@ -121,23 +122,28 @@ function topbar(route, actions) {
 }
 
 /** The runner banner for a lost or stopping runner. Last-known data stays below it. */
-export function banners(actions) {
+export function banners(actions, route) {
   const state = store.attach?.state;
   if (!state || state === "attached" || state === "incompatible" || state === "profile_error") return null;
   if (state === "stopping" || state === "draining") {
     return h("div", { class: "banner warn", role: "status", "data-banner": state }, icon("off", "s"), h("span", { class: "grow" }, h("b", {}, t("banner.stopping"))));
   }
+  const stopped = state === "stopped";
   return h(
     "div",
-    { class: "banner err", role: "status", "data-banner": "disconnected" },
+    { class: "banner err", role: "status", "data-banner": stopped ? "stopped" : "disconnected" },
     icon("off", "s"),
     h(
       "span",
       { class: "grow" },
-      h("b", {}, t("banner.disconnected")),
+      h("b", {}, t(stopped ? "banner.stopped" : "banner.disconnected")),
       store.lastSeen ? ` ${t("banner.last_seen", { time: time(store.lastSeen) })}` : null,
     ),
-    h("button", { class: "btn sm", type: "button", "data-k": "banner-reconnect", onclick: actions.reconnect }, icon("refresh", "xs"), t("action.reconnect")),
+    // Settings, Runner has its own Start next to the runner details.
+    startable() && route?.name !== "settings"
+      ? h("button", { class: "btn sm primary", type: "button", "data-k": "banner-start", disabled: runnerUi.busy !== null, onclick: () => startRunner("page-title") }, icon("play", "xs"), t("action.start_runner"))
+      : null,
+    h("button", { class: "btn sm", type: "button", "data-k": "banner-reconnect", disabled: runnerUi.busy !== null, onclick: actions.reconnect }, icon("refresh", "xs"), t("action.reconnect")),
   );
 }
 
@@ -145,7 +151,7 @@ export function banners(actions) {
 export function frame(route, view, actions) {
   return [
     sidebar(route),
-    h("main", { class: "main", id: "main", tabindex: "-1" }, topbar(route, actions), banners(actions), h("div", { class: "view", "data-view": route.name }, view)),
+    h("main", { class: "main", id: "main", tabindex: "-1" }, topbar(route, actions), banners(actions, route), h("div", { class: "view", "data-view": route.name }, view)),
   ];
 }
 
