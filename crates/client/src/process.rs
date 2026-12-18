@@ -94,6 +94,11 @@ mod win {
 
     pub struct ProcessHandle(HANDLE);
 
+    // SAFETY: a process handle names a kernel object. Any thread may wait on it or close it, and
+    // this type only waits, queries the exit code and closes once on drop.
+    unsafe impl Send for ProcessHandle {}
+    unsafe impl Sync for ProcessHandle {}
+
     impl Drop for ProcessHandle {
         fn drop(&mut self) {
             let _ = unsafe { CloseHandle(self.0) };

@@ -364,8 +364,8 @@ fn contained(dir: &Path) {
     with_window(&root, shell::context(), generation, move |page| {
         // Commands outside the allowlist, from the main window.
         for command in [
-            "runner_start",
-            "runner_stop",
+            "runner_kill",
+            "runner_terminate",
             "request",
             "fetch",
             "plugin:event|emit",

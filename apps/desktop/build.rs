@@ -23,6 +23,8 @@ const COMMANDS: &[&str] = &[
     "source_revoke",
     "attach_get",
     "attach_retry",
+    "runner_start",
+    "runner_stop",
     "surfaces_set",
     "diagnostics_copy",
     "watch_open",

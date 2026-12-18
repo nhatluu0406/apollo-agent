@@ -55,7 +55,7 @@ fn step(app: &AppHandle<Wry>, bridge: &Bridge) -> Option<Instant> {
     let now = Instant::now();
     let mut state = bridge.state();
     if std::mem::take(&mut state.attach_changed) {
-        bridge.emit(ATTACH_EVENT, view(bridge, &state));
+        bridge.emit(ATTACH_EVENT, view(&state));
     }
     let mut reattach = std::mem::take(&mut state.reattach_wanted);
     let attached = state.attached.clone();
@@ -73,7 +73,8 @@ fn step(app: &AppHandle<Wry>, bridge: &Bridge) -> Option<Instant> {
     }
     let mut wake_at = state.poll.next_wake(now);
     let mut check = false;
-    if !live && state.poll.shown() {
+    let stopping = matches!(state.link, Link::Stopping);
+    if !live && !stopping && state.poll.shown() {
         let due = state
             .discovery_checked
             .map_or(now, |at| at + DISCOVERY_INTERVAL);
@@ -107,9 +108,15 @@ fn step(app: &AppHandle<Wry>, bridge: &Bridge) -> Option<Instant> {
 /// Attach the profile root again with a new client, unless the current generation still serves
 /// the instance that discovery names.
 async fn reattach_now(bridge: &Bridge) {
+    if bridge.stopping() {
+        return;
+    }
     let _one = bridge.reattach.lock().await;
     let (attached, live) = {
         let state = bridge.state();
+        if matches!(state.link, Link::Stopping) {
+            return;
+        }
         (state.attached.clone(), matches!(state.link, Link::Attached))
     };
     let root = &attached.profile_root;
@@ -163,7 +170,8 @@ async fn fetch(app: AppHandle<Wry>, query: Query, attached: Attached) {
     let drifted = attached.client.discovery().instance_id != attached.instance_id;
     {
         let mut state = bridge.state();
-        if drifted || attached.g != state.attached.g {
+        let stopping = matches!(state.link, Link::Stopping);
+        if drifted || stopping || attached.g != state.attached.g {
             state.poll.abandon_in_flight(query, attached.g);
             drop(state);
             bridge.wake.notify_one();
@@ -200,7 +208,8 @@ impl Bridge {
         let mut state = self.state();
         let gained = focused && !state.poll.focused();
         state.poll.set_focused(focused);
-        if gained && state.poll.shown() && !matches!(state.link, Link::Attached) {
+        let settled = matches!(state.link, Link::Lost { .. });
+        if gained && state.poll.shown() && settled {
             state.reattach_wanted = true;
         }
         drop(state);
@@ -218,14 +227,19 @@ impl Bridge {
         drop(state);
         self.wake.notify_one();
     }
+
+    fn stopping(&self) -> bool {
+        matches!(self.state().link, Link::Stopping)
+    }
 }
 
 /// The attach state of the latest generation. It names no bearer, CA, discovery path, port or PID.
-fn view(bridge: &Bridge, state: &BridgeState) -> AttachView {
+pub(super) fn view(state: &BridgeState) -> AttachView {
     let attached = &state.attached;
     let runner = &attached.runner;
     let (attach_state, code) = match &state.link {
         Link::Attached => (AttachState::Attached, None),
+        Link::Stopping => (AttachState::Stopping, None),
         Link::Lost { state, code } => (*state, code.clone()),
     };
     AttachView {
@@ -239,8 +253,8 @@ fn view(bridge: &Bridge, state: &BridgeState) -> AttachView {
         protocol_range: Some(runner.protocol_range),
         negotiated: Some(runner.negotiated),
         features: Some(runner.features.clone()),
-        runner_owned_by_desktop: bridge.launch.runner_owned_by_desktop,
-        warnings: bridge.launch.warnings.clone(),
+        runner_owned_by_desktop: state.runner_owned_by_desktop,
+        warnings: state.warnings.clone(),
         code,
         message: None,
     }
@@ -261,7 +275,7 @@ pub(super) async fn attach_get(
 ) -> Result<AttachView, BridgeError> {
     let NoArgs {} = accept(&window, &request)?;
     let state = bridge.state();
-    Ok(view(&bridge, &state))
+    Ok(view(&state))
 }
 
 /// Reconnect: a new generation unless the current one still serves the discovered instance.
@@ -274,7 +288,7 @@ pub(super) async fn attach_retry(
     let NoArgs {} = accept(&window, &request)?;
     reattach_now(&bridge).await;
     let state = bridge.state();
-    Ok(view(&bridge, &state))
+    Ok(view(&state))
 }
 
 #[derive(Deserialize)]
@@ -329,7 +343,7 @@ pub(super) async fn diagnostics_copy(
         .or_else(|| crate::webview2::ensure_webview2_runtime().ok());
     let windows = crate::webview2::windows_build();
     let state = bridge.state();
-    let view = view(&bridge, &state);
+    let view = view(&state);
     let range = &state.attached.runner.protocol_range;
     let negotiated = &state.attached.runner.negotiated;
     let unknown = || "unknown".to_string();
@@ -359,8 +373,11 @@ pub(super) async fn diagnostics_copy(
         format!("webview2_runtime: {}", webview2.unwrap_or_else(unknown)),
         format!("windows_build: {}", windows.unwrap_or_else(unknown)),
         format!("warnings: {}", view.warnings.join(", ")),
-        "recent_errors:".to_string(),
     ];
+    if let Some(pid) = state.unconfirmed_pid {
+        lines.push(format!("shutdown_unconfirmed_pid: {pid}"));
+    }
+    lines.push("recent_errors:".to_string());
     lines.extend(
         state
             .recent_errors

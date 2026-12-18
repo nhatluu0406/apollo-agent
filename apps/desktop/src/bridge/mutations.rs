@@ -15,7 +15,7 @@ use super::custody::{
     pick_expired, Claim, IntentArgs, IntentResult, IntentView, Outcome, Pick, PickTarget,
 };
 use super::{
-    accept, service_commands, unavailable_message, Bridge, BridgeError, Disposition, NoArgs,
+    accept, service_commands, unavailable_message, Bridge, BridgeError, Disposition, Link, NoArgs,
     OpaqueId, ProjectArgs, Reading, RunArgs, SourceArgs,
 };
 
@@ -173,6 +173,9 @@ pub(super) async fn intent_send(
     // intent. The lock ends here, before any I/O.
     let (claim, attached) = {
         let mut state = bridge.state();
+        if matches!(state.link, Link::Stopping) {
+            return Err(super::runner::stopping());
+        }
         (state.custody.begin(intent_id)?, state.attached.clone())
     };
     let attempt = match claim {

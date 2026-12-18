@@ -32,16 +32,7 @@ impl DesktopProfile {
     /// Validate the root, take `desktop.lock`, then create or validate `webview/`.
     pub fn acquire(root: &Path) -> Result<Self, LaunchError> {
         validate_root(root)?;
-        let lock = open_protected_owner_lock(&root.join("desktop.lock")).map_err(|err| {
-            if err.code() == "profile_locked" {
-                LaunchError::typed(
-                    "desktop_already_open",
-                    "Apollo is already open for this data folder.",
-                )
-            } else {
-                LaunchError::from_client(&err)
-            }
-        })?;
+        let lock = open_protected_owner_lock(&root.join("desktop.lock")).map_err(lock_error)?;
         let folder = root.join("webview");
         create_protected_directory(&folder).map_err(|err| LaunchError::from_client(&err))?;
         let pin = pin_directory(&folder)?;
@@ -63,6 +54,30 @@ impl DesktopProfile {
     /// Final path of the validated `webview/` folder.
     pub fn user_data_folder(&self) -> &Path {
         &self.user_data_folder
+    }
+}
+
+/// Refuse a second Desktop before it attaches or starts a runner. The window that holds the lock may
+/// show a runner its owner stopped, and only that owner starts it again. Without `desktop.lock` no
+/// Desktop has opened the validated root yet, and L6 settles concurrent first launches.
+pub fn ensure_desktop_unlocked(root: &Path) -> Result<(), LaunchError> {
+    let path = root.join("desktop.lock");
+    if path.symlink_metadata().is_err() {
+        return Ok(());
+    }
+    open_protected_owner_lock(&path)
+        .map(drop)
+        .map_err(lock_error)
+}
+
+fn lock_error(err: apollo_client::ClientError) -> LaunchError {
+    if err.code() == "profile_locked" {
+        LaunchError::typed(
+            "desktop_already_open",
+            "Apollo is already open for this data folder.",
+        )
+    } else {
+        LaunchError::from_client(&err)
     }
 }
 

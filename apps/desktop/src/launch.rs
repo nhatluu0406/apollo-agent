@@ -97,6 +97,8 @@ pub async fn launch(options: LaunchOptions) -> Result<LaunchResult, LaunchError>
 
     // L3
     validate_root_if_present(&profile_root)?;
+    #[cfg(windows)]
+    crate::profile::ensure_desktop_unlocked(&profile_root)?;
 
     // L4
     let mut observation = try_attach(&profile_root).await;

@@ -65,6 +65,8 @@ impl LaunchError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttachState {
     Attached,
+    /// The owner asked this Desktop to stop the runner and the outcome is not settled (3.3).
+    Stopping,
     Draining,
     Stopped,
     Stale,
@@ -78,6 +80,7 @@ impl AttachState {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Attached => "attached",
+            Self::Stopping => "stopping",
             Self::Draining => "draining",
             Self::Stopped => "stopped",
             Self::Stale => "stale",

@@ -238,7 +238,11 @@ impl Page {
     }
 
     pub fn answer(&self, id: u32) -> Value {
-        let deadline = Instant::now() + REPLY_TIMEOUT;
+        self.answer_within(id, REPLY_TIMEOUT)
+    }
+
+    pub fn answer_within(&self, id: u32, timeout: Duration) -> Value {
+        let deadline = Instant::now() + timeout;
         loop {
             let settled = self.eval(&format!("window.__t?.[{id}] ?? null"));
             if !settled.is_null() {
@@ -262,6 +266,13 @@ impl Page {
 
     pub fn ok(&self, command: &str, args: Value) -> Value {
         let answer = self.invoke(command, args);
+        let ok = answer.get("ok").cloned();
+        ok.unwrap_or_else(|| panic!("{command}: {answer}"))
+    }
+
+    /// As `ok`, for a command that waits on a process.
+    pub fn ok_within(&self, command: &str, args: Value, timeout: Duration) -> Value {
+        let answer = self.answer_within(self.start_invoke(command, args), timeout);
         let ok = answer.get("ok").cloned();
         ok.unwrap_or_else(|| panic!("{command}: {answer}"))
     }

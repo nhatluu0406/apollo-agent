@@ -6,6 +6,7 @@
 mod custody;
 mod live;
 mod mutations;
+mod runner;
 mod watch;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -55,15 +56,17 @@ pub struct Bridge {
     app: OnceLock<AppHandle<Wry>>,
     /// Wakes the live engine after any change of the schedule, the watches or the attachment.
     wake: tokio::sync::Notify,
-    /// One attach attempt at a time.
+    /// One attach attempt, Stop runner or Start at a time.
     reattach: tokio::sync::Mutex<()>,
+    /// `apollo.exe` of the bundle, for Start. Without it Start fails with `runner_missing`.
+    runner: Option<PathBuf>,
+    /// How long Stop runner waits for the confirmed process to exit.
+    stop_timeout: Duration,
 }
 
 /// What the launch found out. It does not change while the window is open.
 #[derive(Default)]
 struct LaunchFacts {
-    runner_owned_by_desktop: bool,
-    warnings: Vec<&'static str>,
     webview2_version: Option<String>,
 }
 
@@ -81,6 +84,13 @@ struct BridgeState {
     reattach_wanted: bool,
     attach_changed: bool,
     recent_errors: VecDeque<(String, String)>,
+    /// Whether the runner of the latest generation was started by this Desktop.
+    runner_owned_by_desktop: bool,
+    warnings: Vec<&'static str>,
+    /// The runner that acknowledged Stop and had not exited when the wait ended. Diagnostics only.
+    unconfirmed_pid: Option<u32>,
+    /// The handle of that runner, so Start stays disabled while it lives.
+    pending_exit: Option<Arc<apollo_client::process::ProcessHandle>>,
 }
 
 /// Whether the latest generation still serves. Commands keep using its client either way; only
@@ -88,6 +98,8 @@ struct BridgeState {
 #[derive(Clone)]
 enum Link {
     Attached,
+    /// Stop runner is in progress. Nothing automatic runs and mutations are refused.
+    Stopping,
     Lost {
         state: AttachState,
         code: Option<String>,
@@ -150,6 +162,10 @@ impl Bridge {
                 reattach_wanted: false,
                 attach_changed: false,
                 recent_errors: VecDeque::new(),
+                runner_owned_by_desktop: false,
+                warnings: Vec::new(),
+                unconfirmed_pid: None,
+                pending_exit: None,
             }),
             dialog: tokio::sync::Mutex::default(),
             pick_lifetime: custody::PICK_LIFETIME,
@@ -157,7 +173,21 @@ impl Bridge {
             app: OnceLock::new(),
             wake: tokio::sync::Notify::new(),
             reattach: tokio::sync::Mutex::default(),
+            runner: None,
+            stop_timeout: runner::STOP_TIMEOUT,
         }
+    }
+
+    /// The bundle runner that Start spawns.
+    pub fn with_runner(mut self, runner: PathBuf) -> Self {
+        self.runner = Some(runner);
+        self
+    }
+
+    /// Shorten the wait for the runner to exit after Stop. No command reaches this.
+    pub fn with_stop_timeout(mut self, timeout: Duration) -> Self {
+        self.stop_timeout = timeout.min(runner::STOP_TIMEOUT);
+        self
     }
 
     /// Shorten how long a pick stays valid. No command reaches this.
@@ -173,11 +203,10 @@ impl Bridge {
         warnings: Vec<&'static str>,
         webview2_version: Option<String>,
     ) -> Self {
-        self.launch = LaunchFacts {
-            runner_owned_by_desktop,
-            warnings,
-            webview2_version,
-        };
+        self.launch = LaunchFacts { webview2_version };
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        state.runner_owned_by_desktop = runner_owned_by_desktop;
+        state.warnings = warnings;
         self
     }
 
@@ -461,7 +490,13 @@ where
     F: Future<Output = Result<DataEnvelope<T>, ClientError>>,
 {
     let args = accept(window, request)?;
-    let attached = bridge.state().attached.clone();
+    let attached = {
+        let state = bridge.state();
+        if kind == Kind::Mutation && matches!(state.link, Link::Stopping) {
+            return Err(runner::stopping());
+        }
+        state.attached.clone()
+    };
     let result = send(attached.client.clone(), args).await;
     match result {
         Ok(envelope) => {
@@ -683,6 +718,8 @@ pub(crate) fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static 
         live::attach_retry,
         live::surfaces_set,
         live::diagnostics_copy,
+        runner::runner_stop,
+        runner::runner_start,
         watch::watch_open,
         watch::watch_close,
     ]

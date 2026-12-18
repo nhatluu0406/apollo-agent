@@ -70,11 +70,13 @@ fn run(data_dir: Option<PathBuf>) -> Result<i32, apollo_desktop::LaunchError> {
         .generation
         .take()
         .ok_or_else(|| LaunchError::typed("internal_error", "attached without a runner"))?;
-    let bridge = Bridge::new(generation).with_launch(
-        launched.runner_owned_by_desktop,
-        launched.warnings.clone(),
-        Some(version.clone()),
-    );
+    let bridge = Bridge::new(generation)
+        .with_launch(
+            launched.runner_owned_by_desktop,
+            launched.warnings.clone(),
+            Some(version.clone()),
+        )
+        .with_runner(launched.bundle.runner.clone());
     let (app, user_data_folder) = shell::open(shell::context(), &profile, bridge)?;
     let _ = launched.detach_runner();
     report(&serde_json::json!({

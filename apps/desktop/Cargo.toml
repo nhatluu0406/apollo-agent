@@ -29,6 +29,10 @@ harness = false
 name = "native_live_bridge"
 harness = false
 
+[[test]]
+name = "native_runner_bridge"
+harness = false
+
 [dependencies]
 anyhow = { workspace = true }
 apollo-client = { path = "../../crates/client" }

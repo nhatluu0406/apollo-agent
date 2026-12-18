@@ -30,6 +30,8 @@
     "allow-source-revoke",
     "allow-attach-get",
     "allow-attach-retry",
+    "allow-runner-start",
+    "allow-runner-stop",
     "allow-surfaces-set",
     "allow-diagnostics-copy",
     "allow-watch-open",
