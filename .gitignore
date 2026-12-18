@@ -16,6 +16,7 @@ node_modules/
 /artifacts/*
 !/artifacts/apollo-v0/
 /state/REPOMAP.md
+/state/dev/
 /.leanloop-worktrees/
 .env
 .env.*

@@ -19,6 +19,7 @@
 | `docs/` | Product decisions, architecture, accepted screen behavior and review evidence |
 | `artifacts/apollo-v0/` | Preserved Claude handoff, including the clickable HTML and supporting documentation |
 | `scripts/`, `state/` | Developer tools and LeanLoop workflow state. Generate the local repository map as needed. |
+| `state/dev/` | Ignored workspace for local development sessions, disposable profiles and verification captures |
 
 ## Implementation boundaries
 
@@ -31,6 +32,7 @@
 
 ## Local Windows build workflow
 
+- Keep reproducible Windows development sessions under `state/dev/`. Give each session its own disposable `data/` root and pass that same absolute path to Desktop, CLI and runner. See the [development and diagnostics proposal](docs/development-diagnostics.md). Keep the preview profile separate from development sessions.
 - Use the workspace Cargo defaults of one build job and disabled incremental compilation. Keep build, test and clippy invocations sequential and reuse the workspace target directory with consistent flags. Use focused tests during implementation and run the locked workspace suite once per final verification candidate.
 - Capture long test output in a file and check Cargo's exit code before reading the tail. Set `--test-threads=1` for suites that need serial execution. This controls test execution after compilation. Cargo's build job limit controls compilation and link concurrency.
 - If a single MSVC link still exhausts memory, measure the failing target before changing debugger or linker flags. An MSVC process name does not establish its linker options. Preserve the normal release verifier.
