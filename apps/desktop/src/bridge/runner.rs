@@ -241,30 +241,26 @@ async fn resolve(bridge: &Bridge, target: &Target) -> (StopOutcome, Option<u32>)
     let root = &attached.profile_root;
     let deadline = Instant::now() + bridge.stop_timeout;
     loop {
-        if let Ok(status) = ApiClient::status_on_pinned_transport(&target.pin).await {
-            match status.data.state {
-                ServiceState::Draining => {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    return wait_for_exit(bridge, target, left).await;
-                }
-                ServiceState::Ready => {
-                    let observation = observe(root).await;
-                    if let Some(generation) = observation.generation {
-                        let same = generation.instance_id == attached.instance_id;
-                        let owned = same && bridge.state().runner_owned_by_desktop;
-                        bridge.adopt(generation, owned);
-                        let outcome = if same {
-                            StopOutcome::NotConfirmed
-                        } else {
-                            StopOutcome::Replaced
-                        };
-                        return (outcome, None);
-                    }
-                }
+        if Instant::now() >= deadline {
+            bridge.settle_unresolved(target, None);
+            return (StopOutcome::Unresolved, None);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+
+        if let Ok(Ok(status)) = tokio::time::timeout(
+            remaining,
+            ApiClient::status_on_pinned_transport(&target.pin),
+        )
+        .await
+        {
+            if status.data.state == ServiceState::Draining {
+                let left = deadline.saturating_duration_since(Instant::now());
+                return wait_for_exit(bridge, target, left).await;
             }
         }
 
-        let observation = observe(root).await;
+        let budget = remaining.min(ATTACH_BUDGET);
+        let observation = observe(root, budget).await;
         match observation.state {
             AttachState::Attached => {
                 let generation = observation.generation.expect("attached generation");
@@ -284,20 +280,20 @@ async fn resolve(bridge: &Bridge, target: &Target) -> (StopOutcome, Option<u32>)
             | AttachState::Stopping
             | AttachState::Disconnected => {}
             AttachState::Incompatible | AttachState::ProfileError => {
-                bridge.settle_lost(&observation);
+                bridge.settle_unresolved(target, Some(&observation));
                 return (StopOutcome::Unresolved, None);
             }
         }
-        if Instant::now() >= deadline {
-            bridge.settle_unresolved(target);
-            return (StopOutcome::Unresolved, None);
+
+        let pause = OBSERVE_INTERVAL.min(deadline.saturating_duration_since(Instant::now()));
+        if !pause.is_zero() {
+            tokio::time::sleep(pause).await;
         }
-        tokio::time::sleep(OBSERVE_INTERVAL).await;
     }
 }
 
-async fn observe(root: &std::path::Path) -> AttachObservation {
-    match tokio::time::timeout(ATTACH_BUDGET, try_attach(root)).await {
+async fn observe(root: &std::path::Path, budget: Duration) -> AttachObservation {
+    match tokio::time::timeout(budget, try_attach(root)).await {
         Ok(observation) => observation,
         Err(_) => AttachObservation {
             state: AttachState::Stale,
@@ -325,7 +321,7 @@ async fn settle(bridge: &Bridge, g: u64) {
         }
         state.attached.profile_root.clone()
     };
-    let observation = observe(&root).await;
+    let observation = observe(&root, ATTACH_BUDGET).await;
     match observation.generation {
         Some(generation) => bridge.adopt(generation, false),
         None => bridge.settle_positive_stop(&observation),
@@ -407,7 +403,7 @@ impl Bridge {
         self.settle_lost(observation);
     }
 
-    fn settle_unresolved(&self, target: &Target) {
+    fn settle_unresolved(&self, target: &Target, observation: Option<&AttachObservation>) {
         let mut state = self.state();
         if matches!(
             wait_process_exit(&target.process, Duration::ZERO),
@@ -417,12 +413,26 @@ impl Bridge {
         }
         state.stop_unresolved = true;
         drop(state);
-        self.settle_lost(&AttachObservation {
-            state: AttachState::Disconnected,
-            generation: None,
-            code: Some("shutdown_unconfirmed".into()),
-            message: String::new(),
-        });
+        let lost = match observation {
+            Some(obs) => AttachObservation {
+                state: obs.state,
+                generation: None,
+                code: Some("shutdown_unconfirmed".into()),
+                message: obs.message.clone(),
+            },
+            None => AttachObservation {
+                state: AttachState::Disconnected,
+                generation: None,
+                code: Some("shutdown_unconfirmed".into()),
+                message: String::new(),
+            },
+        };
+        self.settle_lost(&lost);
+        if let Some(obs) = observation {
+            if let Some(code) = &obs.code {
+                self.record_error(code);
+            }
+        }
         let process = target.process.clone();
         let Some(app) = self.app.get().cloned() else {
             return;

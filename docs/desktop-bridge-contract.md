@@ -67,7 +67,7 @@ A development build may accept `--data-dir PATH` on `apollo-desktop.exe`. The sa
 | L3a | If the root exists, try to open `desktop.lock` without creating it. A held lock fails before L5 so a refused second launch never spawns a runner. | `desktop_already_open` |
 | L4 | Try to attach (2.5). On success skip to L6. | Continue to L5 on `discovery` absent or unreachable |
 | L5 | Start the runner (2.6) once, then attach. | Section 2.6 |
-| L6 | Create `webview/` when needed and acquire `desktop.lock` for this Desktop process (2.4). The probe at L3a already refused a competing Desktop. | `desktop_already_open` if creation or acquisition fails |
+| L6 | Acquire `desktop.lock`, then create or validate `webview/` (2.4). L3a already refused a competing Desktop before L4–L5. | `desktop_already_open` if lock acquisition or `webview/` creation fails |
 | L7 | Create the single `main` window with the UDF and the security settings of section 4. The route is `#/home`, or `#/welcome` when no active project exists. | — |
 
 Failures before L7 have no UDF to render into. They show a native message dialog with the typed code, one next step and "Copy diagnostics", then exit with a non-zero code. Failures after L7 use the screen contract states (`profile_error`, `incompatible`, `disconnected`).
@@ -170,12 +170,13 @@ CLI `apollo shutdown`:
 1. Settings, Runner: "Stop Apollo runner" opens the confirmation in 3.1. The bridge opens the process handle from the current generation's discovery `pid` before sending, as in the CLI.
 2. Attach state becomes `stopping`. Polling and watches pause without showing the error banner, and Send and other mutations are disabled.
 3. On ack, wait on the handle (30 s). On exit, the state becomes `stopped` and Start is enabled. On timeout, show "The runner has not stopped yet" with the PID in Copy diagnostics, and keep Start disabled while the process lives. The Desktop never terminates the runner.
-4. **Ambiguous disconnect** (`transport_interrupted`, no ack): the bridge does not resend. It resolves the outcome by observation within the same timeout as step 3:
+4. **Ambiguous disconnect** (one wall-clock window equal to the post-ack wait in step 3; pinned status and profile reads are capped to the remaining time in that window) (`transport_interrupted`, no ack): the bridge does not resend. It resolves the outcome by observation within the same timeout as step 3:
    - A **confirmed** process handle signals exit only after a matching shutdown acknowledgement, or after **authenticated status on the pinned transport** to that instance (opened before the POST) answers `draining`. A PID-only handle with no such confirmation is insufficient, including a signalled handle while discovery is missing or stale.
    - Missing `endpoint.json`, a fresh discovery read alone, or generic reachability failure does not establish exit and does not enable Start. Background observation and `attach_retry` preserve the unresolved result until positive evidence arrives.
    - If positive exit evidence never arrives, the result stays `unresolved` with attach `disconnected` and code `shutdown_unconfirmed` while the target process may still run. Start stays disabled.
    - Status `ready` on the pinned transport for the same instance: attach state `attached`, outcome `not_confirmed`. Allow an explicit repeat against that instance.
    - Discovery names a different live instance: attach to it (outcome `replaced`) with zero shutdown POSTs to that instance.
+   - Inconclusive profile observations during resolution (`incompatible`, `profile_error`, or other non-exit reads) keep Start disabled until a qualified attach clears the unresolved guard; Reconnect cannot publish `stopped` or `stale` while that guard is set.
 5. Start: the launcher spawn of 2.6. `profile_locked` while the old process is still releasing is handled by 2.6 step 4. Start is enabled only when attach state is `stopped` or `stale` and Stop is not unresolved.
 
 `runner_stop` returns `RunnerStopResult { outcome, exit_status?, attach }`. `outcome` is one of `stopped`, `unconfirmed`, `not_confirmed`, `replaced`, `unresolved`. While `link` is `stopping`, polling and watches pause, mutations return `service_draining` (`rejected`), and `runner_start` is refused.

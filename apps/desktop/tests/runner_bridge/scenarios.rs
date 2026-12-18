@@ -24,6 +24,14 @@ pub const ALL: &[Scenario] = &[
     ("v8_stop_and_start_real_runner", stop_and_start),
     ("v8_unanswered_stop_never_resends", unanswered_stop),
     ("v8_lost_ack_missing_discovery", lost_ack_missing_discovery),
+    (
+        "v8_stop_unresolved_profile_reconnect",
+        stop_unresolved_profile_reconnect,
+    ),
+    (
+        "v8_resolve_honors_stop_deadline",
+        resolve_honors_stop_deadline,
+    ),
 ];
 
 /// Long enough for an automatic resend to show up.
@@ -262,6 +270,112 @@ fn shutdowns(fixture: &ApiFixture) -> usize {
 
 /// Lost shutdown with discovery removed while the fixture process is still alive: no stopped outcome
 /// and no Start, including after reconnect.
+
+fn status_major_mismatch(fixture: &ApiFixture) -> Reply {
+    Reply::Json(
+        200,
+        json!({ "data": {
+            "profile_id": fixture.discovery.profile_id,
+            "instance_id": fixture.discovery.instance_id,
+            "service_version": "fixture",
+            "protocol_range": { "major": 2, "min_minor": 0, "max_minor": 0 },
+            "schema_version": DB_SCHEMA_VERSION,
+            "started_at": fixture.discovery.started_at,
+            "state": "ready",
+        }}),
+    )
+}
+
+/// Inconclusive profile read during lost-ack resolution must block Start through Reconnect until attach.
+fn stop_unresolved_profile_reconnect(dir: &Path) {
+    let runtime = Runtime::new().unwrap();
+    let root = dir.join("data");
+    let (a, b, generation) = runtime.block_on(async {
+        prepare_profile(&root).await;
+        let profile_id = profile_id_from_root(&root);
+        let a = ApiFixture::start(profile_id).await;
+        let b = ApiFixture::start(profile_id).await;
+        for fixture in [&a, &b] {
+            fixture.reply("/v1/capabilities", Reply::Json(200, capabilities()));
+        }
+        write_protected_discovery(&root, &a.discovery);
+        let generation = attach(&root).await;
+        (a, b, generation)
+    });
+    let bridge = Bridge::new(generation)
+        .with_stop_timeout(Duration::from_secs(2))
+        .with_runner(PathBuf::from(dir).join("missing.exe"));
+    let window_root = root.clone();
+    with_bridge(&window_root, shell::context(), bridge, move |page| {
+        let a_id = json!({ "instance_id": a.discovery.instance_id });
+        a.reply(SHUTDOWN, Reply::Drop);
+        a.reply("/v1/status", status_major_mismatch(&a));
+        let lost = page.ok_within("runner_stop", a_id.clone(), Duration::from_secs(8));
+        assert_eq!(lost["outcome"], "unresolved", "{lost}");
+        assert_eq!(lost["attach"]["state"], "incompatible", "{lost}");
+        assert_eq!(lost["attach"]["code"], "shutdown_unconfirmed", "{lost}");
+
+        let endpoint = root.join("runtime").join("endpoint.json");
+        std::fs::remove_file(&endpoint).expect("remove discovery");
+        let view = page.ok("attach_retry", json!({}));
+        assert_ne!(view["state"], "stopped", "{view}");
+        let start = page.error("runner_start", json!({}));
+        assert_eq!(start["code"], "shutdown_unconfirmed", "{start}");
+        assert_eq!(shutdowns(&a), 1);
+
+        a.reply("/v1/status", status(&a, "ready"));
+        write_protected_discovery(&root, &b.discovery);
+        b.reply("/v1/capabilities", Reply::Json(200, capabilities()));
+        let recovered = page.ok("attach_retry", json!({}));
+        assert_eq!(recovered["state"], "attached", "{recovered}");
+        assert_eq!(recovered["instance_id"], json!(b.discovery.instance_id));
+        page.assert_no_secret(&b.discovery);
+    });
+    drop(runtime);
+}
+
+/// Pinned status holds longer than the stop resolution window; the command still finishes on time.
+fn resolve_honors_stop_deadline(dir: &Path) {
+    let runtime = Runtime::new().unwrap();
+    let root = dir.join("data");
+    let a = runtime.block_on(async {
+        prepare_profile(&root).await;
+        let profile_id = profile_id_from_root(&root);
+        let a = ApiFixture::start(profile_id).await;
+        a.reply("/v1/capabilities", Reply::Json(200, capabilities()));
+        write_protected_discovery(&root, &a.discovery);
+        (a, attach(&root).await)
+    });
+    let (fixture, generation) = a;
+    let stop_wait = Duration::from_secs(2);
+    let bridge = Bridge::new(generation)
+        .with_stop_timeout(stop_wait)
+        .with_runner(PathBuf::from(dir).join("missing.exe"));
+    let window_root = root.clone();
+    with_bridge(&window_root, shell::context(), bridge, move |page| {
+        let gate = Arc::new(Semaphore::new(0));
+        fixture.reply(SHUTDOWN, Reply::Drop);
+        fixture.reply(
+            "/v1/status",
+            Reply::Hold(gate.clone(), Box::new(status(&fixture, "ready"))),
+        );
+        let a_id = json!({ "instance_id": fixture.discovery.instance_id });
+        let started = Instant::now();
+        let lost = page.ok_within("runner_stop", a_id, Duration::from_secs(8));
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < stop_wait + Duration::from_secs(3),
+            "resolve took {:?}, expected < {:?}",
+            elapsed,
+            stop_wait + Duration::from_secs(3)
+        );
+        assert_eq!(lost["outcome"], "unresolved", "{lost}");
+        gate.add_permits(1);
+        page.assert_no_secret(&fixture.discovery);
+    });
+    drop(runtime);
+}
+
 fn lost_ack_missing_discovery(dir: &Path) {
     let runtime = Runtime::new().unwrap();
     let root = dir.join("data");
@@ -286,7 +400,9 @@ fn lost_ack_missing_discovery(dir: &Path) {
         let gate = Arc::new(Semaphore::new(0));
         a.reply(SHUTDOWN, Reply::Hold(gate.clone(), Box::new(Reply::Drop)));
         let pending = page.start_invoke("runner_stop", a_id.clone());
-        until("stopping", || page.ok("attach_get", json!({}))["state"] == "stopping");
+        until("stopping", || {
+            page.ok("attach_get", json!({}))["state"] == "stopping"
+        });
         std::fs::remove_file(&endpoint).expect("remove discovery while target lives");
         gate.add_permits(1);
         let lost = page.answer_within(pending, Duration::from_secs(10));
