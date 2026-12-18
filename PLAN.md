@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1 and D1.2a.1 are accepted. **O1.0 is next.** X1.2 live and C5.3 live remain open and gate their provider surfaces and release. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1 and D1.2a.1 are accepted. **O1.1 is next.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -99,12 +99,19 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.2 → D1.3** qualify native input, build the first-project and goal journey, then connect Chat, Inbox, exact result views and History. Run O1.0–O1.1 after D1.2a.1 and before D1.2a.2. Qualify correlated local logs in O1.2 before D1.2a.3, then complete O1.3 before the D1.2c.3 preview. D1.3 verifies the full deterministic flow and the release executable.
-2. **X1.3 → X1.4 → X1.5**, then **C5.6** when C5.3 passes. X1.5 requires all three live CLI gates, including X1.2 live. If a live prerequisite is deferred, keep its dependent UI gated and continue eligible work. The headless Wiki and schedule work can proceed once their listed prerequisites are met.
-3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
+1. **D1.2 → D1.3** qualify native input, build the first-project and goal journey, then connect Chat, Inbox, exact result views and History. Complete O1.1 before D1.2a.2. Qualify bounded local logs in O1.2a before D1.2a.3, then complete O1.3 before the D1.2c.3 preview. D1.3 verifies the full deterministic flow and the release executable.
+2. **X1.3a–X1.3b → X1.4a–X1.4b** complete offline CLI work. All three live CLI gates feed X1.5. C5.3 feeds C5.6. Keep each dependent capability gated until accepted.
+3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules with deterministic fixtures, independently of live provider gates and Desktop UI. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
 4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
 
 Run the deferred C5.3 smoke when the owner approves the destination, synthetic inputs and spend and the credential is available. Finish X1.2 live qualification when its independent prerequisites are met. These checks gate their provider surfaces and release eligibility.
+Codex grants one writer slot per shared surface. Each brief records the accepted base SHA and exact files. Rebase and verify on the preceding accepted change before editing the same boundary. Assign a schema version only when a migration is needed.
+
+| Shared surface | Write order |
+| --- | --- |
+| Shared API, schemas and examples | Give D1.2b.1 priority when ready. W1 → S1 publish in dependency order using available slots. Slot C5.6a when its live gate passes. Optional O1.2b stays outside the default queue |
+| Runtime store and migrations | X1.3b → X1.4b → W1.2 → S1.2 for slices that change the store. Reserve a slot after X1.4b for C5.6a if it needs a store change. R1.0a verifies the release store layout |
+
 
 - [x] **R0.1** Accept the [v1.0.0 navigation and release scope](docs/v1-design-coverage.md#remaining-product-decisions). Windows baseline `157cc44` passed 215 workspace tests, both contract verifiers, OpenAI offline replay and the portable CLI smoke from an external working directory.
 
@@ -119,8 +126,8 @@ Use Cursor Composer with Cursor Grok 4.7 for bounded implementation against an a
 | C5.3 | Medium execution, high-impact live action | Cursor Composer prepares the smoke and invokes Grok 4.7 for offline review. Composer records live Windows evidence after owner approval. Codex accepts the result |
 | M1.0 | Follow-on product decision. Delegated authority and spend | Codex with the owner. A scoped implementation brief follows the recorded decision |
 | D1.2a.1 | High. Ambiguous Windows system-menu stall at the native event loop and IPC boundary | Claude Code Opus leads diagnosis and the native fix. Codex reviews the focused reproducer and contract impact |
-| O1.0, O1.2 contract decisions | High. Delivery dependencies, disclosure boundaries and cross-process compatibility | Claude Code Opus reviews the plan and open choices. Codex records decisions and accepts the evidence |
-| O1.1, O1.2 implementation, O1.3 | Medium to high. Repeatable Windows sessions, bounded logging and local support | Cursor Composer with Grok 4.7 implements and verifies against the accepted design. Send unresolved compatibility or redaction choices to Opus |
+| O1.2a and O1.3 design review | High. Storage safety, shared preferences and disclosure | Claude Code Opus reviews the plan and open choices. Codex records decisions and accepts the evidence |
+| O1.1, O1.2a implementation, O1.3 | Medium to high. Repeatable Windows sessions, bounded logging and local support | Cursor Composer with Grok 4.7 implements and verifies against the accepted design. Send unresolved compatibility or redaction choices to Opus |
 | D1.2a.2–D1.2a.3, D1.2b.2–D1.2b.3, D1.2c.2 | Medium to high. Cohesive native journeys, focus, recovery and rendering recorded authority states | Claude Code Sonnet leads. Use a focused Agy review where it adds independent evidence, with Codex or Grok 4.7 as fallback. Send changes to authority, intent custody or containment to Opus |
 | D1.2b.1, D1.2c.3 | Medium. Bounded protocol parity and portable development smoke | Cursor Composer with exact-SHA Grok 4.7 review |
 | D1.2c.1 | High. Untrusted Markdown and exact, revocable content | Claude Code Opus owns the result renderer and its scope boundary. Codex checks the native evidence |
@@ -169,7 +176,9 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 - **D1.2** Deliver a runnable Desktop development build for the [Desktop Core journeys](docs/desktop-screen-contract.md#5-acceptance-journeys).
   - **D1.2a** Qualify native input, then deliver the first project and first goal.
     - [x] **D1.2a.1** Resolve the bare Alt/F10 IPC stall. At `8decf47`, Windows workspace 311/311 and the [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate) 7/7 passed on WebView2 `159.0.4402.55`.
-    - [ ] **D1.2a.2** Build the shared shell, Settings and Welcome. From an empty profile launched from another cwd, use native folder/file picks, show the read-only grant and internal destination, and register two notes. Verify the same project and source IDs in CLI and Desktop (J0). Exercise theme/language persistence and runner status, Stop and Start from Settings via V8.
+    - **D1.2a.2** Deliver the shared shell, Welcome and Settings in two Sonnet handoffs.
+      - [ ] **D1.2a.2a** Build the shell and Welcome. From an empty session launched from another cwd, pick the folder and files, show the read-only grant and internal destination, register two notes and match CLI/Desktop IDs (J0).
+      - [ ] **D1.2a.2b** Add Settings with theme and language persistence, runner status, Stop and Start. Verify reload, V8 and return to the same profile and sources.
     - [ ] **D1.2a.3** Wire Home summaries, the scoped source picker and goal-first composer. Start with both notes selected in order, submit once with zero approval prompts after setup and land on the exact `run_id` (J1 submission). Verify draft reload and explicit same-intent resend through the bridge when the result is unknown.
   - **D1.2b** Connect Chat, Inbox and run controls after D1.2a.
     - [ ] **D1.2b.1** Qualify the shared API's terminal Retry snapshot before wiring Retry. Exercise the negotiated v1.0 projection and v1.1 receipt or null through service and CLI.
@@ -189,10 +198,11 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 
 Sequence with D1 as listed above. The [development and diagnostics proposal](docs/development-diagnostics.md) records the current gaps, design choices and failure cases. Keep support data local and preserve the API/CLI output and portable storage boundaries.
 
-- [ ] **O1.0** Review the whole plan and the diagnostics proposal with Opus after D1.2a.1. Record actionable findings and trade-offs in a review document. Codex resolves sequencing, logging compatibility, retention and disclosure decisions before implementation. Escalate material release-scope or user-data decisions to the owner.
-- [ ] **O1.1** Qualify one documented Windows dev session path under `state/dev/` using disposable data and existing launcher/CLI entry points. Verify a fresh session and replay from another cwd share one Desktop/CLI/runner profile root. Verify separate sessions, preserved preview data and no generated output in Git. Keep isolated CI fixtures available.
-- [ ] **O1.2** Qualify structured local diagnostics for Desktop/CLI → authenticated API → runner. Correlate safe request metadata across components, then associate the run and runner instance when available. Verify an API rejection, a transport failure before a run exists, and a runner restart on disposable data. Verify redaction, storage caps, diagnostics surviving Desktop exit and unchanged CLI stdout. Check failure to write logs and the existing no-replay guarantee.
-- [ ] **O1.3** Qualify a user-initiated redacted diagnostic summary through the existing Desktop diagnostics action and document CLI triage. Use synthetic failures to distinguish Desktop/IPC, attach/transport and service/run errors, including a provider failure fixture when available. Verify support output excludes credentials and user content. Recheck local collection and redaction against the portable release in R1.1a.
+- [x] **O1.0** Reviewed scope, sequencing, development sessions and diagnostics with Opus. Recorded the [decisions](docs/development-diagnostics.md#o10-review-decisions).
+- [ ] **O1.1** Stage a disposable portable bundle per `state/dev/` session. Verify launch and reopening from another cwd, a shared profile root, a detached runner using the staged image, rebuilding with that runner active, scoped shutdown, an isolated second session and a preserved synthetic preview sentinel.
+- [ ] **O1.2a** Qualify separate bounded Desktop and runner logs and an enabled-by-default shared profile preference. Verify both writers stop collecting when disabled and honor the preference after restart. Exercise rejection, transport loss, restart, redaction, rotation, sink failure, unchanged CLI stdout and mutation no-replay. Keep request and response formats unchanged.
+- **O1.2b** Follow-on candidate. Revisit optional request-ID correlation if O1.2a/O1.3 cannot distinguish concurrent failures. Review compatibility and no-replay after D1.2b.1 before granting an API change slot.
+- [ ] **O1.3** Connect the logging toggle in Settings and qualify the support summary. Remove private paths and raw error text from both Desktop copy actions and CLI support diagnostics. Keep CLI stdout and exit semantics. Sweep synthetic canaries and repeat triage against the portable release in R1.1a.
 
 ### M1. Manager and delegation
 
@@ -212,7 +222,7 @@ Follow-on after v1.0.0 and D1.0a. Sequential ownership of scoped file reads and 
 
 ### W1. Wiki
 
-After D1 and X1. High risk, sequential wire/migration ownership. Use F1's file contract if general file editing or external reconciliation is selected.
+Headless design can start after O1.0. W1.2 takes its store slot after X1.3b and X1.4b and uses deterministic fixtures. High risk, sequential wire/migration ownership. Use F1's file contract if general file editing or external reconciliation is selected.
 
 - [ ] **W1.1** Define scoped Markdown ownership, source and evidence retention pins, optimistic external-edit checks and restore semantics.
 - **W1.2** Qualify headless Wiki after W1.1.
@@ -222,7 +232,7 @@ After D1 and X1. High risk, sequential wire/migration ownership. Use F1's file c
 
 ### S1. Schedules
 
-After W1. High risk, sequential wire/migration ownership. Qualify a deterministic scheduled goal first, then enable scheduled Wiki audit against the accepted W1.2 operations.
+Design after W1.1. S1.2 takes its store slot after W1.2. High risk, sequential wire/migration ownership. Qualify a deterministic scheduled goal first, then enable scheduled Wiki audit against the accepted W1.2 operations.
 
 - [ ] **S1.1** Define versioned standing policies and durable occurrences with stable submit keys and unattended decision behavior.
 - **S1.2** Qualify deterministic scheduling after S1.1.
@@ -236,9 +246,9 @@ After W1. High risk, sequential wire/migration ownership. Qualify a deterministi
 After D1, X1, live OpenAI acceptance (C5.3), C5.6, headless Wiki and schedules, and the [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions). High risk. Deliver one portable ZIP for the selected Windows target with runnable binaries and an explicit launch entry point. First launch initializes the profile in the sibling `data/` directory. Document supported external CLI versions, sign-in prerequisites and cloud connection setup.
 
 - **R1.0** Prepare portable packaging and recovery.
-  - [ ] **R1.0a** Agree and qualify consistent backup/restore with exact evidence, credential handling, paused schedules and newer-schema refusal on disposable profiles.
+  - [ ] **R1.0a** Agree and qualify consistent backup/restore excluding diagnostics logs, with exact evidence, credential handling, paused schedules and newer-schema refusal on disposable profiles.
   - [ ] **R1.0b** Build and inspect a portable ZIP with the qualified launcher and WebView2 prerequisite guidance. Verify package contents, version consistency and absence of profile data.
 - **R1.1** Rehearse the extracted release candidate as a standard Windows user.
   - [ ] **R1.1a** Verify clean launch from another cwd, the shared sibling `data/` root, a first verified result, missing WebView2 and absence of Installed Apps registration, startup entries, Windows service or separate profile. Verify local diagnostics and redaction in the portable bundle (O1.3). On a disposable Windows host, exercise actual HKCU/HKLM WebView2 policy against the packaged executable and verify typed refusal with no runner start or writes outside the profile.
   - [ ] **R1.1b** Verify binary replacement, backup/restore and rollback across schema versions. Compare exact evidence and diagnostics and confirm restored schedules stay paused.
-- [ ] **R1.2** Record green hosted Windows checks and a passing [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate) for the exact candidate, and review licenses for redistributed dependencies, fonts and assets. Confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
+- [ ] **R1.2** Record green hosted Windows checks including both contract verifiers and compile-only keyboard lint, plus a passing [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate) for the exact candidate, and review licenses for redistributed dependencies, fonts and assets. Confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.

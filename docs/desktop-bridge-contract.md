@@ -323,7 +323,7 @@ Cadence:
 - Diagnostics exclude:
   - The bearer, CA PEM and discovery file contents.
   - Idempotency keys, goals, report or evidence text, source and folder paths, and decision options.
-- The user profile prefix of the bundle path is replaced by `%USERPROFILE%`. Redaction runs on every message before it reaches IPC or a log, in addition to the CLI `redact`.
+- The interactive Settings path display replaces the user-profile prefix with `%USERPROFILE%`. For O1.3 acceptance, both Copy diagnostics surfaces, including the pre-window failure dialog, use a profile-root class or unavailable and exclude absolute paths and raw error strings. The [diagnostics policy](development-diagnostics.md#o10-review-decisions) also applies to persisted events and CLI support diagnostics.
 
 ## 5. Mapping to screen-contract gaps
 
