@@ -354,22 +354,33 @@ fn resolve_honors_stop_deadline(dir: &Path) {
     let window_root = root.clone();
     with_bridge(&window_root, shell::context(), bridge, move |page| {
         let gate = Arc::new(Semaphore::new(0));
+        fixture.take_requests();
         fixture.reply(SHUTDOWN, Reply::Drop);
         fixture.reply(
             "/v1/status",
             Reply::Hold(gate.clone(), Box::new(status(&fixture, "ready"))),
         );
         let a_id = json!({ "instance_id": fixture.discovery.instance_id });
-        let started = Instant::now();
         let lost = page.ok_within("runner_stop", a_id, Duration::from_secs(8));
-        let elapsed = started.elapsed();
-        assert!(
-            elapsed < stop_wait + Duration::from_secs(3),
-            "resolve took {:?}, expected < {:?}",
-            elapsed,
-            stop_wait + Duration::from_secs(3)
-        );
         assert_eq!(lost["outcome"], "unresolved", "{lost}");
+        let seen = fixture.take_requests();
+        let status_reads = seen
+            .iter()
+            .filter(|target| target.as_str() == "GET /v1/status")
+            .count();
+        assert_eq!(
+            status_reads, 1,
+            "pinned status must consume the window alone: {seen:?}"
+        );
+        assert!(
+            !seen.iter().any(|target| target == "GET /v1/capabilities"),
+            "no profile observation after deadline: {seen:?}"
+        );
+        assert_eq!(
+            seen.iter().filter(|target| target.as_str() == "POST /v1/service/shutdown").count(),
+            1,
+            "single shutdown POST: {seen:?}"
+        );
         gate.add_permits(1);
         page.assert_no_secret(&fixture.discovery);
     });

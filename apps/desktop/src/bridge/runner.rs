@@ -259,6 +259,11 @@ async fn resolve(bridge: &Bridge, target: &Target) -> (StopOutcome, Option<u32>)
             }
         }
 
+        if Instant::now() >= deadline {
+            bridge.settle_unresolved(target, None);
+            return (StopOutcome::Unresolved, None);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
         let budget = remaining.min(ATTACH_BUDGET);
         let observation = observe(root, budget).await;
         match observation.state {
