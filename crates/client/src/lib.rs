@@ -1,5 +1,6 @@
 pub mod connect;
 pub mod crypto;
+pub mod diagnostics;
 pub mod error;
 pub mod process;
 pub mod profile;

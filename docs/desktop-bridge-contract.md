@@ -322,6 +322,7 @@ Cadence:
 - **Diagnostics** (`diagnostics_copy`, logs) include:
   - Desktop, runner, protocol and schema versions; the attach state and generation; `profile_id` and `instance_id`.
   - Recent error codes with timestamps; the WebView2 Runtime version; the Windows build; warnings such as `runner_job_bound`.
+- **O1.2a.2 local file writers:** While `desktop.lock` is held, Desktop may append bounded `desktop.*.jsonl` lines under runner-created `logs/` when that directory validates. Desktop updates `<root>/diagnostics.pref` in place under an exclusive handle (Settings in O1.3); it never creates the default-on file or the `meta.diagnostics_pref_created` marker. The bridge does not expose preference state on the wire in this slice.
 - Diagnostics exclude:
   - The bearer, CA PEM and discovery file contents.
   - Idempotency keys, goals, report or evidence text, source and folder paths, and decision options.

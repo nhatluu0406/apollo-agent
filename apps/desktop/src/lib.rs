@@ -11,6 +11,8 @@ pub mod spawn;
 #[cfg(windows)]
 pub mod bridge;
 #[cfg(windows)]
+pub mod diagnostics;
+#[cfg(windows)]
 pub mod profile;
 #[cfg(windows)]
 pub mod shell;

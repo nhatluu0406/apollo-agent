@@ -38,6 +38,7 @@ pub struct RunningService {
     pub store: StateStore,
     // Dropped after the serve task finishes and store drops so SQLite closes and the profile lock releases last.
     _session: ProfileSession,
+    _runner_diagnostics: crate::diagnostics::RunnerDiagnostics,
     pub data_root: std::path::PathBuf,
     pub profile_id: Uuid,
     pub instance_id: Uuid,
@@ -266,6 +267,8 @@ pub async fn start_service_with_metrics(
 
     let profile_id = session.profile_id;
     let stored_root = session.data_root.clone();
+    let runner_diagnostics =
+        crate::diagnostics::RunnerDiagnostics::initialize(&stored_root, &store);
     Ok(RunningService {
         shutdown,
         _shutdown_foreground_hold: shutdown_foreground_hold,
@@ -276,6 +279,7 @@ pub async fn start_service_with_metrics(
         work_notify,
         store,
         _session: session,
+        _runner_diagnostics: runner_diagnostics,
         data_root: stored_root,
         profile_id,
         instance_id,

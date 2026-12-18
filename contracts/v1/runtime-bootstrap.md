@@ -47,11 +47,12 @@ Layout (create feature directories when their stage first needs them):
 ```text
 <data_root>/
   profile.json
+  diagnostics.pref      shared logging preference (O1.2a.2)
   state.sqlite          (+ SQLite sidecars)
   runtime/              owner lock and endpoint discovery
   artifacts/            verified reports (C3+)
   evidence/             source snapshots and check evidence (C3+)
-  logs/                 Apollo diagnostics
+  logs/                 bounded JSONL diagnostics (runner + Desktop writers)
   staging/              temporary files when needed
   wiki/                 Wiki storage (W1+)
   desktop.lock          Desktop instance lock (D1+)
@@ -97,6 +98,7 @@ Only one `apollo serve` instance may own a profile at a time. `apollo serve` exe
 3. **Acquire exclusive owner lock** — open `<data_root>/runtime/owner.lock` with share mode zero, non-inheritable handle, no delete-on-close. Verify that the opened lock object is a regular file with the required owner and ACL and has no reparse point before proceeding. `ERROR_SHARING_VIOLATION` returns `profile_locked`. A losing starter may have helped create the protected directories. Only the lock owner may initialize metadata, open SQLite, bind or publish discovery.
 4. **Profile metadata** — under the lock: first start writes `profile.json` (immutable `profile_id`, owner SID, schema version) atomically; restart reads and verifies owner SID matches (`profile_owner_mismatch` on mismatch). Missing profile identity alongside an existing store is a recovery error (`profile_identity_missing`).
 5. **SQLite** — open `state.sqlite`, verify `profile_id`, apply migrations (run-state recovery semantics belong to C0.2).
+5a. **Diagnostics preference (O1.2a.2)** — under the owner lock, before creating default-on collection: insert `meta.diagnostics_pref_created` when absent, then create `diagnostics.pref` with `CREATE_NEW` only when the file is absent. A missing file after the meta marker is **unavailable** (no silent re-enable). After the preference file exists, create `logs/` with the protected user-SID DACL. The runner owns `runner.*.jsonl` append while the lock is held; it never overwrites an existing preference file.
 6. **Instance material** — generate in memory only: `instance_id`, bearer credential, ephemeral CA and server leaf for `127.0.0.1`; discard CA private key after signing the leaf.
 7. **Listener** — bind `127.0.0.1:0` with `SO_EXCLUSIVEADDRUSE` (verify via WinSock `setsockopt` before bind); start TLS 1.3 HTTPS listener.
 8. **Discovery publication (last)** — write only after the listener accepts connections; see below.

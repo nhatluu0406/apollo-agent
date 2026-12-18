@@ -1,6 +1,7 @@
 pub mod api;
 pub mod bootstrap;
 pub mod credentials;
+pub mod diagnostics;
 pub mod discovery;
 pub mod execution;
 pub mod executor;

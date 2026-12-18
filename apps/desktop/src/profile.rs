@@ -21,6 +21,7 @@ use crate::paths::validate_root;
 
 /// Holds the profile root for one Desktop process. Keep it alive until the window is gone.
 pub struct DesktopProfile {
+    _diagnostics: crate::diagnostics::DesktopDiagnostics,
     user_data_folder: PathBuf,
     // Opened without delete sharing, so the validated folder cannot be renamed or replaced between
     // this check and WebView2 opening it by path. Drops before the lock.
@@ -45,6 +46,7 @@ impl DesktopProfile {
             pin_directory(&browser_data)?;
         }
         Ok(Self {
+            _diagnostics: crate::diagnostics::DesktopDiagnostics::start(root),
             user_data_folder,
             _user_data_pin: pin,
             _lock: lock,
