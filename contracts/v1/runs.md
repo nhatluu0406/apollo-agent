@@ -22,7 +22,7 @@ Stop is idempotent by target run and remains available to the authenticated prof
 
 On startup, recover queued and waiting runs before accepting mutations. Check pending decision expiry and persisted cancellation. For running and verifying attempts, settle the original run using the [effect recovery rules](outcomes.md#publication-and-recovery), including current grant, Stop and ownership checks. Restarts never create attempts.
 
-An explicit retry targets the latest failed, cancelled or interrupted run. It requires active authorization, no active attempt and no unresolved prior effect for the task. An earlier target returns `stale_attempt`. A retry of a succeeded run returns `already_terminal`. A fresh key creates a new attempt. Replaying the original successful retry with its original key returns the original receipt even after task state has changed.
+An explicit retry targets the latest failed, cancelled or interrupted run. It requires active authorization, no active attempt and no unresolved prior effect for the task. An earlier target returns `stale_attempt`. A retry of a succeeded run returns `already_terminal` with that attempt's [versioned snapshot](api-cli.md) and creates no attempt. A fresh key creates a new attempt. Replaying the original successful retry with its original key returns the original receipt even after task state has changed.
 
 ## Snapshot, watch and reconnect
 

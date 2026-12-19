@@ -8,7 +8,7 @@ use apollo_core::admission::{
 };
 use apollo_core::comparison::parse_decision_response_json_strict;
 use apollo_core::execution::{parse_strict_submit_json_v11, ExecutionReceipt};
-use apollo_core::protocol::{negotiate, NegotiationError, Version, PROTOCOL_RANGE};
+use apollo_core::protocol::{negotiate, NegotiationError, Range, Version, PROTOCOL_RANGE};
 use apollo_core::provisioning::{
     parse_strict_register_project_json, parse_strict_register_source_json, validate_opaque_id,
     ProvisioningError, SemanticRegisterProjectPayload, SemanticRegisterSourcePayload,
@@ -112,6 +112,9 @@ pub struct FixtureHooks {
     /// One-shot fixture hook: when positive, an SSE watch stream closes right after emitting
     /// an event with `seq >= value` (resetting the hook to 0). Not exposed over HTTP.
     pub watch_disconnect_after_seq: Option<Arc<AtomicI64>>,
+    /// Range advertised by `GET /v1/status` in place of the service's own, so a current client
+    /// negotiates an older minor. Request handling is unchanged.
+    pub advertised_protocol_range: Option<Range>,
 }
 
 #[derive(Clone)]
@@ -205,7 +208,10 @@ async fn status(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) -> impl 
                 profile_id: ctx.runtime.profile_id,
                 instance_id: ctx.runtime.instance_id,
                 service_version: SERVICE_VERSION.to_string(),
-                protocol_range: ctx.runtime.protocol_range,
+                protocol_range: ctx
+                    .fixture_hooks
+                    .advertised_protocol_range
+                    .unwrap_or(ctx.runtime.protocol_range),
                 schema_version: ctx.runtime.db_schema_version,
                 started_at: ctx
                     .runtime
@@ -780,28 +786,7 @@ async fn stop_run(
         Ok(Ok(pair)) => pair,
         Ok(Err(err)) => {
             if with_receipt && matches!(&err, RunError::AlreadyTerminal(_)) {
-                let store = ctx.store.clone();
-                let caller = CallerContext {
-                    profile_id: ctx.runtime.profile_id,
-                    can_read_history: true,
-                };
-                return match tokio::task::spawn_blocking(move || {
-                    store.get_run_snapshot_with_execution(caller, run_id)
-                })
-                .await
-                {
-                    Ok(Ok((snapshot, execution))) => {
-                        already_terminal_stop_response(snapshot, execution)
-                    }
-                    Ok(Err(inner)) => run_error_response(inner),
-                    Err(err) => error_response(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "internal_error",
-                        &format!("already_terminal snapshot task join error: {err}"),
-                        json!({}),
-                        false,
-                    ),
-                };
+                return already_terminal_with_receipt(&ctx, run_id).await;
             }
             return run_error_response(err);
         }
@@ -1202,7 +1187,12 @@ async fn retry_run(
     .await;
     let admission = match result {
         Ok(Ok(admission)) => admission,
-        Ok(Err(err)) => return run_error_response(err),
+        Ok(Err(err)) => {
+            if execution_enabled && matches!(&err, RunError::AlreadyTerminal(_)) {
+                return already_terminal_with_receipt(&ctx, run_id).await;
+            }
+            return run_error_response(err);
+        }
         Err(err) => {
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -1703,7 +1693,30 @@ fn execution_error_response(err: &apollo_core::execution::ExecutionError) -> Res
     error_response(status, err.code(), &err.to_string(), json!({}), false)
 }
 
-fn already_terminal_stop_response(
+/// v1.1 `already_terminal` for Stop and Retry: the same snapshot and receipt projection as
+/// `GET /v1/runs/{run_id}`, read in one transaction under current history access.
+async fn already_terminal_with_receipt(ctx: &ApiContext, run_id: Uuid) -> Response {
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || store.get_run_snapshot_with_execution(caller, run_id))
+        .await
+    {
+        Ok(Ok((snapshot, execution))) => already_terminal_v11_response(snapshot, execution),
+        Ok(Err(err)) => run_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("already_terminal snapshot task join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+fn already_terminal_v11_response(
     snapshot: apollo_core::wire::Snapshot,
     execution: Option<ExecutionReceipt>,
 ) -> Response {
