@@ -152,14 +152,13 @@ async function read(asked = false) {
 }
 
 /**
- * A first page keeps the later pages only when its last row is among them, so that no attempt can be
- * missing between the two. Rows above that one that it does not name left the filter.
+ * A first page keeps the later pages only while it still names the same attempts in the same order.
+ * An attempt that changes moves to the top, so any other first page may leave a gap before the old
+ * cursor: the list then starts over from this page, and Load more reads on from it.
  */
 function merge(target, items, cursor, hasMore, replace) {
-  const last = items.at(-1)?.run_id;
-  const at = replace || !hasMore ? -1 : target.items.findIndex((run) => run.run_id === last);
-  const named = new Set(items.map((run) => run.run_id));
-  const tail = at < 0 ? [] : target.items.slice(at + 1).filter((run) => !named.has(run.run_id));
+  const unmoved = !replace && hasMore && items.every((run, index) => target.items[index]?.run_id === run.run_id);
+  const tail = unmoved ? target.items.slice(items.length) : [];
   target.items = [...items, ...tail];
   if (!tail.length) {
     target.cursor = cursor;

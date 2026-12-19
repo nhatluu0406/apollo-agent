@@ -2,7 +2,7 @@
 // the visible surfaces and emits a page only when it changed, so entering a surface also reads once.
 
 import { bridge, BridgeError } from "./bridge.js";
-import { attached, seeSummaries, store, withoutLabels } from "./state.js";
+import { attached, revocationCount, seeSummaries, store, withoutLabels } from "./state.js";
 
 /** The Home queries, matching the bridge's polled queries. */
 const QUERIES = {
@@ -28,12 +28,21 @@ export function syncProfile() {
   profile = current ?? profile;
 }
 
-/** A page from the bridge. Returns whether it belongs on screen. */
-export function applySummaries(event) {
+/**
+ * A page that the bridge pushed. Returns whether it belongs to this attach. The bridge may have
+ * asked for it before a revocation that is now observed, so from then on a push only says that
+ * something changed, and the pages are read again.
+ */
+export async function takeSummaries(event, changed) {
   if (!(event.query in QUERIES) || event.g < (store.attach?.g ?? 0)) return false;
+  if (revocationCount()) {
+    await readSummaries(changed);
+    return true;
+  }
   seeSummaries(event.data.items);
   const target = slot(event.query);
   Object.assign(target, { page: event.data, error: null, version: target.version + 1 });
+  changed();
   return true;
 }
 
@@ -43,29 +52,32 @@ export async function readSummaries(changed) {
     Object.entries(QUERIES).map(async ([query, args]) => {
       const target = slot(query);
       const before = target.version;
+      const observed = revocationCount();
+      // Only the latest read of a query is applied.
+      const serial = (target.serial = (target.serial ?? 0) + 1);
       let next;
       try {
         next = { page: (await bridge.runSummariesQuery(args)).data, error: null };
       } catch (error) {
         next = { error: error instanceof BridgeError ? error : new BridgeError(null) };
       }
-      // A page that the bridge emitted during this read is newer.
-      if (target.version === before) Object.assign(target, next);
-      if (target.page === next.page && next.page) seeSummaries(next.page.items);
+      // A page that the bridge emitted during this read is newer. A read that spans a revocation
+      // is dropped: the revocation starts another one.
+      if (target.version !== before || target.serial !== serial || observed !== revocationCount()) return;
+      Object.assign(target, next);
+      if (next.page) seeSummaries(next.page.items);
     }),
   );
   changed();
 }
 
-/** A lost grant: the labels go at once. Returns whether a page was held, to be read again. */
+/** A lost grant: the labels go at once. Returns whether anything was read, to be read again. */
 export function hideLabels() {
-  let held = false;
   for (const target of Object.values(summaries)) {
     if (!target.page) continue;
-    held = true;
     Object.assign(target, { page: { ...target.page, items: target.page.items.map(withoutLabels) }, version: target.version + 1 });
   }
-  return held;
+  return Object.keys(summaries).length > 0;
 }
 
 /** Attempts of the Inbox page that wait for an answer. */

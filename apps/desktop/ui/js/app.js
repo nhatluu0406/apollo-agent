@@ -18,7 +18,7 @@ import { applyWatch, refreshRun, releaseRun } from "./run.js";
 import { bareFrame, frame, sidebarCollapsed } from "./shell.js";
 import { attached, changed, load, onChange, onProfileChange, onRevocation, setAttach, setupComplete, store } from "./state.js";
 import { reconcileSubmit } from "./submit.js";
-import { applySummaries, hideLabels, HOME_SURFACES, readSummaries, syncProfile } from "./summaries.js";
+import { hideLabels, HOME_SURFACES, readSummaries, syncProfile, takeSummaries } from "./summaries.js";
 import { attemptView } from "./views/attempt.js";
 import { blockingPanel, loadingView, notFoundView } from "./views/common.js";
 import { holdRender } from "./views/composer.js";
@@ -307,9 +307,8 @@ async function boot() {
     }
     changed();
   }).catch(() => {});
-  await listen(SUMMARIES_EVENT, (event) => {
-    if (!applySummaries(event)) return;
-    changed();
+  await listen(SUMMARIES_EVENT, async (event) => {
+    if (!(await takeSummaries(event, changed))) return;
     // The waiting attempts changed: an answer elsewhere, an expiry or a revocation.
     if (event.query === "inbox") {
       refreshSources();

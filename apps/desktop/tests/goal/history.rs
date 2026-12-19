@@ -28,6 +28,15 @@ pub const ALL: &[Scenario] = &[
         "history_revocation_evicts_labels_and_reads_in_flight",
         revoked,
     ),
+    (
+        "history_revocation_reaches_the_open_attempt_and_decision",
+        open_attempt,
+    ),
+    (
+        "history_revocation_outlives_a_page_read_before_it",
+        stale_push,
+    ),
+    ("history_refresh_keeps_every_attempt_after_reorder", reorder),
     ("history_profile_replacement_drops_rows_and_reads", profile),
     ("history_reopens_after_runner_restart", restart),
     ("palette_offers_only_what_can_run", palette),
@@ -401,6 +410,144 @@ fn revoked(dir: &Path) {
         press(&ui, "Escape", false);
         ui.wait("!document.body.textContent.includes('Kept goal')");
         wait_rows(&ui, PAGE + 1);
+    });
+}
+
+/// Open and close the palette: it reads the grants, which shows a revocation made elsewhere.
+fn observe(ui: &Ui) {
+    open_palette(ui);
+    press(ui, "Escape", false);
+}
+
+fn wait_gone(ui: &Ui, text: &str) {
+    ui.wait(&format!(
+        "!document.body.textContent.includes({})",
+        json!(text)
+    ));
+}
+
+fn revoke(sent: &Sent, client: &ApiClient, source: &str) {
+    sent.handle
+        .block_on(client.revoke_source("policies", source))
+        .unwrap();
+}
+
+fn open_attempt(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        let settled = submit(sent, client, "Open secret", &["new", "old"]);
+        settle(sent, client);
+        let waiting = submit(sent, client, "Waiting secret", &["new"]);
+        settle(sent, client);
+        go(&ui, &format!("#/chat/{settled}"));
+        wait_state(&ui, "succeeded");
+        assert!(body_text(&ui).contains("Open secret"));
+
+        // A read of the attempt answered before the revocation arrives after it.
+        wrap_bridge(
+            page,
+            "runSummaryGet",
+            "real(...args).then((read) => window.__held ? read : new Promise((resolve) => {
+               window.__held = 1; window.__release = () => resolve(read); }))",
+        );
+        ui.click("attempt-refresh");
+        ui.wait("window.__release");
+        revoke(sent, client, "old");
+        observe(&ui);
+        wait_gone(&ui, "Open secret");
+        ui.eval("window.__release()");
+        std::thread::sleep(QUIET);
+        assert!(!body_text(&ui).contains("Open secret"));
+        ui.wait("document.querySelector('[data-denied]')");
+
+        // The open decision loses its goal and the note names that it read.
+        let decision = listed(sent, client, "pending_decisions=true")["items"][0]
+            ["pending_decision"]["decision_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        go(&ui, &format!("#/inbox/{waiting}/{decision}"));
+        ui.wait("document.querySelector('[data-option=\"old\"]')");
+        assert!(body_text(&ui).contains("Waiting secret"));
+        revoke(sent, client, "new");
+        observe(&ui);
+        wait_gone(&ui, "Waiting secret");
+        // The runner then withholds the decision too.
+        ui.wait("document.querySelector('[data-closed]')");
+        std::thread::sleep(QUIET);
+        let text = body_text(&ui);
+        assert!(!text.contains("Waiting secret"), "{text}");
+        assert!(!text.contains("old.md"), "{text}");
+    });
+}
+
+fn stale_push(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        submit(sent, client, "Pushed secret", &["new", "old"]);
+        settle(sent, client);
+        ui.wait("document.querySelector('[data-section=\"recent\"]').textContent.includes('Pushed secret')");
+        // What a poll that started before the revocation answers.
+        let old = page.ok(
+            "run_summaries_list",
+            json!({ "terminal_only": true, "limit": 5 }),
+        );
+        assert_eq!(old["data"]["items"][0]["goal"], "Pushed secret");
+        revoke(sent, client, "old");
+        observe(&ui);
+        wait_gone(&ui, "Pushed secret");
+        let push = json!({ "query": "recent", "g": old["g"], "data": old["data"] });
+        page.app().emit("apollo://summaries", push).unwrap();
+        std::thread::sleep(QUIET);
+        let text = body_text(&ui);
+        assert!(!text.contains("Pushed secret"), "{text}");
+        ui.wait("document.querySelector('[data-section=\"recent\"] [data-run]')");
+    });
+}
+
+fn reorder(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        let batch = |name: &str, count: usize, sources: &[&str]| {
+            let runs: Vec<String> = (0..count)
+                .map(|n| submit(sent, client, &format!("{name} {n}"), sources))
+                .collect();
+            settle(sent, client);
+            next_second();
+            runs
+        };
+        batch("Oldest", 5, &["new"]);
+        let middle = batch("Middle", PAGE, &["new"]);
+        batch("Newest", PAGE, &["new", "old"]);
+        open_history(&ui, PAGE);
+        ui.click("history-more");
+        wait_rows(&ui, 2 * PAGE);
+        ui.click("history-more");
+        wait_rows(&ui, 2 * PAGE + 5);
+
+        // A whole page of older attempts changes and moves above the loaded ones.
+        for run in &middle {
+            let run = Uuid::parse_str(run).unwrap();
+            sent.handle.block_on(client.stop_run(run)).unwrap();
+        }
+        settle(sent, client);
+        let first = listed(sent, client, "limit=20");
+        ui.click("history-refresh");
+        ui.wait(&format!(
+            "document.querySelector('{ROWS}').dataset.historyRow === '{}'",
+            ids(&first)[0]
+        ));
+        wait_rows(&ui, PAGE);
+        ui.click("history-more");
+        wait_rows(&ui, 2 * PAGE);
+        ui.click("history-more");
+        wait_rows(&ui, 2 * PAGE + 5);
+        assert_eq!(rows(&ui), ids(&listed(sent, client, "limit=100")));
+
+        // A first page that did not move keeps the later pages.
+        ui.click("history-refresh");
+        std::thread::sleep(QUIET);
+        assert_eq!(rows(&ui).len(), 2 * PAGE + 5);
     });
 }
 

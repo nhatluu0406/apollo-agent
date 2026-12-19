@@ -22,6 +22,8 @@ function cardOf(decisionId) {
 }
 
 async function readSources(card) {
+  // The card may have lost its project since the read was queued.
+  if (!card.projectId) return;
   const seen = () => JSON.stringify([card.sources, card.error?.code ?? null]);
   const before = seen();
   try {
@@ -160,6 +162,9 @@ function option(card, id) {
 export function decisionCard(run, { heading = "h2", isTitle = false, onResolved }) {
   const decision = run.pending_decision;
   const card = cardOf(decision.decision_id);
+  // Without current authority the runner names no project: the note names that were read go.
+  const withheld = !run.project_id;
+  if (withheld) Object.assign(card, { key: null, projectId: null, sources: null, error: null, selected: null });
   // Read on each entry and runner generation.
   const key = attached() ? `${store.attach.g}:${location.hash}` : card.key;
   if (card.key !== key && run.project_id) {
@@ -169,7 +174,7 @@ export function decisionCard(run, { heading = "h2", isTitle = false, onResolved 
   const usable = (card.sources ?? []).filter((source) => source.grant_active && decision.option_ids.includes(source.source_id));
   const selected = usable.some((source) => source.source_id === card.selected) ? card.selected : null;
   // The first read of the note names replaces the card, so a control pressed before it would be lost.
-  const unread = !card.sources && !card.error;
+  const unread = !withheld && !card.sources && !card.error;
   let body;
   if (card.sources) {
     body = h(
@@ -179,6 +184,8 @@ export function decisionCard(run, { heading = "h2", isTitle = false, onResolved 
       h("ul", { class: "clean pick-list" }, decision.option_ids.map((id) => option(card, id))),
       usable.length ? null : h("p", { class: "hint", "data-hint": "no-option" }, t("decision.none")),
     );
+  } else if (withheld) {
+    body = h("p", { class: "hint", "data-hint": "withheld" }, t("error.grant_revoked"));
   } else if (card.error) {
     body = errorNotice(card.error, { k: "decision-sources-error" });
   } else {

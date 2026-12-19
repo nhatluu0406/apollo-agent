@@ -4,7 +4,7 @@
 
 import { bridge, BridgeError } from "./bridge.js";
 import { rerender } from "./render.js";
-import { attached, revocationObserved, seeSummaries, store } from "./state.js";
+import { attached, onRevocation, revocationCount, revocationObserved, seeSummaries, store, withoutLabels } from "./state.js";
 
 const TERMINAL = ["succeeded", "failed", "cancelled", "interrupted"];
 /** States from which the runner accepts an explicit retry. */
@@ -49,8 +49,15 @@ async function read(target, asked = false) {
   if (asked) rerender();
   do {
     target.again = false;
+    const observed = revocationCount();
     try {
-      target.run = (await bridge.runSummaryGet(target.runId)).data;
+      const answer = (await bridge.runSummaryGet(target.runId)).data;
+      // A grant was lost during the read, so labels in this answer may predate it: read again.
+      if (observed !== revocationCount() && answer.goal !== undefined && answer.goal !== null) {
+        target.again = true;
+        continue;
+      }
+      target.run = answer;
       target.error = null;
       seeSummaries([target.run]);
       if (RETRYABLE.includes(target.run.state)) target.latest = await latestAttempt(target.run.task_id);
@@ -99,6 +106,16 @@ export function useRun(runId) {
   }
   return shown;
 }
+
+// The attempt on screen loses its labels at once, and the runner answers for it again.
+onRevocation(() => {
+  if (shown.run?.goal === undefined || shown.run.goal === null) return;
+  shown.run = withoutLabels(shown.run);
+  queueMicrotask(() => {
+    rerender();
+    refreshRun();
+  });
+});
 
 /** The attempt that is on screen, as last read. Reads nothing. */
 export function shownRun() {

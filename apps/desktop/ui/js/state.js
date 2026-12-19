@@ -40,6 +40,8 @@ export function attached() {
 }
 
 const revocationListeners = new Set();
+/** How many times a revocation was observed. A read that spans a change may carry old labels. */
+let revocations = 0;
 /** Attempts that were already seen without a goal. */
 const hiddenRuns = new Set();
 
@@ -48,7 +50,12 @@ export function onRevocation(listener) {
   revocationListeners.add(listener);
 }
 
+export function revocationCount() {
+  return revocations;
+}
+
 export function revocationObserved() {
+  revocations += 1;
   revocationListeners.forEach((listener) => listener());
 }
 
