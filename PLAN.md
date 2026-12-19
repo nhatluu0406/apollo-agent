@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a and O1.0–O1.2a are accepted. **Claude Code Sonnet leads the remaining Desktop work, starting with D1.2b.1 Retry snapshot parity.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a, D1.2b.1 and O1.0–O1.2a are accepted. **Claude Code Sonnet takes D1.2b.2 Chat progress and Inbox next, with Agy review.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -183,7 +183,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
       - [x] **D1.2a.2b** Accepted Settings General and Runner at `f78d86d`. Verified preference reload and reopen, live System theme, V8 Stop and Start, and the same profile and sources with a new runner instance. Native Settings 4/4, staged journey 32/32 and Windows workspace 317/317 passed.
     - [x] **D1.2a.3** Accepted Home and [J1 submission](docs/desktop-screen-contract.md#j1-zero-decision-success) at `5459a6a`. Staged binaries at `d67372e` submitted both scoped notes in service list order without approval and opened the same attempt as CLI. Native tests verified draft reload, explicit replay of the same intent and exact routing across receipt cleanup. Desktop 85/85 on `5459a6a`, Windows workspace 338/338 on `d67372e`.
   - **D1.2b** Connect Chat, Inbox and run controls after D1.2a.
-    - [ ] **D1.2b.1** Qualify the shared API's terminal Retry snapshot before wiring Retry. Exercise the negotiated v1.0 projection and v1.1 receipt or null through service and CLI.
+    - [x] **D1.2b.1** Accepted [terminal Retry snapshot parity](contracts/v1/runs.md#lifecycle-and-stop) at `442cc07`. Service and CLI verified v1.0 and v1.1 projections, receipt or explicit null, no new attempt on terminal rejection, and unchanged same-key replay. Windows workspace 342/342 and offline Codex CLI fixture 1/1 passed.
     - [ ] **D1.2b.2** Connect Chat progress and the Inbox to the same attempt and decision. Verify the deterministic success headline and five checks, and the single-decision journey including stale answers, denial, expiry, revocation and focus return (J1 outcome, J2). Cover emitted reason and check codes with EN/VI copy and a neutral unknown-code fallback (G6).
     - [ ] **D1.2b.3** Wire Stop, explicit eligible Retry and reconnect. Verify attempt lineage, blocked Retry, cursor recovery and no automatic resubmit (J3, J5).
   - **D1.2c** Connect exact results and History, then qualify the development preview.
