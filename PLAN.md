@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, D1.3a.1a, O1.0–O1.2a, O1.3 and O1.5 are accepted. **Next: D1.3a.1b native matrix closeout.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, D1.3a.1, O1.0–O1.2a, O1.3 and O1.5 are accepted. **Next: O1.6 hosted Windows verification.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -90,7 +90,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.3a.1b → O1.6 → D1.3a.2 → D1.3b → D1.3c** close the native journey matrix, restore hosted Windows verification, then qualify release IPC, accessibility and the native icon.
+1. **O1.6 → D1.3a.2 → D1.3b → D1.3c** restore hosted Windows verification, then qualify release IPC, accessibility and the native icon.
 2. **X1.3a–X1.3b → X1.4a–X1.4b** qualify Antigravity and Claude Code offline. Run **X1.2 Live, X1.3c and X1.4c** as each becomes eligible. All three feed **X1.5a → X1.5b** for readiness, usage and native direct selection.
 3. **C5.3 → C5.6a → C5.6b** qualify live OpenAI, then service and CLI setup, then native setup and selection after D1. C5.3 can run when its live prerequisites are met. Sequence C5.6 contract or migration work through the shared slots below.
 4. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules with deterministic fixtures after the offline CLI store slots. This chain can proceed while live provider checks are blocked.
@@ -122,7 +122,6 @@ Use Cursor Composer with Cursor Grok 4.7 for bounded implementation against an a
 | C5.4–C5.5, C5.6a, X1.5a | Medium to high. Provider semantics, spend and credential custody | Claude Code Opus takes new authentication, authority or accounting boundaries. Cursor Composer with Grok 4.7 qualifies service and CLI behavior against accepted boundaries |
 | M1.1, F1.2, W1.1–W1.2, S1.1–S1.2 | High to very high. Delegation, file writes, historical evidence and unattended execution | Claude Code Opus takes shared invariants and unresolved failure paths. Cursor Composer with Grok 4.7 implements bounded slices after review |
 | O1.4, F1.1 | Bounded quota tooling and scoped read qualification | Cursor Composer with Grok 4.7 works against the accepted research and contracts |
-| D1.3a.1b | Native recovery and revocation UX closeout | Claude Code Sonnet closes the matrix using the existing bridge. The owner relays the exact-SHA brief to Grok 4.7. Route any new authority boundary to Opus |
 | O1.6 | Bounded Windows test harness compatibility | Cursor Composer invokes Grok 4.7 and verifies local and hosted behavior |
 | D1.3b–c | Accessibility and native visual verification | Claude Code Sonnet leads, with focused exact-SHA review. Opus reviews cross-journey visual consistency at D1.3b |
 | S1.3, R1.1a–R1.1b | Medium execution, high release impact. Reproducible native and portable verification | Cursor Composer with Grok 4.7 runs the Windows matrix |
@@ -173,10 +172,9 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 
 - **D1.3** Qualify native Windows WebView2 on disposable profiles.
   - **D1.3a** Verify end-to-end parity and the release executable.
-    - **D1.3a.1** Qualify J0–J6 with exact CLI/Desktop parity. Reviewed baseline `e3a30c4` covers [V4 mismatch details](docs/desktop-bridge-contract.md#25-attach), unresolved Stop, [settled event replay](docs/desktop-bridge-contract.md#46-per-run-watch-and-cursor-recovery) and the History harness fix. Windows workspace 378/378.
-      - [x] **D1.3a.1a** Qualified J6 note revocation in [Settings, Projects](docs/desktop-screen-contract.md#47-settings-settingssection) at `fbbda76`: stale-selection refusal, content eviction, retained attempt metadata and Stop through History and Chat. Windows workspace 380/380.
-      - [ ] **D1.3a.1b** Complete J5 with a deterministic pause in the **running** state, cursor recovery and zero resubmit. Verify Copy diagnostics on the incompatible panel through the existing redacted command. Close the matrix against the [Desktop acceptance criteria](docs/v1-design-coverage.md#desktop-acceptance) and reference HTML.
-        - Cover revocation first observed outside Settings: require confirmation before sending with a reduced selection, clear stale decision labels on observed authority loss, and give Home a metadata-only path to Stop the exact waiting attempt.
+    - [x] **D1.3a.1** Qualified the J0–J6 native matrix and CLI parity at `feb1568`. Windows workspace 384/384 on the same source tree and staged smoke 39/39.
+      - The matrix covers [V4 mismatch details](docs/desktop-bridge-contract.md#25-attach), unresolved Stop, [settled event replay](docs/desktop-bridge-contract.md#46-per-run-watch-and-cursor-recovery), and recovery after runner loss while waiting and while running, without resubmitting.
+      - [Settings, Projects](docs/desktop-screen-contract.md#47-settings-settingssection) and CLI revocation cover stale-selection confirmation, cleared decision labels, metadata-only exact Stop, and retained History. The incompatible panel uses the existing redacted diagnostics command. Its checks and running J5 use native fixtures. Dark reference comparison completed; accessibility and theme coverage remain in D1.3b.
     - [ ] **D1.3a.2** Exercise IPC through the release Desktop executable and repeat V11 on its supported WebView2 Runtime, including observable TCP and DNS behavior with disposable fixtures. Record the Runtime version and repeat V11 when it changes. Qualify the network boundary before release because the Chromium flag has no supported compatibility guarantee.
   - [ ] **D1.3b** Verify keyboard and focus return, including real Ctrl+K, NVDA reading order and decision activation during background refresh, reduced motion, contrast and Light/Dark at 720/1024/1180/1280 CSS px. Verify visible runner status text at 720 px, EN/VI copy, locale-aware dates and native Telex/VNI in goal entry, History search and the palette without premature actions. Record owner review of the Vietnamese permission copy and rerun any impacted D1.3 checks after fixes.
   - [ ] **D1.3c** Match the Windows app icon and in-app mark to the [reference Apollo sunrise](artifacts/apollo-v0/design/apollo-v0/assets/ui.js). Verify the rebuilt executable in Explorer and on the taskbar at standard and scaled sizes.
@@ -194,7 +192,7 @@ Sequence with D1 as listed above. The [development and diagnostics proposal](doc
 - [x] **O1.3** Qualified Settings logging control and redacted support summaries at `69424cc`. Verified preference read-back, stale-read ordering, canaries and CLI output. Foreground clipboard was checked manually on `f020550`. R1.1a repeats portable release triage.
 - [ ] **O1.4** Optional, outside the release gate. Qualify a one-shot, read-only dev quota helper for Antigravity, then add Codex after its local integration is qualified. Use fixtures for unsupported versions, sign-in, missing data, quota windows and timeouts. Verify zero model calls and redacted output.
 - [x] **O1.5** Qualified [Windows test tooling](docs/windows-verification-latency.md) at `96768af`: about one second for the warm offline OpenAI harness, bounded x12 waits, owned process cleanup and fresh-profile recovery. Final serial workspace 376/376. D1.3a.1 tracks the intermittent History EOF. Whole-workspace speedup and the original x12 stall cause remain unestablished.
-- [ ] **O1.6** Restore hosted Windows smoke compatibility. The OpenAI harness failed on the pre-O1.5 baseline because Windows PowerShell could not resolve `Get-FileHash`. Verify the current offline harness under the hosted test shell, preserve digest and provenance checks, and obtain a green Windows gate on the candidate. Finish the active D1.3a.1 session first.
+- [ ] **O1.6** Restore hosted Windows smoke compatibility. The OpenAI harness failed on the pre-O1.5 baseline because Windows PowerShell could not resolve `Get-FileHash`. Verify the current offline harness under the hosted test shell, preserve digest and provenance checks, and obtain a green Windows gate on the candidate.
 
 ### M1. Manager and delegation
 
