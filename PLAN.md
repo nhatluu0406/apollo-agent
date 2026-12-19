@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a–D1.2c.2 and O1.0–O1.2a are accepted. **Next: Claude Code Opus takes O1.3, then D1.2c.3 portable smoke in the same session.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a–D1.2c.2, O1.0–O1.2a and O1.3 are accepted. **Next: qualify the D1.2c.3 portable preview, then take O1.5 before the D1.3 matrix.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -99,7 +99,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.2 → D1.3** qualify native input, build the first-project and goal journey, then connect Chat, Inbox, exact result views and History. Complete O1.1 before D1.2a.2. Qualify bounded local logs in O1.2a before D1.2a.3, then complete O1.3 before the D1.2c.3 preview. D1.3 verifies the full deterministic flow and the release executable.
+1. **D1.2 → D1.3** qualify native input, build the first-project and goal journey, then connect Chat, Inbox, exact result views and History. Complete O1.1 before D1.2a.2. Qualify bounded local logs in O1.2a before D1.2a.3, then complete O1.3 before the D1.2c.3 preview. Budget one tooling slot for O1.5 after preview acceptance. D1.3 verifies the full deterministic flow and the release executable.
 2. **X1.3a–X1.3b → X1.4a–X1.4b** complete offline CLI work. All three live CLI gates feed X1.5. C5.3 feeds C5.6. Keep each dependent capability gated until accepted.
 3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules with deterministic fixtures, independently of live provider gates and Desktop UI. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
 4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
@@ -128,7 +128,8 @@ Use Cursor Composer with Cursor Grok 4.7 for bounded implementation against an a
 | M1.0 | Follow-on product decision. Delegated authority and spend | Codex with the owner. A scoped implementation brief follows the recorded decision |
 | D1.2a.1 | High. Ambiguous Windows system-menu stall at the native event loop and IPC boundary | Claude Code Opus leads diagnosis and the native fix. Codex reviews the focused reproducer and contract impact |
 | O1.1, O1.2a.2 | Medium to high. Repeatable Windows sessions and bounded logging | Cursor Composer with Grok 4.7 implements and verifies against the accepted design. Send unresolved compatibility or redaction choices to Opus |
-| O1.3 → D1.2c.3 | High for diagnostics acknowledgement and redaction, medium for portable smoke | Claude Code Opus completes both sequentially in one session. Codex reviews both gates before preview refresh |
+| D1.2c.3 | Medium. Repeatable staged Windows verification | Cursor Composer runs the portable smoke and invokes Grok 4.7 to check the evidence. Codex accepts the gate before preview refresh |
+| O1.5 | Medium tooling work, high if a hang reaches production teardown or lock custody | Cursor Composer measures and improves test tooling and fixtures. Grok 4.7 checks coverage and failure handling on the final SHA. Route a demonstrated production lifecycle defect to Opus as a separate task |
 | D1.2a.2a | High leverage. Shared visual system, navigation and first-run experience | Claude Code Opus leads the production shell and J0. Codex accepts the WebView2 journey and visual baseline against the Claude design reference |
 | D1.2a.2b–D1.2a.3, D1.2b.2–D1.2b.3, D1.2c.2 | Medium to high. Native journeys over the accepted visual and bridge contracts | Claude Code Sonnet leads. While Agy quota is unavailable, Sonnet prepares the exact-SHA brief for the owner to relay to Grok 4.7 and addresses findings before Codex acceptance. Send changes to authority, intent custody or containment to Opus |
 | D1.2b.1 | Medium. Bounded protocol parity | Claude Code Sonnet leads and invokes focused Agy review on the final SHA. Codex accepts the evidence |
@@ -207,8 +208,9 @@ Sequence with D1 as listed above. The [development and diagnostics proposal](doc
   - [x] **O1.2a.1** Accepted the [writer and preference design](docs/development-diagnostics.md#o12a1-writer-and-preference-design) with Windows verification conditions.
   - [x] **O1.2a.2** Accepted bounded local JSONL writers at `289a1e4`. Verified exact preference read-back, Off/On without backfill, lock custody during stalled I/O on local NTFS, unsafe-path refusal, rotation, and staged runner/Desktop redaction. Windows workspace and NTFS probes passed on the production parent `5db93a3`. The final test-only change passed the focused read-back and preference gates. CLI stdout and mutation no-replay passed. Windows CI explicitly selects the offline Codex fixture test. Directory and file symlink probes were skipped on the local host.
 - **O1.2b** Follow-on candidate. Revisit optional request-ID correlation if O1.2a/O1.3 cannot distinguish concurrent failures. Review compatibility and no-replay after D1.2b.1 before granting an API change slot.
-- [ ] **O1.3** Connect the logging toggle in Settings and qualify the support summary. Remove private paths and raw error text from both Desktop copy actions and CLI support diagnostics. Keep CLI stdout and exit semantics. Sweep synthetic canaries and repeat triage against the portable release in R1.1a.
+- [x] **O1.3** Accepted Settings logging control and redacted support summaries at `69424cc`. Native diagnostics 4/4 and Windows workspace 375/375 passed. Verified persistent read-back, stale-read ordering, canaries and CLI output semantics. Pre-window clipboard delivery was checked manually in the foreground on `f020550`. Repeat portable release triage in R1.1a.
 - [ ] **O1.4** Optional, outside the release gate. Qualify a one-shot, read-only dev quota helper for Antigravity, then add Codex after its local integration is qualified. Use fixtures for unsupported versions, sign-in, missing data, quota windows and timeouts. Verify zero model calls and redacted output.
+- [ ] **O1.5** Reduce Windows verification latency and bound test hangs. Measure warm and cold compile/link and test runtime separately. Audit the Codex teardown hang and the slowest suites. Verify a forced harness stall fails with the target and phase identified, cleans up only owned fixture processes, and leaves subsequent runs usable. Compare matching test inventories and repeated warm timings while keeping hosted and release coverage. Try bounded parallel execution only for demonstrably isolated, noninteractive binaries, and keep it only if measurements justify the added complexity and memory use.
 
 ### M1. Manager and delegation
 
