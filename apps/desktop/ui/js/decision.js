@@ -168,6 +168,8 @@ export function decisionCard(run, { heading = "h2", isTitle = false, onResolved 
   }
   const usable = (card.sources ?? []).filter((source) => source.grant_active && decision.option_ids.includes(source.source_id));
   const selected = usable.some((source) => source.source_id === card.selected) ? card.selected : null;
+  // The first read of the note names replaces the card, so a control pressed before it would be lost.
+  const unread = !card.sources && !card.error;
   let body;
   if (card.sources) {
     body = h(
@@ -221,7 +223,7 @@ export function decisionCard(run, { heading = "h2", isTitle = false, onResolved 
       ),
       h(
         "button",
-        { class: "btn danger", type: "button", "data-k": "decision-deny", disabled: card.busy || !attached(), onclick: () => answer(run, decision, { action: "deny" }, onResolved) },
+        { class: "btn danger", type: "button", "data-k": "decision-deny", disabled: unread || card.busy || !attached(), onclick: () => answer(run, decision, { action: "deny" }, onResolved) },
         t("decision.deny"),
       ),
       card.busy ? h("span", { class: "status-line" }, h("span", { class: "spin", "aria-hidden": "true" }), t("composer.sending")) : null,

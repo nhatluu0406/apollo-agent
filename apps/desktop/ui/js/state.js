@@ -65,16 +65,20 @@ export function setAttach(view) {
 
 /** Read projects, their sources and open registration intents. */
 export async function load() {
+  const of = profile;
   try {
     const projects = (await bridge.projectsList()).data.projects;
     const sources = {};
     for (const project of projects) {
       sources[project.project_id] = (await bridge.sourcesList(project.project_id)).data.sources;
     }
+    // A read that began on another profile is dropped, and this one is read instead.
+    if (of !== profile) return load();
     store.projects = projects;
     store.sources = sources;
     store.loadError = null;
   } catch (error) {
+    if (of !== profile) return load();
     store.loadError = error instanceof BridgeError ? error : new BridgeError(null);
   }
   await loadIntents();
@@ -82,11 +86,14 @@ export async function load() {
 }
 
 export async function loadIntents() {
+  const of = profile;
   try {
     const intents = await bridge.intentList();
+    if (of !== profile) return;
     const settled = intents.filter((intent) => REGISTER_KINDS.has(intent.kind) && intent.state === "settled");
     // A settled registration is already reflected by the lists read above.
     for (const intent of settled) await bridge.intentDiscard(intent.intent_id).catch(() => {});
+    if (of !== profile) return;
     store.intents = intents.filter((intent) => REGISTER_KINDS.has(intent.kind) && ["ready", "unknown"].includes(intent.state));
     store.submitIntents = intents.filter((intent) => intent.kind === "submit");
   } catch {

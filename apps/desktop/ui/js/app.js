@@ -111,9 +111,40 @@ function reportSurfaces() {
   if (shown.length && visible) readSummaries(changed);
 }
 
+/** A control is pressed, and whether a render waits for its release. */
+let pressed = false;
+let renderHeld = false;
+
+/** A render replaces the controls, so one between a press and its release would lose the click. */
+function holdPresses() {
+  const press = () => {
+    pressed = true;
+  };
+  const release = () => {
+    if (!pressed) return;
+    pressed = false;
+    // The click follows the release in the same task.
+    if (renderHeld) setTimeout(render);
+    renderHeld = false;
+  };
+  // A click from the space bar lands on release, unlike Enter.
+  const space = (event) => event.key === " " && event.target.matches?.("button, input[type=radio], input[type=checkbox]");
+  document.addEventListener("pointerdown", (event) => event.button === 0 && press(), true);
+  document.addEventListener("keydown", (event) => space(event) && press(), true);
+  document.addEventListener("keyup", (event) => event.key === " " && release(), true);
+  document.addEventListener("pointerup", release, true);
+  document.addEventListener("pointercancel", release, true);
+  // A release outside the window may never arrive.
+  window.addEventListener("blur", release);
+}
+
 function render() {
-  // A composition in the goal field finishes before the view is rebuilt.
+  // A composition in the goal field finishes before the view is rebuilt, and so does a press.
   if (holdRender()) return;
+  if (pressed) {
+    renderHeld = true;
+    return;
+  }
   const route = resolve();
   if (route.name === "welcome" && !setupComplete()) welcomeVisit = true;
   const navigated = lastRoute !== route.hash;
@@ -170,6 +201,7 @@ function render() {
 async function boot() {
   apply();
   setRenderer(render);
+  holdPresses();
   // Nothing of one profile is shown for another.
   onProfileChange(() => {
     syncProfile();

@@ -40,6 +40,13 @@ fn go(ui: &Ui, hash: &str) {
 
 /// Submit one note from Home, which needs one decision. Returns the run, shown in Chat.
 fn submit_one(ui: &Ui, goal: &str) -> String {
+    let run = send_one(ui, goal);
+    wait_card(ui);
+    run
+}
+
+/// As `submit_one`, without waiting for the note names.
+fn send_one(ui: &Ui, goal: &str) -> String {
     go(ui, "#/home");
     ready(ui);
     type_goal(ui, goal);
@@ -50,9 +57,7 @@ fn submit_one(ui: &Ui, goal: &str) -> String {
     );
     ui.wait("document.querySelector('[data-hint=\"one\"]')");
     ui.click("send");
-    let (run, _) = attempt_shown(ui);
-    wait_card(ui);
-    run
+    attempt_shown(ui).0
 }
 
 /// The decision card with its options read.
@@ -301,6 +306,45 @@ fn shared_decision(dir: &Path) {
         );
         assert_eq!(sent.runs(client).len(), 2);
 
+        // A first read of the note names replaces the card, so nothing can be pressed before it.
+        wrap_bridge(
+            page,
+            "sourcesList",
+            "(bridge.sourcesList = real,
+              new Promise((resolve) => { window.__names = () => resolve(real(...args)); }))",
+        );
+        send_one(&ui, "Deny held");
+        ui.wait("window.__names && document.querySelector('[data-k=\"decision-deny\"]')");
+        assert!(ui.eval("document.querySelector('[data-k=\"decision-deny\"]').disabled") == true);
+        ui.eval("window.__names()");
+        wait_card(&ui);
+
+        // A render while a control is pressed, by pointer or Space, would lose the click.
+        for (down, up) in [
+            (
+                "new PointerEvent('pointerdown', { bubbles: true, button: 0, buttons: 1 })",
+                "new PointerEvent('pointerup', { bubbles: true, button: 0 })",
+            ),
+            (
+                "new KeyboardEvent('keydown', { bubbles: true, key: ' ' })",
+                "new KeyboardEvent('keyup', { bubbles: true, key: ' ' })",
+            ),
+        ] {
+            let kept = page.settle(&format!(
+                "import('./js/render.js').then(async ({{ rerender }}) => {{
+                   const e = document.querySelector('[data-k=\"decision-deny\"]');
+                   e.dispatchEvent({down});
+                   rerender();
+                   const kept = e.isConnected;
+                   e.dispatchEvent({up});
+                   await new Promise((done) => setTimeout(done, 20));
+                   return [kept, e.isConnected]; }})"
+            ));
+            assert_eq!(kept["ok"], json!([true, false]), "{kept}");
+        }
+        ui.click("decision-deny");
+        ui.wait("!document.querySelector('[data-decision]')");
+
         // Deny settles before the answer returns: focus still reaches the outcome heading. Without
         // the watch, the read after the answer is the first to show the settled attempt.
         wrap_bridge(page, "watchOpen", "Promise.resolve()");
@@ -328,6 +372,25 @@ fn shared_decision(dir: &Path) {
             "!document.querySelector('[data-decision]')
                && !document.querySelector('.view').textContent.includes('old profile')",
         );
+
+        // A read that began on the old profile does not write it back, and the new one is read.
+        let projects = page.settle(
+            "Promise.all([import('./js/state.js'), import('./js/bridge.js')])
+               .then(async ([{ store, load, setAttach }, { bridge }]) => {
+                 const real = bridge.projectsList;
+                 let answer;
+                 bridge.projectsList = () => {
+                   bridge.projectsList = real;
+                   return new Promise((resolve) => { answer = resolve; });
+                 };
+                 const reading = load();
+                 setAttach({ ...store.attach, g: store.attach.g + 1,
+                             profile_id: '00000000-0000-4000-8000-000000000002' });
+                 answer({ data: { projects: [] } });
+                 await reading;
+                 return store.projects?.length ?? null; })",
+        );
+        assert!(projects["ok"].as_u64().is_some_and(|n| n > 0), "{projects}");
     });
 }
 
