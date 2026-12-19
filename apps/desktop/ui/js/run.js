@@ -36,6 +36,8 @@ async function read(target, asked = false) {
       target.error = null;
     } catch (error) {
       target.error = error instanceof BridgeError ? error : new BridgeError(null);
+      // The runner refuses this attempt, so what it showed before goes too.
+      if (["not_found", "invalid_request", "grant_revoked"].includes(target.error.code)) target.run = null;
     }
   } while (target.again && shown === target);
   target.busy = false;

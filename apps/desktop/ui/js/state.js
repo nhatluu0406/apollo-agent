@@ -37,6 +37,13 @@ export function attached() {
   return store.attach?.state === "attached";
 }
 
+const profileListeners = new Set();
+
+/** Run `listener` when the attached profile changes, so nothing of the old one stays. */
+export function onProfileChange(listener) {
+  profileListeners.add(listener);
+}
+
 export function setAttach(view) {
   if (!view) return;
   const before = store.attach;
@@ -48,6 +55,7 @@ export function setAttach(view) {
     store.sources = {};
     store.intents = [];
     store.submitIntents = null;
+    profileListeners.forEach((listener) => listener());
   }
 }
 

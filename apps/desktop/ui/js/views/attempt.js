@@ -111,7 +111,8 @@ function follow(run) {
   if (answered === run.run_id && terminal(run)) {
     answered = null;
     // Only while the owner still waits where the answer left them.
-    if (document.activeElement?.dataset?.k === "attempt-state") focusAfterRender("outcome-title");
+    const at = document.activeElement?.dataset?.k;
+    if ([undefined, "attempt-state", "decision-answer", "decision-deny"].includes(at)) focusAfterRender("outcome-title");
   }
 }
 

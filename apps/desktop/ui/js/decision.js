@@ -36,6 +36,8 @@ async function readSources(card) {
 
 /** Read the offered notes of the cards on screen again, because their grants may have changed. */
 export function refreshSources() {
+  // A lost runner keeps what was last seen.
+  if (!attached()) return Promise.resolve();
   const reads = [...document.querySelectorAll("[data-decision]")].map((element) => cards.get(element.dataset.decision));
   return Promise.all(reads.filter((card) => card?.projectId).map(readSources));
 }

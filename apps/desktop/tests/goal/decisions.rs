@@ -300,6 +300,38 @@ fn shared_decision(dir: &Path) {
             ui.eval("!!document.querySelector('[data-section=\"progress\"] li[data-seq]')") == true
         );
         assert_eq!(sent.runs(client).len(), 2);
+
+        // Deny settles before the answer returns: focus still reaches the outcome heading. Without
+        // the watch, the read after the answer is the first to show the settled attempt.
+        wrap_bridge(page, "watchOpen", "Promise.resolve()");
+        submit_one(&ui, "Deny in Chat");
+        ui.click("decision-deny");
+        ui.wait_focus("outcome-title");
+        assert_failed(&ui, "decision_denied");
+
+        // Another profile takes over through Reconnect or Start, which update the view before
+        // the attach event. Nothing of the old profile stays.
+        submit_one(&ui, "Belongs to the old profile");
+        wrap_bridge(
+            page,
+            "runSummaryGet",
+            "import('./js/bridge.js').then(({ BridgeError }) =>
+               Promise.reject(new BridgeError({ code: 'not_found' })))",
+        );
+        let switched = page.settle(
+            "import('./js/state.js').then(({ store, setAttach, changed }) => {
+               setAttach({ ...store.attach, g: store.attach.g + 1,
+                           profile_id: '00000000-0000-4000-8000-000000000001' });
+               changed(); })",
+        );
+        assert!(switched.get("ok").is_some(), "{switched}");
+        ui.wait("document.getElementById('app').dataset.state === 'not_found'");
+        assert!(
+            ui.eval(
+                "!document.querySelector('[data-decision]')
+                   && !document.querySelector('.view').textContent.includes('old profile')"
+            ) == true
+        );
     });
 }
 

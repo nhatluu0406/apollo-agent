@@ -12,7 +12,7 @@ import { apply, onPrefChange, pref, setPref } from "./prefs.js";
 import { focusAfterRender, setRenderer, takeFocusRequest } from "./render.js";
 import { applyWatch, refreshRun, releaseRun } from "./run.js";
 import { bareFrame, frame, sidebarCollapsed } from "./shell.js";
-import { attached, changed, load, onChange, setAttach, setupComplete, store } from "./state.js";
+import { attached, changed, load, onChange, onProfileChange, setAttach, setupComplete, store } from "./state.js";
 import { reconcileSubmit } from "./submit.js";
 import { applySummaries, HOME_SURFACES, readSummaries, syncProfile } from "./summaries.js";
 import { attemptView } from "./views/attempt.js";
@@ -170,6 +170,12 @@ function render() {
 async function boot() {
   apply();
   setRenderer(render);
+  // Nothing of one profile is shown for another.
+  onProfileChange(() => {
+    syncProfile();
+    forgetDecisions();
+    releaseRun();
+  });
   onChange(render);
   onPrefChange(render);
   render();
@@ -197,14 +203,8 @@ async function boot() {
 
   await listen(ATTACH_EVENT, async (view) => {
     const wasAttached = attached();
-    const profile = store.attach?.profile_id;
     setAttach(view);
     syncProfile();
-    // Nothing of one profile is shown for another.
-    if (profile && view.profile_id && profile !== view.profile_id) {
-      forgetDecisions();
-      releaseRun();
-    }
     if (!wasAttached && attached()) {
       // A new attach reads Home again.
       reported = "";
