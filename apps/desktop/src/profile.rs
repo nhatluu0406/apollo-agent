@@ -61,6 +61,11 @@ impl DesktopProfile {
     pub fn emit_diag_attach(&self, attach_gen: u64) {
         self._diagnostics.emit_attach(attach_gen);
     }
+
+    /// For the bridge: Settings and later attach generations (O1.3).
+    pub fn diagnostics(&self) -> crate::diagnostics::DiagnosticsHandle {
+        self._diagnostics.handle()
+    }
 }
 
 /// Refuse a second Desktop before it attaches or starts a runner. The window that holds the lock may

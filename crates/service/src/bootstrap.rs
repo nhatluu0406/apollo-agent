@@ -215,22 +215,22 @@ pub async fn start_service_with_metrics(
                                     return Ok(());
                                 }
                                 res = &mut conn => {
-                                    if let Err(err) = res {
-                                        tracing::debug!("connection error: {err}");
+                                    if res.is_err() {
+                                        tracing::debug!(code = "connection_error", "connection ended with an error");
                                     }
                                 }
                                 _ = wait_for_shutdown(&mut conn_shutdown_rx) => {
                                     conn.as_mut().graceful_shutdown();
-                                    if let Err(err) = conn.await {
-                                        tracing::debug!("connection error during drain: {err}");
+                                    if conn.await.is_err() {
+                                        tracing::debug!(code = "connection_error", "connection ended with an error during drain");
                                     }
                                 }
                             }
                             Ok(())
                         }
                         .await;
-                        if let Err(err) = result {
-                            tracing::debug!(error = %err, "connection closed");
+                        if result.is_err() {
+                            tracing::debug!(code = "connection_closed", "connection closed");
                         }
                     });
                 }
@@ -342,9 +342,9 @@ pub async fn serve_foreground(data_root: &Path) -> Result<()> {
     let ctrl_c = async {
         match tokio::signal::ctrl_c().await {
             Ok(()) => {}
-            Err(err) => {
+            Err(_) => {
                 tracing::debug!(
-                    error = %err,
+                    code = "ctrl_c_unavailable",
                     "ctrl_c handler unavailable; waiting for authenticated shutdown"
                 );
                 std::future::pending::<()>().await

@@ -1,21 +1,22 @@
 // Settings (`#/settings/:section`, screen contract 4.7). General holds the presentation
-// preferences and Runner the attach state with Stop and Start (bridge contract 3.3). Projects and
-// About are listed once their tasks deliver them; provider and destination controls never appear
-// here in v1.0.0.
+// preferences, Runner the attach state with Stop and Start (bridge contract 3.3), and About the
+// local diagnostics switch and the support summary (bridge contract 4.7). Projects is listed once
+// its task delivers it; provider and destination controls never appear here in v1.0.0.
 
 import { bridge } from "../bridge.js";
-import { h, icon } from "../dom.js";
-import { language, t } from "../i18n.js";
+import { announce, h, icon } from "../dom.js";
+import { dateTime, language, t } from "../i18n.js";
 import { pref, prefsSaved, setPref, shownTheme, THEMES } from "../prefs.js";
 import { rerender } from "../render.js";
 import { runnerUi, startable, startRunner, stoppable, stopRunner, stopUnresolved } from "../runner.js";
 import { attached, store } from "../state.js";
 import { errorNotice, notFoundView, title, versionText } from "./common.js";
 
-/** Sections in contract order. Later tasks add `projects` and `about`. */
+/** Sections in contract order. A later task adds `projects`. */
 export const SECTIONS = [
   { id: "general", label: "settings.general", icon: "gear" },
   { id: "runner", label: "settings.runner", icon: "pulse" },
+  { id: "about", label: "settings.about", icon: "info" },
 ];
 
 const RUNNER_CHIP = { attached: "ok", stopping: "warn", draining: "warn", stale: "warn" };
@@ -171,7 +172,174 @@ function runnerSection(actions) {
   );
 }
 
-const BODY = { general: generalSection, runner: runnerSection };
+/**
+ * Local diagnostics as the writers find it. `view` changes only with an answer from Rust, so the
+ * switch never shows a choice before it took effect. `pending` is the choice being written.
+ */
+const diag = { view: null, loading: false, readError: null, pending: null, error: null, summary: null, copying: false, copied: null, copyError: null };
+/** The section of the previous render, so that entering About reads the preference again. */
+let shownSection = null;
+addEventListener("hashchange", () => {
+  if (!location.hash.startsWith("#/settings/about")) shownSection = null;
+});
+
+function loadDiagnostics() {
+  if (diag.loading) return;
+  diag.loading = true;
+  bridge
+    .diagnosticsGet()
+    .then((view) => {
+      diag.view = view;
+      diag.readError = null;
+    })
+    .catch((error) => {
+      diag.readError = error;
+    })
+    .finally(() => {
+      diag.loading = false;
+      rerender();
+    });
+}
+
+function chooseDiagnostics(enabled) {
+  if (diag.pending !== null) return;
+  diag.pending = enabled ? "on" : "off";
+  diag.error = null;
+  rerender();
+  bridge
+    .diagnosticsSet(enabled)
+    .then((view) => {
+      diag.view = view;
+      announce(t(`diagnostics.now.${view.preference}`));
+    })
+    .catch((error) => {
+      diag.error = error;
+    })
+    .finally(() => {
+      diag.pending = null;
+      // After a failure, show what the writers read now rather than the last answer.
+      if (diag.error) loadDiagnostics();
+      rerender();
+    });
+}
+
+async function copySummary() {
+  diag.copying = true;
+  diag.copied = null;
+  diag.copyError = null;
+  rerender();
+  try {
+    const text = await bridge.diagnosticsCopy();
+    diag.summary = text;
+    try {
+      await navigator.clipboard.writeText(text);
+      diag.copied = "ok";
+      announce(t("copy.done"));
+    } catch {
+      diag.copied = "failed";
+      announce(t("copy.failed"));
+    }
+  } catch (error) {
+    diag.copyError = error;
+  } finally {
+    diag.copying = false;
+    rerender();
+  }
+}
+
+function sizeText(bytes) {
+  const locale = language() === "vi" ? "vi-VN" : "en-US";
+  const units = [["byte", 1], ["kilobyte", 1024], ["megabyte", 1024 * 1024]];
+  const [unit, size] = units.findLast(([, step]) => bytes >= step) ?? units[0];
+  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "short", maximumFractionDigits: 1 }).format(bytes / size);
+}
+
+function filesText(files) {
+  if (!files?.files) return t("diagnostics.files.none");
+  const vars = { n: files.files, size: sizeText(files.bytes), when: files.last_write ? dateTime(files.last_write) : "—" };
+  return t(files.files === 1 ? "diagnostics.files.one" : "diagnostics.files.many", vars);
+}
+
+const DIAG_CHIP = { on: "ok", off: "off", unavailable: "err", busy: "warn", loading: "off" };
+
+function diagnosticsCard() {
+  const view = diag.view;
+  const shown = view?.preference ?? "loading";
+  const chip = DIAG_CHIP[shown] ?? "off";
+  const pending = diag.pending;
+  const choosable = Boolean(view?.can_choose) && pending === null;
+  const logs = view?.logs;
+  const row = (key, value, k) => [h("dt", {}, t(key)), h("dd", { "data-field": k }, value)];
+  return h(
+    "div",
+    { class: "card pad runner-card", "data-diagnostics": shown, "data-pending": pending ?? "" },
+    h(
+      "div",
+      { class: "row wrap" },
+      h("span", { class: "t grow" }, t("diagnostics.title")),
+      h("span", { class: `st ${chip}`, "data-k": "diagnostics-state" }, h("span", { class: `dot ${chip}`, "aria-hidden": "true" }), t(`diagnostics.state.${shown}`)),
+    ),
+    h("p", { class: "hint" }, t("diagnostics.hint")),
+    h(
+      "div",
+      { class: "seg", role: "group", "aria-label": t("diagnostics.title") },
+      ["on", "off"].map((value) =>
+        h(
+          "button",
+          { type: "button", "data-k": `diagnostics-${value}`, "aria-pressed": String(shown === value), disabled: !choosable, onclick: () => chooseDiagnostics(value === "on") },
+          t(`diagnostics.choose.${value}`),
+        ),
+      ),
+    ),
+    pending
+      ? h("p", { class: "status-line", "data-status": "diagnostics" }, h("span", { class: "spin", "aria-hidden": "true" }), t(`diagnostics.pending.${pending}`))
+      : shown === "on" || shown === "off"
+        ? h("p", { class: "status-line", "data-status": "diagnostics" }, t(`diagnostics.effect.${shown}`))
+        : null,
+    shown === "unavailable" ? h("div", { class: "notice warn", "data-warning": `diagnostics_${view.reason}` }, icon("alert", "s"), h("span", { class: "grow" }, t(`diagnostics.unavailable.${view.reason}`))) : null,
+    shown === "busy" ? h("div", { class: "notice warn", "data-warning": "diagnostics_busy" }, icon("alert", "s"), h("span", { class: "grow" }, t("diagnostics.busy"))) : null,
+    diag.error ? errorNotice(diag.error, { k: "diagnostics-error" }) : null,
+    diag.readError ? errorNotice(diag.readError, { k: "diagnostics-read-error" }) : null,
+    logs?.state === "present"
+      ? h("dl", { class: "kv" }, row("diagnostics.files.runner", filesText(logs.runner), "runner_logs"), row("diagnostics.files.desktop", filesText(logs.desktop), "desktop_logs"))
+      : logs
+        ? h("p", { class: "hint", "data-logs": logs.state }, t(`diagnostics.logs.${logs.state}`))
+        : null,
+    h("p", { class: "hint" }, t("diagnostics.runner_unknown")),
+    h(
+      "div",
+      { class: "actions" },
+      h("button", { class: "btn", type: "button", "data-k": "diagnostics-refresh", disabled: diag.loading || pending !== null, onclick: () => loadDiagnostics() }, icon("refresh", "s"), t("diagnostics.refresh")),
+    ),
+  );
+}
+
+function supportCard() {
+  return h(
+    "div",
+    { class: "card pad runner-card", "data-support": diag.summary ? "shown" : "" },
+    h("span", { class: "t" }, t("support.title")),
+    h("p", { class: "hint" }, t("support.hint")),
+    h(
+      "div",
+      { class: "actions" },
+      h("button", { class: "btn", type: "button", "data-k": "diagnostics-copy", disabled: diag.copying, onclick: () => copySummary() }, icon("file", "s"), t("support.copy")),
+      diag.copied ? h("span", { class: "status-line", "data-copied": diag.copied }, t(diag.copied === "ok" ? "copy.done" : "copy.failed")) : null,
+    ),
+    diag.copyError ? errorNotice(diag.copyError, { k: "support-error" }) : null,
+    diag.summary ? h("pre", { class: "mono quote", tabindex: "0", "data-k": "support-summary", "aria-label": t("support.title") }, diag.summary) : null,
+  );
+}
+
+function aboutSection() {
+  return [
+    h("div", { class: "card list" }, setting(t("about.version"), null, h("span", { class: "mono", "data-field": "desktop_version" }, diag.view?.desktop_version ?? "—"), "version")),
+    h("div", { class: "mt-16" }, diagnosticsCard()),
+    h("div", { class: "mt-16" }, supportCard()),
+  ];
+}
+
+const BODY = { general: generalSection, runner: runnerSection, about: aboutSection };
 
 function listPane(section) {
   const heading = t("settings.title");
@@ -199,6 +367,8 @@ export function settingsView(actions, route) {
   const section = route.parts[1] ?? null;
   const entry = SECTIONS.find((item) => item.id === section);
   if (section && !entry) return notFoundView();
+  if (entry?.id === "about" && shownSection !== "about") loadDiagnostics();
+  shownSection = entry?.id ?? null;
   const detail = entry
     ? h(
         "div",

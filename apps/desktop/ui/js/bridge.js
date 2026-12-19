@@ -40,6 +40,12 @@ export const bridge = {
   /** `RunnerStopResult {outcome, exit_status?, attach}` for the named instance (contract 3.3). */
   runnerStop: (instanceId) => call("runner_stop", { instance_id: instanceId }),
   statusGet: () => call("status_get"),
+  /** The shared diagnostics preference and the observed log files (contract 4.7). */
+  diagnosticsGet: () => call("diagnostics_get"),
+  /** Resolves with the confirmed state only, after neither writer can append under the old one. */
+  diagnosticsSet: (enabled) => call("diagnostics_set", { enabled }),
+  /** The support summary text: versions, states, identifiers and codes. */
+  diagnosticsCopy: () => call("diagnostics_copy"),
   /** First page of run summaries in the given states. */
   runSummariesList: (states) => call("run_summaries_list", { state: states }),
   /** One summary page. `args` are the `run_summaries_list` filters. */

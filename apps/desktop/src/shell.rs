@@ -38,6 +38,7 @@ pub fn open(
     profile: &DesktopProfile,
     bridge: Bridge,
 ) -> Result<(App, PathBuf), LaunchError> {
+    let bridge = bridge.with_diagnostics(profile.diagnostics());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(bridge)

@@ -1,23 +1,27 @@
 //! Native message for failures before the window exists (contract 2.3).
 
+use apollo_desktop::support::{launch_summary, RootClass};
 use apollo_desktop::LaunchError;
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
+use windows::core::{w, HRESULT, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND, LPARAM, S_FALSE, S_OK, WPARAM};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::Controls::{
-    TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDCBF_CLOSE_BUTTON,
-    TDF_ALLOW_DIALOG_CANCELLATION, TD_ERROR_ICON,
+    TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS,
+    TDCBF_CLOSE_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDN_BUTTON_CLICKED, TD_ERROR_ICON,
 };
 use windows::Win32::UI::WindowsAndMessaging::IDCLOSE;
 
 const COPY_DIAGNOSTICS: i32 = 100;
 
-/// Show the typed failure until the owner closes it.
-pub fn show(error: &LaunchError) {
+/// Show the typed failure until the owner closes it. "Copy diagnostics" copies the support summary
+/// and leaves the dialog open.
+pub fn show(error: &LaunchError, root: RootClass) {
+    let build = apollo_desktop::webview2::windows_build();
+    let summary = launch_summary(error, root, build.as_deref());
     let message = HSTRING::from(error.message());
     let content = HSTRING::from(format!(
         "{}\n\nCode: {}",
@@ -38,17 +42,28 @@ pub fn show(error: &LaunchError) {
         nDefaultButton: IDCLOSE.0,
         cButtons: buttons.len() as u32,
         pButtons: buttons.as_ptr(),
+        pfCallback: Some(on_notification),
+        lpCallbackData: &summary as *const String as isize,
         ..Default::default()
     };
     config.Anonymous1.pszMainIcon = TD_ERROR_ICON;
-    loop {
-        let mut pressed = 0;
-        let shown = unsafe { TaskDialogIndirect(&config, Some(&mut pressed), None, None) };
-        if shown.is_err() || pressed != COPY_DIAGNOSTICS {
-            return;
-        }
-        copy_text(&diagnostics(error));
+    let _ = unsafe { TaskDialogIndirect(&config, None, None, None) };
+}
+
+/// `data` is the summary, which outlives the dialog.
+unsafe extern "system" fn on_notification(
+    hwnd: HWND,
+    notification: TASKDIALOG_NOTIFICATIONS,
+    wparam: WPARAM,
+    _lparam: LPARAM,
+    data: isize,
+) -> HRESULT {
+    if notification == TDN_BUTTON_CLICKED && wparam.0 == COPY_DIAGNOSTICS as usize {
+        copy_text(hwnd, &*(data as *const String));
+        // Keep the dialog open.
+        return S_FALSE;
     }
+    S_OK
 }
 
 fn next_step(code: &str) -> &'static str {
@@ -72,21 +87,12 @@ fn next_step(code: &str) -> &'static str {
     }
 }
 
-fn diagnostics(error: &LaunchError) -> String {
-    format!(
-        "Apollo Desktop {}\r\nCode: {}\r\nMessage: {}\r\nDetails: {}",
-        env!("CARGO_PKG_VERSION"),
-        error.code(),
-        error.message(),
-        error.details()
-    )
-}
-
-/// Best effort. The dialog still shows the code when the clipboard is busy.
-fn copy_text(text: &str) {
+/// Best effort. The dialog still shows the code when the clipboard is busy. The clipboard needs an
+/// owner window: opened without one, `SetClipboardData` fails after `EmptyClipboard`.
+fn copy_text(owner: HWND, text: &str) {
     let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
+        if OpenClipboard(owner).is_err() {
             return;
         }
         if let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(wide.as_slice())) {

@@ -7,6 +7,7 @@ mod custody;
 mod live;
 mod mutations;
 mod runner;
+mod support;
 mod watch;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -33,9 +34,11 @@ use uuid::Uuid;
 use self::custody::Custody;
 use self::watch::Watches;
 use crate::attach::AttachGeneration;
+use crate::diagnostics::DiagnosticsHandle;
 use crate::error::AttachState;
 use crate::poll::Scheduler;
 use crate::shell::{is_bundled_origin, MAIN_WINDOW};
+use crate::support::RootClass;
 
 pub(crate) use self::live::start as start_live;
 
@@ -62,6 +65,12 @@ pub struct Bridge {
     runner: Option<PathBuf>,
     /// How long Stop runner waits for the confirmed process to exit.
     stop_timeout: Duration,
+    /// The Desktop writer and the shared preference. Set when the window opens on its profile.
+    diagnostics: Option<DiagnosticsHandle>,
+    /// One preference change at a time, so a late result never stands for a newer choice.
+    diagnostics_update: tokio::sync::Mutex<()>,
+    /// How the profile root was chosen, for support copies.
+    root_class: RootClass,
 }
 
 /// What the launch found out. It does not change while the window is open.
@@ -178,7 +187,22 @@ impl Bridge {
             reattach: tokio::sync::Mutex::default(),
             runner: None,
             stop_timeout: runner::STOP_TIMEOUT,
+            diagnostics: None,
+            diagnostics_update: tokio::sync::Mutex::default(),
+            root_class: RootClass::Unavailable,
         }
+    }
+
+    /// The Desktop diagnostics of the profile that the window opens on.
+    pub fn with_diagnostics(mut self, diagnostics: DiagnosticsHandle) -> Self {
+        self.diagnostics = Some(diagnostics);
+        self
+    }
+
+    /// Portable or explicit root, named in support copies instead of the path.
+    pub fn with_root_class(mut self, root_class: RootClass) -> Self {
+        self.root_class = root_class;
+        self
     }
 
     /// The bundle runner that Start spawns.
@@ -217,6 +241,7 @@ impl Bridge {
     /// mutations are never repeated. Picks, intents and watch cursors stay with their profile, so a
     /// different profile starts without any.
     pub fn attach(&self, generation: AttachGeneration) {
+        let generation_g = generation.g;
         let (closed, old_g) = {
             let mut state = self.state();
             let old_g = state.attached.g;
@@ -238,6 +263,9 @@ impl Bridge {
         };
         for closed in closed {
             watch::emit_closed(self, old_g, &closed, "profile_changed");
+        }
+        if let Some(diagnostics) = &self.diagnostics {
+            diagnostics.emit_attach(generation_g);
         }
         self.wake.notify_one();
     }
@@ -721,7 +749,9 @@ pub(crate) fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static 
         live::attach_get,
         live::attach_retry,
         live::surfaces_set,
-        live::diagnostics_copy,
+        support::diagnostics_copy,
+        support::diagnostics_get,
+        support::diagnostics_set,
         runner::runner_stop,
         runner::runner_start,
         watch::watch_open,

@@ -1,6 +1,7 @@
 mod epoch_snapshot;
 #[cfg(windows)]
 mod gate_writer;
+mod inspect;
 mod pref_gate;
 #[cfg(windows)]
 mod pref_win;
@@ -10,6 +11,7 @@ mod test_hooks;
 mod writer;
 
 pub use epoch_snapshot::EpochSnapshot;
+pub use inspect::{create_explicit_pref, inspect_pref, inspect_pref_settled, PrefReading};
 pub use pref_gate::{
     append_gate_check, decode_pref_bytes, pref_path, try_update_pref_once, update_pref_exclusive,
     with_append_gate, with_append_gate_on, ExclusiveUpdateResult, GateOutcome, PrefEpoch,

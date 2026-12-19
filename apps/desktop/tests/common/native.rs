@@ -183,6 +183,15 @@ impl Desktop {
         visible_windows(self.pid())
     }
 
+    /// Press a button of the visible task dialog, as `TDM_CLICK_BUTTON` does for a mouse click.
+    pub fn press_dialog_button(&self, id: usize) {
+        const TDM_CLICK_BUTTON: u32 = 1126;
+        let window = self.wait_for_window();
+        assert_eq!(window.class, DIALOG_CLASS);
+        let posted = unsafe { PostMessageW(window.handle as HWND, TDM_CLICK_BUTTON, id, 0) };
+        assert_ne!(posted, 0, "post TDM_CLICK_BUTTON");
+    }
+
     fn wait_for_window(&self) -> Window {
         let deadline = Instant::now() + CLOSE_TIMEOUT;
         loop {

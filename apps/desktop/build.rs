@@ -27,6 +27,8 @@ const COMMANDS: &[&str] = &[
     "runner_stop",
     "surfaces_set",
     "diagnostics_copy",
+    "diagnostics_get",
+    "diagnostics_set",
     "watch_open",
     "watch_close",
 ];

@@ -416,8 +416,8 @@ async fn main() -> ExitCode {
     };
     match result {
         Ok(code) => code,
-        Err(err) => {
-            eprintln!("{}", redact(&err.to_string()));
+        Err(_) => {
+            support_line("internal_error");
             ExitCode::from(10)
         }
     }
@@ -1069,7 +1069,7 @@ fn exit_code_for_client_error(err: &apollo_client::ClientError) -> ExitCode {
 }
 
 fn map_client_error(err: &apollo_client::ClientError) -> ExitCode {
-    eprintln!("{}: {}", err.code(), redact(&err.message()));
+    support_line(err.code());
     exit_code_for_client_error(err)
 }
 
@@ -1103,24 +1103,57 @@ fn service_error_code(err: &anyhow::Error) -> &'static str {
 }
 
 fn map_service_error(err: &anyhow::Error) -> ExitCode {
-    let text = err.to_string();
-    eprintln!("{}", redact(&text));
-    if text.contains("invalid_request") {
+    let code = service_error_code(err);
+    support_line(code);
+    if code == "invalid_request" {
         ExitCode::from(2)
     } else {
         ExitCode::from(3)
     }
 }
 
-fn redact(message: &str) -> String {
-    message
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c.is_whitespace() {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+/// One stderr line for a support request: the typed code and fixed text. Client, service and OS
+/// error text can name paths, so it stays out (O1.3). Stdout envelopes keep their contract.
+fn support_line(code: &str) {
+    let code = safe_code(code);
+    eprintln!("{code}: {}", support_message(code));
+}
+
+fn safe_code(code: &str) -> &str {
+    let typed = (1..=64).contains(&code.len())
+        && code.as_bytes()[0].is_ascii_lowercase()
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    if typed {
+        code
+    } else {
+        "unrecognized"
+    }
+}
+
+fn support_message(code: &str) -> &'static str {
+    match code {
+        "invalid_request" | "invalid_cursor" => "The request is not valid.",
+        "profile_locked" => "Another Apollo runner already uses this data folder.",
+        code if code.starts_with("profile_") => "The Apollo data folder could not be used.",
+        "service_unavailable" | "discovery_unreadable" | "transport_interrupted" => {
+            "The Apollo runner is not available."
+        }
+        "service_draining" => "The Apollo runner is stopping.",
+        "invalid_credential" | "instance_mismatch" | "invalid_host" | "origin_not_allowed" => {
+            "The Apollo runner did not accept this connection."
+        }
+        "protocol_major_incompatible" | "protocol_minor_unsupported" => {
+            "This apollo.exe and the runner use different protocol versions."
+        }
+        "grant_revoked" => "Access to this project or note has been revoked.",
+        "scope_escape" => "The path is outside the authorized folder.",
+        "not_found" => "Nothing matches this identifier.",
+        "already_terminal" => "The attempt has already finished.",
+        "shutdown_unconfirmed" => "The runner accepted shutdown but has not exited yet.",
+        "shutdown_failed" => "The runner exited with an error after shutdown.",
+        "internal_error" => "Apollo reported an internal error.",
+        _ => "See the error code.",
+    }
 }

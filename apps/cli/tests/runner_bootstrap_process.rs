@@ -76,7 +76,10 @@ fn matrix_1_concurrent_first_start_two_cli_processes() {
                     .read_to_string(&mut stderr)
                     .unwrap();
                 assert_eq!(status.code(), Some(3), "serve stderr: {stderr}");
-                assert_eq!(stderr.trim(), "profile_locked");
+                assert_eq!(
+                    stderr.trim(),
+                    "profile_locked: Another Apollo runner already uses this data folder."
+                );
                 break 'poll index;
             }
         }

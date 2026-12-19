@@ -197,7 +197,7 @@ fn settings_preferences(dir: &Path) {
             assert_eq!(current, "page");
             assert_eq!(
                 ui.values(".listpane [data-k]", "k"),
-                ["set-general", "set-runner"]
+                ["set-general", "set-runner", "set-about"]
             );
             assert!(ui.eval("!!document.querySelector('[data-prefs=\"saved\"]')") == true);
 

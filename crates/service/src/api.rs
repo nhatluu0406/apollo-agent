@@ -291,8 +291,11 @@ async fn shutdown_service(
             .shutdown_counter_file
             .clone()
             .unwrap_or_else(|| ctx.data_root.join("runtime").join("shutdown_counter.txt"));
-        if let Err(err) = std::fs::write(&path, n.to_string()) {
-            tracing::warn!(error = %err, path = %path.display(), "shutdown counter write failed");
+        if std::fs::write(&path, n.to_string()).is_err() {
+            tracing::warn!(
+                code = "fixture_counter_write_failed",
+                "shutdown counter write failed"
+            );
         }
     }
 

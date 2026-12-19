@@ -15,6 +15,10 @@ export function errorText(error, vars = {}) {
       return t("error.pick_expired");
     case "grant_revoked":
       return t("error.grant_revoked");
+    case "diagnostics_pref_busy":
+    case "diagnostics_pref_unavailable":
+    case "diagnostics_pref_unconfirmed":
+      return t(`error.${error.code}`);
     default:
       break;
   }

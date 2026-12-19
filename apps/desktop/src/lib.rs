@@ -7,6 +7,7 @@ pub mod launch;
 pub mod paths;
 pub mod poll;
 pub mod spawn;
+pub mod support;
 
 #[cfg(windows)]
 pub mod bridge;

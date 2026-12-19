@@ -21,7 +21,8 @@ struct Cli {
 #[cfg(windows)]
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli.data_dir) {
+    let root = apollo_desktop::support::RootClass::for_launch(cli.data_dir.is_some());
+    match run(cli.data_dir, root) {
         Ok(code) => ExitCode::from(code as u8),
         Err(error) => {
             report(&serde_json::json!({
@@ -31,7 +32,7 @@ fn main() -> ExitCode {
                     "details": error.details(),
                 }
             }));
-            dialog::show(&error);
+            dialog::show(&error, root);
             ExitCode::from(apollo_desktop::exit_code_for_error(error.code()) as u8)
         }
     }
@@ -46,7 +47,10 @@ fn main() -> ExitCode {
 
 /// L1–L7. The event loop stays on the main thread, outside the async runtime.
 #[cfg(windows)]
-fn run(data_dir: Option<PathBuf>) -> Result<i32, apollo_desktop::LaunchError> {
+fn run(
+    data_dir: Option<PathBuf>,
+    root: apollo_desktop::support::RootClass,
+) -> Result<i32, apollo_desktop::LaunchError> {
     use apollo_desktop::{
         launch, shell, webview2, Bridge, DesktopProfile, LaunchError, LaunchOptions,
     };
@@ -77,7 +81,8 @@ fn run(data_dir: Option<PathBuf>) -> Result<i32, apollo_desktop::LaunchError> {
             launched.warnings.clone(),
             Some(version.clone()),
         )
-        .with_runner(launched.bundle.runner.clone());
+        .with_runner(launched.bundle.runner.clone())
+        .with_root_class(root);
     let (app, user_data_folder) = shell::open(shell::context(), &profile, bridge)?;
     let _ = launched.detach_runner();
     report(&serde_json::json!({

@@ -34,6 +34,8 @@
     "allow-runner-stop",
     "allow-surfaces-set",
     "allow-diagnostics-copy",
+    "allow-diagnostics-get",
+    "allow-diagnostics-set",
     "allow-watch-open",
     "allow-watch-close",
     "core:event:allow-listen",

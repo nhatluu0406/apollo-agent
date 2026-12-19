@@ -46,6 +46,11 @@ harness = false
 name = "native_settings"
 harness = false
 
+# O1.3 local diagnostics: the Settings switch, support copies and canary sweeps. No foreground input.
+[[test]]
+name = "native_diagnostics"
+harness = false
+
 # J1 submission through the production UI with a real runner.
 [[test]]
 name = "native_goal"

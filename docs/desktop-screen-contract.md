@@ -242,7 +242,7 @@ Desktop observes revocation on a new read, including route entry, window focus, 
 | `general` | Language (EN, VI), theme (System, Light, Dark), local date and time preview | Renderer preference |
 | `runner` | Attached or detached, profile root, runner version, protocol range and selected version, schema version, started time, draining, Start, Reconnect, Stop runner | Status, capabilities, bridge. Stop runner is [G8](#gap-register) |
 | `projects` | Projects and sources with grant state, read-only scope, Add folder or note, Revoke | Project and source lists, `POST .../revoke` |
-| `about` | Desktop version, copy diagnostics | Bridge |
+| `about` | Desktop version, local diagnostics switch (On, Off, Unavailable, Busy with a reason), Desktop and runner writer conditions, observed log file count, size and last write, copy diagnostics with the copied summary shown | Bridge (`diagnostics_get`, `diagnostics_set`, `diagnostics_copy`) |
 
 Desktop Core uses the shared responsive layout and control sizing. A user-selectable density preference is follow-on work.
 
