@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a and O1.0–O1.2a are accepted. **D1.2b.1 Retry snapshot parity is next with Cursor Composer and Grok 4.7.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a and O1.0–O1.2a are accepted. **Claude Code Sonnet leads the remaining Desktop work, starting with D1.2b.1 Retry snapshot parity.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -130,14 +130,15 @@ Use Cursor Composer with Cursor Grok 4.7 for bounded implementation against an a
 | O1.1, O1.2a.2, O1.3 | Medium to high. Repeatable Windows sessions, bounded logging and local support | Cursor Composer with Grok 4.7 implements and verifies against the accepted design. Send unresolved compatibility or redaction choices to Opus |
 | D1.2a.2a | High leverage. Shared visual system, navigation and first-run experience | Claude Code Opus leads the production shell and J0. Codex accepts the WebView2 journey and visual baseline against the Claude design reference |
 | D1.2a.2b–D1.2a.3, D1.2b.2–D1.2b.3, D1.2c.2 | Medium to high. Native journeys over the accepted visual and bridge contracts | Claude Code Sonnet leads. Use a focused Agy review where it adds independent evidence, with Codex or Grok 4.7 as fallback. Send changes to authority, intent custody or containment to Opus |
-| D1.2b.1, D1.2c.3 | Medium. Bounded protocol parity and portable development smoke | Cursor Composer with exact-SHA Grok 4.7 review |
+| D1.2b.1, D1.2c.3 | Medium. Bounded protocol parity and portable development smoke | Claude Code Sonnet leads. Codex reviews the protocol projection and staged evidence |
 | D1.2c.1 | High. Untrusted Markdown and exact, revocable content | Claude Code Opus owns the result renderer and its scope boundary. Codex checks the native evidence |
 | X1.5b, C5.6b, W1.3, S1.4 | Medium to high. Native UX over qualified contracts | Claude Code Sonnet leads. Opus reviews new authority or credential boundaries. Require WebView2 evidence |
 | X1.2 live, X1.3a–X1.3c, X1.4a–X1.4c | Very high. Per-CLI controls, account identity and whole-tree Stop and recovery | Cursor Grok 4.7 inventories capabilities and failure cases. Claude Code Opus owns unresolved adapter boundaries. Cursor Composer with Grok 4.7 takes bounded wiring and offline fixtures. Live verification requires the relevant account and approval |
 | C5.4–C5.5, C5.6a, X1.5a | Medium to high. Provider semantics, spend and credential custody | Claude Code Opus takes new authentication, authority or accounting boundaries. Cursor Composer with Grok 4.7 qualifies service and CLI behavior against accepted boundaries |
 | M1.1, F1.2, W1.1–W1.2, S1.1–S1.2 | High to very high. Delegation, file writes, historical evidence and unattended execution | Claude Code Opus takes shared invariants and unresolved failure paths. Cursor Composer with Grok 4.7 implements bounded slices after review |
-| D1.3a.1, D1.3b, S1.3, R1.1a–R1.1b | Medium execution, high release impact. Reproducible native and portable verification | Cursor Composer with Grok 4.7 runs the Windows matrix. Opus reviews cross-journey visual consistency at D1.3b. Sonnet owns scoped UX fixes |
-| D1.3a.2 | High. Release-binary IPC and WebView2 network isolation | Cursor Composer with Grok 4.7 runs the bounded V11 verification. Claude Code Opus owns any required containment remediation |
+| D1.3a.1, D1.3b | Medium execution, high release impact. Native journey quality | Claude Code Sonnet runs the Windows matrix and owns scoped UX fixes. Opus reviews cross-journey visual consistency at D1.3b |
+| S1.3, R1.1a–R1.1b | Medium execution, high release impact. Reproducible native and portable verification | Cursor Composer with Grok 4.7 runs the Windows matrix |
+| D1.3a.2 | High. Release-binary IPC and WebView2 network isolation | Claude Code Opus leads bounded V11 verification and any required containment remediation |
 | R1.0a, R1.0b, R1.2 | High. Backup, restore, rollback and release sign-off | Claude Code Opus owns backup and recovery. Cursor Composer with Grok 4.7 handles packaging. Codex verifies the exact hosted gate and records owner approval |
 
 For a Claude Code Sonnet candidate, the brief may assign Agy Gemini one focused independent verification pass on the exact final SHA. Use the review script and preserve enough Agy quota for X1.3 live qualification. If Agy or its verification environment is unavailable, Codex assigns Grok 4.7 or reviews the relevant evidence directly. Use Claude Code in short scoped sessions. Keep credential values out of briefs and reports. Assess Windows, WebView2 and live-provider evidence in an environment with the relevant access.
