@@ -1,0 +1,650 @@
+//! History and the command palette (J4, J6): paged rows with the identity, checks and report digest
+//! that `apollo run list` reads, state filters, accent-insensitive search over the loaded pages,
+//! keyboard links, revocation with reads in flight, profile replacement and a runner restart.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use apollo_client::connect::ApiClient;
+use apollo_core::wire::Submit;
+use apollo_desktop::{shell, Bridge};
+use apollo_service::bootstrap::start_service_with_metrics;
+use serde_json::{json, Value};
+use tauri::Emitter;
+use uuid::Uuid;
+
+use crate::decisions::{go, wait_state};
+use crate::page::{attach, with_bridge, Page, Scenario};
+use crate::scenarios::{on_home, ready, stage, wrap_bridge, Sent, Stage};
+use crate::ui::{english, Ui};
+
+pub const ALL: &[Scenario] = &[
+    (
+        "history_pages_filters_search_and_links_match_the_cli",
+        pages,
+    ),
+    (
+        "history_revocation_evicts_labels_and_reads_in_flight",
+        revoked,
+    ),
+    ("history_profile_replacement_drops_rows_and_reads", profile),
+    ("history_reopens_after_runner_restart", restart),
+    ("palette_offers_only_what_can_run", palette),
+];
+
+const QUIET: Duration = Duration::from_millis(1200);
+const PAGE: usize = 20;
+const VIETNAMESE: &str = "So s\u{e1}nh th\u{1edd}i h\u{1ea1}n l\u{1b0}u tr\u{1eef}";
+const ROWS: &str = "[data-history-row]";
+
+fn submit(sent: &Sent, client: &ApiClient, goal: &str, sources: &[&str]) -> String {
+    let body = Submit {
+        project_id: "policies".into(),
+        goal: goal.into(),
+        source_ids: sources.iter().map(|id| id.to_string()).collect(),
+    };
+    let key = format!("test:{}", Uuid::new_v4());
+    let admitted = sent.handle.block_on(client.submit_task(&key, &body));
+    admitted.unwrap().data.run_id.to_string()
+}
+
+/// One page of `apollo run list` with these arguments.
+fn listed(sent: &Sent, client: &ApiClient, query: &str) -> Value {
+    let page = sent.handle.block_on(client.list_run_summaries(query));
+    serde_json::to_value(page.unwrap().data).unwrap()
+}
+
+fn ids(page: &Value) -> Vec<String> {
+    let items = page["items"].as_array().unwrap();
+    items
+        .iter()
+        .map(|run| run["run_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The runner orders attempts by the second they last changed: what follows is strictly newer.
+fn next_second() {
+    std::thread::sleep(Duration::from_millis(1100));
+}
+
+/// Wait until no attempt is queued, running or verifying.
+fn settle(sent: &Sent, client: &ApiClient) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !ids(&listed(sent, client, "state=queued,running,verifying")).is_empty() {
+        assert!(Instant::now() < deadline, "attempts did not settle");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn rows(ui: &Ui) -> Vec<String> {
+    ui.values(ROWS, "historyRow")
+}
+
+fn wait_rows(ui: &Ui, count: usize) {
+    ui.wait(&format!(
+        "document.querySelectorAll('{ROWS}').length === {count}"
+    ));
+}
+
+/// Open History from the sidebar and wait for the first page.
+fn open_history(ui: &Ui, count: usize) {
+    ui.click("nav-history");
+    wait_rows(ui, count);
+}
+
+/// Type into a field, as the owner does.
+fn type_into(ui: &Ui, key: &str, text: &str) {
+    ui.eval(&format!(
+        "(() => {{ const f = document.querySelector('[data-k=\"{key}\"]'); f.focus();
+           f.value = {}; f.dispatchEvent(new Event('input')); }})()",
+        json!(text)
+    ));
+}
+
+fn press(ui: &Ui, key: &str, ctrl: bool) {
+    ui.eval(&format!(
+        "void document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
+           {{ key: {}, ctrlKey: {ctrl}, bubbles: true, cancelable: true }}))",
+        json!(key)
+    ));
+}
+
+fn body_text(ui: &Ui) -> String {
+    ui.text("document.body.textContent")
+}
+
+fn row_text(ui: &Ui, run: &str) -> String {
+    ui.text(&format!(
+        "document.querySelector('[data-history-row=\"{run}\"]').textContent"
+    ))
+}
+
+fn commands(ui: &Ui) -> Vec<String> {
+    ui.values("[data-command]", "command")
+}
+
+fn open_palette(ui: &Ui) {
+    press(ui, "k", true);
+    ui.wait_focus("palette-field");
+}
+
+fn pages(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        // The oldest attempt, which only the second page holds.
+        let old = submit(sent, client, VIETNAMESE, &["new", "old"]);
+        settle(sent, client);
+        next_second();
+        for n in 1..=22 {
+            submit(sent, client, &format!("Goal {n}"), &["new", "old"]);
+        }
+        let waiting = submit(sent, client, "Waits for a note", &["old"]);
+        let stopped = submit(sent, client, "Stopped by the owner", &["new"]);
+        sent.handle
+            .block_on(client.stop_run(Uuid::parse_str(&stopped).unwrap()))
+            .unwrap();
+        settle(sent, client);
+
+        let first = listed(sent, client, "limit=20");
+        let second = listed(
+            sent,
+            client,
+            &format!("limit=20&cursor={}", first["next_cursor"].as_str().unwrap()),
+        );
+        open_history(&ui, PAGE);
+        ui.wait_focus("page-title");
+        assert_eq!(rows(&ui), ids(&first));
+        assert_eq!(
+            ui.text(
+                "document.querySelector('[data-k=\"nav-history\"]').getAttribute('aria-current')"
+            ),
+            "page"
+        );
+
+        // The scope is named while older attempts are not loaded, and the search stays within it.
+        ui.wait("document.querySelector('[data-search-scope]')");
+        type_into(&ui, "history-search", "luu tru");
+        ui.wait("document.querySelector('[data-empty=\"search\"]')");
+        assert_eq!(ui.text("location.hash"), "#/history?q=luu+tru");
+        ui.wait_focus("history-search");
+        type_into(&ui, "history-search", "");
+        wait_rows(&ui, PAGE);
+
+        ui.click("history-more");
+        wait_rows(&ui, 25);
+        let all = [ids(&first), ids(&second)].concat();
+        assert_eq!(rows(&ui), all);
+        ui.wait("!document.querySelector('[data-search-scope], [data-k=\"history-more\"]')");
+        // The button left with the last page: focus is on the first row that it added.
+        ui.wait_focus(&format!("history-{}", ids(&second)[0]));
+        for query in ["luu tru", "L\u{1af}U TR\u{1eee}", "thoi han"] {
+            type_into(&ui, "history-search", query);
+            wait_rows(&ui, 1);
+            assert_eq!(rows(&ui), std::slice::from_ref(&old));
+        }
+        type_into(&ui, "history-search", "tai lieu");
+        wait_rows(&ui, 25);
+        type_into(&ui, "history-search", "");
+
+        // Checks, reasons and report digests are those of the CLI.
+        for item in [&first, &second]
+            .iter()
+            .flat_map(|page| page["items"].as_array().unwrap())
+        {
+            let run = item["run_id"].as_str().unwrap();
+            let shown = ui.eval(&format!(
+                "(() => {{ const r = document.querySelector('[data-history-row=\"{run}\"]');
+                   return [r.querySelector('[data-run-state]').dataset.runState,
+                     r.querySelector('[data-checks]')?.dataset.checks ?? null,
+                     r.querySelector('[data-reason]')?.dataset.reason ?? null,
+                     r.querySelector('[data-report-sha256]')?.dataset.reportSha256 ?? null,
+                     r.querySelector('[data-goal]').textContent]; }})()"
+            ));
+            let checks = item["checks"].as_array().unwrap();
+            let passed = checks.iter().filter(|c| c["status"] == "passed").count();
+            let checks = (!checks.is_empty()).then(|| format!("{passed}/{}", checks.len()));
+            assert_eq!(
+                shown,
+                json!([
+                    item["state"],
+                    checks,
+                    item["outcome_reason"],
+                    item["report"]["sha256"],
+                    item["goal"]
+                ]),
+                "{run}"
+            );
+        }
+
+        // Each filter shows what the CLI lists for those states.
+        for (group, states, count) in [
+            ("active", "queued,running,verifying", 0),
+            ("needs_you", "waiting_for_input", 1),
+            ("not_completed", "failed,cancelled,interrupted", 1),
+            ("succeeded", "succeeded", PAGE),
+        ] {
+            ui.click(&format!("history-filter-{group}"));
+            ui.wait(&format!("location.hash === '#/history?state={group}'"));
+            if count == 0 {
+                ui.wait("document.querySelector('[data-empty=\"filter\"]')");
+            }
+            wait_rows(&ui, count);
+            ui.wait_focus(&format!("history-filter-{group}"));
+            let query = format!("state={states}&limit=20");
+            assert_eq!(rows(&ui), ids(&listed(sent, client, &query)), "{group}");
+        }
+        assert!(row_text(&ui, &ids(&first)[2]).contains("5 of 5 checks passed"));
+        ui.click("history-filter-needs_you");
+        wait_rows(&ui, 1);
+        assert_eq!(rows(&ui), std::slice::from_ref(&waiting));
+        ui.click("history-filter-all");
+        wait_rows(&ui, PAGE);
+        ui.click("history-more");
+        wait_rows(&ui, 25);
+
+        // Keyboard: the row is a link to the exact attempt, and Back returns focus to it.
+        for key in [format!("history-{old}"), format!("history-report-{old}")] {
+            ui.click(&key);
+            ui.wait("location.hash.startsWith('#/runs/') && document.querySelector('[data-run-id], [data-content-state=\"ready\"]')");
+            assert!(ui.text("location.hash").contains(&old));
+            ui.eval("history.back()");
+            ui.wait("location.hash === '#/history'");
+            ui.wait_focus(&key);
+            // The focused row is scrolled into view, and every loaded page is still there.
+            assert_eq!(
+                ui.eval(
+                    "(() => { const r = document.activeElement.getBoundingClientRect();
+                   return r.top >= 0 && r.bottom <= window.innerHeight; })()"
+                ),
+                true
+            );
+            wait_rows(&ui, 25);
+        }
+        // A reload reads the filter and the search from the address.
+        go(&ui, "#/history?state=needs_you&q=note");
+        wait_rows(&ui, 1);
+        page.reload();
+        wait_rows(&ui, 1);
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"history-search\"]').value"),
+            "note"
+        );
+
+        go(&ui, "#/history");
+        for theme in ["dark", "light"] {
+            while ui.text("document.documentElement.dataset.theme") != theme {
+                ui.click("pref-theme");
+            }
+            for width in [720.0, 1024.0, 1180.0, 1280.0] {
+                ui.fits(width);
+            }
+        }
+        ui.click("pref-lang");
+        ui.wait("document.documentElement.lang === 'vi'");
+        ui.wait("document.querySelector('[data-search-scope]')");
+        let text = body_text(&ui);
+        assert!(text.contains("L\u{1ecb}ch s\u{1eed}"), "{text}");
+        assert!(
+            text.contains("\u{110}\u{1ea1}t 5/5 ki\u{1ec3}m tra"),
+            "{text}"
+        );
+        assert!(text.contains("T\u{1ea3}i th\u{ea}m"), "{text}");
+        ui.fits(720.0);
+        open_palette(&ui);
+        ui.fits(720.0);
+        press(&ui, "Escape", false);
+        english(&ui);
+        let keys = ui.0.settle(
+            "import('./js/i18n.js').then((m) => { const k = m.catalogKeys();
+               return JSON.stringify(k.en.sort()) === JSON.stringify(k.vi.sort()); })",
+        );
+        assert_eq!(keys, json!({ "ok": true }));
+    });
+}
+
+/// Hold the first answer of the next summaries read in `window.__release`.
+fn hold_next_read(page: &Page) {
+    wrap_bridge(
+        page,
+        "runSummariesQuery",
+        "real(...args).then((read) => window.__held ? read : new Promise((resolve) => {
+           window.__held = 1; window.__release = () => resolve(read); }))",
+    );
+}
+
+fn revoked(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        // Only the oldest attempt reads the note `old`, and it is on the second page.
+        let both = submit(sent, client, "Secret comparison", &["new", "old"]);
+        settle(sent, client);
+        next_second();
+        for n in 1..=PAGE {
+            submit(sent, client, &format!("Kept goal {n}"), &["new"]);
+        }
+        settle(sent, client);
+        open_history(&ui, PAGE);
+        ui.click("history-more");
+        wait_rows(&ui, PAGE + 1);
+        assert!(row_text(&ui, &both).contains("Secret comparison"));
+
+        // The runner answered a read before the revocation, and the answer arrives after it.
+        hold_next_read(page);
+        ui.click("history-refresh");
+        ui.wait("window.__release");
+        sent.handle
+            .block_on(client.revoke_source("policies", "old"))
+            .unwrap();
+        // The first page shows nothing of it: the grants do.
+        ui.eval("window.dispatchEvent(new Event('focus'))");
+        ui.wait(&format!(
+            "document.querySelector('[data-history-row=\"{both}\"]').textContent.includes('Goal hidden')"
+        ));
+        ui.eval("window.__release()");
+        std::thread::sleep(QUIET);
+        wait_rows(&ui, PAGE + 1);
+        let text = body_text(&ui);
+        assert!(!text.contains("Secret comparison"), "{text}");
+        assert!(text.contains("Kept goal 1"), "{text}");
+
+        // What stays is the attempt's authorized record, as the CLI reads it.
+        let first = listed(sent, client, "limit=20");
+        let rest = listed(
+            sent,
+            client,
+            &format!("limit=20&cursor={}", first["next_cursor"].as_str().unwrap()),
+        );
+        let record = &rest["items"][0];
+        assert_eq!(record["run_id"], both.as_str());
+        for field in ["goal", "project_id", "submitted_source_ids"] {
+            assert_eq!(record[field], Value::Null, "{field}");
+        }
+        let row = row_text(&ui, &both);
+        for kept in ["Attempt 1", "Succeeded", "5 of 5 checks passed", "Report"] {
+            assert!(row.contains(kept), "{row}");
+        }
+        assert!(!row.contains("T\u{e0}i li\u{1ec7}u"), "{row}");
+        // Neither History nor the palette finds it by its old label.
+        type_into(&ui, "history-search", "Secret");
+        ui.wait("document.querySelector('[data-empty=\"search\"]')");
+        type_into(&ui, "history-search", "");
+        open_palette(&ui);
+        type_into(&ui, "palette-field", "Secret");
+        ui.wait("!document.querySelector('[data-command]')");
+        press(&ui, "Escape", false);
+
+        // Its report shows the metadata card.
+        ui.click(&format!("history-report-{both}"));
+        ui.wait("document.querySelector('[data-content-state=\"denied\"]')");
+        assert!(!body_text(&ui).contains("Secret comparison"));
+
+        // Home names no revoked goal either.
+        go(&ui, "#/home");
+        ui.wait("document.querySelector('[data-section=\"recent\"] [data-run]')");
+        assert!(!body_text(&ui).contains("Secret comparison"));
+
+        // With the palette open on a loaded label, the next read takes it away.
+        go(&ui, "#/history");
+        wait_rows(&ui, PAGE + 1);
+        open_palette(&ui);
+        type_into(&ui, "palette-field", "Kept goal");
+        ui.wait("document.querySelector('[data-command^=\"run-\"]')");
+        sent.handle
+            .block_on(client.revoke_source("policies", "new"))
+            .unwrap();
+        // A revocation that happened elsewhere is seen when the palette opens again.
+        press(&ui, "Escape", false);
+        open_palette(&ui);
+        type_into(&ui, "palette-field", "Kept goal");
+        ui.wait("!document.querySelector('[data-command^=\"run-\"]')");
+        press(&ui, "Escape", false);
+        ui.wait("!document.body.textContent.includes('Kept goal')");
+        wait_rows(&ui, PAGE + 1);
+    });
+}
+
+fn profile(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        for n in 1..=PAGE + 2 {
+            submit(sent, client, &format!("Goal {n}"), &["new", "old"]);
+        }
+        settle(sent, client);
+        open_history(&ui, PAGE);
+        // A later page is in flight when another profile takes over.
+        hold_next_read(page);
+        ui.click("history-more");
+        ui.wait("window.__release");
+        open_palette(&ui);
+        type_into(&ui, "palette-field", "Goal");
+        ui.wait("document.querySelector('[data-command^=\"run-\"]')");
+
+        // Reads of the new profile do not answer yet, so only kept rows could show.
+        wrap_bridge(page, "runSummariesQuery", "new Promise(() => {})");
+        let mut view = page.ok("attach_get", json!({}));
+        view["profile_id"] = json!(Uuid::new_v4());
+        page.app().emit("apollo://attach", view).unwrap();
+        ui.wait("!document.querySelector('[data-state=\"palette\"]')");
+        wait_rows(&ui, 0);
+        ui.eval("window.__release()");
+        std::thread::sleep(QUIET);
+        wait_rows(&ui, 0);
+        assert!(!body_text(&ui).contains("Goal 1"));
+        open_palette(&ui);
+        type_into(&ui, "palette-field", "Goal");
+        std::thread::sleep(QUIET);
+        assert!(!commands(&ui).iter().any(|id| id.starts_with("run-")));
+    });
+}
+
+fn restart(dir: &Path) {
+    let stage: Stage = stage(dir);
+    let sent = stage.sent();
+    let restart = stage.restart_metrics();
+    let root: PathBuf = stage.root.clone();
+    let runtime = stage.runtime;
+    let client = stage.client;
+    let generation = runtime.block_on(attach(&root));
+    let runner = Arc::new(Mutex::new(Some(stage.service)));
+    let held = runner.clone();
+    with_bridge(
+        &root.clone(),
+        shell::context(),
+        Bridge::new(generation),
+        move |page: Page| {
+            let ui = Ui(&page);
+            ready(&ui);
+            english(&ui);
+            for n in 1..=PAGE + 1 {
+                submit(&sent, &client, &format!("Goal {n}"), &["new", "old"]);
+            }
+            settle(&sent, &client);
+            // One attempt is still waiting when the runner stops.
+            let waiting = submit(&sent, &client, "Waits through the restart", &["old"]);
+            let before = listed(&sent, &client, "limit=100");
+            open_history(&ui, PAGE);
+            ui.click("history-more");
+            wait_rows(&ui, PAGE + 2);
+            assert_eq!(rows(&ui), ids(&before));
+
+            let service = held.lock().unwrap().take().unwrap();
+            sent.handle.block_on(service.shutdown()).unwrap();
+            ui.wait("document.querySelector('[data-connection=\"disconnected\"]')");
+            assert_eq!(rows(&ui), ids(&before));
+            assert_eq!(
+                ui.eval("document.querySelector('[data-k=\"history-refresh\"]').getAttribute('aria-disabled')"),
+                "true"
+            );
+
+            let service = sent
+                .handle
+                .block_on(start_service_with_metrics(&root, restart))
+                .unwrap();
+            *held.lock().unwrap() = Some(service);
+            ui.wait("!document.querySelector('[data-connection], [data-banner]')");
+            let fresh = sent.handle.block_on(attach(&root)).client;
+            let after = listed(&sent, &fresh, "limit=100");
+            wait_rows(&ui, PAGE + 2);
+            ui.wait(&format!(
+                "document.querySelector('[data-history-row=\"{waiting}\"] [data-run-state=\"waiting_for_input\"]')"
+            ));
+            let mut shown = rows(&ui);
+            let mut known = ids(&after);
+            shown.sort();
+            known.sort();
+            assert_eq!(shown, known);
+            // The same attempts, digests and checks as before the stop.
+            for old in before["items"].as_array().unwrap() {
+                let new = after["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|run| run["run_id"] == old["run_id"])
+                    .unwrap();
+                for field in ["task_id", "attempt_number", "report", "checks"] {
+                    assert_eq!(new[field], old[field], "{field}");
+                }
+            }
+            page.reload();
+            wait_rows(&ui, PAGE);
+            assert_eq!(rows(&ui), ids(&listed(&sent, &fresh, "limit=20")));
+        },
+    );
+    let service = runner.lock().unwrap().take().unwrap();
+    runtime.block_on(service.shutdown()).unwrap();
+}
+
+fn palette(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        // Away from an attempt there is nothing to stop, retry or copy.
+        ui.eval("document.querySelector('[data-k=\"goal\"]').focus()");
+        open_palette(&ui);
+        let offered = commands(&ui);
+        for present in [
+            "go-home",
+            "go-chat",
+            "go-inbox",
+            "go-history",
+            "go-settings",
+            "new-goal",
+        ] {
+            assert!(offered.contains(&present.to_string()), "{offered:?}");
+        }
+        for absent in ["stop", "retry", "copy-link", "go-agents", "go-usage"] {
+            assert!(!offered.contains(&absent.to_string()), "{offered:?}");
+        }
+        // The current language and theme are not offered.
+        assert!(
+            offered.contains(&"lang-vi".to_string()) && !offered.contains(&"lang-en".to_string())
+        );
+        assert_eq!(
+            offered.iter().filter(|id| id.starts_with("theme-")).count(),
+            2
+        );
+        press(&ui, "Escape", false);
+        ui.wait("!document.querySelector('[data-state=\"palette\"]')");
+        ui.wait_focus("goal");
+        // Ctrl+K also closes it, and the top bar button is an opener too.
+        open_palette(&ui);
+        press(&ui, "k", true);
+        ui.wait_focus("goal");
+        ui.click("palette-open");
+        ui.wait_focus("palette-field");
+        press(&ui, "Tab", false);
+        ui.wait_focus("palette-field");
+        press(&ui, "Escape", false);
+        ui.wait_focus("palette-open");
+
+        // Arrows move the selection that the field announces, and wrap.
+        open_palette(&ui);
+        let selected = "document.querySelector('[data-k=\"palette-field\"]').getAttribute('aria-activedescendant')";
+        assert_eq!(ui.text(selected), "pal-go-home");
+        press(&ui, "ArrowDown", false);
+        assert_eq!(ui.text(selected), "pal-go-chat");
+        press(&ui, "ArrowUp", false);
+        press(&ui, "ArrowUp", false);
+        assert_eq!(
+            ui.text(selected),
+            format!("pal-{}", offered.last().unwrap())
+        );
+        type_into(&ui, "palette-field", "no such command");
+        ui.wait("!document.querySelector('[data-command]')");
+        assert!(body_text(&ui).contains("No matching command."));
+        type_into(&ui, "palette-field", "history");
+        press(&ui, "Enter", false);
+        ui.wait("location.hash === '#/history'");
+        ui.wait_focus("page-title");
+
+        open_palette(&ui);
+        type_into(&ui, "palette-field", "new goal");
+        press(&ui, "Enter", false);
+        ui.wait("location.hash === '#/chat'");
+        ui.wait_focus("goal");
+
+        // A waiting attempt can be stopped, not retried.
+        let run = submit(sent, client, "Stop me from the palette", &["old"]);
+        go(&ui, &format!("#/chat/{run}"));
+        wait_state(&ui, "waiting_for_input");
+        open_palette(&ui);
+        ui.wait("document.querySelector('[data-command=\"stop\"]')");
+        assert!(!commands(&ui).contains(&"retry".to_string()));
+        ui.eval("window.__copied = null; navigator.clipboard.writeText = (t) => { window.__copied = t; return Promise.resolve(); }");
+        type_into(&ui, "palette-field", "copy link");
+        press(&ui, "Enter", false);
+        ui.wait(&format!("window.__copied === '#/runs/{run}'"));
+        open_palette(&ui);
+        type_into(&ui, "palette-field", "stop current");
+        press(&ui, "Enter", false);
+        wait_state(&ui, "cancelled");
+        ui.wait_focus("state-chip");
+        assert_eq!(sent.stops(), 1);
+
+        // Stopped: retry replaces stop, and asks before it sends.
+        ui.wait("document.querySelector('[data-k=\"retry\"]:not([disabled])')");
+        open_palette(&ui);
+        ui.wait("document.querySelector('[data-command=\"retry\"]')");
+        assert!(!commands(&ui).contains(&"stop".to_string()));
+        type_into(&ui, "palette-field", "retry last");
+        press(&ui, "Enter", false);
+        ui.wait("document.querySelector('[data-k=\"dialog-cancel\"]')");
+        // The palette does not open over a dialog.
+        press(&ui, "k", true);
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-state=\"palette\"]')"),
+            false
+        );
+        ui.click("dialog-cancel");
+        assert_eq!(sent.retries(), 0);
+
+        // From the run details, the retry opens on the attempt itself.
+        go(&ui, &format!("#/runs/{run}"));
+        ui.wait("document.querySelector('[data-run-details]')");
+        open_palette(&ui);
+        type_into(&ui, "palette-field", "retry last");
+        ui.wait("document.querySelector('[data-command=\"retry\"]')");
+        press(&ui, "Enter", false);
+        ui.wait("document.querySelector('[data-k=\"dialog-retry\"]')");
+        ui.click("dialog-retry");
+        ui.wait(&format!(
+            "location.hash.startsWith('#/chat/') && location.hash !== '#/chat/{run}'"
+        ));
+        assert_eq!(sent.retries(), 1);
+
+        // Language and theme.
+        open_palette(&ui);
+        type_into(&ui, "palette-field", "dark theme");
+        press(&ui, "Enter", false);
+        ui.wait("document.documentElement.dataset.theme === 'dark'");
+        open_palette(&ui);
+        type_into(&ui, "palette-field", "switch language");
+        press(&ui, "Enter", false);
+        ui.wait("document.documentElement.lang === 'vi'");
+        open_palette(&ui);
+        type_into(&ui, "palette-field", "lich su");
+        ui.wait("document.querySelector('[data-command=\"go-history\"]')");
+        press(&ui, "Escape", false);
+        english(&ui);
+    });
+}

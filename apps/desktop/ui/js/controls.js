@@ -45,7 +45,7 @@ export function stoppable(run) {
 }
 
 /** `done` is where focus goes once the runner has the request. */
-async function stop(runId, key, done) {
+export async function stop(runId, key, done) {
   const own = entry(stops, runId);
   if (own.busy || !attached()) return;
   const of = epoch;
@@ -106,6 +106,12 @@ function blocked(run, latest) {
   return null;
 }
 
+/** Whether the owner can retry this attempt now, as the Retry control of its view would. */
+export function retryOffered(run, latest) {
+  const own = retries.get(run.run_id);
+  return Boolean(RETRYABLE.includes(run.state) && latest && !blocked(run, latest) && !openRetry(run.run_id) && store.retryIntents !== null && !own?.busy && !own?.sending && attached());
+}
+
 /** Open the attempt that the runner admitted, once, and drop the receipt. */
 async function consume(intentId, previous, admission) {
   taken.add(intentId);
@@ -157,7 +163,7 @@ async function send(intentId, runId) {
  * The owner's Retry: check the current authority, state the effect, then send one intent for the
  * exact attempt on screen.
  */
-async function retry(runId) {
+export async function retry(runId) {
   const own = entry(retries, runId);
   if (own.busy || own.sending || !attached() || openRetry(runId)) return;
   own.busy = true;

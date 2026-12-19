@@ -4,7 +4,7 @@
 
 import { bridge, BridgeError } from "./bridge.js";
 import { rerender } from "./render.js";
-import { attached, store } from "./state.js";
+import { attached, revocationObserved, seeSummaries, store } from "./state.js";
 
 const TERMINAL = ["succeeded", "failed", "cancelled", "interrupted"];
 /** States from which the runner accepts an explicit retry. */
@@ -52,12 +52,14 @@ async function read(target, asked = false) {
     try {
       target.run = (await bridge.runSummaryGet(target.runId)).data;
       target.error = null;
+      seeSummaries([target.run]);
       if (RETRYABLE.includes(target.run.state)) target.latest = await latestAttempt(target.run.task_id);
       if (target.recovering && (await caughtUp(target))) target.recovering = false;
     } catch (error) {
       target.error = error instanceof BridgeError ? error : new BridgeError(null);
       // The runner refuses this attempt, so what it showed before goes too.
       if (["not_found", "invalid_request", "grant_revoked"].includes(target.error.code)) target.run = null;
+      if (target.error.code === "grant_revoked") revocationObserved();
     }
   } while (target.again && shown === target);
   target.busy = false;
@@ -95,6 +97,11 @@ export function useRun(runId) {
     shown = target;
     if (attached()) queueMicrotask(() => read(target, !target.run));
   }
+  return shown;
+}
+
+/** The attempt that is on screen, as last read. Reads nothing. */
+export function shownRun() {
   return shown;
 }
 

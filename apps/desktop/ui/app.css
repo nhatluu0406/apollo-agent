@@ -207,6 +207,22 @@ summary { cursor: pointer; font-weight: 600; }
 .runner-card { display: grid; gap: 14px; }
 .runner-card .kv { grid-template-columns: 140px minmax(0, 1fr); }
 
+/* ---------- History and command palette ---------- */
+.search { flex: 1 1 200px; min-width: 0; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--panel); color: var(--text); }
+.seg.wrap { flex-wrap: wrap; max-width: 100%; }
+.history-row { display: flex; align-items: center; min-width: 0; }
+.history-row > .li { flex: 1; }
+.history-row > .btn { margin-right: 16px; }
+.history-row .stack > .xs { overflow-wrap: anywhere; }
+.palette { display: flex; flex-direction: column; max-height: 70vh; overflow: hidden; }
+.pal-field { margin: 10px; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--panel); color: var(--text); }
+.pal-list { overflow: auto; min-height: 0; padding: 0 6px 6px; }
+.pal-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--r); min-width: 0; cursor: pointer; }
+.pal-item[aria-selected="true"] { background: var(--panel-3); box-shadow: inset 3px 0 0 var(--accent); }
+.pal-item:hover { background: var(--panel-2); }
+.pal-item svg.i { color: var(--text-3); }
+.pal-group { padding: 8px 10px 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--text-3); }
+
 /* ---------- Dialog ---------- */
 .overlay { position: fixed; inset: 0; z-index: 100; background: var(--scrim); display: grid; justify-items: center; align-items: start; padding: 12vh 16px 16px; }
 .dialog { width: min(480px, 100%); background: var(--panel); border-radius: var(--r-xl); box-shadow: var(--shadow-3); border: 1px solid var(--line); }

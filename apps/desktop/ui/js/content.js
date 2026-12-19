@@ -5,7 +5,7 @@
 
 import { bridge, BridgeError } from "./bridge.js";
 import { rerender } from "./render.js";
-import { attached, store } from "./state.js";
+import { attached, revocationObserved, store } from "./state.js";
 
 const MEDIA_TYPE = "text/markdown; charset=utf-8";
 /** Codes after which the bytes must not stay on screen, and the state each one shows. */
@@ -75,6 +75,7 @@ async function read(target) {
       target.error = known;
       if (target.state === "loading") target.state = "error";
     }
+    if (known.code === "grant_revoked") revocationObserved();
     rerender();
     return;
   }

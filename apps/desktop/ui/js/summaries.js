@@ -2,7 +2,7 @@
 // the visible surfaces and emits a page only when it changed, so entering a surface also reads once.
 
 import { bridge, BridgeError } from "./bridge.js";
-import { attached, store } from "./state.js";
+import { attached, seeSummaries, store, withoutLabels } from "./state.js";
 
 /** The Home queries, matching the bridge's polled queries. */
 const QUERIES = {
@@ -31,6 +31,7 @@ export function syncProfile() {
 /** A page from the bridge. Returns whether it belongs on screen. */
 export function applySummaries(event) {
   if (!(event.query in QUERIES) || event.g < (store.attach?.g ?? 0)) return false;
+  seeSummaries(event.data.items);
   const target = slot(event.query);
   Object.assign(target, { page: event.data, error: null, version: target.version + 1 });
   return true;
@@ -50,9 +51,21 @@ export async function readSummaries(changed) {
       }
       // A page that the bridge emitted during this read is newer.
       if (target.version === before) Object.assign(target, next);
+      if (target.page === next.page && next.page) seeSummaries(next.page.items);
     }),
   );
   changed();
+}
+
+/** A lost grant: the labels go at once. Returns whether a page was held, to be read again. */
+export function hideLabels() {
+  let held = false;
+  for (const target of Object.values(summaries)) {
+    if (!target.page) continue;
+    held = true;
+    Object.assign(target, { page: { ...target.page, items: target.page.items.map(withoutLabels) }, version: target.version + 1 });
+  }
+  return held;
 }
 
 /** Attempts of the Inbox page that wait for an answer. */

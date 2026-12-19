@@ -11,13 +11,13 @@ import { pendingDecisions, summaries } from "./summaries.js";
 /**
  * Navigation in screen-contract order (section 2). An entry is listed only when its route is
  * delivered and its gate has passed; a hidden entry is absent, not disabled. Later tasks set
- * `ready` as they deliver the route. History follows in D1.2c.
+ * `ready` as they deliver the route.
  */
 export const NAV = [
   { id: "home", href: "#/home", label: "nav.home", icon: "home", ready: true },
   { id: "chat", href: "#/chat", label: "nav.chat", icon: "chat", ready: true },
   { id: "inbox", href: "#/inbox", label: "nav.inbox", icon: "inbox", ready: true },
-  { id: "history", href: "#/history", label: "nav.history", icon: "clock", ready: false },
+  { id: "history", href: "#/history", label: "nav.history", icon: "clock", ready: true },
 ];
 export const FOOT_NAV = [{ id: "settings", href: "#/settings/general", label: "nav.settings", icon: "gear", ready: true }];
 
@@ -84,9 +84,7 @@ export function runnerPill() {
 const ACTIVE = ["queued", "running", "waiting_for_input", "verifying"];
 
 /** Chat opens the latest active attempt when there is one, else the composer. */
-async function openChat(event) {
-  if (event.button !== 0 || event.ctrlKey || event.shiftKey || !attached()) return;
-  event.preventDefault();
+export async function openLatestChat() {
   const from = location.hash;
   let latest = null;
   try {
@@ -96,6 +94,12 @@ async function openChat(event) {
   }
   // A later navigation by the owner wins.
   if (location.hash === from) location.hash = latest ? `#/chat/${latest.run_id}` : "#/chat";
+}
+
+function chatLink(event) {
+  if (event.button !== 0 || event.ctrlKey || event.shiftKey || !attached()) return;
+  event.preventDefault();
+  openLatestChat();
 }
 
 /** The pending decision count, marked as partial when more pages exist. */
@@ -110,7 +114,7 @@ function sidebar(route) {
   const item = (entry) =>
     h(
       "a",
-      { href: entry.href, "data-k": `nav-${entry.id}`, "aria-current": route.name === entry.id ? "page" : false, title: t(entry.label), onclick: entry.id === "chat" ? openChat : null },
+      { href: entry.href, "data-k": `nav-${entry.id}`, "aria-current": route.name === entry.id ? "page" : false, title: t(entry.label), onclick: entry.id === "chat" ? chatLink : null },
       icon(entry.icon),
       h("span", { class: "label" }, t(entry.label)),
       entry.id === "inbox" ? badge() : null,
@@ -145,6 +149,7 @@ function topbar(route, actions) {
     ),
     h("div", { class: "crumbs" }, h("span", { class: "cur" }, route.title)),
     runnerPill(),
+    h("button", { class: "ibtn", type: "button", "data-k": "palette-open", "aria-label": t("palette.title"), "aria-haspopup": "dialog", title: `${t("palette.title")} · Ctrl+K`, onclick: actions.openPalette }, icon("search")),
     prefControls(),
   );
 }

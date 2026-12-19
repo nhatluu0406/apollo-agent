@@ -2,7 +2,7 @@
 //! attempt route, draft reload, the explicit replay of a lost response, the verified outcome and
 //! the one decision that Chat and the Inbox share. J3 and J5 cover Stop, explicit Retry and a
 //! runner that goes away and returns. The results suite opens exact reports and evidence (J1, J4 and
-//! J6).
+//! J6). The history suite covers History and the command palette.
 
 #[cfg(windows)]
 mod common;
@@ -12,6 +12,9 @@ mod controls;
 #[cfg(windows)]
 #[path = "goal/decisions.rs"]
 mod decisions;
+#[cfg(windows)]
+#[path = "goal/history.rs"]
+mod history;
 #[cfg(windows)]
 #[path = "read_bridge/page.rs"]
 mod page;
@@ -27,7 +30,16 @@ mod ui;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    page::main(&[scenarios::ALL, decisions::ALL, controls::ALL, results::ALL].concat())
+    page::main(
+        &[
+            scenarios::ALL,
+            decisions::ALL,
+            controls::ALL,
+            results::ALL,
+            history::ALL,
+        ]
+        .concat(),
+    )
 }
 
 #[cfg(not(windows))]

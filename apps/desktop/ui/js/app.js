@@ -10,16 +10,19 @@ import { forgetDecisions, refreshSources } from "./decision.js";
 import { dialogOpen } from "./dialog.js";
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
+import { closePalette, openPalette, paletteOpen, refreshPalette } from "./palette.js";
+import { forgetHistory, queueRefresh } from "./past.js";
 import { apply, onPrefChange, pref, setPref } from "./prefs.js";
 import { focusAfterRender, setRenderer, takeFocusRequest } from "./render.js";
 import { applyWatch, refreshRun, releaseRun } from "./run.js";
 import { bareFrame, frame, sidebarCollapsed } from "./shell.js";
-import { attached, changed, load, onChange, onProfileChange, setAttach, setupComplete, store } from "./state.js";
+import { attached, changed, load, onChange, onProfileChange, onRevocation, setAttach, setupComplete, store } from "./state.js";
 import { reconcileSubmit } from "./submit.js";
-import { applySummaries, HOME_SURFACES, readSummaries, syncProfile } from "./summaries.js";
+import { applySummaries, hideLabels, HOME_SURFACES, readSummaries, syncProfile } from "./summaries.js";
 import { attemptView } from "./views/attempt.js";
 import { blockingPanel, loadingView, notFoundView } from "./views/common.js";
 import { holdRender } from "./views/composer.js";
+import { holdSearch, historyView } from "./views/history.js";
 import { homeView, newGoalView } from "./views/home.js";
 import { inboxView, noteNavigation } from "./views/inbox.js";
 import { evidenceView, reportView, runDetailsView } from "./views/report.js";
@@ -35,6 +38,7 @@ const ROUTES = {
     view: (actions, route) => (route.parts[1] ? attemptView(actions, route) : newGoalView()),
   },
   inbox: { bare: false, title: () => t("nav.inbox"), view: inboxView },
+  history: { bare: false, title: () => t("nav.history"), view: historyView },
   runs: { bare: false, title: (route) => t(RUN_PAGES[route.parts[2] ?? ""]?.title ?? "notfound.title"), view: (actions, route) => (RUN_PAGES[route.parts[2] ?? ""]?.view ?? notFoundView)(actions, route) },
   settings: { bare: false, title: (route) => settingsTitle(route.parts[1]), view: settingsView },
 };
@@ -100,6 +104,7 @@ const actions = {
     setPref("sidebarCollapsed", !sidebarCollapsed());
     focusAfterRender("sidebar-toggle");
   },
+  openPalette,
   leaveWelcome() {
     welcomeVisit = false;
   },
@@ -153,16 +158,19 @@ function holdPresses() {
 
 function render() {
   // A composition in the goal field finishes before the view is rebuilt, and so does a press.
-  if (holdRender()) return;
+  if (holdRender() || holdSearch()) return;
   if (pressed) {
     renderHeld = true;
     return;
   }
   const route = resolve();
   if (route.name === "welcome" && !setupComplete()) welcomeVisit = true;
-  const navigated = lastRoute !== route.hash;
-  if (navigated) noteNavigation(lastRoute, route.hash);
-  lastRoute = route.hash;
+  // The History filter and search change the hash without leaving the page.
+  const at = route.name === "history" ? "#/history" : route.hash;
+  const navigated = lastRoute !== at;
+  if (navigated) noteNavigation(lastRoute, at);
+  lastRoute = at;
+  if (navigated && route.name === "history") queueRefresh();
 
   const activeKey = document.activeElement?.dataset?.k;
   const state = store.attach?.state;
@@ -215,12 +223,15 @@ function render() {
     back ||
     ((navigated || enteredBlock) && booted && app.querySelector("[data-title]")) ||
     (activeKey && app.querySelector(`[data-k="${CSS.escape(activeKey)}"]`));
-  if (target && !dialogOpen()) target.focus({ preventScroll: !requested });
+  // A row that Back returns to scrolls into view.
+  if (target && !dialogOpen()) target.focus({ preventScroll: !requested && target !== back });
   if (booted) {
     reportSurfaces();
     reconcileSubmit();
     reconcileRetry();
   }
+  if (blocked) closePalette({ restore: false });
+  else refreshPalette();
 }
 
 async function boot() {
@@ -233,7 +244,13 @@ async function boot() {
     forgetDecisions();
     forgetControls();
     forgetContent();
+    forgetHistory();
+    closePalette({ restore: false });
     releaseRun();
+  });
+  // Home and the Inbox drop their labels too, then read their pages again.
+  onRevocation(() => {
+    if (hideLabels()) queueMicrotask(() => readSummaries(changed));
   });
   onChange(render);
   onPrefChange(render);
@@ -249,6 +266,7 @@ async function boot() {
     refreshSources();
     refreshRun();
     refreshContent();
+    if (parse().name === "history") queueRefresh();
   });
   // A link records itself in the entry it leaves, so Back can return focus to it (section 6).
   document.addEventListener(
@@ -265,6 +283,13 @@ async function boot() {
     document.getElementById("main")?.focus();
   });
   document.addEventListener("keydown", (event) => {
+    if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.key.toLowerCase() === "k" && !event.isComposing) {
+      event.preventDefault();
+      if (paletteOpen()) closePalette();
+      else openPalette();
+      return;
+    }
+    if (paletteOpen() || dialogOpen()) return;
     if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b" && !document.querySelector(".app.bare")) {
       event.preventDefault();
       actions.toggleSidebar();

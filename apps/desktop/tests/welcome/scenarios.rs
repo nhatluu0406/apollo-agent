@@ -171,7 +171,13 @@ fn welcome_first_project(dir: &Path) {
             assert_eq!(ui.values(".view [data-source]", "source").len(), 2);
             assert_eq!(
                 ui.values(".nav a", "k"),
-                ["nav-home", "nav-chat", "nav-inbox", "nav-settings"]
+                [
+                    "nav-home",
+                    "nav-chat",
+                    "nav-inbox",
+                    "nav-history",
+                    "nav-settings"
+                ]
             );
             for width in [720.0, 1024.0, 1180.0, 1280.0] {
                 ui.fits(width);

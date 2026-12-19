@@ -39,6 +39,48 @@ export function attached() {
   return store.attach?.state === "attached";
 }
 
+const revocationListeners = new Set();
+/** Attempts that were already seen without a goal. */
+const hiddenRuns = new Set();
+
+/** Run `listener` when a lost grant is observed, so cached labels of it go. */
+export function onRevocation(listener) {
+  revocationListeners.add(listener);
+}
+
+export function revocationObserved() {
+  revocationListeners.forEach((listener) => listener());
+}
+
+/**
+ * Every run summary that was read. The runner withholds the goal once a grant of the attempt is
+ * gone, so the first sight of such an attempt is an observation of a revocation.
+ */
+export function seeSummaries(runs) {
+  let fresh = false;
+  for (const run of runs) {
+    if ((run.goal === undefined || run.goal === null) && !hiddenRuns.has(run.run_id)) {
+      hiddenRuns.add(run.run_id);
+      fresh = true;
+    }
+  }
+  if (fresh) revocationObserved();
+}
+
+/** `run` without the labels that need current read authority. */
+export function withoutLabels(run) {
+  const { goal, project_id, submitted_source_ids, ...kept } = run;
+  return kept;
+}
+
+/** The granted projects and notes, as one key each. */
+function grants(projects, sources) {
+  return (projects ?? []).flatMap((project) => [
+    project.project_id,
+    ...(sources[project.project_id] ?? []).filter((source) => source.grant_active).map((source) => `${project.project_id}/${source.source_id}`),
+  ]);
+}
+
 const profileListeners = new Set();
 
 /** Run `listener` when the attached profile changes, so nothing of the old one stays. */
@@ -62,6 +104,7 @@ export function setAttach(view) {
     store.intents = [];
     store.submitIntents = null;
     store.retryIntents = null;
+    hiddenRuns.clear();
     profileListeners.forEach((listener) => listener());
   }
 }
@@ -77,9 +120,12 @@ export async function load() {
     }
     // A read that began on another profile is dropped, and this one is read instead.
     if (of !== profile) return load();
+    const granted = new Set(grants(projects, sources));
+    const lost = grants(store.projects, store.sources).some((key) => !granted.has(key));
     store.projects = projects;
     store.sources = sources;
     store.loadError = null;
+    if (lost) revocationObserved();
   } catch (error) {
     if (of !== profile) return load();
     store.loadError = error instanceof BridgeError ? error : new BridgeError(null);
