@@ -1,20 +1,31 @@
-# AICoworker research decision
+﻿# E1.2. AICoworker product and architecture evaluation
 
-Reviewed 2026-12-15. This is a public-source comparison. Gemini's longer research report covers the ecosystem, proposed journeys and hands-on test designs. The hands-on tests remain unexecuted.
+Reviewed 2026-12-19 from Gemini's second research draft and a coordinator check of public primary sources. This evaluation informs Apollo's roadmap. No installer, account, Windows journey or mobile pairing was exercised.
 
-## Findings checked against primary sources
+## Verified public evidence
 
-- AICoworker documents a Linux headless edition using systemd, a dedicated user and restart after failure or reboot. Gemini could not open the product site, and desktop installer size and dependencies alone cannot establish runtime ownership. Scheduling with the UI closed, sleep/wake behavior and restart recovery on Windows remain open questions. [Official product site](https://aicoworker.net/)
-- The public Store lists skills, agents, plugins and apps. The vendor advertises package signing and human review. The public material inspected does not establish signature enforcement, revocation, sandboxing or the authority a package receives at runtime. [Product site](https://aicoworker.net/) · [Store catalog](https://store.aicoworker.net/)
-- The App Store has an iPhone listing while the landing page says iPhone availability is coming soon. Record the listing as a distribution signal and keep successful server pairing and regional availability unverified. Mobile chat, messaging integrations and remote device operation have distinct trust boundaries. [App Store listing](https://apps.apple.com/us/app/aicoworker/id6843353363) · [Product site](https://aicoworker.net/)
-- The main project identifies its license as PolyForm Perimeter 1.0.0. Use the product as a reference and add no AICoworker repository or package as an Apollo dependency. [Repository and license statement](https://github.com/Neurons-AI/aicoworker#license)
+| Area | Evidence | Limit |
+| --- | --- | --- |
+| Setup and delivery | The vendor documents a guided setup for locale, model connection and skill selection. It advertises installers for Windows, macOS and Linux. | The setup flow, footprint and Windows signing or background registration have no hands-on evidence here. |
+| Daily use | The vendor shows Dashboard, Agents, Schedules, Skills and Usage views. It describes local and cloud model choice, context inspection and editable conversation history. | The screenshots show presentation. Permission enforcement, recovery, exact evidence reopening and outbound data handling require runtime evidence. |
+| Linux headless | The vendor documents systemd operation, a dedicated account, restart after failure or reboot, and LAN and public relay access. | This establishes the documented Linux lifecycle. Windows behavior with the UI closed and remote transport guarantees remain unverified. |
+| Marketplace and remote access | The vendor describes package signing and human review, remote access and device pairing. The landing page still uses coming-soon text for mobile. | Store listings and vendor descriptions do not establish signing enforcement, runtime grants, revocation, availability in a specific region or successful mobile pairing. |
+| Source and license | The public repository exposes documentation, images and the license. Its README identifies PolyForm Perimeter 1.0.0. | Use public product behavior as a reference. No AICoworker code, artwork or packages are selected as Apollo dependencies. |
 
-## Apollo follow-up
+Sources: [Official product page](https://aicoworker.net/), [vendor repository and setup guide](https://github.com/Neurons-AI/aicoworker), [published license](https://github.com/Neurons-AI/aicoworker/blob/main/LICENSE).
 
-| Area | Verification worth carrying forward |
-| --- | --- |
-| Provider context and evidence | When qualifying a real provider, put a synthetic marker in an ungranted source and inspect the request at the provider boundary. Check that neither the marker nor the source enters the request. Keep sensitive request content out of routine activity logs. The current core slice can use its existing deterministic fixtures and evidence links. |
-| Stop and one necessary decision | With a controlled long-running tool, exercise Stop and confirm further effects cease and the final run records any effects that already occurred. Exercise a missing-input handoff once and verify resumption follows the same durable run. Use the existing Core and desktop gates. |
-| Scheduling and restart | Use a synthetic scheduled job and verify execution with the UI closed and the runner active. Treat sleep/wake, runner restart and OS startup as distinct acceptance cases. Compare AICoworker's Windows behavior in an isolated environment if an authorized hands-on evaluation is scheduled. |
+The draft attributes OKDB indexing, deferred MCP discovery and Store installer details to individual releases. The coordinator could not independently verify those exact release entries from the cited sources. Those details and installer-size comparisons do not support any decision below. The app's internal storage, credential custody and installer behavior remain unverified.
 
-Keep the current GUI-free comparison milestone. Remote relay, mobile access and marketplace distribution remain research topics. Public listings describe the intended surface; they give insufficient evidence for Apollo to adopt its implementation or change its delivery order.
+## Apollo decisions
+
+| Candidate | Decision and Apollo fit | Evidence needed before implementation or acceptance |
+| --- | --- | --- |
+| Grounded Wiki results | Adopt a verification case in existing W1.2. Show citations at the exact topic revision and state when available evidence is insufficient. | A synthetic query mixes supported, absent and revoked claims. Supported claims resolve to the exact allowed revisions. The rest are withheld or explicitly marked unverified. This is an Apollo acceptance case. |
+| Deferred MCP discovery | Defer to a scoped Skills/MCP design. The user benefit is lower tool context and fewer irrelevant tools on each run. | Compare request context size using a synthetic catalog. Only tools allowed for the current run are discoverable or invokable. Record maintenance cost and isolate provider differences before adding a milestone. |
+| Prospective context controls | Defer until a follow-up journey demonstrates user demand. A compact notice or optional context view could explain why a note is excluded and support an explicit next-run selection. | Confirm that a changed selection affects only the new attempt and leaves previous results and receipts reproducible. Compare against the existing source picker first. |
+| External local model endpoint | Defer to the cloud and adapter follow-ons. A separately installed runtime could serve an offline use case with an explicit destination. | Demonstrate request and output parity using a synthetic endpoint, qualified readiness and Stop, and a clear indication of where data goes. Confirm a real offline use case before defining a package or provider slot. |
+| Browser supervision | Defer until Labs has a bounded browser workflow and isolated profile. A visible active state, Stop and handoff are the ideas worth evaluating. | Demonstrate one synthetic journey on approved origins, scope visibility and Stop, without using a personal browser profile. |
+| Remote or mobile decisions | Defer until S1 is qualified and a user need is established. Scope any later design to status and individual Inbox decisions first. | Qualify independent device identity, consent, revocation and lifecycle on synthetic runs. Verify that the transport exposes only intended data. |
+| Marketplace and packaging | Defer declarative distribution until provenance, updates and grants have an owner. Decline self-patching, bundled runtimes for parity and unrestricted OS control for Apollo's current scope. | Require a concrete distribution demand and a fixture proving package identity, reviewable capabilities and revocation before design approval. |
+
+Apollo already owns read scope, one necessary decision, Stop, exact evidence and runner-active scheduling through Core, Desktop and S1. If a product comparison is later needed, use a disposable standard-user Windows environment with synthetic files. Compare first-run steps, visible authority, Stop, reopening and results after UI closure. No external feature is required for v1.0.0.
