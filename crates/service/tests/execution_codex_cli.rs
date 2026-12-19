@@ -35,7 +35,10 @@ use apollo_service::runtime::{Clock, ManualClock};
 use apollo_service::store::StateStore;
 use base64::Engine as _;
 use chrono::{Duration as ChronoDuration, Utc};
-use exec_support::{outcome_reason, receipt, wait_until, Barrier, NEW, OLD, PROJECT};
+use exec_support::{
+    outcome_reason, receipt, shutdown_service_bounded, wait_for_run_bounded, wait_until,
+    wait_until_for, Barrier, NEW, OLD, PROJECT,
+};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -46,6 +49,10 @@ const ACCOUNT_B: &str = "fixture-account-b";
 const FIXTURE_VERSION: &str = "apollo-codex-fixture 1.0.0";
 const OLD_MD: &[u8] = b"# Policy v1\n\nRetention: 30 days\nTransport: TLS 1.2\n";
 const NEW_MD: &[u8] = b"# Policy v2\n\nRetention: 90 days\nTransport: TLS 1.3\n";
+
+const X12_WAIT_FOR_RUN: Duration = Duration::from_secs(240);
+const X12_SERVICE_SHUTDOWN: Duration = Duration::from_secs(120);
+const X12_SERVICE_RESTART: Duration = Duration::from_secs(120);
 
 // ---------------------------------------------------------------------------------------------
 // Fixture installation and audit logs
@@ -470,6 +477,28 @@ impl CodexRig {
         if let Some(svc) = self.svc.take() {
             svc.shutdown().await.expect("shutdown");
         }
+    }
+
+    async fn shutdown_bounded(mut self, phase: &str, timeout: Duration) {
+        if let Some(svc) = self.svc.take() {
+            shutdown_service_bounded(svc, phase, timeout).await;
+        }
+    }
+
+    async fn restart_bounded(&mut self, phase: &str, timeout: Duration) {
+        if let Some(svc) = self.svc.take() {
+            shutdown_service_bounded(svc, &format!("{phase}.shutdown"), timeout).await;
+        }
+        self.barrier = Barrier::new();
+        let svc = start_service(
+            &self.root,
+            &self.adapter,
+            Some(self.barrier.clone()),
+            self.clock.clone(),
+        )
+        .await;
+        self.svc = Some(svc);
+        self.client = ApiClient::connect(&self.root).await.expect("reconnect");
     }
 
     fn per_run_dirs(&self) -> Vec<String> {
@@ -1423,7 +1452,13 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
     if stop {
         rig.client.stop_run(adm.run_id).await.unwrap();
     }
-    let snap = rig.client.wait_for_run(adm.run_id).await.unwrap();
+    let snap = wait_for_run_bounded(
+        &rig.client,
+        adm.run_id,
+        "unconfirmed_teardown_interrupted",
+        X12_WAIT_FOR_RUN,
+    )
+    .await;
     rig.adapter.set_teardown_observer(None);
     assert_eq!(snap.state, RunState::Interrupted, "{key}: {snap:?}");
     assert_eq!(
@@ -1459,7 +1494,8 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
     assert_eq!(err.code(), "reconciliation_required");
 
     // A restart with the member still alive proves nothing: the effect stays held.
-    rig.restart().await;
+    rig.restart_bounded("unconfirmed_teardown.service_restart", X12_SERVICE_RESTART)
+        .await;
     let shown = rig.client.get_run(adm.run_id).await.unwrap().data;
     assert_eq!(shown.state, RunState::Interrupted);
     assert!(reconciliation_required(&shown));
@@ -1498,10 +1534,20 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
         HeldJob::open(adm.run_id).is_none(),
         "the proven job handle was released"
     );
-    let done = rig.client.wait_for_run(retry.run_id).await.unwrap();
+    let done = wait_for_run_bounded(
+        &rig.client,
+        retry.run_id,
+        "unconfirmed_teardown_retry_complete",
+        X12_WAIT_FOR_RUN,
+    )
+    .await;
     assert_eq!(done.state, RunState::Succeeded, "{key}: {done:?}");
     assert_eq!(rig.adapter.dispatch_count(), 2);
-    rig.shutdown().await;
+    rig.shutdown_bounded(
+        "unconfirmed_teardown.fixture_teardown",
+        X12_SERVICE_SHUTDOWN,
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1512,4 +1558,14 @@ async fn x12_stop_with_unconfirmed_teardown_holds_slot_until_absence_is_proven()
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn x12_timeout_with_unconfirmed_teardown_holds_slot_until_absence_is_proven() {
     unconfirmed_teardown_requires_reconciliation(false).await;
+}
+#[tokio::test(flavor = "current_thread")]
+#[should_panic(expected = "phase=harness_forced_stall")]
+async fn exec_support_wait_until_forced_stall_reports_target_and_phase() {
+    wait_until_for("harness_forced_stall", Duration::from_millis(50), || false).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn exec_support_wait_until_succeeds_immediately_after_forced_stall_case() {
+    wait_until("post_stall_recovery_probe", || true).await;
 }

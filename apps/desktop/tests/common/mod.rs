@@ -39,9 +39,12 @@ fn resolve_apollo_exe() -> PathBuf {
 fn build_apollo_cli() -> PathBuf {
     let build = Command::new(env!("CARGO"))
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .env("CARGO_INCREMENTAL", "0")
         .args([
             "build",
             "--locked",
+            "-j",
+            "1",
             "-p",
             "apollo-cli",
             "--bin",

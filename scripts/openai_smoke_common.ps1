@@ -167,6 +167,47 @@ function Write-OfflineSmokeFailure {
     Write-SmokeFailureEvidence -Path $path -Phase $Phase -ErrorClass 'orchestration' -ErrorCode $ErrorCode -Summary $Summary
 }
 
+
+
+function Test-LiveReleaseProvenanceOffline {
+    $fixture = New-SyntheticReleaseFixture
+  $authorized = $fixture.Canonical
+    try {
+        try {
+            Assert-AuthorizedLiveReleaseExe -CandidatePath $authorized.Path -Authorized $authorized
+        }
+        catch {
+            throw "provenance gate: canonical synthetic release must self-authorize: $($_.Exception.Message)"
+        }
+        [IO.File]::AppendAllText($authorized.Path, 'tamper')
+        try {
+            Assert-AuthorizedLiveReleaseExe -CandidatePath $authorized.Path -Authorized $authorized
+            throw 'provenance gate: tampered binary under same logical HEAD must be rejected'
+        }
+        catch {
+            if ($_.Exception.Message -notmatch 'sha256') { throw }
+        }
+    }
+    finally {
+        if ($fixture.Dir) {
+            Remove-Item -LiteralPath $fixture.Dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $probe = Join-Path $RepoRoot 'state\reports\.o15-clean-tree-probe'
+    try {
+        Set-Content -LiteralPath $probe -Value 'dirty-probe' -Encoding ascii -NoNewline
+        try {
+            Build-ReleaseApolloExe | Out-Null
+            throw 'provenance gate: dirty working tree must block live release build'
+        }
+        catch {
+            if ($_.Exception.Message -notmatch 'clean git') { throw }
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+    }
+}
 function Test-LiveBlockedWithoutOwnerGate {
     $prev = [Environment]::GetEnvironmentVariable($LiveGateEnv)
     [Environment]::SetEnvironmentVariable($LiveGateEnv, $null)
@@ -180,42 +221,55 @@ function Test-LiveBlockedWithoutOwnerGate {
     }
 }
 
-function Test-SmokeHarnessNegativeGates {
-    $releasePath = Join-Path $RepoRoot 'target\release\apollo.exe'
-    if (-not (Test-Path $releasePath)) {
-        throw 'harness gate requires target\\release\\apollo.exe; run release build first'
+function New-SyntheticReleaseFixture {
+    $dir = Join-Path $env:TEMP ("apollo-smoke-canon-" + [guid]::NewGuid().ToString('n'))
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $canon = Join-Path $dir 'apollo-release.exe'
+    $bytes = New-Object byte[] 48
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    [IO.File]::WriteAllBytes($canon, $bytes)
+    $sha = (Get-FileHash -LiteralPath $canon -Algorithm SHA256).Hash.ToLowerInvariant()
+    $debugLike = Join-Path $dir 'apollo-debug.exe'
+    [IO.File]::WriteAllBytes($debugLike, $bytes)
+    $portableLike = Join-Path $dir 'apollo-portable.exe'
+    [IO.File]::WriteAllBytes($portableLike, $bytes)
+    return @{
+        Dir       = $dir
+        Canonical = @{
+            Path   = (Resolve-Path -LiteralPath $canon).Path
+            Sha256 = $sha
+        }
+        DebugLike    = $debugLike
+        PortableLike = $portableLike
     }
-    $authorized = @{
-        Path   = (Resolve-Path $releasePath).Path
-        Sha256 = (Get-FileHash -Path $releasePath -Algorithm SHA256).Hash.ToLowerInvariant()
-    }
+}
 
-    foreach ($candidate in @(
-            (Join-Path $RepoRoot 'target\debug\apollo.exe'),
-            (Join-Path $RepoRoot 'artifacts\apollo-v1.0.0\apollo.exe')
-        )) {
-        if (-not (Test-Path $candidate)) { continue }
+function Test-SmokeHarnessNegativeGates {
+    $fixture = New-SyntheticReleaseFixture
+  $authorized = $fixture.Canonical
+    try {
+        foreach ($candidate in @($fixture.DebugLike, $fixture.PortableLike)) {
+            try {
+                Assert-AuthorizedLiveReleaseExe -CandidatePath $candidate -Authorized $authorized
+                throw "harness gate failed: alternate executable must be rejected ($candidate)"
+            }
+            catch {
+                if ($_.Exception.Message -notmatch 'alternate executable rejected') { throw }
+            }
+        }
+
+        $fake = Join-Path $env:TEMP ("apollo-smoke-alt-" + [guid]::NewGuid().ToString('n') + '.exe')
+        Copy-Item -LiteralPath $authorized.Path -Destination $fake -Force
         try {
-            Assert-AuthorizedLiveReleaseExe -CandidatePath $candidate -Authorized $authorized
-            throw "harness gate failed: alternate executable must be rejected ($candidate)"
+            Assert-AuthorizedLiveReleaseExe -CandidatePath $fake -Authorized $authorized
+            throw 'harness gate failed: non-canonical release copy must be rejected'
         }
         catch {
             if ($_.Exception.Message -notmatch 'alternate executable rejected') { throw }
         }
-    }
-
-    $fake = Join-Path $env:TEMP ("apollo-smoke-alt-" + [guid]::NewGuid().ToString('n') + '.exe')
-    Copy-Item -Path $authorized.Path -Destination $fake -Force
-    try {
-        Assert-AuthorizedLiveReleaseExe -CandidatePath $fake -Authorized $authorized
-        throw 'harness gate failed: non-canonical release copy must be rejected'
-    }
-    catch {
-        if ($_.Exception.Message -notmatch 'alternate executable rejected') { throw }
-    }
-    finally {
-        Remove-Item $fake -Force -ErrorAction SilentlyContinue
-    }
+        finally {
+            Remove-Item -LiteralPath $fake -Force -ErrorAction SilentlyContinue
+        }
 
     $failPath = Join-Path $env:TEMP ("openai-smoke-gate-" + [guid]::NewGuid().ToString('n') + '.json')
     Write-SmokeFailureEvidence -Path $failPath -Phase 'submit' -ErrorClass 'harness' -ErrorCode 'synthetic_submit_failure' -Summary 'offline harness gate documents submit-phase failure shape'
@@ -236,8 +290,15 @@ function Test-SmokeHarnessNegativeGates {
     $startupFail = Get-Content $liveFailPath -Raw | ConvertFrom-Json
     if (-not $startupFail.failed -or $startupFail.phase -ne 'startup') { throw 'harness gate: live startup failure schema invalid' }
 
+
     Remove-Item $failPath -Force -ErrorAction SilentlyContinue
     Remove-Item $liveFailPath -Force -ErrorAction SilentlyContinue
+    }
+    finally {
+        if ($fixture.Dir) {
+            Remove-Item -LiteralPath $fixture.Dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Invoke-LiveSmokeFailure {

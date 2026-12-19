@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use apollo_client::{ApiClient, ClientError};
 use apollo_core::admission::CallerContext;
@@ -336,14 +336,54 @@ pub fn outcome_reason(snapshot: &Snapshot) -> Option<String> {
     snapshot.outcome.as_ref().and_then(|o| o.reason.clone())
 }
 
-pub async fn wait_until(what: &str, mut f: impl FnMut() -> bool) {
-    for _ in 0..600 {
+const DEFAULT_WAIT: Duration = Duration::from_millis(600 * 25);
+
+pub async fn wait_until(what: &str, f: impl FnMut() -> bool) {
+    wait_until_for(what, DEFAULT_WAIT, f).await;
+}
+
+pub async fn wait_until_for(what: &str, timeout: Duration, mut f: impl FnMut() -> bool) {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
         if f() {
             return;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    panic!("timed out waiting for {what}");
+    panic!(
+        "target=exec_support::wait_until phase={what} timed out after {:?}",
+        timeout
+    );
+}
+
+pub async fn shutdown_service_bounded(svc: RunningService, phase: &str, timeout: Duration) {
+    match tokio::time::timeout(timeout, svc.shutdown()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => panic!("target=CodexRig::shutdown phase={phase}: {err:?}"),
+        Err(_) => panic!(
+            "target=CodexRig::shutdown phase={phase} timed out after {:?}",
+            timeout
+        ),
+    }
+}
+
+pub async fn wait_for_run_bounded(
+    client: &ApiClient,
+    run_id: uuid::Uuid,
+    phase: &str,
+    timeout: Duration,
+) -> Snapshot {
+    match tokio::time::timeout(timeout, client.wait_for_run(run_id)).await {
+        Ok(Ok(snap)) => snap,
+        Ok(Err(err)) => panic!(
+            "target=wait_for_run phase={phase} run_id={run_id} client error after {:?}: {err}",
+            timeout
+        ),
+        Err(_) => panic!(
+            "target=wait_for_run phase={phase} run_id={run_id} timed out after {:?}",
+            timeout
+        ),
+    }
 }
 
 pub fn path_exists(root: &Path, rel: &str) -> bool {

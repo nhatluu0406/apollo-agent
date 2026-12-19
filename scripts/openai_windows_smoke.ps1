@@ -110,14 +110,14 @@ function Build-ReleaseApolloExe {
     Assert-CleanGitTree
     $exe = Join-Path $RepoRoot 'target\release\apollo.exe'
     Push-Location $RepoRoot
-  $env:CARGO_INCREMENTAL = '0'
+    if (-not $env:CARGO_INCREMENTAL) { $env:CARGO_INCREMENTAL = '0' }
     cargo build --release -p apollo-cli --locked | Out-Null
     if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'release apollo-cli build failed' }
     Pop-Location
-    if (-not (Test-Path $exe)) { throw "Release executable missing after build: $exe" }
-    $sourceSha = (git -C $RepoRoot rev-parse HEAD)
-    $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-    return @{ Path = $exe; SourceSha = $sourceSha; Sha256 = $hash }
+    if (-not (Test-Path -LiteralPath $exe)) { throw "Release executable missing after build: $exe" }
+    $sourceSha = (git -C $RepoRoot rev-parse HEAD).Trim()
+    $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    return @{ Path = (Resolve-Path -LiteralPath $exe).Path; SourceSha = $sourceSha; Sha256 = $hash }
 }
 
 function Build-OfflineReplayApolloExe {
@@ -436,9 +436,8 @@ switch ($Mode) {
         if ($code -ne 0) { exit $code }
         cargo test --locked -p apollo-cli --test openai_smoke_harness_gates -- --test-threads=1
         if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
-        cargo build --release -p apollo-cli --locked | Out-Null
-        if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'release apollo-cli offline build failed' }
         Test-SmokeHarnessNegativeGates
+        Test-LiveReleaseProvenanceOffline
         Test-LiveBlockedWithoutOwnerGate
         if (-not $SkipOfflineOrchestrate) {
             $prior = [Environment]::GetEnvironmentVariable($OfflineOrchestrateEnv)
@@ -453,11 +452,8 @@ switch ($Mode) {
         Write-Host 'OfflineValidate: harness tests and orchestration passed (no live OpenAI calls).'
     }
     'HarnessGates' {
-        Push-Location $RepoRoot
-        cargo build --release -p apollo-cli --locked | Out-Null
-        if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'release apollo-cli build failed' }
-        Pop-Location
         Test-SmokeHarnessNegativeGates
+        Test-LiveReleaseProvenanceOffline
         Test-LiveBlockedWithoutOwnerGate
         Write-Host 'HarnessGates: negative smoke gates passed.'
     }
