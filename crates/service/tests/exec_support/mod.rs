@@ -367,19 +367,45 @@ pub async fn shutdown_service_bounded(svc: RunningService, phase: &str, timeout:
     }
 }
 
+#[derive(Debug)]
+pub enum WaitForRunDeadline {
+    Ready(Snapshot),
+    TimedOut {
+        phase: &'static str,
+        timeout: Duration,
+    },
+    Client {
+        phase: &'static str,
+        error: ClientError,
+    },
+}
+
+pub async fn probe_wait_for_run_deadline(
+    client: &ApiClient,
+    run_id: uuid::Uuid,
+    phase: &'static str,
+    timeout: Duration,
+) -> WaitForRunDeadline {
+    match tokio::time::timeout(timeout, client.wait_for_run(run_id)).await {
+        Ok(Ok(snap)) => WaitForRunDeadline::Ready(snap),
+        Ok(Err(error)) => WaitForRunDeadline::Client { phase, error },
+        Err(_) => WaitForRunDeadline::TimedOut { phase, timeout },
+    }
+}
+
 pub async fn wait_for_run_bounded(
     client: &ApiClient,
     run_id: uuid::Uuid,
-    phase: &str,
+    phase: &'static str,
     timeout: Duration,
 ) -> Snapshot {
-    match tokio::time::timeout(timeout, client.wait_for_run(run_id)).await {
-        Ok(Ok(snap)) => snap,
-        Ok(Err(err)) => panic!(
-            "target=wait_for_run phase={phase} run_id={run_id} client error after {:?}: {err}",
+    match probe_wait_for_run_deadline(client, run_id, phase, timeout).await {
+        WaitForRunDeadline::Ready(snap) => snap,
+        WaitForRunDeadline::Client { phase, error } => panic!(
+            "target=wait_for_run phase={phase} run_id={run_id} client error after {:?}: {error}",
             timeout
         ),
-        Err(_) => panic!(
+        WaitForRunDeadline::TimedOut { phase, timeout } => panic!(
             "target=wait_for_run phase={phase} run_id={run_id} timed out after {:?}",
             timeout
         ),

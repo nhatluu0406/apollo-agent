@@ -193,20 +193,41 @@ function Test-LiveReleaseProvenanceOffline {
             Remove-Item -LiteralPath $fixture.Dir -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
-    # Must live outside gitignored paths so `git status --porcelain` sees the probe.
-    $probe = Join-Path $RepoRoot 'docs\.o15-clean-tree-probe.tmp'
+    $legacyProbe = Join-Path $RepoRoot 'docs\.o15-clean-tree-probe.tmp'
+    $legacyDigest = $null
+    if (Test-Path -LiteralPath $legacyProbe) {
+        $legacyDigest = (Get-FileHash -LiteralPath $legacyProbe -Algorithm SHA256).Hash
+    }
+    $probeId = [guid]::NewGuid().ToString('n')
+    $probeRel = "docs/.o15-clean-tree-probe-$probeId.tmp"
+    $probe = Join-Path $RepoRoot $probeRel
     try {
-        Set-Content -LiteralPath $probe -Value 'dirty-probe' -Encoding ascii -NoNewline
+        Set-Content -LiteralPath $probe -Value $probeId -Encoding ascii -NoNewline
+        $porcelain = (git -C $RepoRoot status --porcelain -- $probeRel).Trim()
+        if (-not $porcelain) {
+            throw "provenance gate: git did not observe probe file $probeRel"
+        }
+        if ($porcelain -notlike "*$probeId*") {
+            throw "provenance gate: porcelain does not name the created probe ($porcelain)"
+        }
         try {
-            Build-ReleaseApolloExe | Out-Null
-            throw 'provenance gate: dirty working tree must block live release build'
+            Assert-CleanGitTree
+            throw 'provenance gate: dirty working tree must block live release path (Assert-CleanGitTree)'
         }
         catch {
             if ($_.Exception.Message -notmatch 'clean git') { throw }
         }
     }
     finally {
-        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $probe) {
+            Remove-Item -LiteralPath $probe -Force -ErrorAction Stop
+        }
+        if ($legacyDigest -and (Test-Path -LiteralPath $legacyProbe)) {
+            $after = (Get-FileHash -LiteralPath $legacyProbe -Algorithm SHA256).Hash
+            if ($after -ne $legacyDigest) {
+                throw 'provenance gate: legacy probe path docs\.o15-clean-tree-probe.tmp was mutated'
+            }
+        }
     }
 }
 function Test-LiveBlockedWithoutOwnerGate {

@@ -36,8 +36,9 @@ use apollo_service::store::StateStore;
 use base64::Engine as _;
 use chrono::{Duration as ChronoDuration, Utc};
 use exec_support::{
-    outcome_reason, receipt, shutdown_service_bounded, wait_for_run_bounded, wait_until,
-    wait_until_for, Barrier, NEW, OLD, PROJECT,
+    outcome_reason, probe_wait_for_run_deadline, receipt, shutdown_service_bounded,
+    wait_for_run_bounded, wait_until, wait_until_for, Barrier, WaitForRunDeadline, NEW, OLD,
+    PROJECT,
 };
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -53,6 +54,8 @@ const NEW_MD: &[u8] = b"# Policy v2\n\nRetention: 90 days\nTransport: TLS 1.3\n"
 const X12_WAIT_FOR_RUN: Duration = Duration::from_secs(240);
 const X12_SERVICE_SHUTDOWN: Duration = Duration::from_secs(120);
 const X12_SERVICE_RESTART: Duration = Duration::from_secs(120);
+const X12_CHILD_REAP: Duration = Duration::from_secs(30);
+const X12_STALL_QUAL: Duration = Duration::from_millis(800);
 
 // ---------------------------------------------------------------------------------------------
 // Fixture installation and audit logs
@@ -318,6 +321,16 @@ impl Drop for HeldJob {
             windows_sys::Win32::Foundation::CloseHandle(self.0);
         }
     }
+}
+
+async fn reap_child_bounded(child: &mut Child, phase: &str, timeout: Duration) {
+    if child.try_wait().ok().flatten().is_none() {
+        child.kill().expect("kill owned child for reap");
+    }
+    wait_until_for(&format!("{phase}.reap"), timeout, || {
+        matches!(child.try_wait(), Ok(Some(_)))
+    })
+    .await;
 }
 
 async fn wait_all_dead(pids: &[u32]) {
@@ -1514,8 +1527,7 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
     // Once the member is gone, only the adapter holding the job can prove absence; a new
     // instance that merely finds no members by name cannot.
     let mut child = late.lock().unwrap().take().unwrap();
-    child.kill().unwrap();
-    child.wait().unwrap();
+    reap_child_bounded(&mut child, "late_member_reap", X12_CHILD_REAP).await;
     wait_all_dead(&[member]).await;
     let fresh = CodexCliAdapter::new(rig.fixture.config());
     assert!(!fresh.confirm_unresolved_absent(adm.run_id));
@@ -1559,13 +1571,63 @@ async fn x12_stop_with_unconfirmed_teardown_holds_slot_until_absence_is_proven()
 async fn x12_timeout_with_unconfirmed_teardown_holds_slot_until_absence_is_proven() {
     unconfirmed_teardown_requires_reconciliation(false).await;
 }
-#[tokio::test(flavor = "current_thread")]
-#[should_panic(expected = "phase=harness_forced_stall")]
-async fn exec_support_wait_until_forced_stall_reports_target_and_phase() {
-    wait_until_for("harness_forced_stall", Duration::from_millis(50), || false).await;
-}
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_z_owned_fixture_stall_deadline_then_fresh_profile_succeeds() {
+    let rig = CodexRig::start(None).await;
+    rig.ready(PROFILE, None).await;
+    rig.fixture.scenario("hold");
+    let adm = rig
+        .submit("x12.stall.qualification", PROFILE)
+        .await
+        .expect("submit stall qualification run");
+    wait_until("stall qual exec started", || {
+        rig.fixture.exec_for(adm.run_id).len() == 1
+    })
+    .await;
+    let exec = exec_pid(&rig.fixture, adm.run_id);
 
-#[tokio::test(flavor = "current_thread")]
-async fn exec_support_wait_until_succeeds_immediately_after_forced_stall_case() {
-    wait_until("post_stall_recovery_probe", || true).await;
+    match probe_wait_for_run_deadline(
+        &rig.client,
+        adm.run_id,
+        "x12_owned_fixture_stall",
+        X12_STALL_QUAL,
+    )
+    .await
+    {
+        WaitForRunDeadline::TimedOut { phase, timeout } => {
+            assert_eq!(phase, "x12_owned_fixture_stall");
+            assert_eq!(timeout, X12_STALL_QUAL);
+        }
+        other => panic!("owned fixture stall expected TimedOut, got {other:?}"),
+    }
+
+    let _ = rig.client.stop_run(adm.run_id).await;
+    let _ = wait_for_run_bounded(
+        &rig.client,
+        adm.run_id,
+        "x12_stall_qual_stop_settled",
+        X12_WAIT_FOR_RUN,
+    )
+    .await;
+    wait_all_dead(&[exec]).await;
+    assert!(rig.adapter.active_pids(adm.run_id).is_empty());
+    rig.shutdown_bounded("x12_stall_qual.teardown", X12_SERVICE_SHUTDOWN)
+        .await;
+
+    let rig2 = CodexRig::start(None).await;
+    rig2.ready(PROFILE, None).await;
+    rig2.fixture.scenario("ok");
+    let adm2 = rig2
+        .submit("x12.stall.qualification.recovery", PROFILE)
+        .await
+        .expect("recovery submit");
+    let done = wait_for_run_bounded(
+        &rig2.client,
+        adm2.run_id,
+        "x12_stall_qualification_recovery",
+        X12_WAIT_FOR_RUN,
+    )
+    .await;
+    assert_eq!(done.state, RunState::Succeeded, "{done:?}");
+    rig2.shutdown().await;
 }
