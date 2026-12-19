@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a–D1.2c.1 and O1.0–O1.2a are accepted. **Next Desktop task: D1.2c.2 History and command palette (Claude Code Sonnet, Grok 4.7 review).** The optional E1.1 Opus review is ready for its sequential handoff. The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a–D1.2c.1 and O1.0–O1.2a are accepted. **Next Desktop task: D1.2c.2 History and command palette (Claude Code Sonnet, Grok 4.7 review).** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -42,7 +42,7 @@ After P0.4. Owns `contracts/v1/` and the architecture decisions in `docs/`.
 ### C1. Runtime boot
 
 - [x] **C1.1** Create the Rust workspace and verify frozen payload round-trips with `contract_examples`.
-- [x] **C1.2** Implement runtime startup, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. The [Windows acceptance matrix](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) passed 13 tests in each build profile and 39 across the workspace at `aafd948`. The [two-account runbook](docs/c1-windows-verification.md) remains optional.
+- [x] **C1.2** Implement runtime startup, profile locking, SQLite migrations, protected discovery and authenticated loopback HTTPS. The [Windows acceptance matrix](contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) passed 13 tests in each build profile and 39 across the workspace at `aafd948`. The [two-account runbook](docs/windows-cross-user-verification.md) remains optional.
 - [x] **C1.3** Verify CLI status, capabilities, shutdown and restart. Publish the `aafd948` Windows preview at `artifacts/apollo-v1.0.0/` after smoke testing from a separate working directory. Preserve the existing `data/` root and complete the C1 workspace cleanup.
 
 ### C2. Durable runs
@@ -80,9 +80,9 @@ C5.4 and C5.5 are follow-on work under R0.1. C5.6 in v1.0.0 exposes the qualifie
 
 Reuse one cloud execution path for scoped input, credentials, timeouts, cancellation, diagnostics, usage and verified outcomes. When the second provider lands, extract proven shared behavior from the OpenAI path. Reuse protocol code where the actual API contract is compatible. Add a focused adapter only for demonstrated request, response, authentication or capability differences. Provider-specific gates apply the same contract verifier with the provider's fixtures and live evidence.
 
-- [x] **C5.1** Select OpenAI Responses with pinned `gpt-5.4-mini-2026-03-17` for offline qualification. The [provider decision](docs/c5-provider-decision.md) and four `provider_fixture` tests were accepted at `44ce93f`. Destination approval and live qualification remain in C5.3. Host-tool adapters wait for X1.
+- [x] **C5.1** Select OpenAI Responses with pinned `gpt-5.4-mini-2026-03-17` for offline qualification. The [provider decision](docs/openai-provider-decision.md) and four `provider_fixture` tests were accepted at `44ce93f`. Destination approval and live qualification remain in C5.3. Host-tool adapters wait for X1.
 - [x] **C5.2** Qualify the service-owned OpenAI Responses adapter through loopback replay. Accepted at `2162dd1` with seven `provider_adapter` tests and 26 comparison and recovery tests. Covers scoped input, exact evidence, failure without publication, redaction, CLI Stop and request teardown. The deterministic workflow remains the default.
-- [x] **C5.3a** Qualify the service-owned OpenAI HTTPS transport and [run-scoped DPAPI credentials](docs/c5-provider-decision.md#9-c53a-transport-and-credential-decision). Accepted offline at `14cdc7f` with 10 HTTPS replay and 18 admission/dispatch tests on Windows. Covers TLS identity, bounded requests, redaction, Stop, zero outbound connections on denial and usage reconciliation. An existing OpenAI profile below 16 is refused before admission, and at 16 the reservation and request limits agree.
+- [x] **C5.3a** Qualify the service-owned OpenAI HTTPS transport and [run-scoped DPAPI credentials](docs/openai-provider-decision.md#9-c53a-transport-and-credential-decision). Accepted offline at `14cdc7f` with 10 HTTPS replay and 18 admission/dispatch tests on Windows. Covers TLS identity, bounded requests, redaction, Stop, zero outbound connections on denial and usage reconciliation. An existing OpenAI profile below 16 is refused before admission, and at 16 the reservation and request limits agree.
 - [ ] **C5.3** The [Windows smoke harness](docs/openai-windows-smoke.md) passed offline acceptance at `6e0399e`, including one TLS replay request and reopening the same receipt, report and both source evidence objects after restart. After owner approval, run the opt-in smoke through the release service and CLI with synthetic inputs. Record the endpoint, model/version, exact report and evidence, independent checks and redacted diagnostics. Keep the default workspace gate offline. X1 can proceed from C5.2.
 - [ ] **C5.4** Qualify the Gemini cloud API following C5.3. Review the supported endpoint, model, output capabilities and usage semantics for its intended workflow. Verify offline replay, missing credentials, quota failure, Stop and result checks through service and CLI before an approved synthetic smoke.
 - [ ] **C5.5** Qualify the DeepSeek cloud API following C5.3, with its own endpoint, model, output capability and usage review and service/CLI replay. Verify provider failure, budget handling, Stop and result checks before an approved synthetic smoke. Provide the service capability required by M1 if DeepSeek is selected for Manager or Writer.
@@ -152,16 +152,16 @@ After C5.2 and Core cancellation qualification. High risk, sequential. Codex CLI
   - [x] **Offline.** Accepted at `08fcece` with 13 `execution_codex_cli` tests and the `codex_cli_headless` journey. Covers executable binding, zero-effect denials, bounded Windows tree teardown, unresolved retry protection, output verification, and exact evidence reopening.
   - [ ] **Live.** Prove required controls on the real Codex build, then run an approved synthetic comparison using the configured account and destination. Production readiness stays blocked while required controls are unverified.
 - **X1.3** Qualify Antigravity (`agy`) Researcher using the [execution contract](contracts/v1/execution.md).
-  - [ ] **X1.3a** Review protocol, sign-in/account identity, usage signals, supported versions and fail-closed controls.
+  - [ ] **X1.3a** Review protocol, sign-in/account identity, usage signals, supported versions and fail-closed controls. Requalify the current CLI and confirm its quota output for supported sign-in modes.
   - [ ] **X1.3b** Verify offline Windows service/CLI comparison, zero dispatch on denial, exact citations, bounded Stop and recovery.
   - [ ] **X1.3c** Verify real CLI controls and complete one approved synthetic run with readiness, usage provenance and exact evidence.
 - **X1.4** Qualify Claude Code Reviewer after X1.3.
-  - [ ] **X1.4a** Review protocol, sign-in/account identity, usage signals, supported versions and fail-closed controls.
+  - [ ] **X1.4a** Review protocol, sign-in/account identity, usage signals, supported versions and fail-closed controls. Requalify the current CLI and documented auth-status probe. Verify that print mode settles within the runner deadline at quota exhaustion, including native continuation settings.
   - [ ] **X1.4b** Verify offline Windows service/CLI comparison, zero dispatch on denial, exact citations, bounded Stop and recovery.
   - [ ] **X1.4c** Verify real CLI controls and complete one approved synthetic run with readiness, usage provenance and exact evidence.
 - **X1.5** Connect Agents after D1 and X1.2–X1.4.
-  - [ ] **X1.5a** Verify service/CLI readiness and usage data required by the UI, including missing telemetry, sign-in, incompatibility and quota states.
-  - [ ] **X1.5b** Verify native Agents and direct selection for all three qualified adapters. Match the selected adapter, attempt and evidence to CLI and show actual, estimated or unknown usage as recorded.
+  - [ ] **X1.5a** Verify service/CLI readiness and usage data required by the UI, including missing telemetry, sign-in and incompatibility. Qualify [read-only quota observations](docs/research/cli-quota-readiness.md) for supported Antigravity and Codex versions. Verify missing, stale and multi-window observations and that they leave dispatch decisions unchanged. Ship the Codex observation only after its auth and distribution model is qualified.
+  - [ ] **X1.5b** Verify native Agents and direct selection for all three qualified adapters. Match the selected adapter, attempt and evidence to CLI and show actual, estimated or unknown usage as recorded. Verify quota provenance and unknown or stale observations in Agents and Usage at 720 CSS px.
 
 ### D1. Desktop Core
 
@@ -201,12 +201,13 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 Sequence with D1 as listed above. The [development and diagnostics proposal](docs/development-diagnostics.md) records the current gaps, design choices and failure cases. Keep support data local and preserve the API/CLI output and portable storage boundaries.
 
 - [x] **O1.0** Reviewed scope, sequencing, development sessions and diagnostics with Opus. Recorded the [decisions](docs/development-diagnostics.md#o10-review-decisions).
-- [x] **O1.1** Accepted the [stage-only Windows dev workflow](docs/o1.1-dev-session-runbook.md) at `df47dac`. Verified Desktop reopen with stable CLI profile and instance, CLI relink while the staged runner served, session isolation, scoped shutdown and no write through a reparse ancestor.
+- [x] **O1.1** Accepted the [stage-only Windows dev workflow](docs/windows-dev-session-runbook.md) at `df47dac`. Verified Desktop reopen with stable CLI profile and instance, CLI relink while the staged runner served, session isolation, scoped shutdown and no write through a reparse ancestor.
 - **O1.2a** Qualify separate bounded Desktop and runner logs and a shared profile preference.
   - [x] **O1.2a.1** Accepted the [writer and preference design](docs/development-diagnostics.md#o12a1-writer-and-preference-design) with Windows verification conditions.
   - [x] **O1.2a.2** Accepted bounded local JSONL writers at `289a1e4`. Verified exact preference read-back, Off/On without backfill, lock custody during stalled I/O on local NTFS, unsafe-path refusal, rotation, and staged runner/Desktop redaction. Windows workspace and NTFS probes passed on the production parent `5db93a3`. The final test-only change passed the focused read-back and preference gates. CLI stdout and mutation no-replay passed. Windows CI explicitly selects the offline Codex fixture test. Directory and file symlink probes were skipped on the local host.
 - **O1.2b** Follow-on candidate. Revisit optional request-ID correlation if O1.2a/O1.3 cannot distinguish concurrent failures. Review compatibility and no-replay after D1.2b.1 before granting an API change slot.
 - [ ] **O1.3** Connect the logging toggle in Settings and qualify the support summary. Remove private paths and raw error text from both Desktop copy actions and CLI support diagnostics. Keep CLI stdout and exit semantics. Sweep synthetic canaries and repeat triage against the portable release in R1.1a.
+- [ ] **O1.4** Optional, outside the release gate. Qualify a one-shot, read-only dev quota helper for Antigravity, then add Codex after its local integration is qualified. Use fixtures for unsupported versions, sign-in, missing data, quota windows and timeouts. Verify zero model calls and redacted output.
 
 ### M1. Manager and delegation
 
@@ -259,7 +260,5 @@ After D1, X1, live OpenAI acceptance (C5.3), C5.6, headless Wiki and schedules, 
 
 ### E1. Product research
 
-These studies can run independently of the v1.0.0 delivery gates. Keep evidence and recommendations under `docs/research/`. Verify each study by reviewing its sources, observed behavior, user value, fit with the design, maintenance cost and risks. Record an adopt, defer or decline decision for each proposal. An accepted proposal gets a separate implementation item with a target version, dependencies and verifier.
-
-- [ ] **E1.1** Evaluate CLI quota readiness. Gemini web researches Codex, Antigravity and Claude Code. Opus independently reviews the evidence and refines the Apollo proposal before Codex acceptance. Compare passive quota reads, notifications, releasing authorized queued work after reset and early window activation. Map the recommendation to X1 and S1. Compare placement and states against the v1.0.0 Agents and Usage design, and assess a small read-only dev helper separately. Deliver a provider evidence matrix, interface sketches for recommended options and the adoption decision for each option.
-- [x] **E1.2** Accepted the [AICoworker evaluation](docs/research/aicoworker.md) after checking Gemini's revised draft against vendor sources. Carry a grounding case into W1.2. Defer candidate additions until their user need and acceptance evidence are established. The Windows and mobile journeys remain untested.
+- [x] **E1.1** [CLI quota readiness](docs/research/cli-quota-readiness.md). Carry read-only quota into X1.5 and add an optional dev helper. Defer notifications and quota-aware continuation to an S1 follow-on.
+- [x] **E1.2** [AICoworker evaluation](docs/research/aicoworker.md). Carry exact Wiki citations and insufficient-evidence handling into W1.2.

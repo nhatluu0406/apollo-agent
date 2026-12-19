@@ -24,6 +24,7 @@
 ## Implementation boundaries
 
 - Use role names for repository directories, feature modules, skills, and documentation. Keep `apollo` for the executable and `apollo-core`, `apollo-service`, and `apollo-cli` as explicit Cargo package identities. Place one-off review inputs in local `state/reports/` and keep decisions and review results in `docs/`.
+- Name durable documents for their subject. Keep milestone IDs in the plan and in document references where they aid traceability.
 - The service depends on Core. Core keeps its domain types and decisions independent of HTTP, SQLite, Tauri and providers. Use a named boundary for a dependency the workflow actually needs, then introduce shared abstractions when real callers establish a common contract.
 - CLI and desktop call the service API. Keep protocol DTOs at the transport boundary. Each operation has one authoritative implementation for grants, run transitions, and effect settlement. `PLAN.md` owns delivery progress. The accepted schemas own wire behavior.
 - Implement one vertical slice at a time. Add modules when the slice gives them a callable operation and a verifier. Keep transport handlers and desktop IPC thin. Keep provider payloads inside adapters. In the desktop, compose routes under `src/app/`, keep feature UI under `src/features/`, and share UI primitives through `src/ui/` where there are real consumers.

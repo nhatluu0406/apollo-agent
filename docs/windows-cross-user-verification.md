@@ -1,4 +1,4 @@
-# Optional C1 cross-user Windows verification
+# Optional cross-user Windows verification
 
 The automated C1.2 gate runs `c1_matrix` in debug and release under one standard Windows account. The [bootstrap contract](../contracts/v1/runtime-bootstrap.md#c1-windows-acceptance-matrix) defines the Authz check and live HTTPS probes. Use this runbook when two standard Windows sessions are available and an end-to-end check with a real non-owner logon token is useful.
 

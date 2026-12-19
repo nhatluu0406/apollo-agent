@@ -1,4 +1,4 @@
-# O1.1 — Windows development session runbook
+# Windows development session runbook
 
 Repeatable disposable sessions live under ignored [`state/dev/`](../STACK.md#windows-data-location). Each **new** session name gets one portable bundle:
 

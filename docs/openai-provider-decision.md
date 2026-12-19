@@ -1,4 +1,4 @@
-# C5.1 Provider Qualification Decision
+# OpenAI provider qualification decision
 
 Date: 2026-12-16
 Stage: C5.1 (Provider qualification — decision and offline fixture)

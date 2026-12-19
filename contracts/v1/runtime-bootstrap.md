@@ -227,4 +227,4 @@ Verifier (planned at C1.3): documented smoke steps in `artifacts/apollo-v1.0.0/R
 ## Open implementation notes (non-blocking for C0.1)
 
 - Profile metadata `MoveFileExW` replace preserves its short bounded retry on transient sharing or access-denied errors. Discovery POSIX replace does not use `ReplaceFileW` (no backup path) and does not extend retries as the primary correctness fix.
-- Rows 4a and 4b gate C1.2 on one standard Windows account in debug and release through `cargo test -p apollo-service --test c1_matrix`. Authz evaluates a modeled authorization context against the live descriptor. The [two-account runbook](../../docs/c1-windows-verification.md) provides optional end-to-end evidence with a real non-owner logon token.
+- Rows 4a and 4b gate C1.2 on one standard Windows account in debug and release through `cargo test -p apollo-service --test c1_matrix`. Authz evaluates a modeled authorization context against the live descriptor. The [two-account runbook](../../docs/windows-cross-user-verification.md) provides optional end-to-end evidence with a real non-owner logon token.
