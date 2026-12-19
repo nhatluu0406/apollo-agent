@@ -44,13 +44,17 @@ export function onProfileChange(listener) {
   profileListeners.add(listener);
 }
 
+/** The last profile that was attached. A view without a runner names none. */
+let profile = null;
+
 export function setAttach(view) {
   if (!view) return;
-  const before = store.attach;
+  const before = profile;
+  profile = view.profile_id ?? profile;
   store.attach = view;
   if (view.state === "attached") store.lastSeen = new Date();
   // A different profile clears everything that belonged to the old one (contract 4.4, item 5).
-  if (before?.profile_id && view.profile_id && before.profile_id !== view.profile_id) {
+  if (before && profile !== before) {
     store.projects = null;
     store.sources = {};
     store.intents = [];

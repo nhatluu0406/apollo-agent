@@ -310,27 +310,23 @@ fn shared_decision(dir: &Path) {
         assert_failed(&ui, "decision_denied");
 
         // Another profile takes over through Reconnect or Start, which update the view before
-        // the attach event. Nothing of the old profile stays.
+        // the attach event. A lost runner in between names no profile. Nothing of the old stays.
         submit_one(&ui, "Belongs to the old profile");
-        wrap_bridge(
-            page,
-            "runSummaryGet",
-            "import('./js/bridge.js').then(({ BridgeError }) =>
-               Promise.reject(new BridgeError({ code: 'not_found' })))",
-        );
+        // The new profile has not answered yet, so only the profile change can clear the screen.
+        wrap_bridge(page, "runSummaryGet", "new Promise(() => {})");
         let switched = page.settle(
             "import('./js/state.js').then(({ store, setAttach, changed }) => {
-               setAttach({ ...store.attach, g: store.attach.g + 1,
+               const old = store.attach;
+               setAttach({ ...old, state: 'disconnected', g: null, profile_id: null });
+               changed();
+               setAttach({ ...old, g: old.g + 1,
                            profile_id: '00000000-0000-4000-8000-000000000001' });
                changed(); })",
         );
         assert!(switched.get("ok").is_some(), "{switched}");
-        ui.wait("document.getElementById('app').dataset.state === 'not_found'");
-        assert!(
-            ui.eval(
-                "!document.querySelector('[data-decision]')
-                   && !document.querySelector('.view').textContent.includes('old profile')"
-            ) == true
+        ui.wait(
+            "!document.querySelector('[data-decision]')
+               && !document.querySelector('.view').textContent.includes('old profile')",
         );
     });
 }
