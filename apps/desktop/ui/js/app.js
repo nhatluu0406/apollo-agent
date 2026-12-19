@@ -3,20 +3,23 @@
 // Routes are hash-addressable (screen contract section 1). Rendering rebuilds the view from the
 // store and restores keyboard focus by `data-k`, so a refresh never strands focus.
 
-import { ATTACH_EVENT, bridge, listen, SUMMARIES_EVENT } from "./bridge.js";
+import { ATTACH_EVENT, bridge, listen, SUMMARIES_EVENT, WATCH_EVENT } from "./bridge.js";
+import { forgetDecisions, staleSources } from "./decision.js";
 import { dialogOpen } from "./dialog.js";
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { apply, onPrefChange, pref, setPref } from "./prefs.js";
 import { focusAfterRender, setRenderer, takeFocusRequest } from "./render.js";
+import { applyWatch, refreshRun, releaseRun } from "./run.js";
 import { bareFrame, frame, sidebarCollapsed } from "./shell.js";
 import { attached, changed, load, onChange, setAttach, setupComplete, store } from "./state.js";
 import { reconcileSubmit } from "./submit.js";
 import { applySummaries, HOME_SURFACES, readSummaries, syncProfile } from "./summaries.js";
-import { attemptView, forgetAttempt } from "./views/attempt.js";
+import { attemptView } from "./views/attempt.js";
 import { blockingPanel, loadingView, notFoundView } from "./views/common.js";
 import { holdRender } from "./views/composer.js";
 import { homeView, newGoalView } from "./views/home.js";
+import { inboxView, noteNavigation } from "./views/inbox.js";
 import { settingsTitle, settingsView } from "./views/settings.js";
 import { welcomeView } from "./views/welcome.js";
 
@@ -28,6 +31,7 @@ const ROUTES = {
     title: (route) => t(route.parts[1] ? "attempt.title" : "chat.new"),
     view: (actions, route) => (route.parts[1] ? attemptView(actions, route) : newGoalView()),
   },
+  inbox: { bare: false, title: () => t("nav.inbox"), view: inboxView },
   settings: { bare: false, title: (route) => settingsTitle(route.parts[1]), view: settingsView },
 };
 
@@ -35,7 +39,7 @@ let booted = false;
 /** True while the owner is inside a Welcome visit that started with setup incomplete. */
 let welcomeVisit = false;
 let lastRoute = null;
-/** What was last reported to the bridge: whether Home is up and the document is visible. */
+/** What was last reported to the bridge: the polled surfaces and the document visibility. */
 let reported = "";
 /** Whether the last render showed an `incompatible` or `profile_error` panel. */
 let lastBlocked = false;
@@ -88,15 +92,23 @@ const actions = {
   },
 };
 
-/** Tell the bridge what is visible, and read the Home pages when Home appears. */
+/** The surfaces on screen. The Inbox badge is part of the frame of every route inside the app. */
+function surfaces(name) {
+  const spec = ROUTES[name];
+  if (!attached() || spec?.bare) return [];
+  return name === "home" ? ["inbox_badge", ...HOME_SURFACES] : ["inbox_badge"];
+}
+
+/** Tell the bridge what is visible, and read the pages when a surface appears. */
 function reportSurfaces() {
-  const home = parse().name === "home" && attached();
+  const name = parse().name;
+  const shown = surfaces(name);
   const visible = document.visibilityState === "visible";
-  const key = `${home}:${visible}`;
+  const key = `${name === "home" || name === "inbox" ? name : ""}:${shown.join()}:${visible}`;
   if (key === reported) return;
   reported = key;
-  bridge.surfacesSet(home ? HOME_SURFACES : [], visible).catch(() => {});
-  if (home && visible) readSummaries(changed);
+  bridge.surfacesSet(shown, visible).catch(() => {});
+  if (shown.length && visible) readSummaries(changed);
 }
 
 function render() {
@@ -105,6 +117,7 @@ function render() {
   const route = resolve();
   if (route.name === "welcome" && !setupComplete()) welcomeVisit = true;
   const navigated = lastRoute !== route.hash;
+  if (navigated) noteNavigation(lastRoute, route.hash);
   lastRoute = route.hash;
 
   const activeKey = document.activeElement?.dataset?.k;
@@ -115,6 +128,14 @@ function render() {
   const spec = ROUTES[route.name];
   const app = document.getElementById("app");
 
+  // Leaving an attempt closes its watch.
+  const showsRun = (route.name === "chat" && route.parts[1]) || (route.name === "inbox" && route.parts[2]);
+  if (navigated && !showsRun) releaseRun();
+  else if (navigated) {
+    // Entering an attempt reads it again, also when the last route showed the same one.
+    staleSources();
+    queueMicrotask(refreshRun);
+  }
   let view;
   let bare = true;
   const routeInfo = { name: route.name, title: spec ? spec.title(route) : t("notfound.title") };
@@ -134,7 +155,6 @@ function render() {
   document.title = `${routeInfo.title} · Apollo`;
   document.querySelector(".skip").textContent = t("skip");
   const scroll = navigated ? 0 : (app.querySelector(".view")?.scrollTop ?? 0);
-  if (navigated && route.name !== "chat") forgetAttempt();
   app.replaceChildren(...(bare ? bareFrame(routeInfo, view) : frame(routeInfo, view, actions)));
   if (scroll) app.querySelector(".view").scrollTop = scroll;
 
@@ -162,6 +182,11 @@ async function boot() {
     if (pref("sidebarCollapsed") === null) render();
   });
   document.addEventListener("visibilitychange", reportSurfaces);
+  // Grants and the attempt may have changed while the window was away.
+  window.addEventListener("focus", () => {
+    staleSources();
+    refreshRun();
+  });
   document.querySelector(".skip").addEventListener("click", (event) => {
     event.preventDefault();
     document.getElementById("main")?.focus();
@@ -175,8 +200,14 @@ async function boot() {
 
   await listen(ATTACH_EVENT, async (view) => {
     const wasAttached = attached();
+    const profile = store.attach?.profile_id;
     setAttach(view);
     syncProfile();
+    // Nothing of one profile is shown for another.
+    if (profile && view.profile_id && profile !== view.profile_id) {
+      forgetDecisions();
+      releaseRun();
+    }
     if (!wasAttached && attached()) {
       // A new attach reads Home again.
       reported = "";
@@ -185,8 +216,15 @@ async function boot() {
     changed();
   }).catch(() => {});
   await listen(SUMMARIES_EVENT, (event) => {
-    if (applySummaries(event)) changed();
+    if (!applySummaries(event)) return;
+    changed();
+    // The waiting attempts changed: an answer elsewhere, an expiry or a revocation.
+    if (event.query === "inbox") {
+      staleSources();
+      refreshRun();
+    }
   }).catch(() => {});
+  await listen(WATCH_EVENT, applyWatch).catch(() => {});
   try {
     setAttach(await bridge.attachGet());
   } catch {

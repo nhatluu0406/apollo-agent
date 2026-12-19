@@ -1,0 +1,89 @@
+// The one attempt on screen, shared by Chat and the Inbox detail: its summary by exact run ID and,
+// while it is not terminal, a watch of that run. A watch message only says that something changed;
+// what is shown always comes from the summary, which applies current read authority.
+
+import { bridge, BridgeError } from "./bridge.js";
+import { rerender } from "./render.js";
+import { attached, store } from "./state.js";
+
+const TERMINAL = ["succeeded", "failed", "cancelled", "interrupted"];
+const EMPTY = { key: null, runId: null, run: null, error: null, busy: false, again: false, watching: false, events: [] };
+let shown = { ...EMPTY };
+
+export function terminal(run) {
+  return TERMINAL.includes(run.state);
+}
+
+async function read(target) {
+  if (target.busy) {
+    // A change that arrives during a read needs one more.
+    target.again = true;
+    return;
+  }
+  target.busy = true;
+  rerender();
+  do {
+    target.again = false;
+    try {
+      target.run = (await bridge.runSummaryGet(target.runId)).data;
+      target.error = null;
+    } catch (error) {
+      target.error = error instanceof BridgeError ? error : new BridgeError(null);
+    }
+  } while (target.again && shown === target);
+  target.busy = false;
+  if (shown !== target) return;
+  if (target.run && !terminal(target.run) && !target.watching) {
+    target.watching = true;
+    bridge.watchOpen(target.runId).catch(() => {
+      target.watching = false;
+    });
+  }
+  rerender();
+}
+
+function close(target) {
+  if (target.runId && target.watching) bridge.watchClose(target.runId).catch(() => {});
+  target.watching = false;
+}
+
+/** Leave the attempt: the next route that shows one reads it again. */
+export function releaseRun() {
+  close(shown);
+  shown = { ...EMPTY };
+}
+
+/** The attempt `runId`, reading it on entry and again on each new runner generation. */
+export function useRun(runId) {
+  const same = shown.runId === runId;
+  // A lost runner keeps what was last seen.
+  const key = attached() ? `${runId}:${store.attach.g}` : same ? shown.key : null;
+  if (!same || shown.key !== key) {
+    if (!same) close(shown);
+    const kept = same ? { run: shown.run, events: shown.events, watching: shown.watching } : {};
+    const target = { ...EMPTY, events: [], ...kept, key, runId };
+    shown = target;
+    if (attached()) queueMicrotask(() => read(target));
+  }
+  return shown;
+}
+
+/** Read the attempt on screen again, for example after a mutation or when the window gains focus. */
+export function refreshRun() {
+  return shown.runId && attached() ? read(shown) : Promise.resolve();
+}
+
+/** A message of the bridge's watch. */
+export function applyWatch(message) {
+  if (message.run_id !== shown.runId) return;
+  if (message.kind === "event") {
+    const event = message.data;
+    if (shown.events.some((known) => known.seq === event.seq)) return;
+    shown.events = [...shown.events, event];
+  } else if (message.kind !== "snapshot" && message.kind !== "closed") {
+    // `closed`: a terminal watch is done, and a refusal shows in the next read. It is not reopened
+    // on this entry, so a refused watch cannot loop.
+    return;
+  }
+  refreshRun();
+}

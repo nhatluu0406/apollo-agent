@@ -1,8 +1,12 @@
-//! J1 submission through the production Desktop UI: Home, the scoped picker, one submit, the exact
-//! attempt route, draft reload and the explicit replay of a lost response.
+//! J1 and J2 through the production Desktop UI: Home, the scoped picker, one submit, the exact
+//! attempt route, draft reload, the explicit replay of a lost response, the verified outcome and
+//! the one decision that Chat and the Inbox share.
 
 #[cfg(windows)]
 mod common;
+#[cfg(windows)]
+#[path = "goal/decisions.rs"]
+mod decisions;
 #[cfg(windows)]
 #[path = "read_bridge/page.rs"]
 mod page;
@@ -15,7 +19,7 @@ mod ui;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    page::main(scenarios::ALL)
+    page::main(&[scenarios::ALL, decisions::ALL].concat())
 }
 
 #[cfg(not(windows))]

@@ -8,6 +8,7 @@ use apollo_core::wire::{RegisterProject, RegisterSource};
 use apollo_desktop::{shell, Bridge};
 use apollo_service::api::{FixtureHooks, MutationFaultControl, MutationFaultKind};
 use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics, RunningService};
+use apollo_service::executor::ExecutorConfig;
 use serde_json::{json, Value};
 use tokio::runtime::Runtime;
 
@@ -26,7 +27,7 @@ pub const ALL: &[Scenario] = &[
 const QUIET: Duration = Duration::from_millis(1200);
 const GOAL: &str = "  So s\u{e1}nh th\u{1edd}i h\u{1ea1}n l\u{1b0}u tr\u{1eef}  ";
 
-struct Stage {
+pub(crate) struct Stage {
     runtime: Runtime,
     root: PathBuf,
     service: RunningService,
@@ -36,7 +37,11 @@ struct Stage {
 }
 
 /// A real runner with one project holding the notes `old` and `new`. It lists them by ID.
-fn stage(dir: &Path) -> Stage {
+pub(crate) fn stage(dir: &Path) -> Stage {
+    stage_with(dir, ExecutorConfig::default())
+}
+
+pub(crate) fn stage_with(dir: &Path, executor_config: ExecutorConfig) -> Stage {
     let scope = dir.join("T\u{e0}i li\u{1ec7}u");
     std::fs::create_dir(&scope).unwrap();
     std::fs::write(scope.join("old.md"), "# Policy v1\n\nRetention: 30 days\n").unwrap();
@@ -47,6 +52,7 @@ fn stage(dir: &Path) -> Stage {
     ));
     fault.disarm();
     let metrics = ListenerMetrics {
+        executor_config,
         fixture_hooks: FixtureHooks {
             post_tasks_counter: Some(posts.clone()),
             mutation_fault: Some(fault.clone()),
@@ -90,7 +96,7 @@ fn stage(dir: &Path) -> Stage {
 }
 
 /// Open the production window on Home in English and run `scenario`.
-fn on_home(
+pub(crate) fn on_home(
     stage: Stage,
     scenario: impl FnOnce(&Page, &ApiClient, &Sent, &MutationFaultControl) + Send + 'static,
 ) {
@@ -122,18 +128,18 @@ fn on_home(
 }
 
 /// What the runner received and holds.
-struct Sent {
+pub(crate) struct Sent {
     posts: Arc<AtomicUsize>,
-    handle: tokio::runtime::Handle,
+    pub(crate) handle: tokio::runtime::Handle,
 }
 
 impl Sent {
-    fn posts(&self) -> usize {
+    pub(crate) fn posts(&self) -> usize {
         self.posts.load(Ordering::SeqCst)
     }
 
     /// Every attempt, as `apollo list` reads it.
-    fn runs(&self, client: &ApiClient) -> Vec<Value> {
+    pub(crate) fn runs(&self, client: &ApiClient) -> Vec<Value> {
         let page = self.handle.block_on(client.list_run_summaries(""));
         let mut page = serde_json::to_value(page.unwrap().data).unwrap();
         serde_json::from_value(page["items"].take()).unwrap()
@@ -141,12 +147,12 @@ impl Sent {
 }
 
 /// Home is up with its notes and the Send state settled.
-fn ready(ui: &Ui) {
+pub(crate) fn ready(ui: &Ui) {
     ui.wait("location.hash === '#/home' && document.querySelector('[data-k=\"goal\"]')");
     ui.wait("document.querySelector('[data-source]')");
 }
 
-fn type_goal(ui: &Ui, text: &str) {
+pub(crate) fn type_goal(ui: &Ui, text: &str) {
     ui.eval(&format!(
         "(() => {{ const e = document.querySelector('[data-k=\"goal\"]');
            e.focus(); e.value = {}; e.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()",
@@ -179,7 +185,7 @@ fn positions(ui: &Ui) -> Vec<String> {
     serde_json::from_value(ui.eval(script)).unwrap()
 }
 
-fn attempt_shown(ui: &Ui) -> (String, String) {
+pub(crate) fn attempt_shown(ui: &Ui) -> (String, String) {
     ui.wait("document.querySelector('[data-attempt] [data-run-id]')");
     let run = ui.text("document.querySelector('[data-run-id]').textContent");
     let task = ui.text("document.querySelector('[data-task-id]').textContent");
@@ -450,7 +456,7 @@ fn refusals(dir: &Path) {
 
 /// Replace one bridge call of the loaded page. `body` sees the real call as `real` and its
 /// arguments as `args`; a reload restores the original.
-fn wrap_bridge(page: &Page, name: &str, body: &str) {
+pub(crate) fn wrap_bridge(page: &Page, name: &str, body: &str) {
     let settled = page.settle(&format!(
         "import('./js/bridge.js').then(({{ bridge }}) => {{ const real = bridge.{name};
            bridge.{name} = (...args) => {body}; }})"

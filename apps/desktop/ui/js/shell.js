@@ -1,20 +1,22 @@
 // The shared frame: sidebar navigation, top bar, runner banners and the bare Welcome header.
 
+import { bridge } from "./bridge.js";
 import { announce, h, icon, mark } from "./dom.js";
 import { t, time } from "./i18n.js";
 import { pref, setPref, THEMES } from "./prefs.js";
 import { runnerUi, startable, startRunner } from "./runner.js";
-import { store } from "./state.js";
+import { attached, store } from "./state.js";
+import { pendingDecisions, summaries } from "./summaries.js";
 
 /**
  * Navigation in screen-contract order (section 2). An entry is listed only when its route is
  * delivered and its gate has passed; a hidden entry is absent, not disabled. Later tasks set
- * `ready` as they deliver the route: Chat, Inbox and History in D1.2b.
+ * `ready` as they deliver the route. History follows in D1.2c.
  */
 export const NAV = [
   { id: "home", href: "#/home", label: "nav.home", icon: "home", ready: true },
-  { id: "chat", href: "#/chat", label: "nav.chat", icon: "chat", ready: false },
-  { id: "inbox", href: "#/inbox", label: "nav.inbox", icon: "inbox", ready: false },
+  { id: "chat", href: "#/chat", label: "nav.chat", icon: "chat", ready: true },
+  { id: "inbox", href: "#/inbox", label: "nav.inbox", icon: "inbox", ready: true },
   { id: "history", href: "#/history", label: "nav.history", icon: "clock", ready: false },
 ];
 export const FOOT_NAV = [{ id: "settings", href: "#/settings/general", label: "nav.settings", icon: "gear", ready: true }];
@@ -79,13 +81,39 @@ export function runnerPill() {
   );
 }
 
+const ACTIVE = ["queued", "running", "waiting_for_input", "verifying"];
+
+/** Chat opens the latest active attempt when there is one, else the composer. */
+async function openChat(event) {
+  if (event.button !== 0 || event.ctrlKey || event.shiftKey || !attached()) return;
+  event.preventDefault();
+  const from = location.hash;
+  let latest = null;
+  try {
+    latest = (await bridge.runSummariesQuery({ state: ACTIVE, limit: 1 })).data.items[0];
+  } catch {
+    // The composer is the fallback.
+  }
+  // A later navigation by the owner wins.
+  if (location.hash === from) location.hash = latest ? `#/chat/${latest.run_id}` : "#/chat";
+}
+
+/** The pending decision count, marked as partial when more pages exist. */
+function badge() {
+  const count = pendingDecisions().length;
+  if (!count) return null;
+  const text = `${count}${summaries.inbox.page.next_cursor ? "+" : ""}`;
+  return h("span", { class: "badge", "data-badge": text }, h("span", { "aria-hidden": "true" }, text), h("span", { class: "sr" }, t("nav.inbox.pending", { n: text })));
+}
+
 function sidebar(route) {
   const item = (entry) =>
     h(
       "a",
-      { href: entry.href, "data-k": `nav-${entry.id}`, "aria-current": route.name === entry.id ? "page" : false, title: t(entry.label) },
+      { href: entry.href, "data-k": `nav-${entry.id}`, "aria-current": route.name === entry.id ? "page" : false, title: t(entry.label), onclick: entry.id === "chat" ? openChat : null },
       icon(entry.icon),
       h("span", { class: "label" }, t(entry.label)),
+      entry.id === "inbox" ? badge() : null,
     );
   const foot = FOOT_NAV.filter((entry) => entry.ready);
   return h(

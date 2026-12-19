@@ -1,5 +1,5 @@
-// Home run summaries (bridge contract 4.5). The bridge polls the first pages while Home is visible
-// and emits a page only when it changed, so entering Home also reads once.
+// Run summaries for Home and the Inbox (bridge contract 4.5). The bridge polls the first pages of
+// the visible surfaces and emits a page only when it changed, so entering a surface also reads once.
 
 import { bridge, BridgeError } from "./bridge.js";
 import { attached, store } from "./state.js";
@@ -53,4 +53,17 @@ export async function readSummaries(changed) {
     }),
   );
   changed();
+}
+
+/** Attempts of the Inbox page that wait for an answer. */
+export function pendingDecisions() {
+  return (summaries.inbox?.page?.items ?? []).filter((run) => run.pending_decision);
+}
+
+/** Drop a decision that the runner confirmed as answered, ahead of the next poll. */
+export function settledDecision(decisionId) {
+  const slot = summaries.inbox;
+  if (!slot?.page) return;
+  const items = slot.page.items.filter((run) => run.pending_decision?.decision_id !== decisionId);
+  Object.assign(slot, { page: { ...slot.page, items }, version: slot.version + 1 });
 }

@@ -181,7 +181,10 @@ fn settings_preferences(dir: &Path) {
                 ui.text("document.querySelector('[data-title]').textContent"),
                 "General"
             );
-            assert_eq!(ui.values(".nav a", "k"), ["nav-home", "nav-settings"]);
+            assert_eq!(
+                ui.values(".nav a", "k"),
+                ["nav-home", "nav-chat", "nav-inbox", "nav-settings"]
+            );
             let current = ui.text(
                 "document.querySelector('[data-k=\"nav-settings\"]').getAttribute('aria-current')",
             );

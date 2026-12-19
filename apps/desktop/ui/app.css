@@ -163,6 +163,22 @@ section + section { margin-top: 24px; }
 .run-row:focus-visible { outline-offset: -2px; }
 .ml-8 { margin-left: 8px; }
 
+/* ---------- Attempt, decision, Inbox ---------- */
+.stack-cards { display: grid; gap: 12px; }
+.stack-cards section + section { margin-top: 0; }
+.decision { display: grid; gap: 10px; }
+.steps-log, .checks { display: grid; gap: 6px; }
+.steps-log li, .checks li { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.checks li[data-check-status="passed"] svg.i { color: var(--ok); }
+.checks li[data-check-status="failed"] svg.i { color: var(--err); }
+.kv + .picker { margin-top: 2px; }
+summary { cursor: pointer; font-weight: 600; }
+.pad-x { padding: 12px 14px; }
+.listpane .empty { padding: 32px 14px; }
+.badge { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: var(--fs-xs); font-weight: 700; display: inline-grid; place-items: center; }
+.nav a { position: relative; }
+.app.mini .badge { position: absolute; top: 2px; right: 2px; min-width: 14px; height: 14px; padding: 0 3px; font-size: 10px; }
+
 /* ---------- Settings ---------- */
 .hint { font-size: var(--fs-sm); color: var(--text-3); }
 .seg { display: inline-flex; flex: none; padding: 2px; gap: 2px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }

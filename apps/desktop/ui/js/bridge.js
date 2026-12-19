@@ -31,6 +31,7 @@ export function listen(event, handler) {
 
 export const ATTACH_EVENT = "apollo://attach";
 export const SUMMARIES_EVENT = "apollo://summaries";
+export const WATCH_EVENT = "apollo://watch";
 
 export const bridge = {
   attachGet: () => call("attach_get"),
@@ -46,6 +47,11 @@ export const bridge = {
   runSummaryGet: (runId) => call("run_summary_get", { run_id: runId }),
   /** The renderer reports which polled surfaces are visible (contract 4.5). */
   surfacesSet: (surfaces, visible) => call("surfaces_set", { surfaces, visible }),
+  /** Follow one run. The bridge emits its snapshot and events on `WATCH_EVENT`. */
+  watchOpen: (runId) => call("watch_open", { run_id: runId }),
+  watchClose: (runId) => call("watch_close", { run_id: runId }),
+  /** `response` is `{action: "select", option_id}` or `{action: "deny"}`. */
+  decisionAnswer: (runId, decisionId, response) => call("decision_answer", { run_id: runId, decision_id: decisionId, response }),
   projectsList: () => call("projects_list"),
   sourcesList: (projectId) => call("sources_list", { project_id: projectId }),
   /** `Pick` or `null` when the owner cancels. */

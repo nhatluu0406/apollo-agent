@@ -1,6 +1,7 @@
 // Home after setup: the goal composer first, then Needs you, Running and Recent results
 // (screen contract 4.2). Rows link to the exact attempt.
 
+import { reasonText } from "../codes.js";
 import { h, icon } from "../dom.js";
 import { dateTime, t } from "../i18n.js";
 import { attached, store } from "../state.js";
@@ -13,7 +14,7 @@ function detail(run) {
   const parts = [t("run.attempt", { n: run.attempt_number })];
   if (run.pending_decision) parts.push(t("run.expires", { time: dateTime(run.pending_decision.expires_at) }));
   else parts.push(dateTime(run.settled_at ?? run.admitted_at));
-  if (run.outcome_reason) parts.push(run.outcome_reason);
+  if (run.outcome_reason) parts.push(reasonText(run.outcome_reason));
   return parts.join(" · ");
 }
 

@@ -1,82 +1,158 @@
-// `#/chat/:runId`: the accepted attempt, read by its exact run ID. Progress events, decisions and
-// outcomes belong to the full Chat view; this one shows the recorded state on entry and on Refresh.
+// `#/chat/:runId`: one attempt in one reading column: goal, the decision when one is needed, the
+// outcome or current step, then details (screen contract 4.3). Stop and Retry are not here yet.
 
-import { bridge, BridgeError } from "../bridge.js";
-import { h, icon } from "../dom.js";
+import { checkText, eventText, reasonText } from "../codes.js";
+import { decisionCard, decisionNotice } from "../decision.js";
+import { announce, h, icon } from "../dom.js";
 import { dateTime, t } from "../i18n.js";
-import { rerender } from "../render.js";
-import { attached, store } from "../state.js";
+import { focusAfterRender } from "../render.js";
+import { refreshRun, terminal, useRun } from "../run.js";
+import { attached } from "../state.js";
 import { submitUi } from "../submit.js";
 import { errorNotice, loadingView, notFoundView, title } from "./common.js";
 import { stateChip } from "./runs.js";
 
-const EMPTY = { key: null, runId: null, run: null, error: null, busy: false };
-/** The one attempt on screen. */
-let shown = { ...EMPTY };
+/** The run whose answer was given here, until focus has moved to its outcome. */
+let answered = null;
+let announced = null;
 
-async function read(target) {
-  target.busy = true;
-  rerender();
-  try {
-    target.run = (await bridge.runSummaryGet(target.runId)).data;
-    target.error = null;
-  } catch (error) {
-    target.error = error instanceof BridgeError ? error : new BridgeError(null);
-  }
-  target.busy = false;
-  if (shown === target) rerender();
+/** Verified only for a succeeded attempt with a report and no failed check. */
+export function verified(run) {
+  return run.state === "succeeded" && Boolean(run.report) && run.checks.length > 0 && run.checks.every((check) => check.status === "passed");
 }
 
-/** Read again the next time the attempt route renders. */
-export function forgetAttempt() {
-  shown = { ...EMPTY };
+function progress(run, events) {
+  const lines = [{ seq: 0, at: run.admitted_at, text: t("event.admitted") }];
+  for (const event of [...events].sort((a, b) => a.seq - b.seq)) {
+    if (event.type !== "admitted") lines.push({ seq: event.seq, at: event.occurred_at, text: eventText(event) });
+  }
+  if (run.settled_at && !events.some((event) => event.type === "settled")) {
+    lines.push({ seq: null, at: run.settled_at, text: t("event.settled") });
+  }
+  return h(
+    "section",
+    { class: "card pad runner-card", "aria-labelledby": "attempt-state", "data-section": "progress" },
+    h("div", { class: "row wrap" }, h("h2", { class: "h2", id: "attempt-state", tabindex: "-1", "data-k": "attempt-state" }, t("attempt.progress")), stateChip(run), h("span", { class: "small muted" }, t("run.attempt", { n: run.attempt_number }))),
+    h(
+      "ol",
+      { class: "clean steps-log" },
+      lines.map((line) => h("li", { "data-seq": line.seq ?? false }, h("span", { class: "grow" }, line.text), h("span", { class: "xs faint" }, dateTime(line.at)))),
+    ),
+  );
+}
+
+function outcome(run) {
+  const good = verified(run);
+  const passed = run.checks.filter((check) => check.status === "passed").length;
+  const headline = good ? t("outcome.verified", { passed, total: run.checks.length }) : t(`run.${run.state}`);
+  return h(
+    "section",
+    { class: "card pad runner-card", "aria-labelledby": "outcome-title", "data-section": "outcome", "data-verified": String(good) },
+    h("h2", { class: "h2", id: "outcome-title", tabindex: "-1", "data-k": "outcome-title" }, headline),
+    run.outcome_reason
+      ? h("p", { "data-reason": run.outcome_reason }, reasonText(run.outcome_reason), " ", h("span", { class: "xs faint mono" }, t("error.code", { code: run.outcome_reason })))
+      : null,
+    run.checks.length
+      ? h(
+          "ul",
+          { class: "clean checks", "aria-label": t("outcome.checks") },
+          run.checks.map((check) =>
+            h(
+              "li",
+              { "data-check": check.code, "data-check-status": check.status },
+              icon(check.status === "passed" ? "check" : "x", "s"),
+              h("span", { class: "stack grow" }, h("span", {}, checkText(check.code)), h("span", { class: "xs faint mono" }, check.code)),
+              h("span", { class: "tag" }, check.status === "passed" ? t("check.passed") : check.status === "failed" ? t("check.failed") : check.status),
+            ),
+          ),
+        )
+      : null,
+    good
+      ? h(
+          "dl",
+          { class: "kv" },
+          h("dt", {}, t("outcome.report")),
+          h("dd", { class: "mono", "data-report-ref": run.report.ref_id, "data-report-sha256": run.report.sha256 ?? "" }, run.report.sha256 ? run.report.sha256.slice(0, 12) : run.report.ref_id),
+        )
+      : null,
+  );
+}
+
+function details(run) {
+  return h(
+    "details",
+    { class: "card pad", "data-section": "details" },
+    h("summary", { "data-k": "attempt-details" }, t("attempt.details")),
+    h(
+      "dl",
+      { class: "kv mt-12" },
+      h("dt", {}, t("attempt.admitted")),
+      h("dd", {}, dateTime(run.admitted_at)),
+      run.submitted_source_ids
+        ? [h("dt", {}, t("composer.notes")), h("dd", {}, h("ol", { class: "clean" }, run.submitted_source_ids.map((id) => h("li", { "data-attempt-source": id }, t("welcome.id", { id })))))]
+        : null,
+      h("dt", {}, t("attempt.run_id")),
+      h("dd", { class: "mono", "data-run-id": "" }, run.run_id),
+      h("dt", {}, t("attempt.task_id")),
+      h("dd", { class: "mono", "data-task-id": "" }, run.task_id),
+      run.pending_decision ? [h("dt", {}, t("decision.id")), h("dd", { class: "mono" }, run.pending_decision.decision_id)] : null,
+    ),
+  );
+}
+
+function refresh(busy) {
+  return h("button", { class: "btn sm", type: "button", "data-k": "attempt-refresh", disabled: busy || !attached(), onclick: () => refreshRun() }, icon("refresh", "xs"), t("attempt.refresh"));
+}
+
+function follow(run) {
+  const stamp = `${run.run_id}:${run.state}`;
+  if (announced && announced.startsWith(`${run.run_id}:`) && announced !== stamp) announce(t(`run.${run.state}`));
+  announced = stamp;
+  if (answered === run.run_id && terminal(run)) {
+    answered = null;
+    // Only while the owner still waits where the answer left them.
+    if (document.activeElement?.dataset?.k === "attempt-state") focusAfterRender("outcome-title");
+  }
 }
 
 export function attemptView(_actions, route) {
   const runId = route.parts[1];
-  const same = shown.runId === runId;
-  // A new runner generation reads again. A lost runner keeps what was last seen.
-  const key = attached() ? `${runId}:${store.attach.g}` : same ? shown.key : null;
-  if (!same || shown.key !== key) {
-    const target = { ...EMPTY, key, runId, run: same ? shown.run : null };
-    shown = target;
-    if (attached()) queueMicrotask(() => read(target));
-  }
-  const { run, error, busy } = shown;
+  const { run, error, busy, events } = useRun(runId);
   if (!run && error) {
     if (error.code === "not_found" || error.code === "invalid_request") return notFoundView();
     return h("div", { class: "page narrow", "data-state": "error" }, title(t("attempt.title")), errorNotice(error, { k: "attempt-error", actions: [refresh(busy)] }));
   }
   if (!run) return loadingView(t("attempt.title"));
+  follow(run);
+  const revoked = run.goal === undefined || run.goal === null;
   return h(
     "div",
     { class: "page narrow", "data-state": "ready", "data-attempt": run.run_id },
-    h("div", { class: "page-head" }, h("div", { class: "grow" }, title(t("attempt.title")), h("p", { class: "sub quote wrap-any", "data-goal": "" }, run.goal ?? t("run.goal_hidden")))),
+    h("div", { class: "page-head" }, h("div", { class: "grow" }, title(t("attempt.title")), h("p", { class: "sub quote wrap-any", "data-goal": "" }, revoked ? t("run.goal_hidden") : run.goal)), refresh(busy)),
     submitUi.replayed === run.run_id ? h("div", { class: "notice info", "data-replayed": "" }, icon("info", "s"), h("div", { class: "grow" }, h("span", {}, t("attempt.replayed")))) : null,
     error ? errorNotice(error, { k: "attempt-error" }) : null,
+    revoked ? h("div", { class: "notice off", "data-denied": "" }, icon("lock", "s"), h("div", { class: "grow" }, h("span", {}, t("error.grant_revoked")))) : null,
     h(
       "div",
-      { class: "card pad mt-12 runner-card" },
-      h("div", { class: "row wrap" }, stateChip(run), h("span", { class: "small muted" }, t("run.attempt", { n: run.attempt_number })), h("span", { class: "grow" }), refresh(busy)),
-      h(
-        "dl",
-        { class: "kv" },
-        h("dt", {}, t("attempt.admitted")),
-        h("dd", {}, dateTime(run.admitted_at)),
-        run.submitted_source_ids
-          ? [h("dt", {}, t("composer.notes")), h("dd", {}, h("ol", { class: "clean" }, run.submitted_source_ids.map((id) => h("li", { "data-attempt-source": id }, t("welcome.id", { id })))))]
-          : null,
-        run.outcome_reason ? [h("dt", {}, t("attempt.reason")), h("dd", { class: "mono" }, run.outcome_reason)] : null,
-        h("dt", {}, t("attempt.run_id")),
-        h("dd", { class: "mono", "data-run-id": "" }, run.run_id),
-        h("dt", {}, t("attempt.task_id")),
-        h("dd", { class: "mono", "data-task-id": "" }, run.task_id),
-      ),
+      { class: "stack-cards" },
+      decisionNotice(run),
+      run.pending_decision
+        ? decisionCard(run, {
+            onResolved: () => {
+              answered = run.run_id;
+              focusAfterRender("attempt-state");
+            },
+          })
+        : null,
+      terminal(run) ? outcome(run) : null,
+      progress(run, events),
+      details(run),
     ),
-    h("div", { class: "actions mt-16" }, h("a", { class: "btn", href: "#/home", "data-k": "attempt-home" }, icon("back", "s"), t("notfound.home"))),
+    h(
+      "div",
+      { class: "actions mt-16" },
+      h("a", { class: "btn", href: "#/home", "data-k": "attempt-home" }, icon("back", "s"), t("notfound.home")),
+      h("a", { class: "btn", href: "#/chat", "data-k": "attempt-new" }, icon("plus", "s"), t("chat.new")),
+    ),
   );
-}
-
-function refresh(busy) {
-  return h("button", { class: "btn sm", type: "button", "data-k": "attempt-refresh", disabled: busy || !attached(), onclick: () => read(shown) }, icon("refresh", "xs"), t("attempt.refresh"));
 }
