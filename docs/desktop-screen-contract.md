@@ -221,6 +221,8 @@ Revoked or historical entries stay listed with state and checks. Source and repo
 
 Run details are the exact record of one attempt: IDs, attempt chain, checks, events and refs. The report and evidence views display immutable bytes.
 
+D1.2c.1 delivers the exact record and content views. D1.3a.1 must resolve the settled-attempt event history gap. The Desktop bridge exposes live watch events, with no read for past events on a settled attempt.
+
 | View | Fields | Operation |
 | --- | --- | --- |
 | Report | Title, run link, short digest, rendered Markdown, "Copy link" | `GET /v1/runs/{id}/artifacts/{ref_id}` |
@@ -230,6 +232,8 @@ Run details are the exact record of one attempt: IDs, attempt chain, checks, eve
 Rendering rules: decode base64 as UTF-8, verify `sha256` against the bytes before display and show a mismatch as an integrity error. Render Markdown with a sanitizer. No raw HTML, scripts, remote images, remote fonts or `javascript:` URLs. Allowed links are `#/runs/...` links in the same profile. External URLs render as inert text with a copy action in v1.0.0. A link to a different run, project or profile identity never navigates.
 
 States: `denied` after revocation shows the metadata card: run ID, state, digest, and "Access to these notes was revoked." `unavailable` for 410. `not_found` for unknown refs, with the attempt link. Reports are immutable, so there is no stale state. A deep link works after restart because it contains `runId` and `refId` only.
+
+Desktop observes revocation on a new read, including route entry, window focus, runner reattach or Refresh. When a denial is observed, remove the displayed bytes and discard pre-denial reads still in flight.
 
 ### 4.7 Settings (`#/settings/:section`)
 
