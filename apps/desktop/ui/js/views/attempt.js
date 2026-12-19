@@ -53,21 +53,7 @@ function outcome(run) {
     run.outcome_reason
       ? h("p", { "data-reason": run.outcome_reason }, reasonText(run.outcome_reason), " ", h("span", { class: "xs faint mono" }, t("error.code", { code: run.outcome_reason })))
       : null,
-    run.checks.length
-      ? h(
-          "ul",
-          { class: "clean checks", "aria-label": t("outcome.checks") },
-          run.checks.map((check) =>
-            h(
-              "li",
-              { "data-check": check.code, "data-check-status": check.status },
-              icon(check.status === "passed" ? "check" : "x", "s"),
-              h("span", { class: "stack grow" }, h("span", {}, checkText(check.code)), h("span", { class: "xs faint mono" }, check.code)),
-              h("span", { class: "tag" }, check.status === "passed" ? t("check.passed") : check.status === "failed" ? t("check.failed") : check.status),
-            ),
-          ),
-        )
-      : null,
+    run.checks.length ? checkList(run) : null,
     good
       ? h(
           "dl",
@@ -76,6 +62,29 @@ function outcome(run) {
           h("dd", { class: "mono", "data-report-ref": run.report.ref_id, "data-report-sha256": run.report.sha256 ?? "" }, run.report.sha256 ? run.report.sha256.slice(0, 12) : run.report.ref_id),
         )
       : null,
+    h(
+      "div",
+      { class: "actions" },
+      good ? h("a", { class: "btn primary", href: `#/runs/${run.run_id}/report/${run.report.ref_id}`, "data-k": "open-report" }, icon("file", "s"), t("details.open_report")) : null,
+      h("a", { class: "btn", href: `#/runs/${run.run_id}`, "data-k": "open-details" }, t(run.evidence?.length ? "outcome.evidence_details" : "outcome.details")),
+    ),
+  );
+}
+
+/** The checks with their codes and results. */
+export function checkList(run) {
+  return h(
+    "ul",
+    { class: "clean checks", "aria-label": t("outcome.checks") },
+    run.checks.map((check) =>
+      h(
+        "li",
+        { "data-check": check.code, "data-check-status": check.status },
+        icon(check.status === "passed" ? "check" : "x", "s"),
+        h("span", { class: "stack grow" }, h("span", {}, checkText(check.code)), h("span", { class: "xs faint mono" }, check.code)),
+        h("span", { class: "tag" }, check.status === "passed" ? t("check.passed") : check.status === "failed" ? t("check.failed") : check.status),
+      ),
+    ),
   );
 }
 

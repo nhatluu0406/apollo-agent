@@ -242,3 +242,25 @@ summary { cursor: pointer; font-weight: 600; }
 
 /* Tauri hides its isolation frame with an inline style, which the content security policy blocks. */
 #__tauri_isolation__ { display: none !important; }
+
+/* Report and evidence (screen contract 4.6). Untrusted text wraps instead of widening the page. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.md { font-size: var(--fs-md); line-height: 1.6; overflow-wrap: anywhere; min-width: 0; }
+.md .md-h { margin: 18px 0 8px; line-height: 1.3; } .md .md-h:first-of-type { margin-top: 0; }
+.md h2.md-h { font-size: 20px; } .md h3.md-h { font-size: 16px; } .md h4.md-h, .md h5.md-h, .md h6.md-h { font-size: var(--fs-md); }
+.md .md-p { margin: 8px 0; white-space: pre-wrap; }
+.md .md-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; }
+.md .md-mark { color: var(--text-3); }
+.md .md-pre { background: var(--panel-2); border-radius: var(--r); padding: 10px 12px; overflow-x: auto; max-width: 100%; }
+.md .md-code { background: var(--panel-2); border-radius: 4px; padding: 0 4px; font-family: var(--mono); font-size: .92em; }
+.md .md-quote { border-left: 3px solid var(--line-2); margin: 8px 0; padding-left: 12px; color: var(--text-2); }
+.md .md-hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+.md .md-url, .md .md-inert { color: var(--text-2); }
+.md .md-url + .btn { margin-left: 4px; vertical-align: middle; }
+.refs li { padding: 8px 0; border-top: 1px solid var(--line); } .refs li:first-child { border-top: 0; }
+.lines { list-style: none; margin: 0; padding: 8px 0; font-size: var(--fs-sm); line-height: 1.6; overflow-wrap: anywhere; }
+.lines li { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); gap: 12px; padding: 0 12px; }
+.lines .ln { color: var(--text-3); text-align: right; user-select: none; }
+.lines .lt { white-space: pre-wrap; min-width: 0; }
+.lines li.target { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.lines li.target:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

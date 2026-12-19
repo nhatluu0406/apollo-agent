@@ -4,6 +4,7 @@
 // store and restores keyboard focus by `data-k`, so a refresh never strands focus.
 
 import { ATTACH_EVENT, bridge, listen, SUMMARIES_EVENT, WATCH_EVENT } from "./bridge.js";
+import { forgetContent, refreshContent } from "./content.js";
 import { forgetControls, reconcileRetry } from "./controls.js";
 import { forgetDecisions, refreshSources } from "./decision.js";
 import { dialogOpen } from "./dialog.js";
@@ -21,6 +22,7 @@ import { blockingPanel, loadingView, notFoundView } from "./views/common.js";
 import { holdRender } from "./views/composer.js";
 import { homeView, newGoalView } from "./views/home.js";
 import { inboxView, noteNavigation } from "./views/inbox.js";
+import { evidenceView, reportView, runDetailsView } from "./views/report.js";
 import { settingsTitle, settingsView } from "./views/settings.js";
 import { welcomeView } from "./views/welcome.js";
 
@@ -33,10 +35,20 @@ const ROUTES = {
     view: (actions, route) => (route.parts[1] ? attemptView(actions, route) : newGoalView()),
   },
   inbox: { bare: false, title: () => t("nav.inbox"), view: inboxView },
+  runs: { bare: false, title: (route) => t(RUN_PAGES[route.parts[2] ?? ""]?.title ?? "notfound.title"), view: (actions, route) => (RUN_PAGES[route.parts[2] ?? ""]?.view ?? notFoundView)(actions, route) },
   settings: { bare: false, title: (route) => settingsTitle(route.parts[1]), view: settingsView },
 };
 
+/** `#/runs/:runId`, `.../report/:refId` and `.../evidence/:refId`. */
+const RUN_PAGES = {
+  "": { title: "details.title", view: (actions, route) => (route.parts.length === 2 ? runDetailsView(actions, route) : notFoundView()) },
+  report: { title: "report.title", view: (actions, route) => (route.parts.length === 4 ? reportView(actions, route) : notFoundView()) },
+  evidence: { title: "evidence.title", view: (actions, route) => (route.parts.length === 4 ? evidenceView(actions, route) : notFoundView()) },
+};
+
 let booted = false;
+/** The `data-k` of the link that left this history entry, to focus again when Back returns here. */
+let pendingReturn = null;
 /** True while the owner is inside a Welcome visit that started with setup incomplete. */
 let welcomeVisit = false;
 let lastRoute = null;
@@ -160,8 +172,12 @@ function render() {
   const spec = ROUTES[route.name];
   const app = document.getElementById("app");
 
-  // Leaving an attempt closes its watch.
-  const showsRun = (route.name === "chat" && route.parts[1]) || (route.name === "inbox" && route.parts[2]);
+  // Leaving an attempt closes its watch. Report and evidence bytes live only on their own route.
+  const showsRun = (route.name === "chat" && route.parts[1]) || (route.name === "inbox" && route.parts[2]) || (route.name === "runs" && route.parts[1]);
+  if (navigated) {
+    pendingReturn = history.state?.opener ?? null;
+    if (!(route.name === "runs" && route.parts[2])) forgetContent();
+  }
   if (navigated && !showsRun) releaseRun();
   // Entering an attempt reads it again, also when the last route showed the same one.
   else if (navigated) queueMicrotask(() => refreshRun());
@@ -188,8 +204,15 @@ function render() {
   if (scroll) app.querySelector(".view").scrollTop = scroll;
 
   const requested = takeFocusRequest();
+  // The opener may appear only once its content has been read, after the route's first render.
+  const opener = pendingReturn && app.querySelector(`[data-k="${CSS.escape(pendingReturn)}"]`);
+  // Only while focus has not moved on from where the route put it.
+  const free = navigated || !activeKey || activeKey === "page-title";
+  const back = opener && free && !requested ? opener : null;
+  if (back) pendingReturn = null;
   const target =
     (requested && app.querySelector(`[data-k="${CSS.escape(requested)}"]`)) ||
+    back ||
     ((navigated || enteredBlock) && booted && app.querySelector("[data-title]")) ||
     (activeKey && app.querySelector(`[data-k="${CSS.escape(activeKey)}"]`));
   if (target && !dialogOpen()) target.focus({ preventScroll: !requested });
@@ -209,6 +232,7 @@ async function boot() {
     syncProfile();
     forgetDecisions();
     forgetControls();
+    forgetContent();
     releaseRun();
   });
   onChange(render);
@@ -224,7 +248,18 @@ async function boot() {
   window.addEventListener("focus", () => {
     refreshSources();
     refreshRun();
+    refreshContent();
   });
+  // A link records itself in the entry it leaves, so Back can return focus to it (section 6).
+  document.addEventListener(
+    "click",
+    (event) => {
+      const link = event.target.closest?.('a[href^="#/"][data-k]');
+      if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
+      history.replaceState({ ...(history.state ?? {}), opener: link.dataset.k }, "", location.href);
+    },
+    true,
+  );
   document.querySelector(".skip").addEventListener("click", (event) => {
     event.preventDefault();
     document.getElementById("main")?.focus();

@@ -1,7 +1,8 @@
 //! J1 and J2 through the production Desktop UI: Home, the scoped picker, one submit, the exact
 //! attempt route, draft reload, the explicit replay of a lost response, the verified outcome and
 //! the one decision that Chat and the Inbox share. J3 and J5 cover Stop, explicit Retry and a
-//! runner that goes away and returns.
+//! runner that goes away and returns. The results suite opens exact reports and evidence (J1, J4 and
+//! J6).
 
 #[cfg(windows)]
 mod common;
@@ -15,6 +16,9 @@ mod decisions;
 #[path = "read_bridge/page.rs"]
 mod page;
 #[cfg(windows)]
+#[path = "goal/results.rs"]
+mod results;
+#[cfg(windows)]
 #[path = "goal/scenarios.rs"]
 mod scenarios;
 #[cfg(windows)]
@@ -23,7 +27,7 @@ mod ui;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    page::main(&[scenarios::ALL, decisions::ALL, controls::ALL].concat())
+    page::main(&[scenarios::ALL, decisions::ALL, controls::ALL, results::ALL].concat())
 }
 
 #[cfg(not(windows))]

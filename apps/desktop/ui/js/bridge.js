@@ -54,6 +54,9 @@ export const bridge = {
   runGet: (runId) => call("run_get", { run_id: runId }),
   /** Ask the runner to stop this attempt. Repeating it is safe. */
   runStop: (runId) => call("run_stop", { run_id: runId }),
+  /** The report or evidence `Content` of one attempt, authorized by the runner on each read. */
+  artifactGet: (runId, refId) => call("artifact_get", { run_id: runId, ref_id: refId }),
+  evidenceGet: (runId, refId) => call("evidence_get", { run_id: runId, ref_id: refId }),
   /** `response` is `{action: "select", option_id}` or `{action: "deny"}`. */
   decisionAnswer: (runId, decisionId, response) => call("decision_answer", { run_id: runId, decision_id: decisionId, response }),
   projectsList: () => call("projects_list"),
