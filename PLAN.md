@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a–D1.2c.2, O1.0–O1.2a and O1.3 are accepted. **Next: qualify the D1.2c.3 portable preview, then take O1.5 before the D1.3 matrix.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, O1.0–O1.2a and O1.3 are accepted. **Next: O1.5 Windows verification latency, then the D1.3 matrix.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -191,7 +191,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
   - **D1.2c** Connect exact results and History, then qualify the development preview.
     - [x] **D1.2c.1** Accepted exact report and evidence routes at `62fff6b` with 359 Windows workspace tests and staged J1/J4/J6. Verified inert Markdown, citation line focus, CLI byte and digest parity after reopening, and eviction of displayed bytes and in-flight reads when a refresh observes CLI revocation.
     - [x] **D1.2c.2** Accepted paged History, loaded-page search and the command palette at `f9110a3` with 368 Windows workspace tests. Verified exact attempt links, revocation and stale-read eviction, and omission of Stop while a request is in flight. Staged J4/J6 passed at `2a0eeaf`.
-    - [ ] **D1.2c.3** Smoke the portable Desktop development build from another cwd on a disposable profile through J0 and J1. After acceptance refresh the single `artifacts/apollo-v1.0.0/` preview, record its build SHA and preserve its `data/` root.
+    - [x] **D1.2c.3** Accepted portable preview build `43f2ad7` on WebView2 `159.0.4402.55`. J0/J1 passed from another working directory with CLI parity, exact report and cited evidence, zero run decisions, and diagnostics Off/On read-back. Reused the workspace gate from `69424cc` with identical product source. Refreshed `artifacts/apollo-v1.0.0/` after verifying both binary hashes and kept its sibling `data/` root.
 - **D1.3** Qualify native Windows WebView2 on disposable profiles.
   - **D1.3a** Verify end-to-end parity and the release executable.
     - [ ] **D1.3a.1** Run J0–J6 end to end. Record approval counts, recovery and exact CLI/Desktop IDs and digests after restart. Close the [V4 mismatch detail gap](docs/desktop-bridge-contract.md#25-attach) and verify the production UI keeps Start unavailable for unresolved Stop. Compare each in-scope journey against the Claude design using the [Desktop acceptance criteria](docs/v1-design-coverage.md#desktop-acceptance). Resolve the [settled-attempt event history gap](docs/desktop-screen-contract.md#46-run-details-report-and-evidence-runsrunid-reportrefid-evidencerefid) before Desktop release acceptance.
