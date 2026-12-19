@@ -476,11 +476,13 @@ fn receipt_handoff(dir: &Path) {
         wrap_bridge(
             page,
             "intentDiscard",
-            "real(...args).then(() => new Promise(() => {}))",
+            "real(...args).then(() => { window.__discarded = 1; return new Promise(() => {}); })",
         );
         type_goal(&ui, "Held after discard");
         ui.click("send");
-        wait_discarded(page);
+        // Rust has answered the discard. `intent_list` alone is also empty before the send starts.
+        ui.wait("window.__discarded");
+        assert_eq!(page.ok("intent_list", json!({})), json!([]));
         page.reload();
         let (run_id, _) = attempt_shown(&ui);
         assert_eq!(sent.runs(client)[0]["run_id"], run_id.as_str());
