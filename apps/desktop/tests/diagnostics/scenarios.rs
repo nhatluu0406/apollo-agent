@@ -21,6 +21,7 @@ pub const ALL: &[Scenario] = &[
     ("diagnostics_switch", diagnostics_switch),
     ("diagnostics_canaries", diagnostics_canaries),
     ("diagnostics_before_window", diagnostics_before_window),
+    ("diagnostics_stale_read", diagnostics_stale_read),
 ];
 
 /// Alphanumeric, so encoded and punctuation-masked copies still contain it.
@@ -129,9 +130,11 @@ fn observed(ui: &Ui) -> Vec<String> {
     serde_json::from_value(ui.eval("window.__diag")).unwrap()
 }
 
+/// The card shows `state` with no change pending and no read in flight.
 fn shown(ui: &Ui, state: &str) {
     ui.wait(&format!(
-        "document.querySelector('[data-diagnostics=\"{state}\"][data-pending=\"\"]')"
+        "document.querySelector('[data-diagnostics=\"{state}\"][data-pending=\"\"]')
+         && !document.querySelector('[data-k=\"diagnostics-refresh\"]').disabled"
     ));
 }
 
@@ -389,6 +392,136 @@ fn reattach_after_restart(runner: &Runner, page: &Page, instance: &mut String) {
     std::thread::sleep(SETTLE);
 }
 
+/// Replace `bridge.<name>` in the page; `body` sees the original as `real`.
+fn wrap_bridge(page: &Page, name: &str, body: &str) {
+    let settled = page.settle(&format!(
+        "import('./js/bridge.js').then(({{ bridge }}) => {{ const real = bridge.{name};
+           bridge.{name} = (...args) => {body}; }})"
+    ));
+    assert!(settled.get("ok").is_some(), "{settled}");
+}
+
+/// What the card shows, as `on`, `off` or another state.
+fn card_state(ui: &Ui) -> String {
+    ui.text("document.querySelector('[data-diagnostics]').dataset.diagnostics")
+}
+
+/// A read that saw Off cannot replace a confirmed On. While a read is in flight the switch is
+/// unavailable, and a read asked for during a change starts only after the change is confirmed.
+fn diagnostics_stale_read(dir: &Path) {
+    let runtime = Runtime::new().unwrap();
+    let root = dir.join("data");
+    let runner = Runner {
+        handle: runtime.handle().clone(),
+        root: root.clone(),
+        service: Mutex::new(None),
+    };
+    runner.start();
+    let generation = runtime.block_on(attach(&root));
+    let bridge = Bridge::new(generation).with_root_class(RootClass::Explicit);
+    let page_root = root.clone();
+    with_bridge(&root, shell::context(), bridge, move |page| {
+        let ui = Ui(&page);
+        let root = page_root.as_path();
+        ui.wait("document.getElementById('app').dataset.state === 'empty'");
+        english(&ui);
+        go(&ui, "#/settings/about");
+        shown(&ui, "on");
+        ui.click("diagnostics-off");
+        shown(&ui, "off");
+        assert_eq!(pref_state(root), 'F');
+        observe(&ui);
+
+        // The runner answers Off, and the page holds that answer.
+        wrap_bridge(
+            &page,
+            "diagnosticsGet",
+            "real(...args).then((view) => window.__held ? view : new Promise((resolve) => {
+               window.__held = 1; window.__release = () => resolve(view); }))",
+        );
+        ui.click("diagnostics-refresh");
+        ui.wait("window.__release");
+
+        // Choose On while the Off answer is held. Where the switch accepts it, wait for the
+        // confirmation before the held answer arrives.
+        let accepted = ui.eval(
+            "(() => { const on = document.querySelector('[data-k=\"diagnostics-on\"]');
+               const enabled = !on.disabled; on.click(); return enabled; })()",
+        ) == true;
+        if accepted {
+            ui.wait("document.querySelector('[data-diagnostics=\"on\"][data-pending=\"\"]')");
+            assert_eq!(pref_state(root), 'O');
+        } else {
+            std::thread::sleep(SETTLE);
+            assert_eq!(
+                ui.text("document.querySelector('[data-diagnostics]').dataset.pending"),
+                ""
+            );
+            assert_eq!(pref_state(root), 'F', "a disabled switch changed the file");
+        }
+        ui.eval("window.__release(); true");
+        ui.wait("!document.querySelector('[data-k=\"diagnostics-refresh\"]').disabled");
+
+        // The card and the file agree once the held answer has arrived.
+        let file = pref_state(root);
+        let card = card_state(&ui);
+        assert_eq!(
+            card,
+            if file == 'O' { "on" } else { "off" },
+            "the card shows {card} while the file says {file}: {:?}",
+            observed(&ui)
+        );
+        assert!(
+            !accepted,
+            "the switch accepted a choice while a read was in flight"
+        );
+
+        // After the read settles the choice is available and confirmed On stays.
+        ui.click("diagnostics-on");
+        shown(&ui, "on");
+        assert_eq!(pref_state(root), 'O');
+
+        // A read asked for during a change starts after the confirmation and sees it.
+        wrap_bridge(
+            &page,
+            "diagnosticsGet",
+            "(window.__gets = (window.__gets ?? 0) + 1, real(...args))",
+        );
+        wrap_bridge(
+            &page,
+            "diagnosticsSet",
+            "real(...args).then((view) => new Promise((resolve) => {
+               window.__releaseSet = () => resolve(view); }))",
+        );
+        ui.click("diagnostics-off");
+        ui.wait("window.__releaseSet");
+        go(&ui, "#/settings/general");
+        go(&ui, "#/settings/about");
+        ui.wait("document.querySelector('[data-diagnostics=\"on\"][data-pending=\"off\"]')");
+        assert_eq!(
+            ui.eval("window.__gets ?? 0"),
+            json!(0),
+            "a read started during the change"
+        );
+        ui.eval("window.__releaseSet(); true");
+        shown(&ui, "off");
+        assert_eq!(ui.eval("window.__gets"), json!(1));
+        std::thread::sleep(SETTLE);
+        assert_eq!(card_state(&ui), "off");
+        assert_eq!(pref_state(root), 'F');
+
+        // Confirmed On is never followed by an earlier Off.
+        let seen: Vec<String> = observed(&ui).into_iter().filter(|s| s != "none").collect();
+        let on = seen.iter().position(|s| s == "on|").expect("confirmed On");
+        let off = seen.iter().rposition(|s| s == "off|").unwrap();
+        assert!(
+            seen[on..off].iter().all(|s| s.starts_with("on|")),
+            "{seen:?}"
+        );
+    });
+    runner.stop();
+}
+
 /// Lowercase alphanumerics only, so masked and escaped copies still match.
 fn folded(text: &str) -> String {
     text.chars()
@@ -619,8 +752,11 @@ fn diagnostics_before_window(dir: &Path) {
         format!("{:?}", desktop.visible_windows()),
         format!("{dialog:?}")
     );
-    if clipboard::sequence() != before {
-        let text = clipboard::text().expect("clipboard text");
+    // A background session may be allowed to empty the clipboard and then refused the text.
+    let copied = (clipboard::sequence() != before)
+        .then(clipboard::text)
+        .flatten();
+    if let Some(text) = copied {
         for expected in [
             "Apollo Desktop diagnostics".to_string(),
             "stage: before_window".to_string(),

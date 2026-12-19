@@ -175,8 +175,11 @@ function runnerSection(actions) {
 /**
  * Local diagnostics as the writers find it. `view` changes only with an answer from Rust, so the
  * switch never shows a choice before it took effect. `pending` is the choice being written.
+ * Reads and changes run one at a time: the switch waits for a read to settle, and a read asked
+ * for during a change runs after it (`reread`). `changes` counts changes started, so a read that
+ * overlapped one is dropped rather than replacing the confirmed choice with what it saw before.
  */
-const diag = { view: null, loading: false, readError: null, pending: null, error: null, summary: null, copying: false, copied: null, copyError: null };
+const diag = { view: null, loading: false, readError: null, pending: null, error: null, reread: false, changes: 0, summary: null, copying: false, copied: null, copyError: null };
 /** The section of the previous render, so that entering About reads the preference again. */
 let shownSection = null;
 addEventListener("hashchange", () => {
@@ -185,14 +188,21 @@ addEventListener("hashchange", () => {
 
 function loadDiagnostics() {
   if (diag.loading) return;
+  if (diag.pending !== null) {
+    diag.reread = true;
+    return;
+  }
   diag.loading = true;
+  const changes = diag.changes;
   bridge
     .diagnosticsGet()
     .then((view) => {
+      if (changes !== diag.changes) return;
       diag.view = view;
       diag.readError = null;
     })
     .catch((error) => {
+      if (changes !== diag.changes) return;
       diag.readError = error;
     })
     .finally(() => {
@@ -201,9 +211,16 @@ function loadDiagnostics() {
     });
 }
 
+/** Refresh shows the read in flight at once, so the switch is unavailable until it settles. */
+function refreshDiagnostics() {
+  loadDiagnostics();
+  rerender();
+}
+
 function chooseDiagnostics(enabled) {
-  if (diag.pending !== null) return;
+  if (diag.pending !== null || diag.loading) return;
   diag.pending = enabled ? "on" : "off";
+  diag.changes += 1;
   diag.error = null;
   rerender();
   bridge
@@ -217,8 +234,12 @@ function chooseDiagnostics(enabled) {
     })
     .finally(() => {
       diag.pending = null;
-      // After a failure, show what the writers read now rather than the last answer.
-      if (diag.error) loadDiagnostics();
+      // After a failure, show what the writers read now rather than the last answer. A read
+      // asked for during the change starts only now, so it sees the change.
+      if (diag.error || diag.reread) {
+        diag.reread = false;
+        loadDiagnostics();
+      }
       rerender();
     });
 }
@@ -267,7 +288,7 @@ function diagnosticsCard() {
   const shown = view?.preference ?? "loading";
   const chip = DIAG_CHIP[shown] ?? "off";
   const pending = diag.pending;
-  const choosable = Boolean(view?.can_choose) && pending === null;
+  const choosable = Boolean(view?.can_choose) && pending === null && !diag.loading;
   const logs = view?.logs;
   const row = (key, value, k) => [h("dt", {}, t(key)), h("dd", { "data-field": k }, value)];
   return h(
@@ -309,7 +330,7 @@ function diagnosticsCard() {
     h(
       "div",
       { class: "actions" },
-      h("button", { class: "btn", type: "button", "data-k": "diagnostics-refresh", disabled: diag.loading || pending !== null, onclick: () => loadDiagnostics() }, icon("refresh", "s"), t("diagnostics.refresh")),
+      h("button", { class: "btn", type: "button", "data-k": "diagnostics-refresh", disabled: diag.loading || pending !== null, onclick: refreshDiagnostics }, icon("refresh", "s"), t("diagnostics.refresh")),
     ),
   );
 }
