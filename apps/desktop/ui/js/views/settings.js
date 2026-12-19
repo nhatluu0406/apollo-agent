@@ -1,7 +1,7 @@
 // Settings (`#/settings/:section`, screen contract 4.7). General holds the presentation
-// preferences, Runner the attach state with Stop and Start (bridge contract 3.3), and About the
-// local diagnostics switch and the support summary (bridge contract 4.7). Projects is listed once
-// its task delivers it; provider and destination controls never appear here in v1.0.0.
+// preferences, Runner the attach state with Stop and Start (bridge contract 3.3), Projects the
+// grants and note revocation, and About the local diagnostics switch and the support summary
+// (bridge contract 4.7). Provider and destination controls never appear here in v1.0.0.
 
 import { bridge } from "../bridge.js";
 import { announce, h, icon } from "../dom.js";
@@ -11,11 +11,13 @@ import { rerender } from "../render.js";
 import { runnerUi, startable, startRunner, stoppable, stopRunner, stopUnresolved } from "../runner.js";
 import { attached, store } from "../state.js";
 import { errorNotice, notFoundView, title, versionText } from "./common.js";
+import { enterProjects, projectsSection } from "./projects.js";
 
-/** Sections in contract order. A later task adds `projects`. */
+/** Sections in contract order. */
 export const SECTIONS = [
   { id: "general", label: "settings.general", icon: "gear" },
   { id: "runner", label: "settings.runner", icon: "pulse" },
+  { id: "projects", label: "settings.projects", icon: "file" },
   { id: "about", label: "settings.about", icon: "info" },
 ];
 
@@ -183,7 +185,7 @@ const diag = { view: null, loading: false, readError: null, pending: null, error
 /** The section of the previous render, so that entering About reads the preference again. */
 let shownSection = null;
 addEventListener("hashchange", () => {
-  if (!location.hash.startsWith("#/settings/about")) shownSection = null;
+  if (!location.hash.startsWith(`#/settings/${shownSection}`)) shownSection = null;
 });
 
 function loadDiagnostics() {
@@ -360,7 +362,7 @@ function aboutSection() {
   ];
 }
 
-const BODY = { general: generalSection, runner: runnerSection, about: aboutSection };
+const BODY = { general: generalSection, runner: runnerSection, projects: projectsSection, about: aboutSection };
 
 function listPane(section) {
   const heading = t("settings.title");
@@ -389,6 +391,7 @@ export function settingsView(actions, route) {
   const entry = SECTIONS.find((item) => item.id === section);
   if (section && !entry) return notFoundView();
   if (entry?.id === "about" && shownSection !== "about") loadDiagnostics();
+  if (entry?.id === "projects" && shownSection !== "projects") enterProjects();
   shownSection = entry?.id ?? null;
   const detail = entry
     ? h(

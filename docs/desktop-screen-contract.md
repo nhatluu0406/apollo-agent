@@ -248,6 +248,8 @@ Desktop Core uses the shared responsive layout and control sizing. A user-select
 
 Revoke names the effect: "Apollo will stop reading this note. New work is blocked and past reports and evidence from it can no longer be opened. Running attempts are not changed except for the final check, and Stop still works." The service operation is idempotent and returns `already_revoked`. Reports remain stored but unreadable until authority is restored by a new registration under a new key.
 
+The `projects` list holds active grants only, so a revoked note leaves it. Revoke asks for confirmation that names the note and starts on Cancel. Revoke is never repeated by Desktop: after an uncertain result the grants are read again, and a repeat needs the owner's Revoke and confirmation after a successful read. A composer selection that held the revoked note shows the denied copy and disables Send until the owner reviews the selection.
+
 Destination approvals and cloud credentials do not appear here in v1.0.0. They arrive with X1.5, C5.3 and C5.6 and never share copy with provider connection. Connecting a provider is not consent for a particular transfer.
 
 ## 5. Acceptance journeys

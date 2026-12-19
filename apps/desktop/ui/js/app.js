@@ -267,6 +267,7 @@ async function boot() {
     refreshRun();
     refreshContent();
     if (parse().name === "history") queueRefresh();
+    if (location.hash === "#/settings/projects" && attached()) load();
   });
   // A link records itself in the entry it leaves, so Back can return focus to it (section 6).
   document.addEventListener(

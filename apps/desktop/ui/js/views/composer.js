@@ -2,7 +2,7 @@
 
 import { h, icon } from "../dom.js";
 import { t } from "../i18n.js";
-import { rerender } from "../render.js";
+import { focusAfterRender, rerender } from "../render.js";
 import { attached, sourcesOf, store } from "../state.js";
 import {
   availableSources,
@@ -10,6 +10,8 @@ import {
   chooseProject,
   currentDraft,
   discardSubmit,
+  keepSelection,
+  lostSources,
   MAX_SOURCES,
   openSubmit,
   selectedProject,
@@ -77,6 +79,41 @@ function goalField() {
   if (!composing && goal.value !== value) goal.value = value;
   goal.placeholder = t("composer.placeholder");
   return goal;
+}
+
+/** The selection named a note that lost its grant: refused until the owner reviews it. */
+function staleSelection(project) {
+  if (!lostSources(project.project_id).length) return null;
+  return h(
+    "div",
+    { class: "notice warn", "data-stale-selection": "grant_revoked" },
+    icon("lock", "s"),
+    h(
+      "div",
+      { class: "grow" },
+      h("span", {}, t("error.grant_revoked")),
+      h("span", {}, t("composer.stale")),
+      h("span", { class: "xs faint" }, t("error.code", { code: "grant_revoked" })),
+      h(
+        "div",
+        { class: "actions" },
+        h(
+          "button",
+          {
+            class: "btn sm",
+            type: "button",
+            "data-k": "selection-keep",
+            onclick: () => {
+              keepSelection(project.project_id);
+              focusAfterRender("goal");
+              rerender();
+            },
+          },
+          t("composer.stale.keep"),
+        ),
+      ),
+    ),
+  );
 }
 
 function picker(project) {
@@ -186,6 +223,7 @@ export function composer() {
         ),
       ),
     ),
+    staleSelection(project),
     picker(project),
     h("p", { class: "hint" }, t("composer.permission")),
     h(

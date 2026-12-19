@@ -7,7 +7,7 @@ import { announce, h, icon } from "./dom.js";
 import { dateTime, t } from "./i18n.js";
 import { focusAfterRender, rerender } from "./render.js";
 import { refreshRun } from "./run.js";
-import { attached, load, store } from "./state.js";
+import { attached, load, onRevocation, revocationCount, sourcesOf, store } from "./state.js";
 import { errorNotice } from "./views/common.js";
 import { lastPart } from "./views/composer.js";
 
@@ -26,8 +26,12 @@ async function readSources(card) {
   if (!card.projectId) return;
   const seen = () => JSON.stringify([card.sources, card.error?.code ?? null]);
   const before = seen();
+  const observed = revocationCount();
   try {
-    card.sources = (await bridge.sourcesList(card.projectId)).data.sources;
+    const answer = (await bridge.sourcesList(card.projectId)).data.sources;
+    // A grant was lost during the read, so this answer may predate it: read again.
+    if (observed !== revocationCount()) return readSources(card);
+    card.sources = answer;
     card.error = null;
   } catch (error) {
     card.sources = null;
@@ -43,6 +47,14 @@ export function refreshSources() {
   const reads = [...document.querySelectorAll("[data-decision]")].map((element) => cards.get(element.dataset.decision));
   return Promise.all(reads.filter((card) => card?.projectId).map(readSources));
 }
+
+// A card kept from an earlier visit drops a note whose grant is gone before it is shown again.
+onRevocation(() => {
+  for (const card of cards.values()) {
+    const granted = sourcesOf(card.projectId);
+    card.sources = card.sources?.filter((source) => granted.some((known) => known.source_id === source.source_id && known.grant_active)) ?? null;
+  }
+});
 
 export function forgetDecisions() {
   cards.clear();

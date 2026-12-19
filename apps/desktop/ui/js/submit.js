@@ -105,6 +105,30 @@ export function toggleSource(projectId, sourceId, on) {
   saveDraft();
 }
 
+/** Chosen notes of the project that are no longer granted. Nothing is sent while there is one. */
+export function lostSources(projectId) {
+  const draft = currentDraft();
+  if (!draft.sourceIds || draft.projectId !== projectId) return [];
+  const available = availableSources(projectId).map((source) => source.source_id);
+  return draft.sourceIds.filter((id) => !available.includes(id));
+}
+
+/** Before a note is revoked: keep a selection that holds it, chosen or default, as it was shown. */
+export function holdSelection(projectId, sourceId) {
+  if (selectedProject()?.project_id !== projectId) return;
+  const chosen = selectedSources(projectId);
+  if (!chosen.includes(sourceId)) return;
+  Object.assign(currentDraft(), { projectId, sourceIds: chosen });
+  saveDraft();
+}
+
+/** The owner accepts the selection without the revoked notes. */
+export function keepSelection(projectId) {
+  Object.assign(currentDraft(), { projectId, sourceIds: selectedSources(projectId) });
+  submitUi.error = null;
+  saveDraft();
+}
+
 /** The submit intent that still needs a result or a decision: `ready`, `sending` or `unknown`. */
 export function openSubmit() {
   return store.submitIntents?.find((intent) => intent.state !== "settled") ?? null;
@@ -119,7 +143,8 @@ export function canSend() {
       !openSubmit() &&
       project &&
       currentDraft().goal !== "" &&
-      selectedSources(project.project_id).length > 0,
+      selectedSources(project.project_id).length > 0 &&
+      !lostSources(project.project_id).length,
   );
 }
 

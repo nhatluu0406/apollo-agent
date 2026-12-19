@@ -200,7 +200,7 @@ fn settings_preferences(dir: &Path) {
             assert_eq!(current, "page");
             assert_eq!(
                 ui.values(".listpane [data-k]", "k"),
-                ["set-general", "set-runner", "set-about"]
+                ["set-general", "set-runner", "set-projects", "set-about"]
             );
             assert!(ui.eval("!!document.querySelector('[data-prefs=\"saved\"]')") == true);
 
@@ -283,7 +283,7 @@ fn settings_preferences(dir: &Path) {
             ui.wait_focus("page-title");
             ui.fits(1280.0);
             assert_eq!(ui.eval(list_shown), true);
-            go(&ui, "#/settings/projects");
+            go(&ui, "#/settings/providers");
             ui.wait("document.getElementById('app').dataset.state === 'not_found'");
 
             let parity = page.settle(

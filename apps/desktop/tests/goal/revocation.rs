@@ -1,0 +1,271 @@
+//! J6 through Settings, Projects: the owner revokes one note, and only that note. The revocation is
+//! sent once, evicts what was cached or in flight, keeps the attempts and their Stop, and after an
+//! uncertain answer waits for the owner.
+
+use std::path::Path;
+use std::time::Duration;
+
+use apollo_client::connect::ApiClient;
+use serde_json::json;
+
+use crate::decisions::{go, show};
+use crate::history::{settle, submit};
+use crate::results::{content_state, has_body};
+use crate::scenarios::{on_home, ready, stage, type_goal, wrap_bridge, Sent};
+use crate::ui::Ui;
+
+pub const ALL: &[crate::page::Scenario] = &[
+    ("settings_revoke_one_note", revoke_one),
+    ("settings_revoke_uncertain_waits_for_the_owner", uncertain),
+];
+
+const QUIET: Duration = Duration::from_millis(1200);
+const NOTES: &str = "[data-note]";
+const EFFECT: &str =
+    "Apollo will stop reading this note. New work is blocked and past reports and \
+     evidence from it can no longer be opened. Running attempts are not changed except for the \
+     final check, and Stop still works.";
+
+fn notes(ui: &Ui) -> Vec<String> {
+    ui.values(NOTES, "note")
+}
+
+fn open_projects(ui: &Ui) {
+    go(ui, "#/settings/projects");
+    ui.wait("document.querySelector('[data-section=\"projects\"] [data-note]')");
+}
+
+/// Count the revocations that the page sends.
+fn count_revokes(page: &crate::page::Page) {
+    wrap_bridge(
+        page,
+        "sourceRevoke",
+        "(window.__revokes = (window.__revokes ?? 0) + 1, real(...args))",
+    );
+}
+
+fn revokes(ui: &Ui) -> u64 {
+    ui.eval("window.__revokes ?? 0").as_u64().unwrap()
+}
+
+/// The code with which the runner refuses a read of the note, or `None` while it is granted.
+fn refusal(sent: &Sent, client: &ApiClient, source: &str) -> Option<String> {
+    let read = sent.handle.block_on(client.get_source("policies", source));
+    read.err().map(|error| error.code().to_string())
+}
+
+fn text(ui: &Ui, selector: &str) -> String {
+    ui.text(&format!(
+        "document.querySelector('{selector}')?.textContent"
+    ))
+}
+
+fn disabled(ui: &Ui, key: &str) -> bool {
+    ui.eval(&format!(
+        "document.querySelector('[data-k=\"{key}\"]').disabled"
+    )) == true
+}
+
+fn revoke_one(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        let settled = submit(sent, client, "Prior secret", &["new", "old"]);
+        settle(sent, client);
+        let waiting = submit(sent, client, "Waiting secret", &["old"]);
+        settle(sent, client);
+        let snapshot = show(sent, client, &settled);
+        let report = snapshot["outcome"]["report"]["ref_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let report_route = format!("#/runs/{settled}/report/{report}");
+
+        // The composer shows both notes, chosen by default.
+        ready(&ui);
+        type_goal(&ui, "Next goal");
+        ui.wait("document.querySelector('[data-k=\"source-old\"]').checked");
+        // The report was read before the revocation.
+        go(&ui, &report_route);
+        content_state(&ui, "ready");
+
+        open_projects(&ui);
+        assert_eq!(notes(&ui), ["policies/new", "policies/old"]);
+        let row = text(&ui, "[data-note=\"policies/old\"]");
+        assert!(row.contains("old.md") && row.contains("ID old"), "{row}");
+        assert!(text(&ui, "[data-project=\"policies\"]").contains("Read only"));
+        for width in [720.0, 1280.0] {
+            ui.fits(width);
+        }
+        count_revokes(page);
+
+        // Cancel and Escape send nothing and return focus to the row's button.
+        for dismiss in ["cancel", "escape"] {
+            ui.click("revoke:policies/old");
+            ui.wait_focus("dialog-keep");
+            let body = text(&ui, "#dialog-body");
+            assert!(body.contains("old.md") && body.contains("ID old"), "{body}");
+            assert!(body.contains(EFFECT), "{body}");
+            if dismiss == "cancel" {
+                ui.click("dialog-keep");
+            } else {
+                ui.eval(
+                    "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))",
+                );
+            }
+            ui.wait("!document.querySelector('[role=\"dialog\"]')");
+            ui.wait_focus("revoke:policies/old");
+        }
+        assert_eq!(revokes(&ui), 0);
+        assert_eq!(refusal(sent, client, "old"), None);
+
+        // A list of notes read before the revocation arrives after it.
+        wrap_bridge(
+            page,
+            "sourcesList",
+            "real(...args).then((read) => window.__held ? read : new Promise((resolve) => {
+               window.__held = 1; window.__release = () => resolve(read); }))",
+        );
+        ui.click("projects-refresh");
+        ui.wait("window.__release");
+        ui.click("revoke:policies/old");
+        ui.click("dialog-revoke");
+        ui.wait("document.querySelector('[data-revoke=\"revoked\"]')");
+        ui.wait_focus("revoke-status");
+        assert_eq!(notes(&ui), ["policies/new"]);
+        ui.eval("window.__release()");
+        std::thread::sleep(QUIET);
+        assert_eq!(notes(&ui), ["policies/new"]);
+        assert_eq!(revokes(&ui), 1);
+        // Only that note: the runner refuses it, keeps the other one and calls a repeat a replay.
+        assert_eq!(
+            refusal(sent, client, "old").as_deref(),
+            Some("grant_revoked")
+        );
+        assert_eq!(refusal(sent, client, "new"), None);
+        let again = sent
+            .handle
+            .block_on(client.revoke_source("policies", "old"));
+        assert!(again.unwrap().data.already_revoked);
+        assert!(!text(&ui, "body").contains("old.md"));
+
+        // The composer refuses the selection that held the note, until the owner reviews it.
+        go(&ui, "#/home");
+        ui.wait("document.querySelector('[data-stale-selection=\"grant_revoked\"]')");
+        let stale = text(&ui, "[data-stale-selection]");
+        assert!(
+            stale.contains("Access to these notes was revoked."),
+            "{stale}"
+        );
+        assert!(disabled(&ui, "send"));
+        assert_eq!(ui.values("[data-source]", "source"), ["new"]);
+        let posts = sent.posts();
+        ui.click("selection-keep");
+        ui.wait("!document.querySelector('[data-stale-selection]')");
+        ui.wait("!document.querySelector('[data-k=\"send\"]').disabled");
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+            "Next goal"
+        );
+        assert_eq!(sent.posts(), posts, "nothing was sent");
+
+        // Prior attempts keep their identity and lose their labels and content.
+        go(&ui, "#/history");
+        ui.wait("document.querySelectorAll('[data-history-row]').length === 2");
+        let body = text(&ui, "body");
+        assert!(
+            !body.contains("Prior secret") && !body.contains("Waiting secret"),
+            "{body}"
+        );
+        go(&ui, &report_route);
+        content_state(&ui, "denied");
+        assert!(!has_body(&ui));
+        assert_eq!(text(&ui, "[data-run-id]"), settled);
+
+        // The active attempt still stops.
+        go(&ui, &format!("#/chat/{waiting}"));
+        ui.wait("document.querySelector('[data-denied]')");
+        ui.wait("document.querySelector('[data-k=\"stop\"]:not([disabled])')");
+        ui.click("stop");
+        ui.wait(&format!(
+            "document.querySelector('[data-attempt=\"{waiting}\"] [data-k=\"state-chip\"]')"
+        ));
+        settle(sent, client);
+        ui.wait("!document.querySelector('[data-k=\"stop\"]')");
+        assert_eq!(show(sent, client, &waiting)["state"], json!("cancelled"));
+        assert_eq!(sent.stops(), 1);
+        assert_eq!(revokes(&ui), 1);
+    });
+}
+
+fn uncertain(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        // The composer shows both notes by default, never touched by the owner.
+        ready(&ui);
+        ui.wait("document.querySelector('[data-k=\"source-old\"]').checked");
+        open_projects(&ui);
+        page.settle("import('./js/bridge.js').then((m) => { window.__Error = m.BridgeError; })");
+        // `__send` lets the call reach the runner; the answer is lost either way.
+        wrap_bridge(
+            page,
+            "sourceRevoke",
+            "{ window.__revokes = (window.__revokes ?? 0) + 1;
+               const lost = () => { throw new window.__Error({ code: 'transport_interrupted',
+                 message: '', disposition: 'unknown' }); };
+               return window.__send ? real(...args).then(lost) : Promise.resolve().then(lost); }",
+        );
+        let confirm = |ui: &Ui| {
+            ui.click("revoke:policies/old");
+            ui.wait_focus("dialog-keep");
+            ui.click("dialog-revoke");
+        };
+
+        // Nothing reached the runner: the note is still listed and nothing is sent again.
+        confirm(&ui);
+        ui.wait("document.querySelector('[data-revoke=\"unknown\"]')");
+        ui.wait_focus("revoke-status");
+        let status = text(&ui, "[data-revoke]");
+        assert!(
+            status.contains("Unknown whether this was sent."),
+            "{status}"
+        );
+        assert!(status.contains("still granted"), "{status}");
+        std::thread::sleep(QUIET);
+        assert_eq!(revokes(&ui), 1);
+        assert_eq!(refusal(sent, client, "old"), None);
+        assert!(!disabled(&ui, "revoke:policies/old"));
+
+        // The grants cannot be read after it: no repeat until a read succeeds.
+        wrap_bridge(
+            page,
+            "projectsList",
+            "window.__offline ? Promise.reject(new window.__Error({ code: 'transport_interrupted',
+               message: '', disposition: 'unavailable' })) : real(...args)",
+        );
+        ui.eval("window.__offline = true");
+        confirm(&ui);
+        ui.wait("document.querySelector('[data-revoke=\"unknown\"]')");
+        ui.wait("document.querySelector('[data-k=\"projects-error\"]')");
+        assert!(text(&ui, "[data-revoke]").contains("Check again before repeating."));
+        assert!(disabled(&ui, "revoke:policies/old"));
+        ui.eval("window.__offline = false");
+        ui.click("projects-refresh");
+        ui.wait("!document.querySelector('[data-k=\"revoke:policies/old\"]').disabled");
+        assert_eq!(revokes(&ui), 2);
+
+        // It reached the runner and only the answer was lost: the read says it is revoked.
+        ui.eval("window.__send = true");
+        confirm(&ui);
+        ui.wait("document.querySelector('[data-revoke=\"revoked\"]')");
+        assert_eq!(notes(&ui), ["policies/new"]);
+        std::thread::sleep(QUIET);
+        assert_eq!(revokes(&ui), 3);
+        assert_eq!(
+            refusal(sent, client, "old").as_deref(),
+            Some("grant_revoked")
+        );
+        // Also after a lost answer, the default selection does not shift silently.
+        go(&ui, "#/home");
+        ui.wait("document.querySelector('[data-stale-selection=\"grant_revoked\"]')");
+    });
+}

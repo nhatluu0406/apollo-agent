@@ -49,7 +49,7 @@ const PAGE: usize = 20;
 const VIETNAMESE: &str = "So s\u{e1}nh th\u{1edd}i h\u{1ea1}n l\u{1b0}u tr\u{1eef}";
 const ROWS: &str = "[data-history-row]";
 
-fn submit(sent: &Sent, client: &ApiClient, goal: &str, sources: &[&str]) -> String {
+pub(crate) fn submit(sent: &Sent, client: &ApiClient, goal: &str, sources: &[&str]) -> String {
     let body = Submit {
         project_id: "policies".into(),
         goal: goal.into(),
@@ -80,7 +80,7 @@ fn next_second() {
 }
 
 /// Wait until no attempt is queued, running or verifying.
-fn settle(sent: &Sent, client: &ApiClient) {
+pub(crate) fn settle(sent: &Sent, client: &ApiClient) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !ids(&listed(sent, client, "state=queued,running,verifying")).is_empty() {
         assert!(Instant::now() < deadline, "attempts did not settle");

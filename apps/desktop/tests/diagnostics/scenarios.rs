@@ -205,7 +205,7 @@ fn diagnostics_switch(dir: &Path) {
         shown(&ui, "on");
         assert_eq!(
             ui.values(".listpane [data-k]", "k"),
-            ["set-general", "set-runner", "set-about"]
+            ["set-general", "set-runner", "set-projects", "set-about"]
         );
         let pressed = |value: &str| {
             ui.text(&format!(

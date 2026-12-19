@@ -111,13 +111,13 @@ fn cli_content(
     }
 }
 
-fn content_state(ui: &Ui, state: &str) {
+pub(crate) fn content_state(ui: &Ui, state: &str) {
     ui.wait(&format!(
         "document.querySelector('.page[data-content-state=\"{state}\"]')"
     ));
 }
 
-fn has_body(ui: &Ui) -> bool {
+pub(crate) fn has_body(ui: &Ui) -> bool {
     ui.eval("!!document.querySelector('[data-content-body]')") == true
 }
 

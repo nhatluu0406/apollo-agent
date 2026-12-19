@@ -67,6 +67,8 @@ export const bridge = {
   decisionAnswer: (runId, decisionId, response) => call("decision_answer", { run_id: runId, decision_id: decisionId, response }),
   projectsList: () => call("projects_list"),
   sourcesList: (projectId) => call("sources_list", { project_id: projectId }),
+  /** Revoke the read grant of one note. It carries no key; repeating it is safe. */
+  sourceRevoke: (projectId, sourceId) => call("source_revoke", { project_id: projectId, source_id: sourceId }),
   /** `Pick` or `null` when the owner cancels. */
   pickFolder: () => call("pick_folder"),
   /** `Pick[]`, empty when the owner cancels. */

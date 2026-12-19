@@ -23,6 +23,8 @@ export const store = {
   retryIntents: null,
   /** The last read failure, shown in place of data that could not load. */
   loadError: null,
+  /** How many reads of the grants succeeded. */
+  reads: 0,
 };
 
 const listeners = new Set();
@@ -116,8 +118,24 @@ export function setAttach(view) {
   }
 }
 
+/** The newest read of the grants. An older one in flight may predate a change, so it is dropped. */
+let serial = 0;
+let newest = null;
+
 /** Read projects, their sources and open registration intents. */
-export async function load() {
+export function load() {
+  serial += 1;
+  newest = readGrants(serial);
+  return newest;
+}
+
+/** A revocation the runner confirmed: the note goes at once. Call `load` right after. */
+export function dropSource(projectId, sourceId) {
+  store.sources[projectId] = sourcesOf(projectId).filter((source) => source.source_id !== sourceId);
+  revocationObserved();
+}
+
+async function readGrants(mine) {
   const of = profile;
   try {
     const projects = (await bridge.projectsList()).data.projects;
@@ -127,14 +145,17 @@ export async function load() {
     }
     // A read that began on another profile is dropped, and this one is read instead.
     if (of !== profile) return load();
+    if (mine !== serial) return newest;
     const granted = new Set(grants(projects, sources));
     const lost = grants(store.projects, store.sources).some((key) => !granted.has(key));
     store.projects = projects;
     store.sources = sources;
     store.loadError = null;
+    store.reads += 1;
     if (lost) revocationObserved();
   } catch (error) {
     if (of !== profile) return load();
+    if (mine !== serial) return newest;
     store.loadError = error instanceof BridgeError ? error : new BridgeError(null);
   }
   await loadIntents();
