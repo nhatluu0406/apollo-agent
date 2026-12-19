@@ -368,6 +368,8 @@ pub async fn shutdown_service_bounded(svc: RunningService, phase: &str, timeout:
 }
 
 #[derive(Debug)]
+// A test helper: the snapshot is returned by value and never stored in bulk.
+#[allow(clippy::large_enum_variant)]
 pub enum WaitForRunDeadline {
     Ready(Snapshot),
     TimedOut {
