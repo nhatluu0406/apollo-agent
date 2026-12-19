@@ -1,7 +1,8 @@
 // `#/chat/:runId`: one attempt in one reading column: goal, the decision when one is needed, the
-// outcome or current step, then details (screen contract 4.3). Stop and Retry are not here yet.
+// outcome or current step, then details (screen contract 4.3).
 
 import { checkText, eventText, reasonText } from "../codes.js";
+import { retrySection, stopButton, stopNotice } from "../controls.js";
 import { decisionCard, decisionNotice } from "../decision.js";
 import { announce, h, icon } from "../dom.js";
 import { dateTime, t } from "../i18n.js";
@@ -32,7 +33,7 @@ function progress(run, events) {
   return h(
     "section",
     { class: "card pad runner-card", "aria-labelledby": "attempt-state", "data-section": "progress" },
-    h("div", { class: "row wrap" }, h("h2", { class: "h2", id: "attempt-state", tabindex: "-1", "data-k": "attempt-state" }, t("attempt.progress")), stateChip(run), h("span", { class: "small muted" }, t("run.attempt", { n: run.attempt_number }))),
+    h("div", { class: "row wrap" }, h("h2", { class: "h2", id: "attempt-state", tabindex: "-1", "data-k": "attempt-state" }, t("attempt.progress")), stateChip(run, { focus: true }), h("span", { class: "small muted" }, t("run.attempt", { n: run.attempt_number })), h("span", { class: "grow" }), stopButton(run)),
     h(
       "ol",
       { class: "clean steps-log" },
@@ -104,6 +105,21 @@ function refresh(busy) {
   return h("button", { class: "btn sm", type: "button", "data-k": "attempt-refresh", disabled: busy || !attached(), onclick: () => refreshRun(true) }, icon("refresh", "xs"), t("attempt.refresh"));
 }
 
+/** What a lost or returning runner means for what is on screen. */
+function connection(run, events, recovering) {
+  if (!attached()) {
+    return h("div", { class: "notice off", "data-connection": "disconnected" }, icon("off", "s"), h("div", { class: "grow" }, h("span", {}, t(terminal(run) ? "attempt.stale.finished" : "attempt.stale.unfinished"))));
+  }
+  if (!recovering) return null;
+  const last = [...events].sort((a, b) => a.seq - b.seq).at(-1);
+  return h(
+    "p",
+    { class: "status-line", "data-connection": "recovering" },
+    h("span", { class: "spin", "aria-hidden": "true" }),
+    last ? t("attempt.catching_up.step", { step: eventText(last) }) : t("attempt.catching_up"),
+  );
+}
+
 function follow(run) {
   const stamp = `${run.run_id}:${run.state}`;
   if (announced && announced.startsWith(`${run.run_id}:`) && announced !== stamp) announce(t(`run.${run.state}`));
@@ -118,7 +134,7 @@ function follow(run) {
 
 export function attemptView(_actions, route) {
   const runId = route.parts[1];
-  const { run, error, busy, events } = useRun(runId);
+  const { run, error, busy, events, latest, recovering } = useRun(runId);
   if (!run && error) {
     if (error.code === "not_found" || error.code === "invalid_request") return notFoundView();
     return h("div", { class: "page narrow", "data-state": "error" }, title(t("attempt.title")), errorNotice(error, { k: "attempt-error", actions: [refresh(busy)] }));
@@ -136,6 +152,7 @@ export function attemptView(_actions, route) {
     h(
       "div",
       { class: "stack-cards" },
+      connection(run, events, recovering),
       decisionNotice(run),
       run.pending_decision
         ? decisionCard(run, {
@@ -145,7 +162,9 @@ export function attemptView(_actions, route) {
             },
           })
         : null,
+      stopNotice(run),
       terminal(run) ? outcome(run) : null,
+      retrySection(run, latest),
       progress(run, events),
       details(run),
     ),

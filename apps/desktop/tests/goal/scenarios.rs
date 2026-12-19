@@ -28,12 +28,60 @@ const QUIET: Duration = Duration::from_millis(1200);
 const GOAL: &str = "  So s\u{e1}nh th\u{1edd}i h\u{1ea1}n l\u{1b0}u tr\u{1eef}  ";
 
 pub(crate) struct Stage {
-    runtime: Runtime,
-    root: PathBuf,
-    service: RunningService,
-    client: ApiClient,
+    pub(crate) runtime: Runtime,
+    pub(crate) root: PathBuf,
+    pub(crate) service: RunningService,
+    pub(crate) client: ApiClient,
     posts: Arc<AtomicUsize>,
+    stops: Arc<AtomicUsize>,
+    retries: Arc<AtomicUsize>,
     fault: Arc<MutationFaultControl>,
+}
+
+impl Stage {
+    pub(crate) fn sent(&self) -> Sent {
+        Sent {
+            posts: self.posts.clone(),
+            stops: self.stops.clone(),
+            retries: self.retries.clone(),
+            handle: self.runtime.handle().clone(),
+        }
+    }
+
+    pub(crate) fn fault_handle(&self) -> Arc<MutationFaultControl> {
+        self.fault.clone()
+    }
+
+    /// What a restarted runner of this stage needs, so that its requests keep being counted.
+    pub(crate) fn restart_metrics(&self) -> ListenerMetrics {
+        metrics(
+            &self.posts,
+            &self.stops,
+            &self.retries,
+            &self.fault,
+            ExecutorConfig::default(),
+        )
+    }
+}
+
+fn metrics(
+    posts: &Arc<AtomicUsize>,
+    stops: &Arc<AtomicUsize>,
+    retries: &Arc<AtomicUsize>,
+    fault: &Arc<MutationFaultControl>,
+    executor_config: ExecutorConfig,
+) -> ListenerMetrics {
+    ListenerMetrics {
+        executor_config,
+        fixture_hooks: FixtureHooks {
+            post_tasks_counter: Some(posts.clone()),
+            post_stop_counter: Some(stops.clone()),
+            post_retry_counter: Some(retries.clone()),
+            mutation_fault: Some(fault.clone()),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
 }
 
 /// A real runner with one project holding the notes `old` and `new`. It lists them by ID.
@@ -42,24 +90,25 @@ pub(crate) fn stage(dir: &Path) -> Stage {
 }
 
 pub(crate) fn stage_with(dir: &Path, executor_config: ExecutorConfig) -> Stage {
+    stage_faulting(dir, MutationFaultKind::DropAfterCommit, executor_config)
+}
+
+/// `kind` is where an armed fault loses the answer to a mutation.
+pub(crate) fn stage_faulting(
+    dir: &Path,
+    kind: MutationFaultKind,
+    executor_config: ExecutorConfig,
+) -> Stage {
     let scope = dir.join("T\u{e0}i li\u{1ec7}u");
     std::fs::create_dir(&scope).unwrap();
     std::fs::write(scope.join("old.md"), "# Policy v1\n\nRetention: 30 days\n").unwrap();
     std::fs::write(scope.join("new.md"), "# Policy v2\n\nRetention: 90 days\n").unwrap();
     let posts = Arc::new(AtomicUsize::new(0));
-    let fault = Arc::new(MutationFaultControl::new(
-        MutationFaultKind::DropAfterCommit,
-    ));
+    let fault = Arc::new(MutationFaultControl::new(kind));
     fault.disarm();
-    let metrics = ListenerMetrics {
-        executor_config,
-        fixture_hooks: FixtureHooks {
-            post_tasks_counter: Some(posts.clone()),
-            mutation_fault: Some(fault.clone()),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let stops = Arc::new(AtomicUsize::new(0));
+    let retries = Arc::new(AtomicUsize::new(0));
+    let metrics = metrics(&posts, &stops, &retries, &fault, executor_config);
     let runtime = Runtime::new().unwrap();
     let root = dir.join("data");
     let service = runtime
@@ -91,6 +140,8 @@ pub(crate) fn stage_with(dir: &Path, executor_config: ExecutorConfig) -> Stage {
         service,
         client,
         posts,
+        stops,
+        retries,
         fault,
     }
 }
@@ -100,17 +151,17 @@ pub(crate) fn on_home(
     stage: Stage,
     scenario: impl FnOnce(&Page, &ApiClient, &Sent, &MutationFaultControl) + Send + 'static,
 ) {
+    let sent = stage.sent();
     let Stage {
         runtime,
         root,
         service,
         client,
-        posts,
         fault,
+        ..
     } = stage;
     let generation = runtime.block_on(attach(&root));
     let discovery = generation.client.discovery();
-    let handle = runtime.handle().clone();
     with_bridge(
         &root,
         shell::context(),
@@ -119,7 +170,6 @@ pub(crate) fn on_home(
             let ui = Ui(&page);
             ready(&ui);
             english(&ui);
-            let sent = Sent { posts, handle };
             scenario(&page, &client, &sent, &fault);
             page.assert_no_secret(&discovery);
         },
@@ -130,12 +180,22 @@ pub(crate) fn on_home(
 /// What the runner received and holds.
 pub(crate) struct Sent {
     posts: Arc<AtomicUsize>,
+    stops: Arc<AtomicUsize>,
+    retries: Arc<AtomicUsize>,
     pub(crate) handle: tokio::runtime::Handle,
 }
 
 impl Sent {
     pub(crate) fn posts(&self) -> usize {
         self.posts.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn stops(&self) -> usize {
+        self.stops.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn retries(&self) -> usize {
+        self.retries.load(Ordering::SeqCst)
     }
 
     /// Every attempt, as `apollo list` reads it.

@@ -2,6 +2,7 @@
 // (screen contract 4.2). Rows link to the exact attempt.
 
 import { REASONS, reasonText } from "../codes.js";
+import { stopButton, stopNotice } from "../controls.js";
 import { h, icon } from "../dom.js";
 import { dateTime, t } from "../i18n.js";
 import { attached, store } from "../state.js";
@@ -22,10 +23,11 @@ function detail(run) {
   return parts.join(" · ");
 }
 
-function row(run) {
+/** `stops` rows offer Stop beside the link to the attempt. */
+function row(run, stops) {
   return h(
     "li",
-    {},
+    { class: stops ? "stoppable" : false },
     h(
       "a",
       { class: "li run-row", href: `#/chat/${run.run_id}`, "data-k": `run-${run.run_id}`, "data-run": run.run_id },
@@ -33,6 +35,8 @@ function row(run) {
       stateChip(run),
       icon("chev-r", "xs"),
     ),
+    stops ? stopButton(run, { key: `stop-${run.run_id}`, done: `run-${run.run_id}`, small: true }) : null,
+    stops ? stopNotice(run) : null,
   );
 }
 
@@ -41,7 +45,7 @@ function section(query, key, empty) {
   const items = slot?.page?.items;
   const count = items?.length ? `${items.length}${slot.page.next_cursor ? "+" : ""}` : null;
   let body;
-  if (items?.length) body = h("ul", { class: "clean list card" }, items.map(row));
+  if (items?.length) body = h("ul", { class: "clean list card" }, items.map((run) => row(run, query === "running")));
   else if (items) body = h("p", { class: "faint small", "data-empty": query }, t(empty));
   else if (slot?.error) body = errorNotice(slot.error, { k: `summaries-error-${query}` });
   else body = h("p", { class: "faint small", "data-pending": query }, t(attached() ? "loading.generic" : "home.unavailable"));

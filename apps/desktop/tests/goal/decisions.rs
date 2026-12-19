@@ -34,12 +34,12 @@ const CHECKS: [&str; 5] = [
     "staged_digest_matches",
 ];
 
-fn go(ui: &Ui, hash: &str) {
+pub(crate) fn go(ui: &Ui, hash: &str) {
     ui.eval(&format!("location.hash = {}", json!(hash)));
 }
 
 /// Submit one note from Home, which needs one decision. Returns the run, shown in Chat.
-fn submit_one(ui: &Ui, goal: &str) -> String {
+pub(crate) fn submit_one(ui: &Ui, goal: &str) -> String {
     let run = send_one(ui, goal);
     wait_card(ui);
     run
@@ -61,12 +61,12 @@ fn send_one(ui: &Ui, goal: &str) -> String {
 }
 
 /// The decision card with its options read.
-fn wait_card(ui: &Ui) {
+pub(crate) fn wait_card(ui: &Ui) {
     ui.wait("document.querySelector('[data-decision] [data-option]')");
 }
 
 /// The run as the shared client reads it.
-fn show(sent: &Sent, client: &ApiClient, run: &str) -> Value {
+pub(crate) fn show(sent: &Sent, client: &ApiClient, run: &str) -> Value {
     let id = Uuid::parse_str(run).unwrap();
     let snapshot = sent.handle.block_on(client.get_run(id)).unwrap().data;
     serde_json::to_value(snapshot).unwrap()
@@ -79,13 +79,13 @@ fn decision_of(sent: &Sent, client: &ApiClient, run: &str) -> (String, String) {
     (text("decision_id"), text("expires_at"))
 }
 
-fn wait_state(ui: &Ui, state: &str) {
+pub(crate) fn wait_state(ui: &Ui, state: &str) {
     ui.wait(&format!(
         "document.querySelector('[data-section=\"progress\"] [data-run-state=\"{state}\"]')"
     ));
 }
 
-fn headline(ui: &Ui) -> String {
+pub(crate) fn headline(ui: &Ui) -> String {
     ui.text("document.querySelector('[data-section=\"outcome\"] h2').textContent")
 }
 
@@ -114,7 +114,7 @@ fn badge(ui: &Ui, text: Option<&str>) {
 }
 
 /// Open the decision of `run` from the Inbox list.
-fn open_from_inbox(ui: &Ui, run: &str, decision: &str) {
+pub(crate) fn open_from_inbox(ui: &Ui, run: &str, decision: &str) {
     ui.click("nav-inbox");
     ui.wait("location.hash === '#/inbox'");
     ui.wait(&format!(

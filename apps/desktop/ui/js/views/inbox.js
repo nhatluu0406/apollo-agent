@@ -1,6 +1,7 @@
 // `#/inbox` and `#/inbox/:runId/:decisionId`: the attempts that wait for the owner, and the same
 // decision card that Chat shows (screen contract 4.4).
 
+import { stopButton, stopNotice } from "../controls.js";
 import { decisionCard, decisionNotice } from "../decision.js";
 import { h, icon } from "../dom.js";
 import { dateTime, t } from "../i18n.js";
@@ -112,11 +113,12 @@ function detail(runId, decisionId) {
     { class: "page narrow" },
     h("a", { class: "btn sm ghost backlink", href: "#/inbox", "data-k": "inbox-back" }, icon("back", "xs"), t("nav.inbox")),
     h("p", { class: "sub quote wrap-any", "data-goal": "" }, run.goal ?? t("run.goal_hidden")),
-    h("div", { class: "row wrap mt-8" }, stateChip(run), h("span", { class: "small muted" }, `${t("run.attempt", { n: run.attempt_number })} · ${projectName(run.project_id)}`), chat),
+    h("div", { class: "row wrap mt-8" }, stateChip(run, { focus: true }), h("span", { class: "small muted" }, `${t("run.attempt", { n: run.attempt_number })} · ${projectName(run.project_id)}`), chat, stopButton(run, { small: true })),
     h(
       "div",
       { class: "stack-cards mt-12" },
       decisionNotice(run),
+      stopNotice(run),
       open
         ? decisionCard(run, { heading: "h2", isTitle: true, onResolved: leave })
         : h(

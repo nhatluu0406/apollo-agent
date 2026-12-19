@@ -15,14 +15,17 @@ const STATE_TONE = {
 };
 const TERMINAL = ["succeeded", "failed", "cancelled", "interrupted"];
 
-/** State text with an icon, never colour alone. An unknown state shows its code. */
-export function stateChip(run) {
+/**
+ * State text with an icon, never colour alone. An unknown state shows its code. `focus` makes the
+ * chip the place that focus returns to after Stop.
+ */
+export function stateChip(run, { focus = false } = {}) {
   const stopping = run.cancel_requested && !TERMINAL.includes(run.state);
   const known = stopping || run.state in STATE_TONE;
   const [tone, glyph] = stopping ? ["warn", "stop"] : STATE_TONE[run.state] ?? ["off", "info"];
   return h(
     "span",
-    { class: `st ${tone}`, "data-run-state": stopping ? "stopping" : run.state },
+    { class: `st ${tone}`, "data-run-state": stopping ? "stopping" : run.state, tabindex: focus ? "-1" : false, "data-k": focus ? "state-chip" : false },
     glyph ? icon(glyph) : h("span", { class: "spin", "aria-hidden": "true" }),
     known ? t(`run.${stopping ? "stopping" : run.state}`) : run.state,
   );

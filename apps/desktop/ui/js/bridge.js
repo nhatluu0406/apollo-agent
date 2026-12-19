@@ -50,6 +50,10 @@ export const bridge = {
   /** Follow one run. The bridge emits its snapshot and events on `WATCH_EVENT`. */
   watchOpen: (runId) => call("watch_open", { run_id: runId }),
   watchClose: (runId) => call("watch_close", { run_id: runId }),
+  /** The exact snapshot, for its watch cursor. */
+  runGet: (runId) => call("run_get", { run_id: runId }),
+  /** Ask the runner to stop this attempt. Repeating it is safe. */
+  runStop: (runId) => call("run_stop", { run_id: runId }),
   /** `response` is `{action: "select", option_id}` or `{action: "deny"}`. */
   decisionAnswer: (runId, decisionId, response) => call("decision_answer", { run_id: runId, decision_id: decisionId, response }),
   projectsList: () => call("projects_list"),

@@ -19,6 +19,8 @@ export const store = {
   intents: [],
   /** Submit intents held by the bridge, or `null` before they were read. */
   submitIntents: null,
+  /** Retry intents, likewise. */
+  retryIntents: null,
   /** The last read failure, shown in place of data that could not load. */
   loadError: null,
 };
@@ -59,6 +61,7 @@ export function setAttach(view) {
     store.sources = {};
     store.intents = [];
     store.submitIntents = null;
+    store.retryIntents = null;
     profileListeners.forEach((listener) => listener());
   }
 }
@@ -96,6 +99,7 @@ export async function loadIntents() {
     if (of !== profile) return;
     store.intents = intents.filter((intent) => REGISTER_KINDS.has(intent.kind) && ["ready", "unknown"].includes(intent.state));
     store.submitIntents = intents.filter((intent) => intent.kind === "submit");
+    store.retryIntents = intents.filter((intent) => intent.kind === "retry");
   } catch {
     // Keep the last known intents. The banner already reports a lost runner.
   }

@@ -7,11 +7,29 @@ import { rerender } from "./render.js";
 import { attached, store } from "./state.js";
 
 const TERMINAL = ["succeeded", "failed", "cancelled", "interrupted"];
-const EMPTY = { key: null, runId: null, run: null, error: null, busy: false, again: false, watching: false, events: [] };
+/** States from which the runner accepts an explicit retry. */
+export const RETRYABLE = ["failed", "cancelled", "interrupted"];
+/**
+ * `latest` is the newest attempt of the task, once read. `seq` is the last watch position received,
+ * and `recovering` holds from a new runner generation until the attempt is read and caught up.
+ */
+const EMPTY = { key: null, runId: null, run: null, error: null, busy: false, again: false, watching: false, events: [], latest: null, seq: 0, recovering: false };
 let shown = { ...EMPTY };
 
 export function terminal(run) {
   return TERMINAL.includes(run.state);
+}
+
+/** The newest attempt of the task, by attempt number. */
+export async function latestAttempt(taskId) {
+  const items = (await bridge.runSummariesQuery({ task_id: taskId, limit: 100 })).data.items;
+  return items.reduce((newest, run) => (!newest || run.attempt_number > newest.attempt_number ? run : newest), null);
+}
+
+/** Whether what was received reaches the cursor the runner has now. */
+async function caughtUp(target) {
+  if (terminal(target.run) || !target.seq) return true;
+  return target.seq >= (await bridge.runGet(target.runId)).data.cursor_seq;
 }
 
 /**
@@ -26,7 +44,7 @@ async function read(target, asked = false) {
     return;
   }
   target.busy = true;
-  const seen = () => JSON.stringify([target.run, target.error?.code ?? null]);
+  const seen = () => JSON.stringify([target.run, target.error?.code ?? null, target.latest?.run_id ?? null, target.recovering]);
   const before = seen();
   if (asked) rerender();
   do {
@@ -34,6 +52,8 @@ async function read(target, asked = false) {
     try {
       target.run = (await bridge.runSummaryGet(target.runId)).data;
       target.error = null;
+      if (RETRYABLE.includes(target.run.state)) target.latest = await latestAttempt(target.run.task_id);
+      if (target.recovering && (await caughtUp(target))) target.recovering = false;
     } catch (error) {
       target.error = error instanceof BridgeError ? error : new BridgeError(null);
       // The runner refuses this attempt, so what it showed before goes too.
@@ -69,7 +89,8 @@ export function useRun(runId) {
   const key = attached() ? `${runId}:${store.attach.g}` : same ? shown.key : null;
   if (!same || shown.key !== key) {
     if (!same) close(shown);
-    const kept = same ? { run: shown.run, events: shown.events, watching: shown.watching } : {};
+    // The newest attempt is read again: another one may have been admitted meanwhile.
+    const kept = same ? { run: shown.run, events: shown.events, watching: shown.watching, seq: shown.seq, recovering: Boolean(shown.run) && attached() } : {};
     const target = { ...EMPTY, events: [], ...kept, key, runId };
     shown = target;
     if (attached()) queueMicrotask(() => read(target, !target.run));
@@ -84,7 +105,11 @@ export function refreshRun(asked = false) {
 
 /** A message of the bridge's watch. */
 export function applyWatch(message) {
-  if (message.run_id !== shown.runId) return;
+  // A delivery of an older runner generation is stale.
+  if (message.run_id !== shown.runId || message.g < (store.attach?.g ?? 0)) return;
+  if (message.kind === "event") shown.seq = Math.max(shown.seq, message.data.seq);
+  else if (message.kind === "snapshot") shown.seq = Math.max(shown.seq, message.data.cursor_seq);
+  else if (message.kind === "closed") shown.recovering = false;
   if (message.kind === "event") {
     const event = message.data;
     if (shown.events.some((known) => known.seq === event.seq)) return;

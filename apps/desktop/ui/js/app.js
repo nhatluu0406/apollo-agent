@@ -4,6 +4,7 @@
 // store and restores keyboard focus by `data-k`, so a refresh never strands focus.
 
 import { ATTACH_EVENT, bridge, listen, SUMMARIES_EVENT, WATCH_EVENT } from "./bridge.js";
+import { forgetControls, reconcileRetry } from "./controls.js";
 import { forgetDecisions, refreshSources } from "./decision.js";
 import { dialogOpen } from "./dialog.js";
 import { h } from "./dom.js";
@@ -195,6 +196,7 @@ function render() {
   if (booted) {
     reportSurfaces();
     reconcileSubmit();
+    reconcileRetry();
   }
 }
 
@@ -206,6 +208,7 @@ async function boot() {
   onProfileChange(() => {
     syncProfile();
     forgetDecisions();
+    forgetControls();
     releaseRun();
   });
   onChange(render);

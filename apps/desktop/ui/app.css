@@ -114,6 +114,10 @@ section + section { margin-top: 24px; }
 .list > * + * { border-top: 1px solid var(--line); }
 .li { display: flex; align-items: center; gap: 12px; padding: 11px 16px; min-width: 0; color: var(--text); }
 .li .t { font-weight: 550; }
+li.stoppable { display: flex; flex-wrap: wrap; align-items: center; }
+li.stoppable > .li { flex: 1; }
+li.stoppable > .btn { margin-right: 16px; }
+li.stoppable > .notice { flex-basis: 100%; }
 .card > .li + .list { border-top: 1px solid var(--line); }
 .kv { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px 16px; }
 .kv dt { color: var(--text-3); } .kv dd { min-width: 0; overflow-wrap: anywhere; }
