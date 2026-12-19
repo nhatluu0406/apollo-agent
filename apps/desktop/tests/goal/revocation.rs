@@ -411,6 +411,8 @@ fn held_on_home(dir: &Path) {
         ui.wait(&format!("location.hash === '#/chat/{run}'"));
         ui.wait("document.querySelector('[data-k=\"stop\"]:not([disabled])')");
         assert!(ui.eval("!document.querySelector('[data-decision]')") == true);
+        let chip = "[data-section=\"progress\"] [data-run-state]";
+        assert_eq!(text(&ui, chip), "Waiting, access revoked");
         ui.click("stop");
         wait_state(&ui, "cancelled");
         assert_eq!(show(sent, client, &run)["state"], "cancelled");

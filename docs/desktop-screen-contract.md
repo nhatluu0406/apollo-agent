@@ -154,7 +154,7 @@ Composer rules:
 - Enter submits only when not composing (`isComposing` false and no pending Telex/VNI composition). Shift+Enter inserts a newline.
 - The selection that the picker showed, default or chosen, is kept. When one of its notes or its project loses its grant, however that becomes known, the composer says so and disables Send until the owner accepts the reduced selection. No other note takes the lost one's place.
 
-A waiting attempt that lost a grant is in neither Needs you nor Running. Home finds it with the `waiting_for_input` state read and lists it under "Access revoked" with its attempt number, admission time and a link to Chat, where only Stop remains. It is not offered as a decision. Such an attempt keeps Home instead of Welcome. Once a lost grant is observed, open decision cards drop their note names and choices until the notes are read again.
+A waiting attempt that lost a grant is in neither Needs you nor Running. Home finds it with the `waiting_for_input` state read and lists it under "Access revoked" with its attempt number, admission time and a link to Chat, where only Stop remains. It is not offered as a decision, and its state chip reads "Waiting, access revoked" wherever it appears. Such an attempt keeps Home instead of Welcome. Once a lost grant is observed, open decision cards drop their note names and choices until the notes are read again.
 
 States: no project goes to Welcome. Project grant revoked shows `denied` on the composer with a Settings link. `disconnected` keeps the draft and disables Send. `invalid_request` names the field.
 

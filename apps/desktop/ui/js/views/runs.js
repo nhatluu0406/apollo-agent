@@ -22,11 +22,13 @@ const TERMINAL = ["succeeded", "failed", "cancelled", "interrupted"];
 export function stateChip(run, { focus = false } = {}) {
   const stopping = run.cancel_requested && !TERMINAL.includes(run.state);
   const known = stopping || run.state in STATE_TONE;
-  const [tone, glyph] = stopping ? ["warn", "stop"] : STATE_TONE[run.state] ?? ["off", "info"];
+  // A waiting attempt without its goal lost a grant: no decision can be answered, only Stop.
+  const lost = !stopping && run.state === "waiting_for_input" && (run.goal === undefined || run.goal === null);
+  const [tone, glyph] = stopping ? ["warn", "stop"] : lost ? ["off", "lock"] : STATE_TONE[run.state] ?? ["off", "info"];
   return h(
     "span",
     { class: `st ${tone}`, "data-run-state": stopping ? "stopping" : run.state, tabindex: focus ? "-1" : false, "data-k": focus ? "state-chip" : false },
     glyph ? icon(glyph) : h("span", { class: "spin", "aria-hidden": "true" }),
-    known ? t(`run.${stopping ? "stopping" : run.state}`) : run.state,
+    known ? t(`run.${stopping ? "stopping" : lost ? "waiting_revoked" : run.state}`) : run.state,
   );
 }

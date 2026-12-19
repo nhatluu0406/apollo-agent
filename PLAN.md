@@ -91,10 +91,11 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.3a.1 / O1.6 / D1.3a.2 / D1.3b / D1.3c** qualify the full Desktop flow, restore the hosted Windows gate, then verify the release executable, accessibility and native icon.
-2. **X1.3a–X1.3b → X1.4a–X1.4b** complete offline CLI work. All three live CLI gates feed X1.5. C5.3 feeds C5.6. Keep each dependent capability gated until accepted.
-3. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules with deterministic fixtures, independently of live provider gates and Desktop UI. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
-4. **R1.0 → R1.1 → R1.2** implement portable profile recovery and packaging, verify a fresh standard-user ZIP launch locally, then qualify the exact hosted Windows release candidate. Serialize all migration and shared contract changes.
+1. **D1.3a.1b → O1.6 → D1.3a.2 → D1.3b → D1.3c** close the native journey matrix, restore hosted Windows verification, then qualify release IPC, accessibility and the native icon.
+2. **X1.3a–X1.3b → X1.4a–X1.4b** qualify Antigravity and Claude Code offline. Run **X1.2 Live, X1.3c and X1.4c** as each becomes eligible. All three feed **X1.5a → X1.5b** for readiness, usage and native direct selection.
+3. **C5.3 → C5.6a → C5.6b** qualify live OpenAI, then service and CLI setup, then native setup and selection after D1. C5.3 can run when its live prerequisites are met. Sequence C5.6 contract or migration work through the shared slots below.
+4. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules with deterministic fixtures after the offline CLI store slots. This chain can proceed while live provider checks are blocked.
+5. **R1.0 → R1.1 → R1.2** qualify profile recovery and portable packaging, rehearse a fresh standard-user ZIP launch, then verify and sign off the exact release candidate after the required gates above. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
 
 Run the deferred C5.3 smoke when the owner approves the destination, synthetic inputs and spend and the credential is available. Finish X1.2 live qualification when its independent prerequisites are met. These checks gate their provider surfaces and release eligibility.
 Codex grants one writer slot per shared surface. Each brief records the accepted base SHA and exact files. Rebase and verify on the preceding accepted change before editing the same boundary. Assign a schema version only when a migration is needed.
@@ -115,19 +116,21 @@ Use Cursor Composer with Cursor Grok 4.7 for bounded implementation against an a
 
 | Subtasks | Difficulty and principal risk | Proposed lead and review |
 | --- | --- | --- |
-| C5.3 | Medium execution, high-impact live action | Cursor Composer prepares the smoke and invokes Grok 4.7 for offline review. Composer records live Windows evidence after owner approval. Codex accepts the result |
+| C5.3 | Medium execution, high-impact live action | Cursor Composer records live Windows evidence after owner approval. Codex accepts the result |
 | M1.0 | Follow-on product decision. Delegated authority and spend | Codex with the owner. A scoped implementation brief follows the recorded decision |
 | X1.5b, C5.6b, M1.2, F1.3, W1.3, S1.4 | Medium to high. Native UX over qualified contracts | Claude Code Sonnet leads. Opus reviews new authority or credential boundaries. Require WebView2 evidence |
 | X1.2 live, X1.3a–X1.3c, X1.4a–X1.4c | Very high. Per-CLI controls, account identity and whole-tree Stop and recovery | Cursor Grok 4.7 inventories capabilities and failure cases. Claude Code Opus owns unresolved adapter boundaries. Cursor Composer with Grok 4.7 takes bounded wiring and offline fixtures. Live verification requires the relevant account and approval |
 | C5.4–C5.5, C5.6a, X1.5a | Medium to high. Provider semantics, spend and credential custody | Claude Code Opus takes new authentication, authority or accounting boundaries. Cursor Composer with Grok 4.7 qualifies service and CLI behavior against accepted boundaries |
 | M1.1, F1.2, W1.1–W1.2, S1.1–S1.2 | High to very high. Delegation, file writes, historical evidence and unattended execution | Claude Code Opus takes shared invariants and unresolved failure paths. Cursor Composer with Grok 4.7 implements bounded slices after review |
 | O1.4, F1.1 | Bounded quota tooling and scoped read qualification | Cursor Composer with Grok 4.7 works against the accepted research and contracts |
-| D1.3a.1 | Native journey and explicit grant revocation | Claude Code Sonnet closes the matrix using the existing bridge. The owner relays the exact-SHA brief to Grok 4.7. Route any new authority boundary to Opus |
+| D1.3a.1b | Native recovery and revocation UX closeout | Claude Code Sonnet closes the matrix using the existing bridge. The owner relays the exact-SHA brief to Grok 4.7. Route any new authority boundary to Opus |
 | O1.6 | Bounded Windows test harness compatibility | Cursor Composer invokes Grok 4.7 and verifies local and hosted behavior |
 | D1.3b–c | Accessibility and native visual verification | Claude Code Sonnet leads, with focused exact-SHA review. Opus reviews cross-journey visual consistency at D1.3b |
 | S1.3, R1.1a–R1.1b | Medium execution, high release impact. Reproducible native and portable verification | Cursor Composer with Grok 4.7 runs the Windows matrix |
 | D1.3a.2 | High. Release-binary IPC and WebView2 network isolation | Claude Code Opus leads bounded V11 verification and any required containment remediation |
-| R1.0a, R1.0b, R1.2 | High. Backup, restore, rollback and release sign-off | Claude Code Opus owns backup and recovery. Cursor Composer with Grok 4.7 handles packaging. Codex verifies the exact hosted gate and records owner approval |
+| R1.0a | High. Backup, restore and rollback | Claude Code Opus owns backup and recovery |
+| R1.0b | Medium. Portable packaging | Cursor Composer with Grok 4.7 handles packaging |
+| R1.2 | High release impact. Final candidate verification and sign-off | Codex verifies the exact hosted gate and records owner approval |
 
 For a Claude Code Sonnet candidate, the brief may assign Agy Gemini one focused independent verification pass on the exact final SHA. Use the review script and preserve enough Agy quota for X1.3 live qualification. If Agy or its verification environment is unavailable, Codex assigns Grok 4.7 or reviews the relevant evidence directly. Use Claude Code in short scoped sessions. Keep credential values out of briefs and reports. Assess Windows, WebView2 and live-provider evidence in an environment with the relevant access.
 
@@ -166,7 +169,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 - [x] **D1.2** Delivered the runnable Desktop development build for the [Desktop Core journeys](docs/desktop-screen-contract.md#5-acceptance-journeys).
   - Resolved the Alt/F10 IPC stall and passed the [keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate) at `8decf47`. Welcome, persistent Settings and zero-decision Home submission established J0/J1.
   - Chat and Inbox decisions, [terminal Retry parity](contracts/v1/runs.md#lifecycle-and-stop), Stop, explicit Retry and reconnect preserve attempt lineage without automatic resubmit. Last control gate at `651834e`.
-  - Exact reports and evidence at `62fff6b`, plus paged History, loaded-page search and palette at `f9110a3). Native checks cover CLI digest parity, exact links, citation focus and revocation.
+  - Exact reports and evidence at `62fff6b`, plus paged History, loaded-page search and palette at `f9110a3`. Native checks cover CLI digest parity, exact links, citation focus and revocation.
   - Portable preview `43f2ad7` passed J0/J1 on WebView2 `159.0.4402.55` from another working directory. Verified both binary hashes and preserved the sibling `data/`.
 
 - **D1.3** Qualify native Windows WebView2 on disposable profiles.
