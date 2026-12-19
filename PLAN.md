@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a.1–D1.2a.2 and O1.0–O1.2a are accepted. **D1.2a.3 first goal submission is next with Claude Code Sonnet.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.1, D1.2a and O1.0–O1.2a are accepted. **D1.2b.1 Retry snapshot parity is next with Cursor Composer and Grok 4.7.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -180,7 +180,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
     - **D1.2a.2** Establish the shared shell and Welcome with Opus, then extend the accepted UI into Settings with Sonnet.
       - [x] **D1.2a.2a** Accepted the production shell and setup portion of [J0](docs/desktop-screen-contract.md#j0-fresh-profile-to-first-goal) at `076ae3c`. Native Desktop and CLI matched profile, instance, project and two source IDs. WebView2 captures covered Light/Dark at 720/1024/1180/1280 CSS px with EN/VI samples. Native keyboard journey 14/14 and Windows workspace 313/313 passed.
       - [x] **D1.2a.2b** Accepted Settings General and Runner at `f78d86d`. Verified preference reload and reopen, live System theme, V8 Stop and Start, and the same profile and sources with a new runner instance. Native Settings 4/4, staged journey 32/32 and Windows workspace 317/317 passed.
-    - [ ] **D1.2a.3** Wire Home summaries, the scoped source picker and goal-first composer. Start with both notes selected in order, submit once with zero approval prompts after setup and land on the exact `run_id` (J1 submission). Verify draft reload and explicit same-intent resend through the bridge when the result is unknown.
+    - [x] **D1.2a.3** Accepted Home and [J1 submission](docs/desktop-screen-contract.md#j1-zero-decision-success) at `5459a6a`. Staged binaries at `d67372e` submitted both scoped notes in service list order without approval and opened the same attempt as CLI. Native tests verified draft reload, explicit replay of the same intent and exact routing across receipt cleanup. Desktop 85/85 on `5459a6a`, Windows workspace 338/338 on `d67372e`.
   - **D1.2b** Connect Chat, Inbox and run controls after D1.2a.
     - [ ] **D1.2b.1** Qualify the shared API's terminal Retry snapshot before wiring Retry. Exercise the negotiated v1.0 projection and v1.1 receipt or null through service and CLI.
     - [ ] **D1.2b.2** Connect Chat progress and the Inbox to the same attempt and decision. Verify the deterministic success headline and five checks, and the single-decision journey including stale answers, denial, expiry, revocation and focus return (J1 outcome, J2). Cover emitted reason and check codes with EN/VI copy and a neutral unknown-code fallback (G6).
