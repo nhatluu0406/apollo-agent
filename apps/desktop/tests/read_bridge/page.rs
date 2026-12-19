@@ -223,7 +223,9 @@ impl Page {
         let result = receiver
             .recv_timeout(REPLY_TIMEOUT)
             .unwrap_or_else(|err| panic!("{err}: {script}"));
-        let value = serde_json::from_str(&result).unwrap();
+        // WebView2 answers a script that threw with an empty string (wry, ExecuteScriptWithResult).
+        let value = serde_json::from_str(&result)
+            .unwrap_or_else(|err| panic!("{err}: callback {result:?} for script: {script}"));
         self.seen.borrow_mut().push(result);
         value
     }

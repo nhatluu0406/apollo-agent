@@ -218,22 +218,45 @@ pub(super) async fn diagnostics_copy(
     let state = bridge.state();
     let attach = view(&state);
     let runner = &state.attached.runner;
-    let range = &runner.protocol_range;
     let negotiated = &runner.negotiated;
+    // A rejected runner is named only by its own handshake, never by the last attached one.
+    let rejected = attach.incompatible.as_ref();
+    let (runner_version, range, schema_version) = match rejected {
+        Some(other) => (
+            other.runner_version.as_deref(),
+            other.runner_range,
+            other.runner_schema_version,
+        ),
+        None => (
+            Some(runner.service_version.as_str()),
+            Some(runner.protocol_range),
+            Some(runner.schema_version),
+        ),
+    };
+    let unknown = || "unknown".to_string();
     let version = |value: Option<&str>| value.map_or("unknown", safe_version).to_string();
     let mut lines = vec![
         "Apollo Desktop diagnostics".to_string(),
         format!("desktop_version: {}", env!("CARGO_PKG_VERSION")),
-        format!("runner_version: {}", safe_version(&runner.service_version)),
+        format!("runner_version: {}", version(runner_version)),
         format!(
-            "protocol_range: {}.{}-{}.{}",
-            range.major, range.min_minor, range.major, range.max_minor
+            "protocol_range: {}",
+            range.map_or_else(unknown, |range| format!(
+                "{}.{}-{}.{}",
+                range.major, range.min_minor, range.major, range.max_minor
+            ))
         ),
         format!(
-            "protocol_negotiated: {}.{}",
-            negotiated.major, negotiated.minor
+            "protocol_negotiated: {}",
+            match rejected {
+                Some(_) => unknown(),
+                None => format!("{}.{}", negotiated.major, negotiated.minor),
+            }
         ),
-        format!("schema_version: {}", runner.schema_version),
+        format!(
+            "schema_version: {}",
+            schema_version.map_or_else(unknown, |version| version.to_string())
+        ),
         format!("attach_state: {}", attach.state),
         format!(
             "attach_code: {}",
@@ -241,7 +264,13 @@ pub(super) async fn diagnostics_copy(
         ),
         format!("generation: {}", state.attached.g),
         format!("profile_id: {}", state.attached.profile_id),
-        format!("instance_id: {}", state.attached.instance_id),
+        format!(
+            "instance_id: {}",
+            match rejected {
+                Some(_) => unknown(),
+                None => state.attached.instance_id.to_string(),
+            }
+        ),
         format!("profile_root: {}", bridge.root_class.as_str()),
         format!(
             "runner_owned_by_desktop: {}",

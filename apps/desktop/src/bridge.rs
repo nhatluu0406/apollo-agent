@@ -33,7 +33,7 @@ use uuid::Uuid;
 
 use self::custody::Custody;
 use self::watch::Watches;
-use crate::attach::AttachGeneration;
+use crate::attach::{AttachGeneration, RejectedRunner};
 use crate::diagnostics::DiagnosticsHandle;
 use crate::error::AttachState;
 use crate::poll::Scheduler;
@@ -114,6 +114,8 @@ enum Link {
     Lost {
         state: AttachState,
         code: Option<String>,
+        /// The runner of an `incompatible` observation.
+        rejected: Option<RejectedRunner>,
     },
 }
 
@@ -336,6 +338,7 @@ fn lose(state: &mut BridgeState, g: u64, code: &str) -> bool {
     state.link = Link::Lost {
         state: AttachState::Disconnected,
         code: Some(code.to_string()),
+        rejected: None,
     };
     state.poll.pause();
     state.discovery_checked = None;

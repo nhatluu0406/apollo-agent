@@ -76,8 +76,23 @@ export function versionText(version) {
 }
 
 /**
- * `incompatible` and `profile_error` block the app: no mutation, no stale data. The attach view of
- * a lost runner keeps the versions of the last attached one, so the panel shows only the code.
+ * The two sides of a rejected handshake (contract 2.5). The runner fields come only from
+ * `incompatible`, never from the attach view's own fields, which keep the last attached runner.
+ */
+function incompatibility(sides) {
+  const range = (value) => (value ? `${value.major}.${value.min_minor}\u2013${value.major}.${value.max_minor}` : null);
+  return [
+    ["desktop_version", sides.desktop_version],
+    ["desktop_range", range(sides.desktop_range)],
+    ["desktop_schema_version", sides.desktop_schema_version],
+    ["runner_version", sides.runner_version],
+    ["runner_range", range(sides.runner_range)],
+    ["runner_schema_version", sides.runner_schema_version],
+  ].map(([name, value]) => [h("dt", {}, t(`panel.${name}`)), h("dd", { class: "mono wrap-any", "data-sides": name }, value ?? t("panel.unknown"))]);
+}
+
+/**
+ * `incompatible` and `profile_error` block the app: no mutation, no stale data.
  */
 export function blockingPanel(state, actions) {
   const key = state === "incompatible" ? "panel.incompatible" : "panel.profile_error";
@@ -94,6 +109,7 @@ export function blockingPanel(state, actions) {
         { class: "kv card pad" },
         h("dt", {}, t("panel.code")),
         h("dd", { class: "mono" }, store.attach?.code ?? state),
+        store.attach?.incompatible ? incompatibility(store.attach.incompatible) : null,
       ),
       h("div", { class: "actions" }, h("button", { class: "btn primary", type: "button", "data-k": "panel-reconnect", onclick: actions.reconnect }, icon("refresh", "s"), t("action.reconnect"))),
     ),

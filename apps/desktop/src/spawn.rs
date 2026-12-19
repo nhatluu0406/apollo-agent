@@ -173,6 +173,7 @@ pub async fn wait_for_attach_after_spawn(
         let obs = match tokio::time::timeout(attach_budget, try_attach(root)).await {
             Ok(obs) => obs,
             Err(_) => AttachObservation {
+                rejected: None,
                 state: AttachState::Stale,
                 generation: None,
                 code: Some("transport_interrupted".into()),
@@ -234,6 +235,7 @@ pub async fn wait_for_attach_after_spawn(
             let obs = match tokio::time::timeout(remaining, try_attach(root)).await {
                 Ok(obs) => obs,
                 Err(_) => AttachObservation {
+                    rejected: None,
                     state: AttachState::Stale,
                     generation: None,
                     code: Some("transport_interrupted".into()),
@@ -245,6 +247,7 @@ pub async fn wait_for_attach_after_spawn(
             }
         }
         return Ok(AttachObservation {
+            rejected: None,
             state: AttachState::ProfileError,
             generation: None,
             code: child_exit_code.or_else(|| Some("profile_locked".into())),
@@ -256,6 +259,7 @@ pub async fn wait_for_attach_after_spawn(
         });
     }
     Ok(AttachObservation {
+        rejected: None,
         state: AttachState::Disconnected,
         generation: None,
         code: Some("runner_start_failed".into()),
@@ -279,12 +283,14 @@ fn read_child_stdout(runner: &mut DetachedRunner) -> Option<(String, String)> {
 fn map_child_exit_to_attach(code: &str, message: &str) -> AttachObservation {
     match code {
         "profile_locked" => AttachObservation {
+            rejected: None,
             state: AttachState::ProfileError,
             generation: None,
             code: Some(code.into()),
             message: "Another Apollo runner holds this data folder.".into(),
         },
         "protocol_major_incompatible" | "protocol_minor_unsupported" => AttachObservation {
+            rejected: None,
             state: AttachState::Incompatible,
             generation: None,
             code: Some(code.into()),
@@ -296,12 +302,14 @@ fn map_child_exit_to_attach(code: &str, message: &str) -> AttachObservation {
         | "profile_owner_mismatch"
         | "profile_identity_missing"
         | "profile_path_missing" => AttachObservation {
+            rejected: None,
             state: AttachState::ProfileError,
             generation: None,
             code: Some(code.into()),
             message: message.into(),
         },
         _ => AttachObservation {
+            rejected: None,
             state: AttachState::Disconnected,
             generation: None,
             code: Some(code.into()),

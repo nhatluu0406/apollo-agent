@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use apollo_client::connect::ApiClient;
@@ -11,6 +12,7 @@ use apollo_service::bootstrap::start_service;
 use serde_json::{json, Value};
 use tauri::Theme;
 use tokio::runtime::Runtime;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::common::api_fixture::{ApiFixture, Reply};
@@ -24,6 +26,7 @@ pub const ALL: &[Scenario] = &[
     ("settings_stop_and_start", settings_stop_and_start),
     ("settings_welcome_start", settings_welcome_start),
     ("settings_runner_states", settings_runner_states),
+    ("settings_unresolved_stop", settings_unresolved_stop),
 ];
 
 /// Stop waits up to 30 s for the runner and Start up to 15 s for discovery.
@@ -531,7 +534,7 @@ fn status(fixture: &ApiFixture, major: u32) -> Reply {
         json!({ "data": {
             "profile_id": discovery.profile_id,
             "instance_id": discovery.instance_id,
-            "service_version": "fixture",
+            "service_version": if major == 1 { "fixture" } else { "9.9.9-newer" },
             "protocol_range": range,
             "schema_version": DB_SCHEMA_VERSION,
             "started_at": discovery.started_at,
@@ -572,6 +575,45 @@ fn settings_runner_states(dir: &Path) {
         let panel = ui.text("document.querySelector('.panel-block').textContent");
         assert!(panel.contains("This runner is not compatible"), "{panel}");
         assert!(panel.contains("protocol_major_incompatible"), "{panel}");
+        // V4: the rejected runner is named by its own handshake. The last attached one was
+        // `fixture` on protocol 1, and none of that is presented as the rejected runner's.
+        let side = |name: &str| {
+            ui.text(&format!(
+                "document.querySelector('[data-sides=\"{name}\"]').textContent"
+            ))
+        };
+        let desktop = format!(
+            "{}.{}\u{2013}{}.{}",
+            PROTOCOL_RANGE.major,
+            PROTOCOL_RANGE.min_minor,
+            PROTOCOL_RANGE.major,
+            PROTOCOL_RANGE.max_minor
+        );
+        assert_eq!(side("desktop_range"), desktop);
+        assert_eq!(side("desktop_version"), env!("CARGO_PKG_VERSION"));
+        assert_eq!(side("runner_version"), "9.9.9-newer");
+        assert_eq!(side("runner_range"), "2.0\u{2013}2.0");
+        assert_eq!(side("runner_schema_version"), DB_SCHEMA_VERSION.to_string());
+        let summary = page.ok("diagnostics_copy", json!({}));
+        let summary = summary.as_str().unwrap();
+        for line in [
+            "runner_version: 9.9.9-newer",
+            "protocol_range: 2.0-2.0",
+            "protocol_negotiated: unknown",
+            "instance_id: unknown",
+        ] {
+            assert!(summary.contains(line), "{summary}");
+        }
+        // Nothing is sent to the replacement, by the page or by a command that asks to.
+        let refused = json!({ "instance_id": newer.discovery.instance_id });
+        page.error("runner_stop", refused);
+        page.invoke("project_revoke", json!({ "project_id": "policies" }));
+        let sent = newer.take_requests();
+        assert!(!sent.is_empty());
+        assert!(
+            sent.iter().all(|r| r.starts_with("GET /v1/status")),
+            "{sent:?}"
+        );
         for width in WIDTHS {
             ui.fits(width);
         }
@@ -650,6 +692,64 @@ fn settings_runner_states(dir: &Path) {
         ui.wait("document.querySelector('[data-runner-section=\"attached\"]')");
         ui.wait("!document.querySelector('[data-banner]')");
         page.assert_no_secret(&fixture.discovery);
+    });
+    drop(runtime);
+}
+
+/// A Stop whose answer is lost and whose runner cannot be seen to exit. The production UI offers no
+/// Start, in Settings or in Welcome, and Reconnect does not bring it back.
+fn settings_unresolved_stop(dir: &Path) {
+    let (runtime, root, fixture, _) = attached_to_fixture(dir);
+    let capabilities = json!({ "data": {
+        "protocol_version": { "major": 1, "minor": 0 },
+        "features": { "projects": true, "run_summaries": true, "shutdown": true },
+        "limits": { "max_request_bytes": 65536 },
+    }});
+    fixture.reply("/v1/capabilities", Reply::Json(200, capabilities));
+    let none = json!({ "data": { "items": [], "has_more": false } });
+    fixture.reply("/v1/run-summaries", Reply::Json(200, none));
+    let held = Arc::new(Semaphore::new(0));
+    let lost = Reply::Hold(held.clone(), Box::new(Reply::Drop));
+    fixture.reply("/v1/service/shutdown", lost);
+    let generation = runtime.block_on(attach(&root));
+    let bridge = Bridge::new(generation)
+        .with_stop_timeout(Duration::from_secs(2))
+        .with_runner(dir.join("missing.exe"));
+    with_bridge(&root.clone(), shell::context(), bridge, move |page| {
+        let ui = Ui(&page);
+        ui.wait("document.getElementById('app').dataset.state === 'empty'");
+        english(&ui);
+        go(&ui, "#/settings/runner");
+        ui.wait("document.querySelector('[data-k=\"runner-stop\"]')");
+        ui.click("runner-stop");
+        ui.wait("document.querySelector('[data-k=\"dialog-stop\"]:not([disabled])')");
+        ui.click("dialog-stop");
+        until("the Stop", || fixture.posts().len() == 1);
+        // The runner stops answering before the Stop connection drops.
+        fixture.reply("/v1/status", Reply::Drop);
+        held.add_permits(1);
+
+        let unresolved = "document.querySelector('[data-warning=\"shutdown_unconfirmed\"]')";
+        let no_start =
+            "!document.querySelector('[data-k=\"runner-start\"], [data-k=\"banner-start\"]')";
+        ui.wait_within(unresolved, PROCESS_WAIT);
+        assert!(ui.eval(no_start) == true);
+        let refused = page.error("runner_start", json!({}));
+        assert_eq!(refused["code"], "shutdown_unconfirmed", "{refused}");
+
+        ui.click("runner-reconnect");
+        std::thread::sleep(Duration::from_millis(1500));
+        ui.wait(unresolved);
+        assert!(ui.eval(no_start) == true);
+
+        go(&ui, "#/welcome");
+        ui.wait("document.querySelector('[data-step=\"runner\"] [data-warning=\"shutdown_unconfirmed\"]')");
+        assert!(ui.eval(no_start) == true);
+        go(&ui, "#/settings/runner");
+        ui.wait("document.querySelector('[data-banner]')");
+        ui.wait(unresolved);
+        assert!(ui.eval(no_start) == true);
+        assert_eq!(fixture.posts().len(), 1, "Stop is sent once");
     });
     drop(runtime);
 }

@@ -221,7 +221,7 @@ Revoked or historical entries stay listed with state and checks. Source and repo
 
 Run details are the exact record of one attempt: IDs, attempt chain, checks, events and refs. The report and evidence views display immutable bytes.
 
-D1.2c.1 delivers the exact record and content views. D1.3a.1 must resolve the settled-attempt event history gap. The Desktop bridge exposes live watch events, with no read for past events on a settled attempt.
+D1.2c.1 delivers the exact record and content views. Chat and run details list the retained events of a settled attempt, which the existing watch replays ([bridge contract 4.6](desktop-bridge-contract.md#46-per-run-watch-and-cursor-recovery)). Events carry sequence, type, state and time, so revocation hides nothing in them.
 
 | View | Fields | Operation |
 | --- | --- | --- |

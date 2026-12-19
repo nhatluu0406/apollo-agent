@@ -71,7 +71,8 @@ async function read(target, asked = false) {
   } while (target.again && shown === target);
   target.busy = false;
   if (shown !== target) return;
-  if (target.run && !terminal(target.run) && !target.watching) {
+  // A settled attempt is watched once as well: the bridge replays its events and closes the watch.
+  if (target.run && !target.watching) {
     target.watching = true;
     bridge.watchOpen(target.runId).catch(() => {
       target.watching = false;
@@ -134,6 +135,8 @@ export function applyWatch(message) {
   if (message.kind === "event") shown.seq = Math.max(shown.seq, message.data.seq);
   else if (message.kind === "snapshot") shown.seq = Math.max(shown.seq, message.data.cursor_seq);
   else if (message.kind === "closed") shown.recovering = false;
+  // The watch of a settled attempt only replays its events: the summary already says how it ended.
+  const replayed = Boolean(shown.run) && terminal(shown.run) && (message.kind === "event" || message.kind === "snapshot" || message.reason === "terminal");
   if (message.kind === "event") {
     const event = message.data;
     if (shown.events.some((known) => known.seq === event.seq)) return;
@@ -145,5 +148,5 @@ export function applyWatch(message) {
     // on this entry, so a refused watch cannot loop.
     return;
   }
-  refreshRun();
+  if (!replayed) refreshRun();
 }

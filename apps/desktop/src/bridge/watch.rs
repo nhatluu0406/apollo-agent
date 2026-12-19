@@ -285,9 +285,12 @@ impl Follower<'_> {
             Err(err) => return Err(self.classify(&err)),
         };
         let (seq, terminal) = (snapshot.cursor_seq, snapshot.state.is_terminal());
+        // A settled run that this watch has not followed yet: replay its retained events. After an
+        // expired cursor (`stale`) they are gone, so the snapshot stands alone.
+        let replay = terminal && !stale && seq > 0;
         let payload = json!({ "kind": "snapshot", "stale": stale, "data": snapshot });
-        self.deliver(seq, payload)?;
-        if terminal {
+        self.deliver(if replay { 0 } else { seq }, payload)?;
+        if terminal && !replay {
             return Err(End::Closed("terminal".into()));
         }
         Ok(())

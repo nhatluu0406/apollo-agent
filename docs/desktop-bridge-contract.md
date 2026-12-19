@@ -97,7 +97,7 @@ Attach is `ApiClient::connect(root)` from the shared client. It reads discovery 
 
 The Desktop and runner from one bundle share the workspace version. A different `service_version` with a compatible protocol is allowed and shown in Settings, Runner.
 
-At D1.2a.2b, the incompatible panel shows the typed code and Reconnect. D1.3a.1 closes the V4 detail gap. Display the Desktop range and the rejected handshake's runner metadata when verified. Show unavailable fields as unknown and never present the last attached runner's values as the rejected runner's. Verify a compatible attach followed by an incompatible replacement and no mutation to that replacement.
+At D1.2a.2b, the incompatible panel shows the typed code and Reconnect. D1.3a.1 closes the V4 detail gap. Display the Desktop range and the rejected handshake's runner metadata when verified. Show unavailable fields as unknown and never present the last attached runner's values as the rejected runner's. Verify a compatible attach followed by an incompatible replacement and no mutation to that replacement. `AttachView.incompatible` carries these values only in `incompatible`: `{desktop_version, desktop_range, desktop_schema_version, runner_version, runner_range, runner_schema_version}`. The runner fields come from the rejected handshake's authenticated status and are null when it did not prove them. `diagnostics_copy` uses the same rule.
 
 ### 2.6 Runner start
 
@@ -309,6 +309,7 @@ Cadence:
 ### 4.6 Per-run watch and cursor recovery
 
 - `watch_open(run_id)` reads the snapshot, emits it, then watches after `cursor_seq`. Duplicate opens share one watch.
+- A run that is already terminal when a watch first reads it is replayed from sequence 0, so a settled attempt shows its retained events. This is the read that `apollo watch RUN` performs, through the same command and channel. An expired cursor leaves the snapshot alone.
 - The bridge keeps `last_applied_seq` per run across attach generations. Events are emitted in order and deduplicated by `(run_id, seq)`. A terminal event closes the watch after prior events ([watch and reconnect](../contracts/v1/runs.md#snapshot-watch-and-reconnect)).
 - On stream loss the watch state is `recovering`. On the next generation the bridge resumes with `open_watch(run_id, last_applied_seq)`.
 - `cursor_expired` or `invalid_cursor` triggers a fresh snapshot, emitted with `stale: true`, and a watch from its cursor.

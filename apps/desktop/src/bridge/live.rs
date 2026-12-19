@@ -14,7 +14,7 @@ use tauri::ipc::Request;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, Wry};
 
 use super::{accept, Attached, Bridge, BridgeError, BridgeState, Link, NoArgs};
-use crate::attach::{try_attach, AttachView};
+use crate::attach::{try_attach, AttachView, Incompatibility};
 use crate::error::AttachState;
 use crate::poll::{Failure, Query, Surface};
 use crate::shell::MAIN_WINDOW;
@@ -140,6 +140,7 @@ async fn reattach_now(bridge: &Bridge) {
                 state.link = Link::Lost {
                     state: observation.state,
                     code: code.clone(),
+                    rejected: observation.rejected,
                 };
                 state.poll.pause();
                 state.attach_changed = true;
@@ -241,10 +242,14 @@ impl Bridge {
 pub(super) fn view(state: &BridgeState) -> AttachView {
     let attached = &state.attached;
     let runner = &attached.runner;
-    let (attach_state, code) = match &state.link {
-        Link::Attached => (AttachState::Attached, None),
-        Link::Stopping => (AttachState::Stopping, None),
-        Link::Lost { state, code } => (*state, code.clone()),
+    let (attach_state, code, rejected) = match &state.link {
+        Link::Attached => (AttachState::Attached, None, None),
+        Link::Stopping => (AttachState::Stopping, None, None),
+        Link::Lost {
+            state,
+            code,
+            rejected,
+        } => (*state, code.clone(), rejected.as_ref()),
     };
     AttachView {
         state: attach_state.as_str().to_string(),
@@ -259,6 +264,7 @@ pub(super) fn view(state: &BridgeState) -> AttachView {
         features: Some(runner.features.clone()),
         runner_owned_by_desktop: state.runner_owned_by_desktop,
         warnings: state.warnings.clone(),
+        incompatible: Incompatibility::of(attach_state, rejected),
         code,
         message: None,
     }

@@ -71,13 +71,26 @@ impl ApiClient {
         let status: StatusEnvelope = send_with_state(&state, "/v1/status", None).await?;
         Self::verify_status_ids(&discovery, &status)?;
         state.negotiated =
-            negotiate_range(CLIENT_RANGE, status.data.protocol_range).map_err(|e| match e {
-                apollo_core::protocol::NegotiationError::MajorIncompatible => {
-                    ClientError::api("protocol_major_incompatible", "protocol major incompatible")
-                }
-                apollo_core::protocol::NegotiationError::MinorUnsupported => {
-                    ClientError::api("protocol_minor_unsupported", "protocol minor unsupported")
-                }
+            negotiate_range(CLIENT_RANGE, status.data.protocol_range).map_err(|e| {
+                use apollo_core::protocol::NegotiationError::{
+                    MajorIncompatible, MinorUnsupported,
+                };
+                let (code, message) = match e {
+                    MajorIncompatible => {
+                        ("protocol_major_incompatible", "protocol major incompatible")
+                    }
+                    MinorUnsupported => {
+                        ("protocol_minor_unsupported", "protocol minor unsupported")
+                    }
+                };
+                // From the authenticated status of the discovered instance, so a caller can name
+                // the runner it rejected.
+                let details = serde_json::json!({
+                    "service_version": status.data.service_version,
+                    "protocol_range": status.data.protocol_range,
+                    "schema_version": status.data.schema_version,
+                });
+                ClientError::api_with_details(code, message, details)
             })?;
         Ok(Self {
             state: Arc::new(Mutex::new(state)),

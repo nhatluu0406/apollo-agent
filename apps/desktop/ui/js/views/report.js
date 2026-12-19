@@ -10,7 +10,7 @@ import { renderMarkdown } from "../markdown.js";
 import { focusAfterRender } from "../render.js";
 import { refreshRun, useRun } from "../run.js";
 import { attached } from "../state.js";
-import { checkList } from "./attempt.js";
+import { checkList, eventLog } from "./attempt.js";
 import { errorNotice, loadingView, notFoundView, title } from "./common.js";
 import { stateChip } from "./runs.js";
 
@@ -115,7 +115,7 @@ export function runDetailsView(_actions, route) {
   const heading = t("details.title");
   const { state, view } = attempt(runId, heading);
   if (view) return view;
-  const { run, error, busy } = state;
+  const { run, error, busy, events } = state;
   const hidden = run.goal === undefined || run.goal === null;
   return h(
     "div",
@@ -148,6 +148,7 @@ export function runDetailsView(_actions, route) {
       ),
       run.checks.length ? h("section", { class: "card pad", "aria-labelledby": "details-checks" }, h("h2", { class: "h2", id: "details-checks" }, t("outcome.checks")), checkList(run)) : null,
       refsSection(run),
+      h("section", { class: "card pad", "aria-labelledby": "details-events", "data-section": "events" }, h("h2", { class: "h2", id: "details-events" }, t("details.events")), eventLog(run, events)),
     ),
     h(
       "div",

@@ -20,6 +20,7 @@ use crate::scenarios::{on_home, ready, stage, wrap_bridge, Sent, Stage};
 use crate::ui::{english, Ui};
 
 pub const ALL: &[Scenario] = &[
+    ("history_settled_attempt_replays_its_events", settled_events),
     (
         "history_pages_filters_search_and_links_match_the_cli",
         pages,
@@ -244,7 +245,12 @@ fn pages(dir: &Path) {
             let query = format!("state={states}&limit=20");
             assert_eq!(rows(&ui), ids(&listed(sent, client, &query)), "{group}");
         }
-        assert!(row_text(&ui, &ids(&first)[2]).contains("5 of 5 checks passed"));
+        // By state, not by position: attempts that changed in the same second have no fixed order,
+        // and the waiting or the stopped one has no row under this filter.
+        let done = first["items"].as_array().unwrap();
+        let done = done.iter().find(|run| run["state"] == "succeeded").unwrap();
+        let done = done["run_id"].as_str().unwrap();
+        assert!(row_text(&ui, done).contains("5 of 5 checks passed"));
         ui.click("history-filter-needs_you");
         wait_rows(&ui, 1);
         assert_eq!(rows(&ui), std::slice::from_ref(&waiting));
@@ -321,6 +327,75 @@ fn hold_next_read(page: &Page) {
         "real(...args).then((read) => window.__held ? read : new Promise((resolve) => {
            window.__held = 1; window.__release = () => resolve(read); }))",
     );
+}
+
+/// The events of `apollo watch RUN --after 0`, as `(seq, type)`.
+fn retained(sent: &Sent, client: &ApiClient, run: &str) -> Vec<(String, String)> {
+    let run = Uuid::parse_str(run).unwrap();
+    sent.handle.block_on(async {
+        let mut stream = client.open_watch(run, 0).await.unwrap();
+        let mut events = Vec::new();
+        while let Some(event) = stream.next_event().await.unwrap() {
+            events.push((event.seq.to_string(), event.event_type));
+        }
+        events
+    })
+}
+
+/// A settled attempt opened afterwards lists every retained event once, in Chat and in the run
+/// details, also after a reload and after its notes are revoked. Nothing is sent again.
+fn settled_events(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        let run = submit(
+            sent,
+            client,
+            "Settled before it was opened",
+            &["new", "old"],
+        );
+        settle(sent, client);
+        let events = retained(sent, client, &run);
+        assert!(events.len() > 2, "{events:?}");
+        let expected: Vec<String> = events.iter().map(|(seq, _)| seq.clone()).collect();
+        let posts = sent.posts();
+        let listed = |ui: &Ui| ui.values(".steps-log li[data-seq]", "seq");
+        // Chat starts with one `admitted` line of its own in place of that event.
+        let in_chat: Vec<String> = std::iter::once("0".to_string())
+            .chain(
+                events
+                    .iter()
+                    .filter(|(_, kind)| kind != "admitted")
+                    .map(|(seq, _)| seq.clone()),
+            )
+            .collect();
+        for route in [format!("#/chat/{run}"), format!("#/runs/{run}")] {
+            go(&ui, &route);
+            ui.wait(&format!(
+                "document.querySelectorAll('.steps-log li[data-seq]').length === {}",
+                in_chat.len()
+            ));
+            std::thread::sleep(QUIET);
+            assert_eq!(listed(&ui), in_chat, "{route}");
+            page.reload();
+            ui.wait(&format!(
+                "document.querySelectorAll('.steps-log li[data-seq]').length === {}",
+                in_chat.len()
+            ));
+            assert_eq!(listed(&ui), in_chat, "{route} after reload");
+            go(&ui, "#/home");
+        }
+        assert!(expected.len() >= in_chat.len() - 1);
+        revoke(sent, client, "old");
+        go(&ui, &format!("#/chat/{run}"));
+        ui.wait("document.querySelector('[data-denied]')");
+        ui.wait(&format!(
+            "document.querySelectorAll('.steps-log li[data-seq]').length === {}",
+            in_chat.len()
+        ));
+        assert!(!body_text(&ui).contains("Settled before it was opened"));
+        assert_eq!(retained(sent, client, &run), events);
+        assert_eq!((sent.posts(), sent.stops(), sent.retries()), (posts, 0, 0));
+    });
 }
 
 fn revoked(dir: &Path) {

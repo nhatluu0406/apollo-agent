@@ -153,7 +153,15 @@ impl ApiFixture {
             idempotency_key: header("idempotency-key"),
             body: serde_json::from_slice(&data[head_len..]).unwrap_or(Value::Null),
         });
-        let mut reply = self.replies.lock().unwrap().get(&path).cloned();
+        // A reply for the path without its query answers every query that has none of its own.
+        let mut reply = {
+            let replies = self.replies.lock().unwrap();
+            let without_query = path.split('?').next().unwrap_or(&path);
+            replies
+                .get(&path)
+                .or_else(|| replies.get(without_query))
+                .cloned()
+        };
         while let Some(Reply::Hold(permits, next)) = reply {
             permits.acquire().await.unwrap().forget();
             reply = Some(*next);

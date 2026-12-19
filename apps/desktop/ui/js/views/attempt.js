@@ -22,7 +22,8 @@ export function verified(run) {
   return run.state === "succeeded" && Boolean(run.report) && run.checks.length > 0 && run.checks.every((check) => check.status === "passed");
 }
 
-function progress(run, events) {
+/** The durable events of an attempt as a timed list. */
+export function eventLog(run, events) {
   const lines = [{ seq: 0, at: run.admitted_at, text: t("event.admitted") }];
   for (const event of [...events].sort((a, b) => a.seq - b.seq)) {
     if (event.type !== "admitted") lines.push({ seq: event.seq, at: event.occurred_at, text: eventText(event) });
@@ -31,14 +32,18 @@ function progress(run, events) {
     lines.push({ seq: null, at: run.settled_at, text: t("event.settled") });
   }
   return h(
+    "ol",
+    { class: "clean steps-log" },
+    lines.map((line) => h("li", { "data-seq": line.seq ?? false }, h("span", { class: "grow" }, line.text), h("span", { class: "xs faint" }, dateTime(line.at)))),
+  );
+}
+
+function progress(run, events) {
+  return h(
     "section",
     { class: "card pad runner-card", "aria-labelledby": "attempt-state", "data-section": "progress" },
     h("div", { class: "row wrap" }, h("h2", { class: "h2", id: "attempt-state", tabindex: "-1", "data-k": "attempt-state" }, t("attempt.progress")), stateChip(run, { focus: true }), h("span", { class: "small muted" }, t("run.attempt", { n: run.attempt_number })), h("span", { class: "grow" }), stopButton(run)),
-    h(
-      "ol",
-      { class: "clean steps-log" },
-      lines.map((line) => h("li", { "data-seq": line.seq ?? false }, h("span", { class: "grow" }, line.text), h("span", { class: "xs faint" }, dateTime(line.at)))),
-    ),
+    eventLog(run, events),
   );
 }
 

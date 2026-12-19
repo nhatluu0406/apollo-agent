@@ -301,6 +301,7 @@ async fn observe(root: &std::path::Path, budget: Duration) -> AttachObservation 
     match tokio::time::timeout(budget, try_attach(root)).await {
         Ok(observation) => observation,
         Err(_) => AttachObservation {
+            rejected: None,
             state: AttachState::Stale,
             generation: None,
             code: Some("transport_interrupted".into()),
@@ -420,12 +421,14 @@ impl Bridge {
         drop(state);
         let lost = match observation {
             Some(obs) => AttachObservation {
+                rejected: None,
                 state: obs.state,
                 generation: None,
                 code: Some("shutdown_unconfirmed".into()),
                 message: obs.message.clone(),
             },
             None => AttachObservation {
+                rejected: None,
                 state: AttachState::Disconnected,
                 generation: None,
                 code: Some("shutdown_unconfirmed".into()),
@@ -467,6 +470,7 @@ impl Bridge {
         state.link = Link::Lost {
             state: observation.state,
             code: observation.code.clone(),
+            rejected: observation.rejected.clone(),
         };
         state.poll.pause();
         state.discovery_checked = None;
@@ -489,6 +493,7 @@ impl Bridge {
             state.pending_exit = Some(process.clone());
         }
         self.settle_lost(&AttachObservation {
+            rejected: None,
             state: AttachState::Draining,
             generation: None,
             code: Some("shutdown_unconfirmed".into()),
