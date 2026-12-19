@@ -21,6 +21,8 @@ const SENDING_POLL_MS = 500;
 export const submitUi = { busy: false, error: null, replayed: null };
 
 let draft = null;
+/** Receipts this page already took, so one that stays listed is not handled in a loop. */
+const taken = new Set();
 
 function read(storage, key) {
   try {
@@ -125,7 +127,11 @@ function onComposer() {
   return location.hash === "#/home" || location.hash === "#/chat";
 }
 
-/** Forget a sent draft, drop the receipt and open the exact attempt. */
+/**
+ * Forget a sent draft, open the exact attempt and drop the receipt. The receipt is the only record
+ * of the destination until the route names it, so the route changes before the first wait: a reload
+ * at any later point opens the same attempt. An owner who has left the composer stays where they are.
+ */
 async function accept(intentId, payload, admission) {
   const current = currentDraft();
   if (current.goal === payload.goal) {
@@ -134,9 +140,10 @@ async function accept(intentId, payload, admission) {
   }
   write(localStorage, PROJECT_KEY, payload.project_id);
   submitUi.replayed = admission.replayed ? admission.run_id : null;
+  if (onComposer()) location.hash = `#/chat/${admission.run_id}`;
+  taken.add(intentId);
   await bridge.intentDiscard(intentId).catch(() => {});
   await loadIntents();
-  if (onComposer()) location.hash = `#/chat/${admission.run_id}`;
 }
 
 async function settle(intentId, payload) {
@@ -224,13 +231,19 @@ export async function discardSubmit(intent) {
 let watching = false;
 
 /**
- * Follow up on a send that this page did not start, after a reload. A settled receipt opens its
- * attempt. A send in flight is only observed: calling `intent_send` for it could repeat it.
+ * Follow up on a send that this page did not start, after a reload. On the composer a settled
+ * receipt opens its attempt, and on that attempt's own route it is only dropped. A send in flight
+ * is only observed: calling `intent_send` for it could repeat it.
  */
 export async function reconcileSubmit() {
-  if (submitUi.busy || watching || !onComposer()) return;
-  const settled = store.submitIntents?.find((intent) => intent.state === "settled");
-  const sending = store.submitIntents?.some((intent) => intent.state === "sending");
+  if (submitUi.busy || watching) return;
+  const settled = store.submitIntents?.find(
+    (intent) =>
+      intent.state === "settled" &&
+      !taken.has(intent.intent_id) &&
+      (onComposer() || location.hash === `#/chat/${intent.result.data.run_id}`),
+  );
+  const sending = onComposer() && store.submitIntents?.some((intent) => intent.state === "sending");
   if (!settled && !sending) return;
   watching = true;
   try {

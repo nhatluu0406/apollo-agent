@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use apollo_client::connect::ApiClient;
 use apollo_core::wire::{RegisterProject, RegisterSource};
@@ -19,6 +19,7 @@ pub const ALL: &[Scenario] = &[
     ("goal_draft_survives_reload_and_composition", draft),
     ("goal_lost_response_waits_for_send_again", lost_response),
     ("goal_refusals_keep_the_draft", refusals),
+    ("goal_receipt_handoff_survives_reload", receipt_handoff),
 ];
 
 /// Long enough for an automatic resend to show up.
@@ -444,5 +445,82 @@ fn refusals(dir: &Path) {
         assert_eq!(sent.posts(), 1);
         assert!(sent.runs(client).is_empty());
         assert_eq!(page.ok("intent_list", json!({})), json!([]));
+    });
+}
+
+/// Replace one bridge call of the loaded page. `body` sees the real call as `real` and its
+/// arguments as `args`; a reload restores the original.
+fn wrap_bridge(page: &Page, name: &str, body: &str) {
+    let settled = page.settle(&format!(
+        "import('./js/bridge.js').then(({{ bridge }}) => {{ const real = bridge.{name};
+           bridge.{name} = (...args) => {body}; }})"
+    ));
+    assert!(settled.get("ok").is_some(), "{settled}");
+}
+
+/// Wait until the bridge holds no intent, asking Rust rather than the page state.
+fn wait_discarded(page: &Page) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while page.ok("intent_list", json!({})) != json!([]) {
+        assert!(Instant::now() < deadline, "the receipt was not consumed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn receipt_handoff(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+
+        // Rust has dropped the receipt and the page never hears of it: the route already names
+        // the attempt, so a reload here keeps it.
+        wrap_bridge(
+            page,
+            "intentDiscard",
+            "real(...args).then(() => new Promise(() => {}))",
+        );
+        type_goal(&ui, "Held after discard");
+        ui.click("send");
+        wait_discarded(page);
+        page.reload();
+        let (run_id, _) = attempt_shown(&ui);
+        assert_eq!(sent.runs(client)[0]["run_id"], run_id.as_str());
+        assert_eq!(sent.posts(), 1);
+
+        // The discard never reaches Rust: the attempt route consumes the receipt after reload,
+        // so a later visit to Home is not sent back to it.
+        ui.eval("location.hash = '#/home'");
+        ready(&ui);
+        wrap_bridge(page, "intentDiscard", "new Promise(() => {})");
+        type_goal(&ui, "Held before discard");
+        ui.click("send");
+        let (run_id, _) = attempt_shown(&ui);
+        assert_ne!(page.ok("intent_list", json!({})), json!([]));
+        page.reload();
+        assert_eq!(attempt_shown(&ui).0, run_id);
+        wait_discarded(page);
+        ui.eval("location.hash = '#/home'");
+        ready(&ui);
+        std::thread::sleep(QUIET);
+        assert_eq!(ui.text("location.hash"), "#/home");
+        assert_eq!(goal_value(&ui), "");
+        assert_eq!(sent.posts(), 2);
+
+        // Leaving while the request is pending is respected.
+        wrap_bridge(
+            page,
+            "intentSend",
+            "real(...args).then((result) => new Promise((resolve) => {
+               window.__release = () => resolve(result); }))",
+        );
+        type_goal(&ui, "Left before the answer");
+        ui.click("send");
+        ui.wait("window.__release");
+        ui.eval("location.hash = '#/settings/general'");
+        ui.eval("window.__release()");
+        wait_discarded(page);
+        std::thread::sleep(QUIET);
+        assert_eq!(ui.text("location.hash"), "#/settings/general");
+        assert_eq!(sent.posts(), 3);
+        assert_eq!(sent.runs(client).len(), 3, "one attempt per send");
     });
 }
