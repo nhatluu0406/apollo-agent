@@ -27,6 +27,9 @@ pub const DEFAULT_DECISION_TTL_SECS: i64 = 1800;
 /// Optional internal execution hooks for deterministic integration tests (C3.2/C3.3/C4.1).
 /// Never exposed over HTTP or CLI.
 pub trait ExecutionHooks: Send + Sync {
+    /// Optional hook invoked while the run is `running`, with its inputs pinned and before any
+    /// comparison or provider dispatch.
+    fn before_compare(&self, _run_id: Uuid) {}
     /// Optional hook to mutate staged comparison output before independent verification.
     fn before_verify(&self, _run_id: Uuid, _staged: &mut StagedComparison) {}
     /// Optional hook invoked after independent verification passes, right before recording publication intent.
@@ -310,6 +313,10 @@ fn execute_one_run(
             }
         },
     };
+
+    if let Some(hooks) = &config.hooks {
+        hooks.before_compare(run_id);
+    }
 
     // 5. Run comparison adapter (outside SQLite write lock).
     //    Deterministic Core comparison remains the default when `config.provider` is `None`.

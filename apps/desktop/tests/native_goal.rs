@@ -33,6 +33,8 @@ mod ui;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
+    // In the runner child of the J5 scenario this serves until the process is killed.
+    controls::serve_fixture_runner();
     page::main(
         &[
             scenarios::ALL,

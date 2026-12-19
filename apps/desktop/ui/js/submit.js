@@ -40,6 +40,11 @@ function write(storage, key, value) {
   }
 }
 
+/** A stored `shown` selection, or nothing. */
+function selection(value) {
+  return value && typeof value.projectId === "string" && Array.isArray(value.sourceIds) ? value : null;
+}
+
 /** The draft of the attached profile. Another profile starts empty. */
 export function currentDraft() {
   const profile = store.attach?.profile_id ?? null;
@@ -52,8 +57,8 @@ export function currentDraft() {
   }
   const usable = stored && stored.v === 1 && stored.profile === profile && typeof stored.goal === "string";
   draft = usable
-    ? { v: 1, profile, goal: stored.goal, projectId: stored.projectId ?? null, sourceIds: Array.isArray(stored.sourceIds) ? stored.sourceIds : null }
-    : { v: 1, profile, goal: "", projectId: null, sourceIds: null };
+    ? { v: 1, profile, goal: stored.goal, projectId: stored.projectId ?? null, sourceIds: Array.isArray(stored.sourceIds) ? stored.sourceIds : null, shown: selection(stored.shown) }
+    : { v: 1, profile, goal: "", projectId: null, sourceIds: null, shown: null };
   return draft;
 }
 
@@ -72,6 +77,7 @@ export function selectedProject() {
   const find = (id) => projects.find((project) => project.project_id === id);
   return (
     find(currentDraft().projectId) ??
+    find(currentDraft().shown?.projectId) ??
     find(read(localStorage, PROJECT_KEY)) ??
     projects.find((project) => sourcesOf(project.project_id).length > 0) ??
     projects[0] ??
@@ -80,7 +86,7 @@ export function selectedProject() {
 }
 
 export function chooseProject(projectId) {
-  Object.assign(currentDraft(), { projectId, sourceIds: null });
+  Object.assign(currentDraft(), { projectId, sourceIds: null, shown: null });
   submitUi.error = null;
   saveDraft();
 }
@@ -90,11 +96,42 @@ export function availableSources(projectId) {
   return sourcesOf(projectId).filter((source) => source.grant_active);
 }
 
-/** The notes to send, in send order. The first two are chosen until the owner changes them. */
+const availableIds = (projectId) => availableSources(projectId).map((source) => source.source_id);
+
+/** The selection the owner stands by: the one they made, else the default they were shown. */
+function heldSelection() {
+  const { projectId, sourceIds, shown } = currentDraft();
+  return sourceIds && projectId ? { projectId, sourceIds } : (shown ?? null);
+}
+
+/** Whether a note or the project of that selection has lost its grant. Nothing is sent meanwhile. */
+export function selectionLost() {
+  const held = heldSelection();
+  if (!held || !store.projects) return false;
+  const available = availableIds(held.projectId);
+  return !store.projects.some((project) => project.project_id === held.projectId) || held.sourceIds.some((id) => !available.includes(id));
+}
+
+/**
+ * The notes to send, in send order. The first two are chosen until the owner changes them. A lost
+ * note is never replaced by another one.
+ */
 export function selectedSources(projectId) {
-  const available = availableSources(projectId).map((source) => source.source_id);
-  const chosen = currentDraft().sourceIds;
-  return chosen ? chosen.filter((id) => available.includes(id)) : available.slice(0, MAX_SOURCES);
+  const available = availableIds(projectId);
+  const held = heldSelection();
+  if (held?.projectId === projectId && (currentDraft().sourceIds || selectionLost())) {
+    return held.sourceIds.filter((id) => available.includes(id));
+  }
+  return available.slice(0, MAX_SOURCES);
+}
+
+/** The picker shows this selection, so a later loss of authority is measured against it. */
+export function noteShown(projectId) {
+  if (selectionLost()) return;
+  const shown = { projectId, sourceIds: selectedSources(projectId) };
+  if (JSON.stringify(currentDraft().shown) === JSON.stringify(shown)) return;
+  currentDraft().shown = shown;
+  saveDraft();
 }
 
 export function toggleSource(projectId, sourceId, on) {
@@ -103,14 +140,6 @@ export function toggleSource(projectId, sourceId, on) {
   Object.assign(currentDraft(), { projectId, sourceIds: chosen });
   submitUi.error = null;
   saveDraft();
-}
-
-/** Chosen notes of the project that are no longer granted. Nothing is sent while there is one. */
-export function lostSources(projectId) {
-  const draft = currentDraft();
-  if (!draft.sourceIds || draft.projectId !== projectId) return [];
-  const available = availableSources(projectId).map((source) => source.source_id);
-  return draft.sourceIds.filter((id) => !available.includes(id));
 }
 
 /** Before a note is revoked: keep a selection that holds it, chosen or default, as it was shown. */
@@ -124,7 +153,7 @@ export function holdSelection(projectId, sourceId) {
 
 /** The owner accepts the selection without the revoked notes. */
 export function keepSelection(projectId) {
-  Object.assign(currentDraft(), { projectId, sourceIds: selectedSources(projectId) });
+  Object.assign(currentDraft(), { projectId, sourceIds: selectedSources(projectId), shown: null });
   submitUi.error = null;
   saveDraft();
 }
@@ -144,7 +173,7 @@ export function canSend() {
       project &&
       currentDraft().goal !== "" &&
       selectedSources(project.project_id).length > 0 &&
-      !lostSources(project.project_id).length,
+      !selectionLost(),
   );
 }
 
@@ -160,7 +189,7 @@ function onComposer() {
 async function accept(intentId, payload, admission) {
   const current = currentDraft();
   if (current.goal === payload.goal) {
-    Object.assign(current, { goal: "", sourceIds: null });
+    Object.assign(current, { goal: "", sourceIds: null, shown: null });
     saveDraft();
   }
   write(localStorage, PROJECT_KEY, payload.project_id);

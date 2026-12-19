@@ -2,15 +2,17 @@
 //! from the runner, through the client that `apollo stop`, `apollo retry` and `apollo list` use.
 
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use apollo_client::connect::ApiClient;
 use apollo_core::comparison::StagedComparison;
+use apollo_desktop::attach::try_attach;
 use apollo_desktop::{shell, Bridge};
 use apollo_service::api::MutationFaultKind;
-use apollo_service::bootstrap::start_service_with_metrics;
+use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics};
 use apollo_service::executor::{ExecutionHooks, ExecutorConfig};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -39,7 +41,137 @@ pub const ALL: &[Scenario] = &[
     ("controls_retry_refusals_link_the_right_attempt", refusals),
     ("controls_unresolved_effect_blocks_retry", unresolved),
     ("controls_reconnect_reads_and_never_repeats", reconnect),
+    (
+        "controls_killed_runner_while_running_never_resubmits",
+        killed,
+    ),
 ];
+
+/// Names the profile that a child of this binary serves until it is killed.
+const RUNNER_ROOT: &str = "APOLLO_FIXTURE_RUNNER_ROOT";
+
+/// Keeps the attempt `running` for as long as the process lives.
+struct Stuck;
+
+impl ExecutionHooks for Stuck {
+    fn before_compare(&self, _run_id: Uuid) {
+        loop {
+            std::thread::park();
+        }
+    }
+}
+
+/// In the runner child: serve the fixture profile until the process is killed.
+pub fn serve_fixture_runner() {
+    let Some(root) = std::env::var_os(RUNNER_ROOT) else {
+        return;
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let metrics = ListenerMetrics {
+        executor_config: ExecutorConfig {
+            hooks: Some(Arc::new(Stuck)),
+            ..ExecutorConfig::default()
+        },
+        ..Default::default()
+    };
+    let _service = runtime
+        .block_on(start_service_with_metrics(Path::new(&root), metrics))
+        .unwrap();
+    loop {
+        std::thread::park();
+    }
+}
+
+/// The runner child, which only this handle kills.
+struct Runner(Child);
+
+impl Runner {
+    fn start(root: &Path) -> Self {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        let child = command.env(RUNNER_ROOT, root).stdout(Stdio::null()).spawn();
+        Self(child.unwrap())
+    }
+
+    fn kill(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Drop for Runner {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+/// J5 with the attempt `running`: its runner process is killed and a new one serves the profile.
+fn killed(dir: &Path) {
+    let stage = stage(dir);
+    let sent = stage.sent();
+    let restart = stage.restart_metrics();
+    let root: PathBuf = stage.root.clone();
+    let runtime = stage.runtime;
+    runtime.block_on(stage.service.shutdown()).unwrap();
+    let mut runner = Runner::start(&root);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let generation = loop {
+        if let Some(generation) = runtime.block_on(try_attach(&root)).generation {
+            break generation;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the fixture runner did not start"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let restarted = Arc::new(Mutex::new(None));
+    let keep = restarted.clone();
+    with_bridge(
+        &root.clone(),
+        shell::context(),
+        Bridge::new(generation),
+        move |page: Page| {
+            let ui = Ui(&page);
+            ready(&ui);
+            english(&ui);
+            let run = send_both(&ui, "Killed while running");
+            wait_state(&ui, "running");
+            let lines = ui.values("[data-seq]", "seq");
+
+            runner.kill();
+            ui.wait("document.querySelector('[data-connection=\"disconnected\"]')");
+            wait_state(&ui, "running");
+            assert!(text(&ui, "[data-connection]").contains("had not finished"));
+            ui.wait("document.querySelector('[data-k=\"stop\"]').disabled");
+            assert_eq!(ui.values("[data-seq]", "seq"), lines);
+            go(&ui, "#/chat");
+            ui.wait("document.querySelector('[data-k=\"goal\"]')");
+            type_goal(&ui, "Not sent while disconnected");
+            ui.wait("document.querySelector('[data-k=\"send\"]').disabled");
+
+            let service = sent
+                .handle
+                .block_on(start_service_with_metrics(&root, restart))
+                .unwrap();
+            *keep.lock().unwrap() = Some(service);
+            ui.wait("!document.querySelector('[data-k=\"send\"]').disabled");
+            go(&ui, &format!("#/chat/{run}"));
+            wait_state(&ui, "interrupted");
+            ui.wait("!document.querySelector('[data-connection]')");
+            let seen = ui.values("[data-seq]", "seq");
+            assert!(seen.len() > lines.len(), "{seen:?}");
+            assert_eq!(seen[..lines.len()], lines[..]);
+            assert_eq!(attempt_shown(&ui).0, run);
+            std::thread::sleep(QUIET);
+            // The restarted runner got no submit, Stop or Retry, and holds the one attempt.
+            assert_eq!((sent.posts(), sent.stops(), sent.retries()), (0, 0, 0));
+            assert_eq!(sent.runs(&attach_now(&sent, &root)).len(), 1);
+            assert_eq!(page.ok("intent_list", json!({})), json!([]));
+        },
+    );
+    let service = restarted.lock().unwrap().take().unwrap();
+    runtime.block_on(service.shutdown()).unwrap();
+}
 
 /// Long enough for an automatic resend to show up.
 const QUIET: Duration = Duration::from_millis(1200);

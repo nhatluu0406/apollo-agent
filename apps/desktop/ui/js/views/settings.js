@@ -246,13 +246,24 @@ function chooseDiagnostics(enabled) {
     });
 }
 
+/** A copy started on one surface does not show on another. */
+let copyGeneration = 0;
+
+export function resetSupport() {
+  copyGeneration += 1;
+  Object.assign(diag, { summary: null, copying: false, copied: null, copyError: null });
+}
+
 async function copySummary() {
+  if (diag.copying) return;
+  const mine = copyGeneration;
   diag.copying = true;
   diag.copied = null;
   diag.copyError = null;
   rerender();
   try {
     const text = await bridge.diagnosticsCopy();
+    if (mine !== copyGeneration) return;
     diag.summary = text;
     try {
       await navigator.clipboard.writeText(text);
@@ -263,10 +274,12 @@ async function copySummary() {
       announce(t("copy.failed"));
     }
   } catch (error) {
-    diag.copyError = error;
+    if (mine === copyGeneration) diag.copyError = error;
   } finally {
-    diag.copying = false;
-    rerender();
+    if (mine === copyGeneration) {
+      diag.copying = false;
+      rerender();
+    }
   }
 }
 
@@ -343,15 +356,23 @@ function supportCard() {
     { class: "card pad runner-card", "data-support": diag.summary ? "shown" : "" },
     h("span", { class: "t" }, t("support.title")),
     h("p", { class: "hint" }, t("support.hint")),
+    supportControls(),
+  );
+}
+
+/** Copy diagnostics, its result and the copied text. The text is the bridge's redacted summary. */
+export function supportControls() {
+  return [
     h(
       "div",
       { class: "actions" },
-      h("button", { class: "btn", type: "button", "data-k": "diagnostics-copy", disabled: diag.copying, onclick: () => copySummary() }, icon("file", "s"), t("support.copy")),
+      // Not disabled while copying, so keyboard focus stays on it. A second press does nothing.
+      h("button", { class: "btn", type: "button", "data-k": "diagnostics-copy", "aria-disabled": diag.copying ? "true" : false, onclick: () => copySummary() }, icon("file", "s"), t("support.copy")),
       diag.copied ? h("span", { class: "status-line", "data-copied": diag.copied }, t(diag.copied === "ok" ? "copy.done" : "copy.failed")) : null,
     ),
     diag.copyError ? errorNotice(diag.copyError, { k: "support-error" }) : null,
-    diag.summary ? h("pre", { class: "mono quote", tabindex: "0", "data-k": "support-summary", "aria-label": t("support.title") }, diag.summary) : null,
-  );
+    diag.summary ? h("pre", { class: "mono quote wrap-any", tabindex: "0", "data-k": "support-summary", "aria-label": t("support.title") }, diag.summary) : null,
+  ];
 }
 
 function aboutSection() {

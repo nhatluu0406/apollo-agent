@@ -57,6 +57,39 @@ function section(query, key, empty) {
   );
 }
 
+/** Waiting attempts that lost a grant: a route to Stop in Chat, never a decision to answer. */
+function heldSection() {
+  if (!store.held.length) return null;
+  return h(
+    "section",
+    { "aria-labelledby": "home-held", "data-section": "held" },
+    h("h2", { class: "h2", id: "home-held" }, t("home.held"), h("span", { class: "tag ml-8" }, String(store.held.length))),
+    h("p", { class: "hint" }, t("home.held.body")),
+    h(
+      "ul",
+      { class: "clean list card mt-8" },
+      store.held.map((run) =>
+        h(
+          "li",
+          {},
+          h(
+            "a",
+            { class: "li run-row", href: `#/chat/${run.run_id}`, "data-k": `held-${run.run_id}`, "data-run": run.run_id },
+            h(
+              "span",
+              { class: "stack grow" },
+              h("span", { class: "t ell" }, t("run.goal_hidden")),
+              h("span", { class: "xs faint" }, `${t("run.attempt", { n: run.attempt_number })} · ${dateTime(run.admitted_at)}`),
+            ),
+            icon("lock", "s"),
+            icon("chev-r", "xs"),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 export function homeView(actions) {
   if (store.projects === null) return loadingView(t("loading.generic"));
   return h(
@@ -71,6 +104,7 @@ export function homeView(actions) {
       "div",
       { class: "mt-24" },
       section("inbox", "home.needs_you", "home.needs_you.empty"),
+      heldSection(),
       section("running", "home.running", "home.running.empty"),
       section("recent", "home.recent", "home.recent.empty"),
     ),

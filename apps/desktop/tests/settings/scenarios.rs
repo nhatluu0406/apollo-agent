@@ -604,6 +604,26 @@ fn settings_runner_states(dir: &Path) {
         ] {
             assert!(summary.contains(line), "{summary}");
         }
+        // The panel copies the same redacted summary, about the rejected runner only.
+        ui.eval("window.__copied = null; navigator.clipboard.writeText = (text) => { window.__copied = text; return Promise.resolve(); }");
+        ui.click("diagnostics-copy");
+        ui.wait("document.querySelector('[data-copied=\"ok\"]')");
+        ui.wait_focus("diagnostics-copy");
+        let copied = ui.text("window.__copied");
+        let shown = ui.text("document.querySelector('[data-k=\"support-summary\"]').textContent");
+        assert_eq!(copied, shown);
+        for line in [
+            "runner_version: 9.9.9-newer",
+            "protocol_negotiated: unknown",
+            "instance_id: unknown",
+            "runner_owned_by_desktop: unknown",
+            "warnings: unknown",
+        ] {
+            assert!(copied.contains(line), "{copied}");
+        }
+        assert!(!copied.contains("fixture"), "{copied}");
+        ui.fits(720.0);
+        ui.fits(1280.0);
         // Nothing is sent to the replacement, by the page or by a command that asks to.
         let refused = json!({ "instance_id": newer.discovery.instance_id });
         page.error("runner_stop", refused);

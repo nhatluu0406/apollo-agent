@@ -11,11 +11,12 @@ import {
   currentDraft,
   discardSubmit,
   keepSelection,
-  lostSources,
   MAX_SOURCES,
+  noteShown,
   openSubmit,
   selectedProject,
   selectedSources,
+  selectionLost,
   sendAgain,
   setGoal,
   submit,
@@ -83,7 +84,7 @@ function goalField() {
 
 /** The selection named a note that lost its grant: refused until the owner reviews it. */
 function staleSelection(project) {
-  if (!lostSources(project.project_id).length) return null;
+  if (!selectionLost()) return null;
   return h(
     "div",
     { class: "notice warn", "data-stale-selection": "grant_revoked" },
@@ -197,6 +198,7 @@ function refusal(error) {
 export function composer() {
   const project = selectedProject();
   if (!project) return null;
+  noteShown(project.project_id);
   const intent = openSubmit();
   const sending = submitUi.busy || intent?.state === "sending";
   return h(

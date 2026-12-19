@@ -6,9 +6,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use apollo_client::connect::ApiClient;
+use apollo_core::wire::{RegisterProject, RegisterSource};
 use serde_json::json;
 
-use crate::decisions::{go, show};
+use crate::decisions::{go, open_from_inbox, show, submit_one, wait_state};
 use crate::history::{settle, submit};
 use crate::results::{content_state, has_body};
 use crate::scenarios::{on_home, ready, stage, type_goal, wrap_bridge, Sent};
@@ -17,6 +18,12 @@ use crate::ui::Ui;
 pub const ALL: &[crate::page::Scenario] = &[
     ("settings_revoke_one_note", revoke_one),
     ("settings_revoke_uncertain_waits_for_the_owner", uncertain),
+    ("revocation_elsewhere_holds_send_for_review", elsewhere),
+    (
+        "revocation_seen_in_summaries_keeps_stop_on_home",
+        held_on_home,
+    ),
+    ("revocation_drops_cached_decision_names", cached_names),
 ];
 
 const QUIET: Duration = Duration::from_millis(1200);
@@ -267,5 +274,190 @@ fn uncertain(dir: &Path) {
         // Also after a lost answer, the default selection does not shift silently.
         go(&ui, "#/home");
         ui.wait("document.querySelector('[data-stale-selection=\"grant_revoked\"]')");
+    });
+}
+
+const STALE: &str = "document.querySelector('[data-stale-selection=\"grant_revoked\"]')";
+/** Longer than the slowest poll of a visible, unfocused window. */
+const POLLED: Duration = Duration::from_secs(40);
+
+fn revoke(sent: &Sent, client: &ApiClient, source: &str) {
+    let revoked = sent
+        .handle
+        .block_on(client.revoke_source("policies", source));
+    revoked.unwrap();
+}
+
+fn focus_window(ui: &Ui) {
+    ui.eval("window.dispatchEvent(new Event('focus'))");
+}
+
+/// The checked notes of the composer by send position.
+fn chosen(ui: &Ui) -> Vec<String> {
+    let script = "[...document.querySelectorAll('[data-source][data-position]')]
+        .sort((a, b) => a.dataset.position - b.dataset.position).map((e) => e.dataset.source)";
+    serde_json::from_value(ui.eval(script)).unwrap()
+}
+
+/// A revocation outside Settings, of a default that the owner never touched.
+fn elsewhere(dir: &Path) {
+    let stage = stage(dir);
+    let scope = dir.join("T\u{e0}i li\u{1ec7}u");
+    let other = dir.join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(scope.join("extra.md"), "# Extra\n").unwrap();
+    std::fs::write(other.join("memo.md"), "# Memo\n").unwrap();
+    stage.runtime.block_on(async {
+        let extra = RegisterSource {
+            source_id: "extra".into(),
+            path: scope.join("extra.md").to_str().unwrap().into(),
+            grant_read: true,
+        };
+        let sent = stage
+            .client
+            .register_source("policies", "test:extra", &extra);
+        sent.await.unwrap();
+        let project = RegisterProject {
+            project_id: "zeta".into(),
+            scope_root: other.to_str().unwrap().into(),
+            grant_read: true,
+        };
+        let sent = stage.client.register_project("test:zeta", &project);
+        sent.await.unwrap();
+        let memo = RegisterSource {
+            source_id: "memo".into(),
+            path: other.join("memo.md").to_str().unwrap().into(),
+            grant_read: true,
+        };
+        let sent = stage.client.register_source("zeta", "test:memo", &memo);
+        sent.await.unwrap();
+    });
+    on_home(stage, |page, client, sent, _| {
+        let ui = Ui(page);
+        ready(&ui);
+        type_goal(&ui, "Kept goal");
+        assert_eq!(chosen(&ui), ["extra", "new"]);
+        assert!(!disabled(&ui, "send"));
+
+        revoke(sent, client, "new");
+        focus_window(&ui);
+        ui.wait(STALE);
+        // The third note does not take the revoked one's place.
+        assert_eq!(chosen(&ui), ["extra"]);
+        assert!(disabled(&ui, "send"));
+        page.reload();
+        ui.wait(STALE);
+        assert_eq!(chosen(&ui), ["extra"]);
+        assert!(disabled(&ui, "send"));
+        ui.click("selection-keep");
+        ui.wait(&format!("!{STALE}"));
+        assert_eq!(chosen(&ui), ["extra"]);
+        assert!(!disabled(&ui, "send"));
+
+        // The whole project of the selection goes: another one is shown, and Send waits.
+        let gone = sent.handle.block_on(client.revoke_project("policies"));
+        gone.unwrap();
+        focus_window(&ui);
+        ui.wait("document.querySelector('[data-source=\"memo\"]')");
+        ui.wait(STALE);
+        assert!(disabled(&ui, "send"));
+        std::thread::sleep(QUIET);
+        assert_eq!(sent.posts(), 0);
+        ui.click("selection-keep");
+        ui.wait(&format!("!{STALE}"));
+        assert!(!disabled(&ui, "send"));
+    });
+}
+
+/// A waiting attempt loses its grant elsewhere. Only polled summaries say so.
+fn held_on_home(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        let run = submit_one(&ui, "Secret goal");
+        go(&ui, "#/home");
+        ready(&ui);
+        type_goal(&ui, "Next goal");
+        ui.wait(&format!(
+            "document.querySelector('[data-section=\"inbox\"] [data-run=\"{run}\"]')"
+        ));
+        assert_eq!(chosen(&ui), ["new", "old"]);
+
+        // The bridge emits a page only when it differs from the one it emitted before, so let a
+        // poll deliver the waiting attempt first: the longest cadence is 15 s.
+        std::thread::sleep(Duration::from_secs(17));
+        revoke(sent, client, "old");
+        let held = format!("[data-section=\"held\"] [data-run=\"{run}\"]");
+        ui.wait_within(&format!("document.querySelector('{held}')"), POLLED);
+        let row = text(&ui, &held);
+        assert!(
+            row.contains("Goal hidden") && !row.contains("Secret"),
+            "{row}"
+        );
+        ui.wait(&format!(
+            "!document.querySelector('[data-section=\"inbox\"] [data-run=\"{run}\"]')"
+        ));
+        ui.wait(STALE);
+        assert!(disabled(&ui, "send"));
+        assert!(!text(&ui, "[data-state]").contains("Secret"));
+
+        // Without any granted note, Home still leads to Stop, also after a reload.
+        revoke(sent, client, "new");
+        focus_window(&ui);
+        ui.wait("!document.querySelector('[data-source]')");
+        page.reload();
+        ui.wait(&format!("document.querySelector('{held}')"));
+        assert_eq!(ui.text("location.hash"), "#/home");
+        ui.click(&format!("held-{run}"));
+        ui.wait(&format!("location.hash === '#/chat/{run}'"));
+        ui.wait("document.querySelector('[data-k=\"stop\"]:not([disabled])')");
+        assert!(ui.eval("!document.querySelector('[data-decision]')") == true);
+        ui.click("stop");
+        wait_state(&ui, "cancelled");
+        assert_eq!(show(sent, client, &run)["state"], "cancelled");
+        assert_eq!(sent.stops(), 1);
+    });
+}
+
+/// A decision card that was read keeps no note name once a summary shows a lost grant.
+fn cached_names(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        let both = submit(sent, client, "Uses both", &["new", "old"]);
+        settle(sent, client);
+        let run = submit_one(&ui, "Offered the newer note");
+        let decision = show(sent, client, &run)["decision"]["decision_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        open_from_inbox(&ui, &run, &decision);
+        assert!(text(&ui, "[data-decision]").contains("new.md"));
+        go(&ui, "#/home");
+        let recent = format!("[data-section=\"recent\"] [data-run=\"{both}\"]");
+        ui.wait(&format!(
+            "document.querySelector('{recent}')?.textContent.includes('Uses both')"
+        ));
+        // No list of notes answers from here on, so only the summaries say what happened.
+        wrap_bridge(
+            page,
+            "sourcesList",
+            "window.__offline ? new Promise(() => {}) : real(...args)",
+        );
+        ui.eval("window.__offline = true");
+        revoke(sent, client, "new");
+        ui.wait_within(
+            &format!("document.querySelector('{recent}')?.textContent.includes('Goal hidden')"),
+            POLLED,
+        );
+        go(&ui, &format!("#/inbox/{run}/{decision}"));
+        ui.wait("document.querySelector('[data-decision]')");
+        std::thread::sleep(QUIET);
+        assert!(!text(&ui, "[data-decision]").contains("new.md"));
+        assert!(ui.eval("!document.querySelector('[data-option] input:not([disabled])')") == true);
+        assert!(disabled(&ui, "decision-answer"));
+
+        ui.eval("window.__offline = false");
+        focus_window(&ui);
+        ui.wait("document.querySelector('[data-option=\"new\"][data-available=\"false\"]')");
+        assert!(!text(&ui, "[data-decision]").contains("new.md"));
     });
 }

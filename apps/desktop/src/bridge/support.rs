@@ -274,18 +274,25 @@ pub(super) async fn diagnostics_copy(
         format!("profile_root: {}", bridge.root_class.as_str()),
         format!(
             "runner_owned_by_desktop: {}",
-            attach.runner_owned_by_desktop
+            match rejected {
+                Some(_) => unknown(),
+                None => attach.runner_owned_by_desktop.to_string(),
+            }
         ),
         format!("webview2_runtime: {}", version(webview2.as_deref())),
         format!("windows_build: {}", version(windows.as_deref())),
+        // Warnings describe the last attached runner, never a rejected one.
         format!(
             "warnings: {}",
-            attach
-                .warnings
-                .iter()
-                .map(|warning| safe_code(warning))
-                .collect::<Vec<_>>()
-                .join(", ")
+            match rejected {
+                Some(_) => unknown(),
+                None => attach
+                    .warnings
+                    .iter()
+                    .map(|warning| safe_code(warning))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            }
         ),
     ];
     match &local {

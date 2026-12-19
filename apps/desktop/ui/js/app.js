@@ -26,7 +26,7 @@ import { holdSearch, historyView } from "./views/history.js";
 import { homeView, newGoalView } from "./views/home.js";
 import { inboxView, noteNavigation } from "./views/inbox.js";
 import { evidenceView, reportView, runDetailsView } from "./views/report.js";
-import { settingsTitle, settingsView } from "./views/settings.js";
+import { resetSupport, settingsTitle, settingsView, supportControls } from "./views/settings.js";
 import { welcomeView } from "./views/welcome.js";
 
 const ROUTES = {
@@ -77,8 +77,10 @@ function resolve() {
   const route = parse();
   if (!booted || store.projects === null) return route;
   const complete = setupComplete();
-  if (route.name === "" || (route.name === "home" && !complete)) {
-    replace(complete ? "#/home" : "#/welcome");
+  // An attempt that can only be stopped keeps Home, also without a granted note.
+  const home = complete || store.held.length > 0;
+  if (route.name === "" || (route.name === "home" && !home)) {
+    replace(home ? "#/home" : "#/welcome");
     return parse();
   }
   if (route.name === "welcome" && complete && !welcomeVisit) {
@@ -176,6 +178,8 @@ function render() {
   const state = store.attach?.state;
   const blocked = state === "incompatible" || state === "profile_error";
   const enteredBlock = blocked && !lastBlocked;
+  // A support copy never carries over between a blocking panel and the app.
+  if (blocked !== lastBlocked) resetSupport();
   lastBlocked = blocked;
   const spec = ROUTES[route.name];
   const app = document.getElementById("app");
@@ -193,7 +197,7 @@ function render() {
   let bare = true;
   const routeInfo = { name: route.name, title: spec ? spec.title(route) : t("notfound.title") };
   if (!booted) view = loadingView(t("loading.attach"));
-  else if (blocked) view = blockingPanel(state, actions);
+  else if (blocked) view = blockingPanel(state, actions, state === "incompatible" ? supportControls() : []);
   else if (!spec) {
     view = notFoundView();
     bare = false;
@@ -248,9 +252,13 @@ async function boot() {
     closePalette({ restore: false });
     releaseRun();
   });
-  // Home and the Inbox drop their labels too, then read their pages again.
+  // Home and the Inbox drop their labels too, then read their pages again. The grants are read
+  // again, so the composer learns which of its notes are gone.
   onRevocation(() => {
     if (hideLabels()) queueMicrotask(() => readSummaries(changed));
+    queueMicrotask(() => {
+      if (attached()) load({ quiet: true });
+    });
   });
   onChange(render);
   onPrefChange(render);
@@ -267,7 +275,7 @@ async function boot() {
     refreshRun();
     refreshContent();
     if (parse().name === "history") queueRefresh();
-    if (location.hash === "#/settings/projects" && attached()) load();
+    if (attached()) load({ quiet: true });
   });
   // A link records itself in the entry it leaves, so Back can return focus to it (section 6).
   document.addEventListener(

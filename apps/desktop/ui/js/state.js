@@ -25,6 +25,8 @@ export const store = {
   loadError: null,
   /** How many reads of the grants succeeded. */
   reads: 0,
+  /** Waiting attempts that lost a grant: no decision can be answered, only Stop remains. */
+  held: [],
 };
 
 const listeners = new Set();
@@ -113,19 +115,49 @@ export function setAttach(view) {
     store.intents = [];
     store.submitIntents = null;
     store.retryIntents = null;
+    store.held = [];
     hiddenRuns.clear();
     profileListeners.forEach((listener) => listener());
   }
+}
+
+/** Only the newest read of the waiting attempts is applied. */
+let heldSerial = 0;
+
+/**
+ * The service lists an attempt that lost a grant among neither the pending decisions nor the running
+ * ones, so it is looked up by state. Returns whether the list changed.
+ */
+export async function readHeld() {
+  if (!attached()) return false;
+  const of = profile;
+  const mine = (heldSerial += 1);
+  let items;
+  try {
+    items = (await bridge.runSummariesQuery({ state: ["waiting_for_input"], limit: 100 })).data.items;
+  } catch {
+    // The last list stays. The banner already reports a lost runner.
+    return false;
+  }
+  if (of !== profile || mine !== heldSerial) return false;
+  const held = items.filter((run) => run.goal === undefined || run.goal === null).map(withoutLabels);
+  const differs = JSON.stringify(held) !== JSON.stringify(store.held);
+  store.held = held;
+  seeSummaries(held);
+  return differs;
 }
 
 /** The newest read of the grants. An older one in flight may predate a change, so it is dropped. */
 let serial = 0;
 let newest = null;
 
-/** Read projects, their sources and open registration intents. */
-export function load() {
+/**
+ * Read projects, their sources and open registration intents. A `quiet` read renders only when the
+ * answer differs, for a read that nothing on screen asked for.
+ */
+export function load({ quiet = false } = {}) {
   serial += 1;
-  newest = readGrants(serial);
+  newest = readGrants(serial, quiet);
   return newest;
 }
 
@@ -135,17 +167,23 @@ export function dropSource(projectId, sourceId) {
   revocationObserved();
 }
 
-async function readGrants(mine) {
+async function readGrants(mine, quiet) {
   const of = profile;
+  const seen = () => JSON.stringify([store.projects, store.sources, store.loadError?.code ?? null, store.intents, store.submitIntents, store.retryIntents]);
+  let before;
+  let heldChanged = false;
   try {
     const projects = (await bridge.projectsList()).data.projects;
     const sources = {};
     for (const project of projects) {
       sources[project.project_id] = (await bridge.sourcesList(project.project_id)).data.sources;
     }
+    // Read with the grants, so Home knows whether it still has something to show.
+    heldChanged = await readHeld();
     // A read that began on another profile is dropped, and this one is read instead.
     if (of !== profile) return load();
     if (mine !== serial) return newest;
+    before = seen();
     const granted = new Set(grants(projects, sources));
     const lost = grants(store.projects, store.sources).some((key) => !granted.has(key));
     store.projects = projects;
@@ -156,10 +194,11 @@ async function readGrants(mine) {
   } catch (error) {
     if (of !== profile) return load();
     if (mine !== serial) return newest;
+    before = seen();
     store.loadError = error instanceof BridgeError ? error : new BridgeError(null);
   }
   await loadIntents();
-  changed();
+  if (!quiet || heldChanged || seen() !== before) changed();
 }
 
 export async function loadIntents() {

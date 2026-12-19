@@ -7,7 +7,7 @@ import { announce, h, icon } from "./dom.js";
 import { dateTime, t } from "./i18n.js";
 import { focusAfterRender, rerender } from "./render.js";
 import { refreshRun } from "./run.js";
-import { attached, load, onRevocation, revocationCount, sourcesOf, store } from "./state.js";
+import { attached, load, onRevocation, revocationCount, store } from "./state.js";
 import { errorNotice } from "./views/common.js";
 import { lastPart } from "./views/composer.js";
 
@@ -48,12 +48,11 @@ export function refreshSources() {
   return Promise.all(reads.filter((card) => card?.projectId).map(readSources));
 }
 
-// A card kept from an earlier visit drops a note whose grant is gone before it is shown again.
+// A lost grant does not say which notes it covered: every card drops its note names and choices,
+// and reads them again before it offers one.
 onRevocation(() => {
-  for (const card of cards.values()) {
-    const granted = sourcesOf(card.projectId);
-    card.sources = card.sources?.filter((source) => granted.some((known) => known.source_id === source.source_id && known.grant_active)) ?? null;
-  }
+  for (const card of cards.values()) Object.assign(card, { key: null, sources: null, error: null });
+  queueMicrotask(rerender);
 });
 
 export function forgetDecisions() {

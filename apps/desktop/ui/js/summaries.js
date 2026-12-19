@@ -2,7 +2,7 @@
 // the visible surfaces and emits a page only when it changed, so entering a surface also reads once.
 
 import { bridge, BridgeError } from "./bridge.js";
-import { attached, revocationCount, seeSummaries, store, withoutLabels } from "./state.js";
+import { attached, readHeld, revocationCount, seeSummaries, store, withoutLabels } from "./state.js";
 
 /** The Home queries, matching the bridge's polled queries. */
 const QUERIES = {
@@ -42,12 +42,15 @@ export async function takeSummaries(event, changed) {
   seeSummaries(event.data.items);
   const target = slot(event.query);
   Object.assign(target, { page: event.data, error: null, version: target.version + 1 });
+  // A waiting attempt that lost a grant only drops out of the Inbox page: look for it.
+  if (event.query !== "running") await readHeld();
   changed();
   return true;
 }
 
 export async function readSummaries(changed) {
   if (!attached()) return;
+  const held = readHeld();
   await Promise.all(
     Object.entries(QUERIES).map(async ([query, args]) => {
       const target = slot(query);
@@ -68,6 +71,7 @@ export async function readSummaries(changed) {
       if (next.page) seeSummaries(next.page.items);
     }),
   );
+  await held;
   changed();
 }
 

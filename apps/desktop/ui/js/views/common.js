@@ -94,7 +94,7 @@ function incompatibility(sides) {
 /**
  * `incompatible` and `profile_error` block the app: no mutation, no stale data.
  */
-export function blockingPanel(state, actions) {
+export function blockingPanel(state, actions, support = []) {
   const key = state === "incompatible" ? "panel.incompatible" : "panel.profile_error";
   return h(
     "div",
@@ -112,6 +112,7 @@ export function blockingPanel(state, actions) {
         store.attach?.incompatible ? incompatibility(store.attach.incompatible) : null,
       ),
       h("div", { class: "actions" }, h("button", { class: "btn primary", type: "button", "data-k": "panel-reconnect", onclick: actions.reconnect }, icon("refresh", "s"), t("action.reconnect"))),
+      support,
     ),
   );
 }
