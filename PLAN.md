@@ -21,11 +21,10 @@ Track regressions and added scope as new items in the owning workstream, with a 
 
 ## Preparation and contract review
 
-- [x] **P0.1** Prepare the release branch and validate LeanLoop. Verifier `python scripts/leanloop/doctor.py --strict`.
-- [x] **P0.2** Review the [full Claude package](docs/v0-architecture-review.md) and [reference UI](docs/v0-design-review.md). Verifier `node artifacts/apollo-v0/design/apollo-v0/verify-node.js`.
-- [x] **P0.3** Draft Core architecture and install project implementation skills. Owns `PLAN.md`, `docs/` and the nine Apollo directories in `.agents/skills/`. Validate skill frontmatter, relative references and LeanLoop invariants.
-- [x] **P0.4** Obtain an independent Gemini review of scope, invariants, failure paths, dependency order and skill drift. See [review findings and disposition](docs/core-plan-review.md#pre-c0-plan-review-gemini).
-- [x] **P0.5** Rename and sync the project skills. Verifier `python scripts/sync_project_skills.py --check`.
+- [x] **P0** Prepared the release branch, Core architecture and implementation skills.
+  - Qualified LeanLoop and project skill sync. Verifiers `python scripts/leanloop/doctor.py --strict` and `python scripts/sync_project_skills.py --check`.
+  - Reviewed the [Claude package](docs/v0-architecture-review.md) and [reference UI](docs/v0-design-review.md). Verifier `node artifacts/apollo-v0/design/apollo-v0/verify-node.js`.
+  - Drafted the [Core architecture](docs/core-architecture.md) and resolved the [pre-contract review](docs/core-plan-review.md#pre-c0-plan-review-gemini) findings on scope, invariants, failure paths and sequencing.
 
 ## Core build order
 
@@ -191,7 +190,7 @@ Sequence with D1 as listed above. The [development and diagnostics proposal](doc
 - [x] **O1.2a** Qualified [bounded local diagnostics](docs/development-diagnostics.md#o12a1-writer-and-preference-design) at `289a1e4`.
   - Shared preference read-back, Off/On without backfill, JSONL rotation and redaction. Preserved CLI output and mutation replay behavior.
   - NTFS stalled-I/O lock custody and unsafe-path refusal passed. Directory and file symlink probes were skipped on the local host.
-- **O1.2b** Follow-on candidate. Revisit optional request-ID correlation if O1.2a/O1.3 cannot distinguish concurrent failures. Review compatibility and no-replay after D1.2b.1 before granting an API change slot.
+- **O1.2b** Deferred without implementation. Revisit optional local request-ID correlation if O1.2a/O1.3 cannot distinguish a concrete concurrent failure. Review mixed-version compatibility and verify no automatic replay before assigning an API change slot.
 - [x] **O1.3** Qualified Settings logging control and redacted support summaries at `69424cc`. Verified preference read-back, stale-read ordering, canaries and CLI output. Foreground clipboard was checked manually on `f020550`. R1.1a repeats portable release triage.
 - [ ] **O1.4** Optional, outside the release gate. Qualify a one-shot, read-only dev quota helper for Antigravity, then add Codex after its local integration is qualified. Use fixtures for unsupported versions, sign-in, missing data, quota windows and timeouts. Verify zero model calls and redacted output.
 - [x] **O1.5** Qualified [Windows test tooling](docs/windows-verification-latency.md) at `96768af`: about one second for the warm offline OpenAI harness, bounded x12 waits, owned process cleanup and fresh-profile recovery. Final serial workspace 376/376. D1.3a.1 tracks the intermittent History EOF. Whole-workspace speedup and the original x12 stall cause remain unestablished.
