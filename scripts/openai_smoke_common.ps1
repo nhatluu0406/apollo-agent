@@ -193,7 +193,8 @@ function Test-LiveReleaseProvenanceOffline {
             Remove-Item -LiteralPath $fixture.Dir -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
-    $probe = Join-Path $RepoRoot 'state\reports\.o15-clean-tree-probe'
+    # Must live outside gitignored paths so `git status --porcelain` sees the probe.
+    $probe = Join-Path $RepoRoot 'docs\.o15-clean-tree-probe.tmp'
     try {
         Set-Content -LiteralPath $probe -Value 'dirty-probe' -Encoding ascii -NoNewline
         try {
