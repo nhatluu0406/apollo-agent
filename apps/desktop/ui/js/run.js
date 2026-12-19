@@ -14,14 +14,21 @@ export function terminal(run) {
   return TERMINAL.includes(run.state);
 }
 
-async function read(target) {
+/**
+ * `asked` is a read the owner or a new entry waits for, which shows that it is in flight. Any other
+ * read renders only when the answer differs: a render replaces the controls, and one that runs
+ * between a press and its release, as on a click that also focuses the window, loses the click.
+ */
+async function read(target, asked = false) {
   if (target.busy) {
     // A change that arrives during a read needs one more.
     target.again = true;
     return;
   }
   target.busy = true;
-  rerender();
+  const seen = () => JSON.stringify([target.run, target.error?.code ?? null]);
+  const before = seen();
+  if (asked) rerender();
   do {
     target.again = false;
     try {
@@ -39,7 +46,7 @@ async function read(target) {
       target.watching = false;
     });
   }
-  rerender();
+  if (asked || seen() !== before) rerender();
 }
 
 function close(target) {
@@ -63,14 +70,14 @@ export function useRun(runId) {
     const kept = same ? { run: shown.run, events: shown.events, watching: shown.watching } : {};
     const target = { ...EMPTY, events: [], ...kept, key, runId };
     shown = target;
-    if (attached()) queueMicrotask(() => read(target));
+    if (attached()) queueMicrotask(() => read(target, !target.run));
   }
   return shown;
 }
 
 /** Read the attempt on screen again, for example after a mutation or when the window gains focus. */
-export function refreshRun() {
-  return shown.runId && attached() ? read(shown) : Promise.resolve();
+export function refreshRun(asked = false) {
+  return shown.runId && attached() ? read(shown, asked) : Promise.resolve();
 }
 
 /** A message of the bridge's watch. */
@@ -80,6 +87,8 @@ export function applyWatch(message) {
     const event = message.data;
     if (shown.events.some((known) => known.seq === event.seq)) return;
     shown.events = [...shown.events, event];
+    // A new progress line shows even when the summary reads the same.
+    rerender();
   } else if (message.kind !== "snapshot" && message.kind !== "closed") {
     // `closed`: a terminal watch is done, and a refusal shows in the next read. It is not reopened
     // on this entry, so a refused watch cannot loop.

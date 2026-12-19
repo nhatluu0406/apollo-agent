@@ -17,24 +17,27 @@ const cards = new Map();
 const notices = new Map();
 
 function cardOf(decisionId) {
-  if (!cards.has(decisionId)) cards.set(decisionId, { key: null, sources: null, error: null, selected: null, busy: false });
+  if (!cards.has(decisionId)) cards.set(decisionId, { key: null, projectId: null, sources: null, error: null, selected: null, busy: false });
   return cards.get(decisionId);
 }
 
-async function readSources(card, projectId) {
+async function readSources(card) {
+  const seen = () => JSON.stringify([card.sources, card.error?.code ?? null]);
+  const before = seen();
   try {
-    card.sources = (await bridge.sourcesList(projectId)).data.sources;
+    card.sources = (await bridge.sourcesList(card.projectId)).data.sources;
     card.error = null;
   } catch (error) {
     card.sources = null;
     card.error = error instanceof BridgeError ? error : new BridgeError(null);
   }
-  rerender();
+  if (seen() !== before) rerender();
 }
 
-/** Read the offered notes again at the next render, because their grants may have changed. */
-export function staleSources() {
-  for (const card of cards.values()) card.key = null;
+/** Read the offered notes of the cards on screen again, because their grants may have changed. */
+export function refreshSources() {
+  const reads = [...document.querySelectorAll("[data-decision]")].map((element) => cards.get(element.dataset.decision));
+  return Promise.all(reads.filter((card) => card?.projectId).map(readSources));
 }
 
 export function forgetDecisions() {
@@ -59,7 +62,7 @@ async function answer(run, decision, response, onResolved) {
     announce(t("error.code", { code: known.code }));
     if (known.code === "grant_revoked") {
       card.selected = null;
-      staleSources();
+      await refreshSources();
       // The composer must stop offering the note too.
       await load();
     }
@@ -106,9 +109,13 @@ setInterval(() => {
   }
 }, 1000);
 
-function folderOf(path) {
-  const cut = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
-  return cut > 0 ? path.slice(0, cut) : "";
+/** The granted folder's name, then any folder below it that holds the note. */
+function folderOf(path, projectId) {
+  const root = (store.projects ?? []).find((project) => project.project_id === projectId)?.scope_root;
+  const below = path.split(/[\\/]/).slice(0, -1);
+  // An absolute path already names its folder.
+  if (/^([A-Za-z]:|[\\/])/.test(path)) return below.join("\\");
+  return [root ? lastPart(root) : null, ...below].filter(Boolean).join("\\");
 }
 
 function option(card, id) {
@@ -136,7 +143,7 @@ function option(card, id) {
         "span",
         { class: "stack grow" },
         h("span", { class: "t ell" }, source ? lastPart(source.path) : id),
-        source ? h("span", { class: "xs faint wrap-any" }, folderOf(source.path)) : null,
+        source ? h("span", { class: "xs faint wrap-any", "data-folder": "" }, folderOf(source.path, card.projectId)) : null,
         h("span", { class: "xs faint" }, t("welcome.id", { id })),
       ),
       usable ? null : h("span", { class: "tag" }, t(source ? "decision.revoked" : "decision.unavailable")),
@@ -151,10 +158,11 @@ function option(card, id) {
 export function decisionCard(run, { heading = "h2", isTitle = false, onResolved }) {
   const decision = run.pending_decision;
   const card = cardOf(decision.decision_id);
-  const key = attached() ? `${store.attach.g}` : card.key;
+  // Read on each entry and runner generation.
+  const key = attached() ? `${store.attach.g}:${location.hash}` : card.key;
   if (card.key !== key && run.project_id) {
-    card.key = key;
-    queueMicrotask(() => readSources(card, run.project_id));
+    Object.assign(card, { key, projectId: run.project_id });
+    queueMicrotask(() => readSources(card));
   }
   const usable = (card.sources ?? []).filter((source) => source.grant_active && decision.option_ids.includes(source.source_id));
   const selected = usable.some((source) => source.source_id === card.selected) ? card.selected : null;

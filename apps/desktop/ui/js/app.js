@@ -4,7 +4,7 @@
 // store and restores keyboard focus by `data-k`, so a refresh never strands focus.
 
 import { ATTACH_EVENT, bridge, listen, SUMMARIES_EVENT, WATCH_EVENT } from "./bridge.js";
-import { forgetDecisions, staleSources } from "./decision.js";
+import { forgetDecisions, refreshSources } from "./decision.js";
 import { dialogOpen } from "./dialog.js";
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
@@ -131,11 +131,8 @@ function render() {
   // Leaving an attempt closes its watch.
   const showsRun = (route.name === "chat" && route.parts[1]) || (route.name === "inbox" && route.parts[2]);
   if (navigated && !showsRun) releaseRun();
-  else if (navigated) {
-    // Entering an attempt reads it again, also when the last route showed the same one.
-    staleSources();
-    queueMicrotask(refreshRun);
-  }
+  // Entering an attempt reads it again, also when the last route showed the same one.
+  else if (navigated) queueMicrotask(() => refreshRun());
   let view;
   let bare = true;
   const routeInfo = { name: route.name, title: spec ? spec.title(route) : t("notfound.title") };
@@ -184,7 +181,7 @@ async function boot() {
   document.addEventListener("visibilitychange", reportSurfaces);
   // Grants and the attempt may have changed while the window was away.
   window.addEventListener("focus", () => {
-    staleSources();
+    refreshSources();
     refreshRun();
   });
   document.querySelector(".skip").addEventListener("click", (event) => {
@@ -220,7 +217,7 @@ async function boot() {
     changed();
     // The waiting attempts changed: an answer elsewhere, an expiry or a revocation.
     if (event.query === "inbox") {
-      staleSources();
+      refreshSources();
       refreshRun();
     }
   }).catch(() => {});

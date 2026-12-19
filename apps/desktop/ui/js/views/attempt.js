@@ -101,7 +101,7 @@ function details(run) {
 }
 
 function refresh(busy) {
-  return h("button", { class: "btn sm", type: "button", "data-k": "attempt-refresh", disabled: busy || !attached(), onclick: () => refreshRun() }, icon("refresh", "xs"), t("attempt.refresh"));
+  return h("button", { class: "btn sm", type: "button", "data-k": "attempt-refresh", disabled: busy || !attached(), onclick: () => refreshRun(true) }, icon("refresh", "xs"), t("attempt.refresh"));
 }
 
 function follow(run) {

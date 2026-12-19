@@ -120,6 +120,22 @@ fn open_from_inbox(ui: &Ui, run: &str, decision: &str) {
     wait_card(ui);
 }
 
+/// Gaining window focus reads again without replacing controls, so the click that focused the
+/// window is not lost.
+fn assert_focus_keeps_controls(ui: &Ui, key: &str) {
+    // Let the reads of this entry finish first.
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    ui.eval(&format!(
+        "(() => {{ window.__held = document.querySelector('[data-k=\"{key}\"]');
+           window.dispatchEvent(new Event('focus')); }})()"
+    ));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(
+        ui.eval("window.__held.isConnected") == true,
+        "{key} was replaced"
+    );
+}
+
 fn success(dir: &Path) {
     on_home(stage(dir), |page, client, sent, _| {
         let ui = Ui(page);
@@ -148,6 +164,7 @@ fn success(dir: &Path) {
             report["sha256"].as_str().unwrap().to_string(),
         );
         assert_eq!(shown(&ui), wire);
+        assert_focus_keeps_controls(&ui, "attempt-new");
 
         // Reload, direct entry and Back show the same attempt and report.
         page.reload();
@@ -217,6 +234,11 @@ fn shared_decision(dir: &Path) {
         );
         assert_eq!(card(&ui), expected);
         ui.wait("document.querySelector('[data-section=\"progress\"] [data-run-state=\"waiting_for_input\"]')");
+        let named = ui.text("document.querySelector('[data-option=\"new\"] .t').textContent");
+        assert_eq!(named, "new.md");
+        let folder = ui.text("document.querySelector('[data-folder]').textContent");
+        assert!(folder.ends_with("T\u{e0}i li\u{1ec7}u"), "{folder}");
+        assert_focus_keeps_controls(&ui, "decision-deny");
         badge(&ui, Some("1"));
 
         // The same decision in the Inbox.
