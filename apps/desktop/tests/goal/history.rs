@@ -40,6 +40,7 @@ pub const ALL: &[Scenario] = &[
     ("history_profile_replacement_drops_rows_and_reads", profile),
     ("history_reopens_after_runner_restart", restart),
     ("palette_offers_only_what_can_run", palette),
+    ("palette_omits_stop_while_one_is_in_flight", stop_in_flight),
 ];
 
 const QUIET: Duration = Duration::from_millis(1200);
@@ -793,5 +794,42 @@ fn palette(dir: &Path) {
         ui.wait("document.querySelector('[data-command=\"go-history\"]')");
         press(&ui, "Escape", false);
         english(&ui);
+    });
+}
+
+fn stop_in_flight(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        let run = submit(sent, client, "Stop me once", &["old"]);
+        go(&ui, &format!("#/chat/{run}"));
+        wait_state(&ui, "waiting_for_input");
+        // Held before the runner hears of it: no read can show the Stop, so only the page knows.
+        wrap_bridge(
+            page,
+            "runStop",
+            "new Promise((resolve) => {
+               window.__stopCalls = (window.__stopCalls || 0) + 1;
+               window.__release = () => resolve(real(...args)); })",
+        );
+        ui.click("stop");
+        ui.wait("window.__release && document.querySelector('[data-k=\"stop\"]:disabled')");
+
+        ui.click("palette-open");
+        ui.wait("document.querySelector('[data-command=\"copy-link\"]')");
+        let offered = commands(&ui);
+        for absent in ["stop", "retry"] {
+            assert!(!offered.contains(&absent.to_string()), "{offered:?}");
+        }
+        assert_eq!(sent.stops(), 0);
+
+        // The open palette follows the answer: the attempt is stopped and can be retried.
+        ui.eval("window.__release()");
+        wait_state(&ui, "cancelled");
+        ui.wait("document.querySelector('[data-command=\"retry\"]')");
+        let offered = commands(&ui);
+        assert!(!offered.contains(&"stop".to_string()), "{offered:?}");
+        assert!(offered.contains(&"copy-link".to_string()), "{offered:?}");
+        assert_eq!(ui.eval("window.__stopCalls"), 1);
+        assert_eq!((sent.stops(), sent.retries()), (1, 0));
     });
 }

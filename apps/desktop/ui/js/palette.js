@@ -2,7 +2,7 @@
 // the current state permits and the History rows loaded in memory. An action that cannot run now is
 // absent. Focus stays in the field and returns to the opener.
 
-import { retry, retryOffered, stop, stoppable } from "./controls.js";
+import { retry, retryOffered, stop, stopOffered } from "./controls.js";
 import { dialogOpen } from "./dialog.js";
 import { announce, h, icon } from "./dom.js";
 import { t } from "./i18n.js";
@@ -56,7 +56,7 @@ function commands() {
   const state = onScreen();
   if (state) {
     const { run, latest } = state;
-    if (stoppable(run) && attached()) {
+    if (stopOffered(run)) {
       list.push({ id: "stop", icon: "stop", label: t("palette.stop"), run: (from) => stop(run.run_id, from, "state-chip") });
     }
     if (retryOffered(run, latest)) {

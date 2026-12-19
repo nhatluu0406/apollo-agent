@@ -40,8 +40,13 @@ function focusStayed(...keys) {
   return at === undefined || keys.includes(at);
 }
 
-export function stoppable(run) {
+function stoppable(run) {
   return !terminal(run) && !run.cancel_requested;
+}
+
+/** Whether the owner can stop this attempt now: the runner can take it and no Stop is in flight. */
+export function stopOffered(run) {
+  return stoppable(run) && !stops.get(run.run_id)?.busy && attached();
 }
 
 /** `done` is where focus goes once the runner has the request. */
@@ -70,10 +75,9 @@ export async function stop(runId, key, done) {
 
 export function stopButton(run, { key = "stop", done = "state-chip", small = false } = {}) {
   if (!stoppable(run)) return null;
-  const busy = stops.get(run.run_id)?.busy;
   return h(
     "button",
-    { class: small ? "btn sm danger" : "btn danger", type: "button", "data-k": key, "data-stop": run.run_id, disabled: busy || !attached(), onclick: () => stop(run.run_id, key, done) },
+    { class: small ? "btn sm danger" : "btn danger", type: "button", "data-k": key, "data-stop": run.run_id, disabled: !stopOffered(run), onclick: () => stop(run.run_id, key, done) },
     icon("stop", "s"),
     t("stop.action"),
   );
