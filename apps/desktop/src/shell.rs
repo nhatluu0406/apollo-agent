@@ -1,6 +1,6 @@
 //! L7 — the single native window (contract 2.3 and 4.1).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use tauri::webview::{NewWindowResponse, PermissionResponse};
@@ -38,6 +38,45 @@ pub fn open(
     profile: &DesktopProfile,
     bridge: Bridge,
 ) -> Result<(App, PathBuf), LaunchError> {
+    open_inner(context, profile, bridge, None)
+}
+
+/// Test-only V11 capture hook: opens the exact production window with `--log-net-log` appended to
+/// its explicit WebView2 options. Not reachable from `apollo-desktop.exe` (`main.rs` calls only
+/// [`open`], with no flag, environment variable or configuration path to enable capture).
+#[doc(hidden)]
+pub fn open_with_netlog_for_test(
+    context: Context<Wry>,
+    profile: &DesktopProfile,
+    bridge: Bridge,
+    netlog: &Path,
+) -> Result<(App, PathBuf), LaunchError> {
+    open_inner(context, profile, bridge, Some(netlog))
+}
+
+fn browser_args(netlog: Option<&Path>) -> Result<String, LaunchError> {
+    let Some(path) = netlog else {
+        return Ok(BROWSER_ARGS.to_string());
+    };
+    if !path.is_absolute() {
+        return Err(start_failed("netlog capture path must be absolute"));
+    }
+    let text = path.to_string_lossy();
+    if text.is_empty() || text.chars().any(|c| matches!(c, '"' | '\r' | '\n' | '\0')) {
+        return Err(start_failed(
+            "netlog capture path contains invalid characters",
+        ));
+    }
+    Ok(format!("{BROWSER_ARGS} --log-net-log=\"{text}\""))
+}
+
+fn open_inner(
+    context: Context<Wry>,
+    profile: &DesktopProfile,
+    bridge: Bridge,
+    netlog: Option<&Path>,
+) -> Result<(App, PathBuf), LaunchError> {
+    let args = browser_args(netlog)?;
     let bridge = bridge.with_diagnostics(profile.diagnostics());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -51,7 +90,7 @@ pub fn open(
         .min_inner_size(720.0, 480.0)
         .visible(false)
         .data_directory(profile.user_data_folder().to_path_buf())
-        .additional_browser_args(BROWSER_ARGS)
+        .additional_browser_args(&args)
         .disable_drag_drop_handler()
         .devtools(false)
         .general_autofill_enabled(false)
@@ -185,5 +224,24 @@ mod tests {
         assert!(!is_bare_key_menu(WM_SYSCOMMAND, key_menu, 'f' as isize));
         assert!(!is_bare_key_menu(WM_SYSCOMMAND, 0xF060, 0), "SC_CLOSE");
         assert!(!is_bare_key_menu(WM_NCDESTROY, key_menu, 0));
+    }
+
+    #[test]
+    fn browser_args_never_adds_netlog_for_shipped_open_and_validates_test_path() {
+        let shipped = browser_args(None).expect("shipped args");
+        assert_eq!(shipped, BROWSER_ARGS);
+        assert!(!shipped.contains("--log-net-log"));
+
+        let valid = Path::new(r"C:\Temp\netlog-app.json");
+        let captured = browser_args(Some(valid)).expect("test capture args");
+        assert!(captured.starts_with(BROWSER_ARGS));
+        assert!(captured.ends_with(r#" --log-net-log="C:\Temp\netlog-app.json""#));
+
+        assert!(browser_args(Some(Path::new("relative.json"))).is_err());
+        assert!(browser_args(Some(Path::new(
+            r#"C:\Temp\bad" --remote-debugging-port=9222"#
+        )))
+        .is_err());
+        assert!(browser_args(Some(Path::new("C:\\Temp\\bad\n.json"))).is_err());
     }
 }

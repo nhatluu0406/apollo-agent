@@ -132,7 +132,12 @@ impl NetLog {
 
     /// As [`NetLog::read`], with the failure returned so the caller can add capture diagnostics.
     pub fn try_read(path: &Path, end_port: u16) -> Result<Self, String> {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        Self::try_read_within(path, end_port, Duration::from_secs(15))
+    }
+
+    /// Reads `path` until `end_port` appears or `timeout` elapses, returning sanitized diagnostics.
+    pub fn try_read_within(path: &Path, end_port: u16, timeout: Duration) -> Result<Self, String> {
+        let deadline = Instant::now() + timeout;
         let marker = format!(":{end_port}");
         let label = netlog_label(path);
         loop {
@@ -148,7 +153,8 @@ impl NetLog {
             if Instant::now() >= deadline {
                 let state = NetLogCaptureState::diagnose_snapshot(&last, end_port);
                 return Err(format!(
-                    "network log {label}: no end marker {marker} after 15 s — {state}"
+                    "network log {label}: no end marker {marker} after {:.1} s — {state}",
+                    timeout.as_secs_f64()
                 ));
             }
             std::thread::sleep(Duration::from_millis(100));

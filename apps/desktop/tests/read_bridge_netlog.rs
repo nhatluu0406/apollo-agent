@@ -75,3 +75,17 @@ fn missing_marker_diagnostic_includes_marker_and_hosts() {
     assert!(msg.contains("apollo-v11-probe.localhost:1234"));
     assert!(msg.contains("12 events"));
 }
+
+#[test]
+fn capture_unavailable_fails_closed_within_bounded_timeout() {
+    let path = std::env::temp_dir().join(format!(
+        "apollo-netlog-unavailable-{}.json",
+        uuid::Uuid::new_v4()
+    ));
+    let _ = std::fs::remove_file(&path);
+    let err = NetLog::try_read_within(&path, 5555, std::time::Duration::from_millis(50))
+        .err()
+        .expect("missing capture must fail");
+    assert!(err.contains("absent"), "{err}");
+    assert!(err.contains(":5555"), "{err}");
+}

@@ -131,8 +131,36 @@ pub fn with_bridge(
     bridge: Bridge,
     scenario: impl FnOnce(Page) + Send + 'static,
 ) {
+    with_opened(
+        root,
+        |profile| shell::open(context, profile, bridge),
+        scenario,
+    );
+}
+
+/// Open the exact production window with a test-only `--log-net-log` option for V11 capture.
+pub fn with_window_netlog(
+    root: &Path,
+    context: Context<Wry>,
+    generation: AttachGeneration,
+    netlog: &Path,
+    scenario: impl FnOnce(Page) + Send + 'static,
+) {
+    let bridge = Bridge::new(generation);
+    with_opened(
+        root,
+        |profile| shell::open_with_netlog_for_test(context, profile, bridge, netlog),
+        scenario,
+    );
+}
+
+fn with_opened(
+    root: &Path,
+    open: impl FnOnce(&DesktopProfile) -> Result<(tauri::App, PathBuf), apollo_desktop::LaunchError>,
+    scenario: impl FnOnce(Page) + Send + 'static,
+) {
     let profile = DesktopProfile::acquire(root).unwrap();
-    let (app, _) = shell::open(context, &profile, bridge).unwrap();
+    let (app, _) = open(&profile).unwrap();
     let handle = app.handle().clone();
     std::thread::spawn(move || {
         let outcome = catch_unwind(AssertUnwindSafe(|| {

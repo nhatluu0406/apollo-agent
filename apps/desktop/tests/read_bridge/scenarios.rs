@@ -15,7 +15,9 @@ use crate::common::api_fixture::Reply;
 use crate::common::stage_portable_bundle;
 use crate::common::{prepare_profile, profile_id_from_root, write_protected_discovery};
 use crate::page::attach;
-use crate::page::{attached_to_fixture, bridge_context, second_window, with_window, Scenario};
+use crate::page::{
+    attached_to_fixture, bridge_context, second_window, with_window, with_window_netlog, Scenario,
+};
 
 mod netlog;
 use netlog::NetLog;
@@ -494,6 +496,28 @@ fn contained(dir: &Path) {
         assert_eq!(error["code"], "invalid_request");
         assert_eq!(api.take_requests(), Vec::<String>::new());
         page.assert_no_secret(&api.discovery);
+
+        // The shipped window never configures netlog capture; when capture is unavailable, the V11
+        // setup check fails closed with a capture-setup error rather than passing silently.
+        let unused_log = page
+            .app()
+            .path()
+            .temp_dir()
+            .unwrap()
+            .join("apollo-v11-shipped-unused.json");
+        let shipped_start = CaptureStart::observe(&page.window, "shipped", &unused_log);
+        assert!(
+            matches!(shipped_start.log_switch, LogSwitch::Absent),
+            "shipped window must not carry --log-net-log: {shipped_start}"
+        );
+        assert!(
+            shipped_start.resolver_rules,
+            "shipped window missing host-resolver-rules: {shipped_start}"
+        );
+        assert!(
+            shipped_start.verify_setup().is_err(),
+            "missing capture switch must fail setup check: {shipped_start}"
+        );
     });
 }
 
@@ -534,25 +558,29 @@ fn network_observed(dir: &Path) {
     let app_log = dir.join("netlog-app.json");
     let control_log = dir.join("netlog-control.json");
     let control_folder = dir.join("control-webview");
-    // Logging only. Read when each environment is created; the scenario process is our own. The
-    // production window can take the switch only from the environment; the control window takes
-    // it from its own options, so its capture does not depend on that channel.
-    std::env::set_var(NETLOG_ARGUMENTS, netlog_switch(&app_log));
+    // Negative check: an unavailable capture path must fail closed rather than silently passing.
+    let missing_log = dir.join("netlog-unavailable.json");
+    let missing_err = NetLog::try_read_within(&missing_log, end_port, Duration::from_millis(50))
+        .err()
+        .expect("missing capture must fail");
+    assert!(missing_err.contains("absent"), "{missing_err}");
+    // The actual Apollo window receives `--log-net-log` through explicit WebView2 options via the
+    // narrow test-only hook (`shell::open_with_netlog_for_test`), never through environment
+    // variables. The positive control uses its own explicit options on the same runtime.
     let (app_accepts, control_accepts, app, control, app_start, control_start) = {
         let control_log = control_log.clone();
-        let app_log = app_log.clone();
+        let app_log_for_window = app_log.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
-        with_window(&root, bridge_context(), generation, move |page| {
-            let app_start = CaptureStart::observe(&page.window, "environment", &app_log);
+        with_window_netlog(&root, bridge_context(), generation, &app_log, move |page| {
+            let app_start = CaptureStart::observe(&page.window, "options", &app_log_for_window);
             assert_eq!(drain(&listener), 0, "fixture contacted before the probe");
             probe(&page, port);
             let app_accepts = accepts_within(&listener, Duration::from_millis(1500));
             mark_end(&page, end_port);
-            // Read while the production WebView2 process is still alive; some hosts never flush or
-            // remove the log only after teardown.
-            let app = NetLog::try_read(&app_log, end_port);
+            // Read while the production WebView2 process is still alive; some hosts never
+            // flush or remove the log only after teardown.
+            let app = NetLog::try_read(&app_log_for_window, end_port);
 
-            std::env::remove_var(NETLOG_ARGUMENTS);
             let control_page = control_window(&page, control_folder, &control_log);
             let control_start =
                 CaptureStart::observe(&control_page.window, "options", &control_log);
@@ -575,13 +603,16 @@ fn network_observed(dir: &Path) {
         });
         receiver.recv().unwrap()
     };
-    // A missing or inconclusive capture fails, with how each browser was started for it.
-    let (app, control) = match (app, control) {
-        (Ok(app), Ok(control)) => (app, control),
-        (app, control) => panic!(
-            "V11 capture incomplete\n  app: {}\n    start: {app_start}\n  control: {}\n    start: \
-             {control_start}",
+    // Distinguish capture setup failure from policy failure; missing or inconclusive capture fails.
+    let app_setup = app_start.verify_setup();
+    let control_setup = control_start.verify_setup();
+    let (app, control) = match (app_setup, control_setup, app, control) {
+        (Ok(()), Ok(()), Ok(app), Ok(control)) => (app, control),
+        (app_setup, control_setup, app, control) => panic!(
+            "V11 capture setup failure (not a policy verdict)\n  app setup: {}\n  app capture: {}\n    start: {app_start}\n  control setup: {}\n  control capture: {}\n    start: {control_start}",
+            app_setup.err().unwrap_or_else(|| "ok".into()),
             app.err().unwrap_or_else(|| "captured".into()),
+            control_setup.err().unwrap_or_else(|| "ok".into()),
             control.err().unwrap_or_else(|| "captured".into()),
         ),
     };
@@ -591,20 +622,17 @@ fn network_observed(dir: &Path) {
     assert!(
         app.command_line
             .contains("--host-resolver-rules=\"MAP * ~NOTFOUND\""),
-        "{}",
-        app.command_line
+        "V11 capture setup failure: app missing host-resolver-rules ({app_start})"
     );
     assert!(
         app.command_line.contains("--log-net-log"),
-        "{}",
-        app.command_line
+        "V11 capture setup failure: app missing --log-net-log ({app_start})"
     );
     assert!(
         control
             .command_line
             .contains(&format!("EXCLUDE {PROBE_HOST}")),
-        "{}",
-        control.command_line
+        "V11 capture setup failure: control missing probe exclude ({control_start})"
     );
 
     // Positive controls: with only the probe name spared, the same probe asks the resolver for the
@@ -612,21 +640,24 @@ fn network_observed(dir: &Path) {
     let control_hosts = control.requested_hosts();
     assert!(
         control_hosts.iter().any(|host| host.contains(PROBE_HOST)),
-        "control resolver requests: {control_hosts:?}"
+        "V11 capture setup failure: control resolver requests {control_hosts:?} ({control_start})"
     );
     let outside: Vec<_> = control_hosts
         .iter()
         .filter(|h| !h.contains(PROBE_HOST) && !h.contains("~notfound"))
         .filter(|h| !h.contains("tauri.localhost"))
         .collect();
-    assert!(outside.is_empty(), "control resolver asked for {outside:?}");
+    assert!(
+        outside.is_empty(),
+        "V11 policy failure: control resolver asked for {outside:?}"
+    );
     assert!(
         control_accepts > 0,
-        "control window did not reach the listener"
+        "V11 capture setup failure: control window did not reach the listener ({control_start})"
     );
     assert!(
         control.connects_to(port),
-        "control log shows no TCP connect to {port}"
+        "V11 capture setup failure: control log shows no TCP connect to {port} ({control_start})"
     );
 
     // The production window. Host resolution: every request the resolver received, from the page
@@ -634,17 +665,31 @@ fn network_observed(dir: &Path) {
     let app_hosts = app.requested_hosts();
     assert!(
         !app_hosts.is_empty(),
-        "the probe reached no resolver request"
+        "V11 capture setup failure: probe reached no resolver request ({app_start})"
     );
     let named: Vec<_> = app_hosts
         .iter()
         .filter(|h| !h.contains("~notfound"))
         .collect();
-    assert!(named.is_empty(), "resolver asked for {named:?}");
-    assert_eq!(app.resolution_work(), Vec::<String>::new());
+    assert!(
+        named.is_empty(),
+        "V11 policy failure: app resolver asked for {named:?}"
+    );
+    assert_eq!(
+        app.resolution_work(),
+        Vec::<String>::new(),
+        "V11 policy failure: app performed host resolution work"
+    );
     // TCP: the listener accepted nothing, and the browser attempted no connection at all.
-    assert_eq!(app_accepts, 0, "the app window reached the listener");
-    assert_eq!(app.connect_attempts(), Vec::<String>::new());
+    assert_eq!(
+        app_accepts, 0,
+        "V11 policy failure: the app window reached the listener"
+    );
+    assert_eq!(
+        app.connect_attempts(),
+        Vec::<String>::new(),
+        "V11 policy failure: app attempted TCP connections"
+    );
     let observed = format!(
         "observed: app {} log events, resolver hosts {app_hosts:?}, resolution work none, \
          connect attempts none, listener accepts 0; control {} log events, resolver hosts \
@@ -661,7 +706,6 @@ fn network_observed(dir: &Path) {
     }
 }
 
-const NETLOG_ARGUMENTS: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
 const PROBE_HOST: &str = "apollo-v11-probe.localhost";
 
 /// A window in its own WebView2 environment whose rule spares only the probe name, so the control
@@ -723,6 +767,22 @@ impl std::fmt::Display for LogSwitch {
 }
 
 impl CaptureStart {
+    fn verify_setup(&self) -> Result<(), String> {
+        if !matches!(self.log_switch, LogSwitch::Exact) {
+            return Err(format!(
+                "capture log switch not exact ({})",
+                self.log_switch
+            ));
+        }
+        if !self.resolver_rules {
+            return Err("host-resolver-rules switch absent".into());
+        }
+        if self.destination != "writable" {
+            return Err(format!("capture destination {}", self.destination));
+        }
+        Ok(())
+    }
+
     fn observe(window: &tauri::WebviewWindow, channel: &'static str, log: &Path) -> Self {
         let host = crate::common::browser::elevation()
             .map_or_else(|error| error, |elevation| elevation.to_string());
