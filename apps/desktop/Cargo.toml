@@ -107,7 +107,6 @@ windows = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = "0.62"
-windows-sys = { workspace = true }
 
 [dev-dependencies]
 apollo-core = { path = "../../crates/core" }
