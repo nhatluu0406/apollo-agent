@@ -64,9 +64,9 @@ Routes are names from the HTML reference. The [desktop screen contract](desktop-
 - At D1.3, walk each in-scope journey in the Claude reference and the actual Desktop. Record user steps, approval prompts, exact reopen targets and recovery behavior. Require zero approvals after setup for the two-note path and one necessary decision for the one-note path. Explain any extra step by the authority or outcome it changes. Verify that focus, visual hierarchy and the next action remain clear in both themes. Any remaining regression in an in-scope journey needs a fix or explicit scope approval before Desktop acceptance.
 - The delivered verifiers passed 477/477 in Node and 648/648 in a fresh headless Edge profile on this review. The browser matrix covers eight English width/theme combinations and Vietnamese Light at 1024 px. Its IME assertion uses a synthetic key event. The existing UX review documents why exact-run links, schedule effects, Wiki restore and resume need independent tests against the service and native WebView2.
 
-## D2.1 candidate design revision
+## D2.1 workspace design baseline
 
-[PLAN D2.1](../PLAN.md) archives the original handoff as `artifacts/apollo-v0.0.0/` and adds the candidate revision at [artifacts/apollo-v0.0.1](../artifacts/apollo-v0.0.1/README.md). v0.0.0 remains the active design baseline until D2.1 acceptance. The revision carries forward the nine original journeys and adds these surfaces; its README maps each one to its gate and records the evidence.
+[PLAN D2.1](../PLAN.md#d2-workspace-and-document-experience-design) accepts [v0.0.1](../artifacts/apollo-v0.0.1/README.md) as the active design baseline. The [original v0.0.0 handoff](../artifacts/apollo-v0.0.0/README.md) remains available as an archive. The revision carries forward the nine original journeys and adds the surfaces below. The design README maps them to their delivery gates and records the verification evidence.
 
 | Revised surface | Gate |
 | --- | --- |
@@ -83,7 +83,7 @@ Routes are names from the HTML reference. The [desktop screen contract](desktop-
 
 ## Remaining product decisions
 
-R0.1 accepted the following Core and navigation baseline after the pre-Desktop Windows gate at `157cc44`. The entries below govern the R1 preview. R7 qualifies v1.0.0 stable against the full accepted product scope and the evidence from the intervening milestones.
+R0.1 accepted the following Core and navigation baseline after the pre-Desktop Windows gate at `157cc44`. The entries below govern the R1 preview. The stable release gate follows R11 and qualifies v1.0.0 against the full accepted product scope.
 
 | Area | R1 preview scope and gate |
 | --- | --- |

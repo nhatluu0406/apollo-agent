@@ -42,12 +42,12 @@ Track regressions and added scope as new items in the owning workstream, with a 
 
 ### Delivery snapshot
 
-Baseline after candidate `dc81ef9`. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. R1 counts the preparation, Core and delivery items required through R1.2. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. The ratios show verified checklist coverage. Milestone exits are the release-readiness measure.
+Updated after the offline adapter closeout at `8bd1cec` and D2.1 acceptance at `6b55253`. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. R1 counts the preparation, Core and delivery items required through R1.2. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. The ratios show verified checklist coverage. Milestone exits are the release-readiness measure.
 
 | Scope | Accepted | State |
 | --- | --- | --- |
-| R1 checklist | 25 / 53 (47%) | Desktop Core native closeout is accepted. Hosted Windows, live providers, headless documents and schedules, and packaging remain open |
-| v1.0.0 checklist | 25 / 108 (23%) | Includes the later R2–R11 capabilities and stable gates |
+| R1 checklist | 28 / 53 (53%) | Desktop Core and the workspace design are accepted. Hosted Windows, live providers, headless documents and schedules, and packaging remain open |
+| v1.0.0 checklist | 28 / 108 (26%) | Includes the later R2–R11 capabilities and stable gates |
 | R1–R11 exit gates | 0 / 11 | R0.1 baseline accepted separately |
 | Local development preview | `dc81ef9` | Staged J0/J1 and CLI parity passed on WebView2 `159.0.4402.72`. Both published executable hashes match the preview README and the existing `data/` was preserved |
 
@@ -62,7 +62,7 @@ Baseline after candidate `dc81ef9`. Count accepted mandatory checkbox rows, excl
 
 ### UX delivery
 
-Accepted the whole-product [UX baseline](docs/v1-design-coverage.md#whole-product-ux-baseline) against `03fee94` and completed the Desktop Core corrections under D1.3. D2.1 delivers the revised design reference for the workspace, Files and Knowledge decisions. Enable production routes and controls after their underlying operations and permissions qualify.
+Accepted the whole-product [UX baseline](docs/v1-design-coverage.md#whole-product-ux-baseline) against `03fee94` and completed the Desktop Core corrections under D1.3. D2.1 established the revised design reference for the workspace, Files and Knowledge decisions. Enable production routes and controls after their underlying operations and permissions qualify.
 
 ## Preparation and contract review
 
@@ -126,9 +126,9 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 ## Remaining delivery order
 
 1. Batch **O1.6 + O1.7** hosted remediation. Diagnose the missing V11 network log with the focused native scenario and close on a green full hosted gate.
-2. **X1.3b → X1.4b** qualify both offline implementations in order against the accepted provider contract. For live CLI checks, propose the lowest-cost supported model per provider and obtain approval for the model, call count and expected spend or quota use. Require valid checked output and record latency against the agreed bound. Seek approval before a more costly retry. Use one controlled live verification batch for eligible **X1.2 Live, X1.3c and X1.4c** after approval for each provider. An unavailable account holds its own gate. **X1.5a → X1.5b** follow the three CLI qualifications for readiness, usage and native direct selection.
+2. For live CLI checks, propose the lowest-cost supported model per provider and obtain approval for the model, call count and expected spend or quota use. Require valid checked output and record latency against the agreed bound. Seek approval before a more costly retry. Use one controlled live verification batch for eligible **X1.2 Live, X1.3c and X1.4c** after approval for each provider. An unavailable account holds its own gate. **X1.5a → X1.5b** follow the three CLI qualifications for readiness, usage and native direct selection.
 3. **C5.3 → C5.6a → C5.6b** qualify live OpenAI, then service and CLI setup, then native setup and selection after D1. Slot C5.6a through the shared write order below. When both native provider prerequisites pass, give Agy Claude Sonnet **X1.5b + C5.6b** together. A blocked provider holds only its own surface.
-4. **D2.1 → FD1.1 → W1.1 → S1.1** accept the workspace design, then define the shared revision, Knowledge scope and schedule contracts in sequence. After contract acceptance and the offline CLI store slots, **FD1.2 → W1.2a–b → S1.2a–b → S1.3** qualify the deterministic stores and headless journeys. Split the Composer implementation at FD1.2 acceptance. FD1.1 must be accepted before W1.2, F1.2 or K1.1 commits a storage assumption. This chain can proceed while live provider checks are blocked.
+4. **FD1.1 → W1.1 → S1.1** define the shared revision, Knowledge scope and schedule contracts against the accepted workspace design. After contract acceptance, **FD1.2 → W1.2a–b → S1.2a–b → S1.3** qualify the deterministic stores and headless journeys. Split the Composer implementation at FD1.2 acceptance. FD1.1 must be accepted before W1.2, F1.2 or K1.1 commits a storage assumption. This chain can proceed while live provider checks are blocked.
 5. **R1.0p → R1.0a → R1.0b + R1.1a–b → R1.2** unify the portable data root, qualify profile recovery, then batch packaging and rehearsal against one extracted candidate. R1.2 requires all R1 prerequisites. The ignored development preview can be refreshed before R1 passes under the [Tracking](#handoff-and-closeout) rules.
 6. **R2 → R11** deliver the remaining accepted capabilities in the order of the [release milestones](#release-milestones). Each milestone closes on its own user-facing exit gate. The [v1.0.0 stable release gate](#v100-stable-release-gate) follows R11.
 
@@ -152,13 +152,11 @@ Use Cursor Composer for implementation against accepted contracts and reproducib
 
 | R1 batch | Lead | Handoff boundary |
 | --- | --- | --- |
-| O1.6 + O1.7 | Claude Code Opus | Diagnose hosted V11 capture and runner provenance with a focused run, then qualify one full hosted gate. Keep manifest cleanup separate |
-| X1.3b + X1.4b | Cursor Composer | One offline batch after the controls packet is accepted. Preserve store order and test Stop and recovery on each adapter |
+| O1.6 + O1.7 | Agy Neon | Local V11 capture repair is ready. Qualify one full hosted gate after integration. Reserve Opus for a new unresolved native boundary |
 | X1.2 Live + X1.3c + X1.4c | Cursor Composer | Collect evidence for eligible CLI providers in one Windows session where possible. Keep approvals and verdicts per provider. Escalate an unresolved control or teardown issue to Opus |
 | X1.5a and eligible O1.4 | Agy Neon | Keep quota/readiness observations read-only. Prioritize X1.5a and add the optional developer helper in the same batch only if it can reuse the qualified probes without delaying R1 |
 | C5.6a and eligible OpenAI live verification | Cursor Composer | Batch with C5.3 when its owner approval and account are available. Pause for acceptance of live evidence before exposing setup. Opus resolves new custody or approval boundaries |
 | X1.5b + C5.6b | Agy Claude Sonnet | One Agents and OpenAI Settings batch once the service gates pass. Require native parity evidence and route to Claude Code Sonnet if the assigned environment cannot provide it |
-| D2.1 | Claude Code Opus | Deliver the revised clickable design and synchronized references. Pass Codex and owner design review before FD1.1 |
 | FD1.1 + W1.1 + S1.1 | Claude Code Opus | One contract review covering revision integrity, scoped Knowledge access and unattended authority |
 | FD1.2, then W1.2a–b + S1.2a–b + S1.3 | Cursor Composer | Use the accepted contracts and deterministic fixtures. Keep FD1.2 as a separate store acceptance. Combine Wiki and schedule verification after that gate |
 | R1.0p, then R1.0a | Cursor Composer, then Claude Code Opus | Qualify the profile-root default before Opus owns the backup and recovery invariants |
@@ -191,11 +189,11 @@ After C5.2 and Core cancellation qualification. High risk, sequential. Codex CLI
   - [ ] **Live.** Prove required controls on the real Codex build, then run an approved synthetic comparison using the configured account and destination. Production readiness stays blocked while required controls are unverified.
 - **X1.3** Qualify Antigravity (`agy`) Researcher using the [execution contract](contracts/v1/execution.md).
   - [x] **X1.3a** Accepted the [Antigravity adapter boundary](contracts/v1/execution.md#433-antigravity-cliagy) at `93d0b16`. Live qualification requires exact-build evidence of home isolation, sign-in mode, tool prevention and process ownership.
-  - [ ] **X1.3b** Verify offline Windows service/CLI comparison, zero dispatch on denial, exact citations, bounded Stop and recovery.
+  - [x] **X1.3b** Qualified offline Windows service/CLI comparison, exact citations, zero child launches without fixture provenance, and Stop and recovery at `8bd1cec`.
   - [ ] **X1.3c** Verify real CLI controls and complete one approved synthetic run with readiness, usage provenance and exact evidence.
 - **X1.4** Qualify Claude Code Reviewer. Qualify X1.4b after X1.3b in the shared store write order. X1.4c requires its own live approval and offline qualification.
   - [x] **X1.4a** Accepted the [Claude Code adapter boundary](contracts/v1/execution.md#434-claude-code-cliclaude) at `93d0b16`. Live qualification requires exact-build evidence of account and policy binding, permitted host changes and quota-exhaustion behavior.
-  - [ ] **X1.4b** Verify offline Windows service/CLI comparison, zero dispatch on denial, exact citations, bounded Stop and recovery.
+  - [x] **X1.4b** Qualified offline Windows service/CLI comparison, exact citations, zero child launches without fixture provenance, and Stop and recovery at `8bd1cec`.
   - [ ] **X1.4c** Verify real CLI controls and complete one approved synthetic run with readiness, usage provenance and exact evidence.
 - **X1.5** Connect Agents after D1 and X1.2–X1.4.
   - [ ] **X1.5a** Verify service/CLI readiness and usage data required by the UI, including missing telemetry, sign-in and incompatibility. Qualify [read-only quota observations](docs/research/cli-quota-readiness.md) for supported Antigravity and Codex versions. Verify missing, stale and multi-window observations and that they leave dispatch decisions unchanged. Ship the Codex observation only after its auth and distribution model is qualified.
@@ -219,11 +217,8 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 
 ### D2. Workspace and document experience design
 
-- [ ] **D2.1** Claude Code Opus delivers a clickable design refresh before FD1.1. Archive the original handoff as `artifacts/apollo-v0.0.0/` and track the revised design as `artifacts/apollo-v0.0.1/`. These versions identify design snapshots. Preserve the original content and evidence. Update affected links, path references and artifact ignore rules together. Distinguish the historical snapshot from the active baseline across repository docs, skills and coverage maps. Keep the existing design active until acceptance.
-  - Cover first-use workspace selection and recovery, Files > Wiki and project reports, tabs beside Chat, exact revision and citation navigation, URL opening versus approved ingestion, Knowledge and private Agent Memory, separate Files and Knowledge graphs, and inspectable audit and conflict recovery. Carry forward all accepted v0.0.0 journeys and map each change to its contract or delivery gate. Use synthetic data and an isolated checkout. Scope is design and documentation.
-  - Keep Files Overview as a concise landing page for recent work, pinned locations and audit items. Provide an Explorer view with an expandable folder tree, breadcrumbs, a sortable list for the active folder and a preview. Prototype new folder, rename, move, trash and restore, including name conflicts and denied writes. Preserve document IDs and exact revision links. Exercise the Explorer with at least 1,000 synthetic files using a paged or windowed list and scoped search.
-  - Make the workspace tab strip visible beside Chat when opened, with a `+` file picker, several independent file tabs, switch and close controls, and citation opens by exact revision. Include the empty state, focus return and a narrow-window layout. Keep external URL opening and approved ingestion separate.
-  - Compare the clickable designs at 720, 1024, 1180 and 1280 CSS px in EN and VI and in light and dark themes. Record route and journey parity, keyboard and focus behavior, empty, denied, offline and conflict states, and side-by-side evidence for visual hierarchy, density and legibility. Demonstrate clear improvements when finding a project report, checking a citation and returning to Chat, and distinguishing Personal Wiki from Knowledge. Run the original and revised fast fixture checks and verify repository references. Codex and the owner approve after visual and interaction parity on retained journeys and demonstrable improvement on changed journeys.
+- [x] **D2.1** Accepted the [v0.0.1 workspace design](artifacts/apollo-v0.0.1/README.md) at `6b55253`. Retained the [v0.0.0 handoff](artifacts/apollo-v0.0.0/README.md) and its original screenshots.
+  - The revised design covers workspace setup and recovery, Files Overview and Explorer, managed file operations, exact-revision tabs beside Chat, approved ingestion, shared Knowledge, private Agent Memory and separate graphs. The [coverage map](docs/v1-design-coverage.md#d21-workspace-design-baseline) records their delivery gates.
 
 ### O1. Development workspace and local diagnostics
 
@@ -234,9 +229,9 @@ Sequence with D1 as listed above. The [development and diagnostics proposal](doc
 - [x] **O1.2a** Delivered [bounded local diagnostics](docs/development-diagnostics.md#o12a1-writer-and-preference-design) at `289a1e4` with redaction, rotation, synchronized preference and lock custody during stalled writes.
 - **O1.2b** Deferred without implementation. Revisit optional local request-ID correlation if O1.2a/O1.3 cannot distinguish a concrete concurrent failure. Review mixed-version compatibility and verify no automatic replay before assigning an API change slot.
 - [x] **O1.3** Delivered Settings logging control and redacted support summaries at `69424cc`. R1.1a covers portable release triage.
-- [ ] **O1.4** Optional, outside the release gate. Qualify a one-shot, read-only dev quota helper for Antigravity, then add Codex after its local integration is qualified. Use fixtures for unsupported versions, sign-in, missing data, quota windows and timeouts. Verify zero model calls and redacted output.
+- [ ] **O1.4** Optional, outside the release gate. Antigravity read-only quota normalization and offline fixtures passed at `19465e6`. Before using the live read, contain the process tree from launch and handle Job Object assignment failure explicitly. Verify bounded shutdown with a synthetic child that starts a descendant immediately and confirm an unrelated process survives. Add Codex only after its local integration is qualified.
 - [x] **O1.5** Delivered [Windows test tooling improvements](docs/windows-verification-latency.md) at `96768af` with an offline OpenAI fixture and bounded Codex fixture waits and cleanup.
-- [ ] **O1.6** Restore hosted Windows verification. OpenAI and startup deadline fixes cleared their hosted failures. The WebView2 override harness now runs product refusal assertions before the upstream debug-port observation. At `5467832`, the hosted release probe passed and V11 found no app netlog while the browser was still running. Verify the test capture setup and browser arguments with the focused scenario, preserve both TCP/DNS controls, then qualify the integrated candidate on hosted Windows.
+- [ ] **O1.6** Restore hosted Windows verification. At `f7b1a28`, the focused V11 and override checks passed with explicit WebView2 test capture and both TCP/DNS controls. Qualify the integrated candidate with the full hosted Windows gate.
 - [ ] **O1.7** Qualify focused local Windows verification and full hosted verification on pushes and PRs. The reviewed `bf3b057` stack provides the named release probe with binary provenance and the focused local slices. Record both timings and verify that failures identify the responsible check. Keep native suites serial and preserve the interactive keyboard gate.
 
 In the O1.6–O1.7 batch, audit unused Cargo manifest declarations against actual consumers. Keep any substantiated cleanup separate from the test fix. Agree the actual Rust minimum before inheriting a workspace `rust-version`. Track the V11 marker match and settle-window limits if Runtime requalification exposes ambiguity.
@@ -265,6 +260,7 @@ The minimum common contract has five parts:
 | Link edge | From revision to document or unresolved slug, kind `link`, `citation`, `derived_from`, `contradicts` or `promoted_from`. Indexes and graphs are rebuilt from revisions and edges |
 
 - [ ] **FD1.1** Accept the FD1 contract with schemas, valid and rejected examples, Rust round-trips and a contract verifier entry. Define workspace selection, path ownership, relocation and backup/restore before either document store adopts a physical layout. Cover optimistic conflict, external-edit detection by digest, section authorship, restore-as-new, revocation and history access, and the Files-revision reference used as Knowledge evidence.
+  - Use stable document IDs and exact revision references across rename, move, restore and path reuse. Resolve access against the caller's grants when reopening any link or tab. A missing revision or revoked grant never resolves to the new occupant of the old path.
 - [ ] **FD1.2** Qualify the headless FD1 store through service and CLI on disposable profiles: revision write and read, conflict, external edit becoming a user revision, restore-as-new, edge maintenance, revocation, restart, and a focused backup/restore round trip. R1.0a later verifies recovery for the integrated portable profile.
 - [ ] **FD1.3** Qualify the first upkeep path with a designated maintainer profile per collection. New or supplemental evidence selects affected documents, stages revisions and publishes only after independent outcome checks: exact citations resolve in currently authorized evidence, links resolve or are recorded as unresolved, user-authored sections are byte-identical, and unrelated documents are untouched. Use separate fixture assertions for semantic support, contradictions, unsupported claims and materially incomplete updates. Stage uncertain changes for review. Use a representative new-evidence fixture with ten documents, one supplemental source, one user-edited section, one unchanged source, one contradiction and one injected instruction. Pass offline with a replay maintainer before any live qualification. Select the live provider after adapter-specific offline qualification. Qualify that provider on an approved synthetic upkeep run before enabling production upkeep [OD-3]. A content-triggered decision shows the source document and span that requested it.
 - [ ] **FD1.4** Qualify scoped search and the edge query API per collection with a synthetic corpus generator. Proposed thresholds [OD-6]: 10,000 documents and 10,000 topics, p95 scoped search at most 150 ms, a 2,000-node graph area interactive within 1 s, and background index rebuild while the old index serves.
@@ -296,6 +292,7 @@ Headless design can start after O1.0 and builds on FD1.1. W1.2 takes its store s
   - [ ] **W1.2a** Verify scoped ingest, query and audit through service and CLI, with exact citations, cross-project denial and denial of topics that cite an ungranted collection.
   - [ ] **W1.2b** Verify conflict detection, protection of user-authored edits, restart and restore-as-new. Reopen an old revision with its original citations. Verify that revoking a cited source grant hides the topic from new runs and flags it for audit.
 - [ ] **W1.3** Integrate native Knowledge after W1.2, F1.3 and the Desktop Core gate. Verify exact topic revisions and citations, user edit with the maintainer notified, conflict recovery and restore-as-new in WebView2. Own the audit report view: stale, missing and contradicted evidence with one action per item.
+  - Replace the prototype's path-based source links with W1.1 evidence references. Open a source after rename and path reuse by another file at the same revision number. Verify the original bytes and a clear unavailable or revoked state when the evidence cannot be read.
 - [ ] **W1.4** Bind Knowledge to its FD1.3 maintainer and qualify the separate Knowledge graph. Verify scoped lookup by two eligible agents, a targeted update from supplemental evidence, retained citations and links to exact topic revisions. Deliver the shared graph renderer with area filters, growth replay, an evidence lens for stale or disputed nodes, agent overlay, focus by hops and a list alternative. Verify denied scope, keyboard access and the FD1.4 performance fixture.
 
 ### AM1. Agent Memory
@@ -325,6 +322,7 @@ R2 work after F1.2. Chat continues one task across turns. Voice input remains an
 - [ ] **CV1.1** Define the conversation thread: ordered turns bound to one task, each follow-up an explicit new attempt that names its input revisions, and Markdown or text attachments pinned as evidence.
 - [ ] **CV1.2** Qualify follow-ups through service and CLI. "Make section 2 shorter" produces revision r2 of the same artifact with a diff. When the user has edited the artifact, the next run reads the user's revision, never its own older copy. Verify restart, Stop and replay without duplicate revisions.
 - [ ] **CV1.3** Integrate multi-turn Chat, attachments with drag and drop, and the `#` workflow and `@` source pickers in WebView2. Show only qualified workflows and currently readable sources. Keep the explicit source list available and verify keyboard focus, IME composition and exact links from each turn to its attempt and revision.
+  - Verify that using a file from a pinned workspace tab in a follow-up attaches the displayed document ID and revision, even after a rename or edit. Revalidate read authority when the turn is submitted.
 
 ### N1. Notifications and decision timing
 

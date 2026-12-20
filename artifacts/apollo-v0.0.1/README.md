@@ -1,6 +1,6 @@
 # Apollo v0.0.1 — workspace and documents design revision
 
-**Status: D2.1 candidate.** [v0.0.0](../apollo-v0.0.0/README.md), the original Claude handoff, remains the active design baseline until the owner accepts D2.1. This package forks its clickable HTML and keeps the accepted product scope. Behaviour still comes from the accepted contracts and [PLAN](../../PLAN.md) gates, not from this prototype.
+**Status: accepted D2.1 design baseline.** This package extends the clickable HTML from the [original v0.0.0 handoff](../apollo-v0.0.0/README.md). The accepted contracts and [PLAN](../../PLAN.md) gates govern production behavior.
 
 - [design/](design/README.md): the clickable prototype and its fixture verifiers, with the retained and new journeys.
 - [compare/](compare/): side-by-side tooling that loads both designs in headless Edge.
