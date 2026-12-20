@@ -879,133 +879,92 @@ async fn xf18_verifying_revocation_beats_boundary_failure_atomically() {
     rig.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn xf_untrusted_stand_in_with_matching_digest_spawns_nothing() {
+    let wrong = format!("fixture_identity={}", "0".repeat(64));
+    let rig = start(None).await;
+    qualify(&rig);
+    // Same image, table digest and boundary metadata; only the attested identity differs.
+    rig.fixture.conf(&["scenario=ok", &wrong]);
+    let status = rig.ready(PROFILE, None).await;
+    assert_eq!(status.capability_state, CapabilityState::Ready);
+    assert_eq!(
+        status.required_controls.non_interactive,
+        ControlVerification::Unverified
+    );
+    assert!(status.unknown_fields.iter().any(|f| f == "qualified_build"));
+    rig.assert_rejected("agy.untrusted", PROFILE, "control_unverified")
+        .await;
+
+    // An attested probe does not carry over: the gate re-attests the locked image.
+    rig.fixture.conf(&["scenario=ok"]);
+    let status = rig.probe(PROFILE).await;
+    assert_eq!(status.required_controls.first_unproven(AGY), None);
+    rig.fixture.conf(&["scenario=ok", &wrong]);
+    rig.assert_denied_before_spawn(
+        "agy.untrusted.gate",
+        PROFILE,
+        RunState::Failed,
+        "control_unverified",
+    )
+    .await;
+    assert_eq!(rig.adapter.dispatch_count(), 0);
+    assert!(rig.fixture.runs().is_empty());
+    rig.shutdown().await;
+}
+
 // -----------------------------------------------------------------------------------------
 // X1.3b — shipped Apollo CLI subprocess (fixture-only serve)
 // -----------------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn xf_cli_subprocess_verified_comparison_and_reopen() {
-    use apollo_core::sources::sha256_hex;
-    use apollo_service::execution::cli_boundary::AGY_FIXTURE_PIN_ENV;
-    use base64::Engine;
-    use cli_rig::{build_apollo_cli, run_apollo_cli};
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
+    use apollo_service::execution::agy::{EXECUTABLE_ENV, FIXTURE_IDENTITY};
+    use apollo_service::execution::cli_boundary::{AGY_FIXTURE_IDENTITY_ENV, AGY_FIXTURE_PIN_ENV};
+    use cli_rig::{build_apollo_cli, CliJourney, ForegroundServe};
+    use std::ffi::OsStr;
 
     let mut rig = qualified(None).await;
     rig.fixture.conf(&["scenario=ok"]);
-    let root = rig.root.clone();
-    let base = rig.base.clone();
-    let exe_fixture = rig.fixture.exe.clone();
-    let pin = rig.fixture.image_sha256();
-    let dest = AGY.canonical_destination();
     rig.stop_service().await;
-
+    let pin = rig.fixture.image_sha256();
+    let profile_home = user_profile(&rig.base);
     let serve_exe = build_apollo_cli();
-    let endpoint = root.join("runtime").join("endpoint.json");
-    if endpoint.exists() {
-        std::fs::remove_file(&endpoint).unwrap();
-    }
-    let profile_home = user_profile(&base);
-    let mut serve = Command::new(&serve_exe);
-    serve
-        .args(["serve", "--data-dir"])
-        .arg(&root)
-        .env("APOLLO_AGY_CLI_EXECUTABLE", &exe_fixture)
-        .env(AGY_FIXTURE_PIN_ENV, &pin)
-        .env("USERPROFILE", &profile_home)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    for key in ALLOWED_ENV_KEYS {
-        if let Some(value) = std::env::var_os(key) {
-            serve.env(key, value);
-        }
-    }
-    let mut child = serve.spawn().expect("apollo serve");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !(endpoint.exists() && apollo_client::profile::read_discovery(&root).is_ok()) {
-        assert!(Instant::now() < deadline, "serve discovery");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-
-    let put = [
-        "execution",
-        "profile",
-        "put",
-        PROFILE,
-        "--adapter",
-        "cli:agy",
-        "--display-name",
-        "Antigravity fixture",
+    let journey = CliJourney {
+        exe: &serve_exe,
+        root: &rig.root,
+        profile: PROFILE,
+        adapter: "cli:agy",
+        display_name: "Antigravity fixture",
+        destination: AGY.canonical_destination(),
+        version: VERSION,
+        goal: "Compare policy revisions",
+    };
+    let pinned = [
+        (EXECUTABLE_ENV, rig.fixture.exe.as_os_str()),
+        ("USERPROFILE", profile_home.as_os_str()),
+        (AGY_FIXTURE_PIN_ENV, OsStr::new(&pin)),
     ];
-    let (code, _, err) = run_apollo_cli(&serve_exe, &root, &put).await;
-    assert_eq!(code, Some(0), "{err}");
-    let set = [
-        "execution",
-        "destination",
-        "set",
-        "--project",
-        PROJECT,
-        "--destination",
-        dest,
-        "--approve",
-        "--note",
-        "fixture",
-    ];
-    let (code, _, err) = run_apollo_cli(&serve_exe, &root, &set).await;
-    assert_eq!(code, Some(0), "{err}");
-    let (code, probe, err) =
-        run_apollo_cli(&serve_exe, &root, &["execution", "probe", PROFILE]).await;
-    assert_eq!(code, Some(0), "{err}");
-    assert_eq!(probe["data"]["readiness_state"], "fresh");
+    let serve = |env: &[(&str, &OsStr)]| {
+        ForegroundServe::start(&serve_exe, &rig.root, env, &ALLOWED_ENV_KEYS)
+    };
 
-    let submit = [
-        "submit",
-        "--project",
-        PROJECT,
-        "--goal",
-        "Compare policy revisions",
-        "--source",
-        OLD,
-        "--source",
-        exec_support::NEW,
-        "--key",
-        "agy.cli.ok",
-        "--profile",
-        PROFILE,
-    ];
-    let (code, adm, err) = run_apollo_cli(&serve_exe, &root, &submit).await;
-    assert_eq!(code, Some(0), "{err}");
-    let run_id = adm["data"]["run_id"].as_str().unwrap();
-    let (code, done, err) = run_apollo_cli(&serve_exe, &root, &["wait", run_id]).await;
-    assert_eq!(code, Some(0), "{done} {err}");
-    assert_eq!(done["data"]["state"], "succeeded");
-    let report_ref = done["data"]["outcome"]["report"]["ref_id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let report_sha = done["data"]["outcome"]["report"]["sha256"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let (code, shown, _) = run_apollo_cli(&serve_exe, &root, &["show", run_id]).await;
-    assert_eq!(code, Some(0));
-    let execution = shown["data"]["execution"].clone();
-    assert_eq!(execution["profile_id"], PROFILE);
-    assert!(execution["resolved"]["adapter_version"]
-        .as_str()
-        .unwrap()
-        .contains("1.6.1"));
-    let (code, art, _) =
-        run_apollo_cli(&serve_exe, &root, &["artifact", run_id, &report_ref]).await;
-    assert_eq!(code, Some(0));
-    assert_eq!(art["data"]["sha256"].as_str().unwrap(), report_sha);
-    let body = base64::engine::general_purpose::STANDARD
-        .decode(art["data"]["bytes"].as_str().unwrap())
-        .unwrap();
-    assert_eq!(sha256_hex(&body), report_sha);
+    // A digest pin without the synthetic identity never qualifies the serve child.
+    {
+        let _serve = serve(&pinned);
+        journey.assert_unqualified("agy.cli.unattested").await;
+    }
+    assert!(rig.fixture.runs().is_empty(), "zero run spawns");
 
-    let _ = child.kill();
-    let _ = child.wait();
+    let mut attested = pinned.to_vec();
+    attested.push((AGY_FIXTURE_IDENTITY_ENV, OsStr::new(FIXTURE_IDENTITY)));
+    let published = {
+        let _serve = serve(&attested);
+        journey.run_verified("agy.cli.ok").await
+    };
+    assert_eq!(rig.fixture.runs().len(), 1);
+
+    let _serve = serve(&attested);
+    journey.reopen(&published).await;
+    assert_eq!(rig.fixture.runs().len(), 1, "reopen spawns nothing");
 }

@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use apollo_core::comparison::parse_json_strict_no_duplicate_keys;
 use apollo_core::execution::AdapterKind;
 use apollo_core::sources::sha256_hex;
 use uuid::Uuid;
@@ -77,6 +78,43 @@ impl QualifiedBuild {
             false
         }
     }
+
+    /// Whether the entry qualifies a synthetic fixture, which must also attest its identity
+    /// from the locked image before the entry applies.
+    pub fn synthetic(&self) -> bool {
+        self.evidence_record == SYNTHETIC_FIXTURE_EVIDENCE
+    }
+}
+
+/// Evidence record of every test-only fixture entry.
+pub const SYNTHETIC_FIXTURE_EVIDENCE: &str = "synthetic-fixture";
+
+/// Reads the single `{"fixture":..,"fixture_identity":..}` attestation a synthetic fixture
+/// prints on one stdout line, as `(fixture, identity)`. More than one attestation is none.
+pub fn parse_fixture_attestation(stdout: &[u8]) -> Option<(String, String)> {
+    let text = std::str::from_utf8(stdout).ok()?;
+    let mut found = None;
+    for line in text.lines().map(str::trim).filter(|l| l.starts_with('{')) {
+        let Ok(value) = parse_json_strict_no_duplicate_keys(line.as_bytes()) else {
+            continue;
+        };
+        let (Some(fixture), Some(identity)) = (
+            value.get("fixture").and_then(|v| v.as_str()),
+            value.get("fixture_identity").and_then(|v| v.as_str()),
+        ) else {
+            continue;
+        };
+        if found.is_some() {
+            return None;
+        }
+        found = Some((fixture.to_string(), identity.to_string()));
+    }
+    found
+}
+
+/// Whether `stdout` attests exactly the expected fixture build and identity.
+pub fn fixture_attestation_valid(stdout: &[u8], build: &str, identity: &str) -> bool {
+    parse_fixture_attestation(stdout).is_some_and(|(b, i)| b == build && i == identity)
 }
 
 /// Production `cli:agy` entries: none until an accepted plan commit adds one after reviewed
@@ -699,6 +737,12 @@ impl Drop for ActiveRun<'_> {
 pub const AGY_FIXTURE_PIN_ENV: &str = "APOLLO_AGY_QUALIFIED_FIXTURE_SHA256";
 #[cfg(feature = "qualification-fixture")]
 pub const CLAUDE_FIXTURE_PIN_ENV: &str = "APOLLO_CLAUDE_QUALIFIED_FIXTURE_SHA256";
+/// Test-only: the fixture identity the pinned image must attest; must equal the adapter's
+/// compiled-in `FIXTURE_IDENTITY` or no entry is installed.
+#[cfg(feature = "qualification-fixture")]
+pub const AGY_FIXTURE_IDENTITY_ENV: &str = "APOLLO_AGY_FIXTURE_IDENTITY";
+#[cfg(feature = "qualification-fixture")]
+pub const CLAUDE_FIXTURE_IDENTITY_ENV: &str = "APOLLO_CLAUDE_FIXTURE_IDENTITY";
 #[cfg(feature = "qualification-fixture")]
 pub const CLAUDE_FIXTURE_BINDING_ENV: &str = "APOLLO_CLAUDE_QUALIFIED_FIXTURE_BINDING_ACCEPTED";
 #[cfg(feature = "qualification-fixture")]
@@ -715,21 +759,30 @@ pub fn apply_qualification_fixture_pin(table: &BuildTable, kind: AdapterKind) {
     };
     use apollo_core::execution::AdapterKind::{CliAgy, CliClaude};
 
-    let (env_key, version, boundary_revision, account_class) = match kind {
-        CliAgy => (AGY_FIXTURE_PIN_ENV, "1.6.1", AGY_REV, AGY_ACCOUNT),
+    let (env_key, identity_key, identity, version, boundary_revision, account_class) = match kind {
+        CliAgy => (
+            AGY_FIXTURE_PIN_ENV,
+            AGY_FIXTURE_IDENTITY_ENV,
+            agy::FIXTURE_IDENTITY,
+            "1.6.1",
+            AGY_REV,
+            AGY_ACCOUNT,
+        ),
         CliClaude => (
             CLAUDE_FIXTURE_PIN_ENV,
+            CLAUDE_FIXTURE_IDENTITY_ENV,
+            claude::FIXTURE_IDENTITY,
             "2.1.348",
             CLAUDE_REV,
             CLAUDE_ACCOUNT,
         ),
         _ => return,
     };
-    let _ = (agy::EXECUTABLE_ENV, claude::EXECUTABLE_ENV);
     let Ok(sha) = std::env::var(env_key) else {
         return;
     };
-    if sha.is_empty() {
+    // An image digest alone never qualifies: the wiring must also name the synthetic identity.
+    if sha.is_empty() || std::env::var(identity_key).ok().as_deref() != Some(identity) {
         return;
     }
     let binding = if kind == CliClaude {
@@ -753,7 +806,7 @@ pub fn apply_qualification_fixture_pin(table: &BuildTable, kind: AdapterKind) {
         boundary_revision: boundary_revision.to_string(),
         host_class: HOST_CLASS.to_string(),
         account_class: account_class.to_string(),
-        evidence_record: "synthetic-fixture".to_string(),
+        evidence_record: SYNTHETIC_FIXTURE_EVIDENCE.to_string(),
         probe_to_spawn_binding_accepted: binding,
         server_managed_excluded,
     }]);
@@ -818,6 +871,44 @@ mod tests {
             Some("1.6.1".into())
         );
         assert!(parse_version(b"no version here").is_none());
+    }
+
+    #[test]
+    fn fixture_identities_and_attestation_lines() {
+        use crate::execution::{agy, claude};
+        assert_eq!(
+            agy::FIXTURE_IDENTITY,
+            sha256_hex(b"apollo-agy-fixture:v1:offline")
+        );
+        assert_eq!(
+            claude::FIXTURE_IDENTITY,
+            sha256_hex(b"apollo-claude-fixture:v1:offline")
+        );
+        let line = |b: &str, i: &str| format!(r#"{{"fixture":"{b}","fixture_identity":"{i}"}}"#);
+        let ok = format!(
+            "1.6.1 (x)\n{}\n",
+            line(agy::FIXTURE_BUILD, agy::FIXTURE_IDENTITY)
+        );
+        assert!(fixture_attestation_valid(
+            ok.as_bytes(),
+            agy::FIXTURE_BUILD,
+            agy::FIXTURE_IDENTITY
+        ));
+        let wrong = format!("1.6.1\n{}\n", line(agy::FIXTURE_BUILD, &"0".repeat(64)));
+        assert!(!fixture_attestation_valid(
+            wrong.as_bytes(),
+            agy::FIXTURE_BUILD,
+            agy::FIXTURE_IDENTITY
+        ));
+        let twice = format!("{ok}{}\n", line(agy::FIXTURE_BUILD, agy::FIXTURE_IDENTITY));
+        assert!(parse_fixture_attestation(twice.as_bytes()).is_none());
+        let dup = format!(
+            r#"{{"fixture":"{}","fixture_identity":"x","fixture_identity":"{}"}}"#,
+            agy::FIXTURE_BUILD,
+            agy::FIXTURE_IDENTITY
+        );
+        assert!(parse_fixture_attestation(dup.as_bytes()).is_none());
+        assert!(parse_fixture_attestation(b"1.6.1 (apollo-agy-fixture)\n").is_none());
     }
 
     #[test]

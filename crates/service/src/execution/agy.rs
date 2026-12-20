@@ -27,8 +27,9 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::cli_boundary::{
-    attribute_metadata, base_env, classify_home, content_state, parse_version, resolve_executable,
-    run_probe, BoundaryObservation, BuildKey, BuildTable, CliRuns, HomeClass, PostRun, Unresolved,
+    attribute_metadata, base_env, classify_home, content_state, fixture_attestation_valid,
+    parse_version, resolve_executable, run_probe, BoundaryObservation, BuildKey, BuildTable,
+    CliRuns, HomeClass, PostRun, Unresolved,
 };
 use super::cli_supervision::{tree_kill_supported, Captured, Ended};
 use super::codex::{
@@ -50,6 +51,12 @@ pub const MIN_AGY_VERSION: (u64, u64, u64) = (1, 6, 1);
 pub const BOUNDARY_REVISION: &str = "agy-x1.3b-r1";
 /// The only sign-in mode the boundary admits.
 pub const ACCOUNT_CLASS: &str = "google-oauth";
+/// Build name the synthetic fixture attests on its `--version` output.
+pub const FIXTURE_BUILD: &str = "apollo-agy-fixture";
+/// SHA-256 of `apollo-agy-fixture:v1:offline`. A synthetic table entry applies only to an
+/// image that attests this identity; a matching digest alone is not enough.
+pub const FIXTURE_IDENTITY: &str =
+    "1f4ee0aeb4788d1058b0b41f960d8b8424c230dc07770f24a81f899e0ffdfc12";
 /// The only environment variables an Antigravity child process can receive. `USERPROFILE` is
 /// always the Apollo-owned relocated home.
 pub const ALLOWED_ENV_KEYS: [&str; 8] = [
@@ -263,7 +270,12 @@ impl AgyCliAdapter {
         }
     }
 
-    fn qualified(&self, version: &str, image: &LockedImage) -> bool {
+    fn qualified(
+        &self,
+        version: &str,
+        image: &LockedImage,
+        attested: impl FnOnce() -> bool,
+    ) -> bool {
         self.table
             .lookup(&BuildKey {
                 version,
@@ -271,7 +283,31 @@ impl AgyCliAdapter {
                 boundary_revision: &self.revision(),
                 account_class: ACCOUNT_CLASS,
             })
-            .is_some()
+            .is_some_and(|entry| !entry.synthetic() || attested())
+    }
+
+    /// Re-runs `--version` on the locked image and checks it still attests the synthetic
+    /// fixture identity at `version`.
+    fn attest(&self, image: &LockedImage, version: &str) -> bool {
+        let Some(scratch) = ScratchDir::create_with("apollo-agy-probe") else {
+            return false;
+        };
+        let home = scratch.path().join("home");
+        if std::fs::create_dir(&home).is_err() {
+            return false;
+        }
+        let cmd = self.command(
+            &image.launch_path,
+            &[OsStr::new("--version")],
+            scratch.path(),
+            &home,
+        );
+        run_probe(cmd)
+            .filter(|c| c.ended == Ended::Exited(Some(0)))
+            .is_some_and(|c| {
+                parse_version(&c.stdout).is_some_and(|(v, _)| v == version)
+                    && fixture_attestation_valid(&c.stdout, FIXTURE_BUILD, FIXTURE_IDENTITY)
+            })
     }
 }
 
@@ -321,9 +357,8 @@ impl ExecutionAdapter for AgyCliAdapter {
             run_probe(self.command(launch, &args, scratch.path(), &probe_home))
         };
 
-        let version = run(&["--version"])
-            .filter(|c| c.ended == Ended::Exited(Some(0)))
-            .and_then(|c| parse_version(&c.stdout));
+        let version_out = run(&["--version"]).filter(|c| c.ended == Ended::Exited(Some(0)));
+        let version = version_out.as_ref().and_then(|c| parse_version(&c.stdout));
         let Some((version, semver)) = version else {
             let mut obs = self.observation(
                 CapabilityState::CapabilityUnknown,
@@ -342,8 +377,13 @@ impl ExecutionAdapter for AgyCliAdapter {
             CapabilityState::Ready
         };
 
-        let qualified = self.qualified(&version, &image)
-            && boundary.get("host_use_g1_credits") == Some("false");
+        let attested = || {
+            version_out.as_ref().is_some_and(|c| {
+                fixture_attestation_valid(&c.stdout, FIXTURE_BUILD, FIXTURE_IDENTITY)
+            })
+        };
+        let qualified = boundary.get("host_use_g1_credits") == Some("false")
+            && self.qualified(&version, &image, attested);
         let reported = if qualified {
             ControlVerification::Verified
         } else {
@@ -398,8 +438,8 @@ impl ExecutionAdapter for AgyCliAdapter {
             Some(v) if v >= MIN_AGY_VERSION => {}
             _ => return Err("capability_unavailable"),
         }
-        if !self.qualified(version, &image)
-            || observation.get("host_use_g1_credits") != Some("false")
+        if observation.get("host_use_g1_credits") != Some("false")
+            || !self.qualified(version, &image, || self.attest(&image, version))
         {
             return Err("control_unverified");
         }

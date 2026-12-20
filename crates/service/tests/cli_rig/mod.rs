@@ -4,9 +4,10 @@
 #![allow(dead_code)]
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use apollo_client::{ApiClient, ClientError};
@@ -659,45 +660,328 @@ pub fn reconciliation_required(snapshot: &Snapshot) -> bool {
         .is_some_and(|o| o.reconciliation_required)
 }
 
-/// Builds the shipped `apollo` CLI with the qualification-fixture service feature.
-pub fn build_apollo_cli() -> std::path::PathBuf {
-    use std::path::Path;
-    use std::process::Command;
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let target_dir = repo.join("target").join("cli-journey");
-    let exe = target_dir.join("debug").join("apollo.exe");
-    if exe.is_file() {
-        return exe;
+/// Builds the shipped `apollo` CLI with the qualification-fixture service feature once per test
+/// process and returns the executable cargo reports for that build. The separate warm target
+/// directory keeps the nested build off the running test's build lock.
+pub fn build_apollo_cli() -> PathBuf {
+    static APOLLO_CLI: OnceLock<PathBuf> = OnceLock::new();
+    APOLLO_CLI
+        .get_or_init(|| {
+            let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let target_dir = repo.join("target").join("cli-journey");
+            let build = Command::new(env!("CARGO"))
+                .current_dir(&repo)
+                .args([
+                    "build",
+                    "--locked",
+                    "-p",
+                    "apollo-cli",
+                    "--bin",
+                    "apollo",
+                    "--features",
+                    "qualification-fixture",
+                    "--message-format=json",
+                    "--target-dir",
+                ])
+                .arg(&target_dir)
+                .output()
+                .expect("spawn cargo build apollo-cli");
+            assert!(
+                build.status.success(),
+                "build apollo-cli failed: {}",
+                String::from_utf8_lossy(&build.stderr)
+            );
+            let exe = build
+                .stdout
+                .split(|b| *b == b'\n')
+                .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
+                .filter(|m| {
+                    m["reason"] == "compiler-artifact"
+                        && m["target"]["name"] == "apollo"
+                        && m["package_id"]
+                            .as_str()
+                            .is_some_and(|id| id.contains("apollo-cli"))
+                })
+                .find_map(|m| m["executable"].as_str().map(PathBuf::from))
+                .expect("cargo reported no apollo executable");
+            assert!(exe.is_file(), "{}", exe.display());
+            exe
+        })
+        .clone()
+}
+
+/// A foreground `apollo serve` child. Dropping the guard kills and reaps it, so a failed or
+/// timed-out test never leaves the service running.
+pub struct ForegroundServe {
+    child: Child,
+}
+
+impl ForegroundServe {
+    /// Starts `apollo serve --data-dir <root>` with only `env` and the named host variables,
+    /// and waits for its discovery record.
+    pub fn start(exe: &Path, root: &Path, env: &[(&str, &OsStr)], host_env: &[&str]) -> Self {
+        let endpoint = root.join("runtime").join("endpoint.json");
+        if endpoint.exists() {
+            std::fs::remove_file(&endpoint).unwrap();
+        }
+        let mut cmd = Command::new(exe);
+        cmd.args(["serve", "--data-dir"])
+            .arg(root)
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        for key in host_env {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        cmd.envs(env.iter().copied());
+        let mut serve = Self {
+            child: cmd.spawn().expect("apollo serve"),
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !(endpoint.exists() && apollo_client::profile::read_discovery(root).is_ok()) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "serve discovery timed out"
+            );
+            if let Ok(Some(status)) = serve.child.try_wait() {
+                panic!("apollo serve exited before discovery: {status}");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        serve
     }
-    let build = Command::new(env!("CARGO"))
-        .current_dir(&repo)
-        .args([
-            "build",
-            "--locked",
-            "-p",
-            "apollo-cli",
-            "--bin",
-            "apollo",
-            "--features",
-            "qualification-fixture",
-            "--target-dir",
-            target_dir.to_str().expect("target path"),
-            "--message-format=json",
-        ])
-        .output()
-        .expect("spawn cargo build apollo-cli");
+}
+
+impl Drop for ForegroundServe {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// One shipped-CLI comparison journey against a fixture-backed `cli:*` profile.
+pub struct CliJourney<'a> {
+    pub exe: &'a Path,
+    pub root: &'a Path,
+    pub profile: &'a str,
+    pub adapter: &'a str,
+    pub display_name: &'a str,
+    pub destination: &'a str,
+    pub version: &'a str,
+    pub goal: &'a str,
+}
+
+/// The report a verified journey published.
+pub struct PublishedReport {
+    pub run_id: String,
+    pub ref_id: String,
+    pub sha256: String,
+}
+
+impl CliJourney<'_> {
+    async fn cli(&self, args: &[&str]) -> (Option<i32>, serde_json::Value, String) {
+        run_apollo_cli(self.exe, self.root, args).await
+    }
+
+    /// Puts the profile, approves its destination and probes it; asserts the service resolved
+    /// the requested adapter kind.
+    pub async fn prepare(&self) -> serde_json::Value {
+        let put = [
+            "execution",
+            "profile",
+            "put",
+            self.profile,
+            "--adapter",
+            self.adapter,
+            "--display-name",
+            self.display_name,
+        ];
+        let (code, put, err) = self.cli(&put).await;
+        assert_eq!(code, Some(0), "{put} {err}");
+        assert_eq!(put["data"]["adapter_kind"], self.adapter, "{put}");
+        let set = [
+            "execution",
+            "destination",
+            "set",
+            "--project",
+            PROJECT,
+            "--destination",
+            self.destination,
+            "--approve",
+            "--note",
+            "fixture",
+        ];
+        let (code, _, err) = self.cli(&set).await;
+        assert_eq!(code, Some(0), "{err}");
+        let (code, probe, err) = self.cli(&["execution", "probe", self.profile]).await;
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(probe["data"]["adapter_kind"], self.adapter, "{probe}");
+        assert_eq!(probe["data"]["readiness_state"], "fresh", "{probe}");
+        probe["data"].clone()
+    }
+
+    async fn submit(&self, key: &str) -> (Option<i32>, serde_json::Value, String) {
+        let submit = [
+            "submit",
+            "--project",
+            PROJECT,
+            "--goal",
+            self.goal,
+            "--source",
+            OLD,
+            "--source",
+            NEW,
+            "--key",
+            key,
+            "--profile",
+            self.profile,
+        ];
+        self.cli(&submit).await
+    }
+
+    /// Without a qualified fixture the probe leaves the build unqualified and admission
+    /// refuses the submission.
+    pub async fn assert_unqualified(&self, key: &str) {
+        let probe = self.prepare().await;
+        let unknown = probe["unknown_fields"].as_array().expect("unknown_fields");
+        assert!(unknown.iter().any(|f| f == "qualified_build"), "{probe}");
+        let (code, adm, err) = self.submit(key).await;
+        assert_ne!(code, Some(0), "{adm} {err}");
+        assert!(
+            format!("{adm}{err}").contains("control_unverified"),
+            "{adm} {err}"
+        );
+    }
+
+    /// Runs a verified comparison and asserts the canonical report it published.
+    pub async fn run_verified(&self, key: &str) -> PublishedReport {
+        let probe = self.prepare().await;
+        let unknown = probe["unknown_fields"].as_array().expect("unknown_fields");
+        assert!(!unknown.iter().any(|f| f == "qualified_build"), "{probe}");
+        let (code, adm, err) = self.submit(key).await;
+        assert_eq!(code, Some(0), "{adm} {err}");
+        let run_id = adm["data"]["run_id"].as_str().unwrap().to_string();
+        let (code, done, err) = self.cli(&["wait", &run_id]).await;
+        assert_eq!(code, Some(0), "{done} {err}");
+        assert_eq!(done["data"]["state"], "succeeded", "{done}");
+        let report = &done["data"]["outcome"]["report"];
+        let published = PublishedReport {
+            ref_id: report["ref_id"].as_str().unwrap().to_string(),
+            sha256: report["sha256"].as_str().unwrap().to_string(),
+            run_id,
+        };
+        let (code, shown, err) = self.cli(&["show", &published.run_id]).await;
+        assert_eq!(code, Some(0), "{err}");
+        let execution = &shown["data"]["execution"];
+        assert_eq!(execution["profile_id"], self.profile, "{shown}");
+        assert!(
+            execution["resolved"]["adapter_version"]
+                .as_str()
+                .is_some_and(|v| v.contains(self.version)),
+            "{shown}"
+        );
+        assert_eq!(shown["data"]["outcome"], done["data"]["outcome"]);
+        self.assert_report(&published, &shown["data"]["outcome"])
+            .await;
+        published
+    }
+
+    /// Reopens a published report and checks its bytes against the recorded integrity digest.
+    pub async fn reopen(&self, published: &PublishedReport) {
+        let (code, shown, err) = self.cli(&["show", &published.run_id]).await;
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(shown["data"]["state"], "succeeded", "{shown}");
+        let outcome = &shown["data"]["outcome"];
+        assert_eq!(outcome["report"]["ref_id"], published.ref_id.as_str());
+        assert_eq!(outcome["report"]["sha256"], published.sha256.as_str());
+        self.assert_report(published, outcome).await;
+    }
+
+    async fn assert_report(&self, published: &PublishedReport, outcome: &serde_json::Value) {
+        use base64::Engine;
+        let (code, art, err) = self
+            .cli(&["artifact", &published.run_id, &published.ref_id])
+            .await;
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(art["data"]["sha256"], published.sha256.as_str());
+        let body = base64::engine::general_purpose::STANDARD
+            .decode(art["data"]["bytes"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(sha256_hex(&body), published.sha256, "report integrity");
+        let md = std::str::from_utf8(&body).expect("utf-8 report");
+        assert_policy_report(md, self.goal, outcome);
+    }
+}
+
+/// Asserts the canonical comparison report for the `policy-old` → `policy-new` fixture pair.
+/// Each source line must name a pinned ref the outcome records as evidence, and the citations
+/// must cite those refs at the changed lines.
+pub fn assert_policy_report(md: &str, goal: &str, outcome: &serde_json::Value) {
     assert!(
-        build.status.success(),
-        "build apollo-cli failed: {}",
-        String::from_utf8_lossy(&build.stderr)
+        md.starts_with(&format!(
+            "# Comparison Report\n\n## Goal\n\n{goal}\n\n## Sources\n\n"
+        )),
+        "{md}"
     );
-    build
-        .stdout
-        .split(|b| *b == b'\n')
-        .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
-        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "apollo")
-        .find_map(|m| m["executable"].as_str().map(std::path::PathBuf::from))
-        .unwrap_or(exe)
+    let evidence: HashSet<&str> = outcome["evidence"]
+        .as_array()
+        .expect("outcome evidence")
+        .iter()
+        .filter_map(|e| e["ref_id"].as_str())
+        .collect();
+    let source_ref = |n: usize, source: &str, bytes: &[u8]| -> String {
+        let prefix = format!("{n}. `{source}` (ref: `");
+        let line = md
+            .lines()
+            .find(|l| l.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("no source line for {source}: {md}"));
+        let (ref_id, tail) = line[prefix.len()..].split_once('`').expect("ref id");
+        assert_eq!(
+            tail,
+            format!(", sha256: `{}`)", sha256_hex(bytes)),
+            "{line}"
+        );
+        assert!(
+            evidence.contains(ref_id),
+            "{ref_id} is not outcome evidence: {outcome}"
+        );
+        ref_id.to_string()
+    };
+    let old = source_ref(1, OLD, OLD_MD);
+    let new = source_ref(2, NEW, NEW_MD);
+    let (body, citations) = md
+        .split_once("\n## Citations\n\n")
+        .expect("Citations section");
+    for line in [
+        "- [L3] Retention: 30 days",
+        "- [L4] Transport: TLS 1.2",
+        "+ [L3] Retention: 90 days",
+        "+ [L4] Transport: TLS 1.3",
+    ] {
+        assert!(body.lines().any(|l| l == line), "missing {line:?}: {md}");
+    }
+    let cited: Vec<&str> = citations.lines().filter(|l| !l.is_empty()).collect();
+    for line in [
+        format!("- [{old}:L1] # Policy v1"),
+        format!("- [{new}:L1] # Policy v2"),
+        format!("- [{old}:L3] Retention: 30 days"),
+        format!("- [{old}:L4] Transport: TLS 1.2"),
+        format!("- [{new}:L3] Retention: 90 days"),
+        format!("- [{new}:L4] Transport: TLS 1.3"),
+    ] {
+        assert!(cited.contains(&line.as_str()), "missing {line:?}: {md}");
+    }
+    for line in &cited {
+        let cited_ref = line
+            .strip_prefix("- [")
+            .and_then(|l| l.split_once(":L"))
+            .map(|(r, _)| r)
+            .unwrap_or_else(|| panic!("malformed citation {line:?}"));
+        assert!(cited_ref == old || cited_ref == new, "{line}");
+    }
 }
 
 pub async fn run_apollo_cli(

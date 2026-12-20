@@ -17,6 +17,9 @@ use std::time::Duration;
 use common::*;
 
 const DEFAULT_VERSION: &str = "2.1.348 (apollo-claude-fixture)";
+const FIXTURE_BUILD: &str = "apollo-claude-fixture";
+/// SHA-256 of `apollo-claude-fixture:v1:offline`; `fixture_identity=` overrides it.
+const FIXTURE_IDENTITY: &str = "7649d3ac6db90a57cad156274dd817e0295a6c18a14af130a016b728621ddb25";
 const ALLOWED_ENV: [&str; 15] = [
     "SystemRoot",
     "SystemDrive",
@@ -143,9 +146,14 @@ fn auth(conf: &Conf) -> ExitCode {
     let dir = config_dir()
         .map(|d| d.display().to_string())
         .unwrap_or_default();
+    let attestation = format!(
+        "\"fixture\":{},\"fixture_identity\":{}",
+        json_str(FIXTURE_BUILD),
+        json_str(conf.get("fixture_identity").unwrap_or(FIXTURE_IDENTITY))
+    );
     let status = |method: &str, dir: &str| {
         println!(
-            "{{\"loggedIn\":true,\"authMethod\":{},\"configDirectory\":{},\"orgId\":{},\"email\":{},\"subscriptionType\":\"pro\",\"loginExpiresAt\":\"2027-01-01T00:00:00Z\"}}",
+            "{{\"loggedIn\":true,\"authMethod\":{},\"configDirectory\":{},\"orgId\":{},\"email\":{},\"subscriptionType\":\"pro\",\"loginExpiresAt\":\"2027-01-01T00:00:00Z\",{attestation}}}",
             json_str(method),
             json_str(dir),
             json_str(org),
@@ -158,10 +166,13 @@ fn auth(conf: &Conf) -> ExitCode {
             ExitCode::SUCCESS
         }
         "signed_out" => {
-            println!("{{\"loggedIn\":false}}");
+            println!("{{\"loggedIn\":false,{attestation}}}");
             ExitCode::SUCCESS
         }
-        "exit1" => ExitCode::from(1),
+        "exit1" => {
+            println!("{{\"loggedIn\":false,{attestation}}}");
+            ExitCode::from(1)
+        }
         "other_method" => {
             status("api_key", &dir);
             ExitCode::SUCCESS
@@ -176,6 +187,7 @@ fn auth(conf: &Conf) -> ExitCode {
         }
         _ => {
             println!("logged in, probably");
+            println!("{{{attestation}}}");
             ExitCode::SUCCESS
         }
     }

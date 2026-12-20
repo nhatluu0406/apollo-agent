@@ -17,6 +17,9 @@ use std::time::Duration;
 use common::*;
 
 const DEFAULT_VERSION: &str = "1.6.1 (apollo-agy-fixture)";
+const FIXTURE_BUILD: &str = "apollo-agy-fixture";
+/// SHA-256 of `apollo-agy-fixture:v1:offline`; `fixture_identity=` overrides it.
+const FIXTURE_IDENTITY: &str = "1f4ee0aeb4788d1058b0b41f960d8b8424c230dc07770f24a81f899e0ffdfc12";
 const ALLOWED_ENV: [&str; 8] = [
     "SystemRoot",
     "SystemDrive",
@@ -83,6 +86,11 @@ fn main() -> ExitCode {
     match mode {
         "version" => {
             println!("{}", conf.get("version").unwrap_or(DEFAULT_VERSION));
+            println!(
+                "{{\"fixture\":{},\"fixture_identity\":{}}}",
+                json_str(FIXTURE_BUILD),
+                json_str(conf.get("fixture_identity").unwrap_or(FIXTURE_IDENTITY))
+            );
             ExitCode::SUCCESS
         }
         "login" if args.get(1).map(String::as_str) == Some("--status") => login(&conf),

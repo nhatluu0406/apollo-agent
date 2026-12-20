@@ -28,9 +28,9 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::cli_boundary::{
-    attribute_metadata, base_env, content_state, parse_version, registry_state, resolve_executable,
-    run_probe, same_path, BoundaryObservation, BuildKey, BuildTable, CliRuns, PostRun,
-    RegistryHive, RegistryValue, Unresolved,
+    attribute_metadata, base_env, content_state, fixture_attestation_valid, parse_version,
+    registry_state, resolve_executable, run_probe, same_path, BoundaryObservation, BuildKey,
+    BuildTable, CliRuns, PostRun, RegistryHive, RegistryValue, Unresolved,
 };
 use super::cli_supervision::{tree_kill_supported, Captured, Ended};
 use super::codex::{
@@ -51,6 +51,12 @@ pub const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 318);
 pub const BOUNDARY_REVISION: &str = "claude-x1.4b-r1";
 /// The only sign-in mode the boundary admits.
 pub const ACCOUNT_CLASS: &str = "claude.ai";
+/// Build name the synthetic fixture attests in its `auth status --json` object.
+pub const FIXTURE_BUILD: &str = "apollo-claude-fixture";
+/// SHA-256 of `apollo-claude-fixture:v1:offline`. A synthetic table entry applies only to an
+/// image that attests this identity; a matching digest alone is not enough.
+pub const FIXTURE_IDENTITY: &str =
+    "7649d3ac6db90a57cad156274dd817e0295a6c18a14af130a016b728621ddb25";
 /// Domain separator of the account fingerprint.
 pub const FINGERPRINT_DOMAIN: &str = "apollo:cli:claude:v1";
 /// Fixed child variables added to the minimal OS environment.
@@ -301,6 +307,7 @@ impl ClaudeCliAdapter {
         version: &str,
         image: &LockedImage,
         observation: &BoundaryObservation,
+        attested: impl FnOnce() -> bool,
     ) -> bool {
         let Some(entry) = self.table.lookup(&BuildKey {
             version,
@@ -310,7 +317,21 @@ impl ClaudeCliAdapter {
         }) else {
             return false;
         };
-        entry.binding_accepted() && entry.server_managed_excluded() && policy_absent(observation)
+        entry.binding_accepted()
+            && entry.server_managed_excluded()
+            && policy_absent(observation)
+            && (!entry.synthetic() || attested())
+    }
+
+    /// Re-runs `auth status --json` on the locked image and checks it still attests the
+    /// synthetic fixture identity.
+    fn attest(&self, image: &LockedImage) -> bool {
+        let Some(scratch) = ScratchDir::create_with("apollo-claude-probe") else {
+            return false;
+        };
+        let args = ["auth", "status", "--json"].map(OsStr::new);
+        run_probe(self.command(&image.launch_path, &args, scratch.path()))
+            .is_some_and(|c| attests(&c))
     }
 
     fn auth_status(&self, captured: &Captured) -> AuthStatus {
@@ -375,6 +396,12 @@ impl ClaudeCliAdapter {
 /// SHA-256 over the domain and the probed account fields. Raw values are never stored.
 pub fn account_fingerprint(auth_method: &str, org_id: &str, email: &str) -> String {
     sha256_hex(format!("{FINGERPRINT_DOMAIN}\n{auth_method}\n{org_id}\n{email}").as_bytes())
+}
+
+/// The attestation binds the image, not the sign-in: both `auth status` outcomes carry it.
+fn attests(captured: &Captured) -> bool {
+    matches!(captured.ended, Ended::Exited(Some(0 | 1)))
+        && fixture_attestation_valid(&captured.stdout, FIXTURE_BUILD, FIXTURE_IDENTITY)
 }
 
 fn policy_absent(observation: &BoundaryObservation) -> bool {
@@ -443,8 +470,10 @@ impl ExecutionAdapter for ClaudeCliAdapter {
             obs.executable_path_hash = Some(image.fingerprint.clone());
             return obs;
         };
-        let auth = run(&["auth", "status", "--json"])
-            .map(|c| self.auth_status(&c))
+        let auth_out = run(&["auth", "status", "--json"]);
+        let auth = auth_out
+            .as_ref()
+            .map(|c| self.auth_status(c))
             .unwrap_or(AuthStatus {
                 sign_in: SignInState::AuthUnknown,
                 supported_mode: true,
@@ -455,7 +484,9 @@ impl ExecutionAdapter for ClaudeCliAdapter {
         } else {
             CapabilityState::Ready
         };
-        let qualified = self.qualified(&version, &image, &boundary);
+        let qualified = self.qualified(&version, &image, &boundary, || {
+            auth_out.as_ref().is_some_and(attests)
+        });
         let reported = if qualified {
             ControlVerification::Verified
         } else {
@@ -513,7 +544,7 @@ impl ExecutionAdapter for ClaudeCliAdapter {
             _ => return Err("capability_unavailable"),
         }
         // Unchanged metadata and fresh readiness never stand in for a probe-to-spawn binding.
-        if !self.qualified(version, &image, &observation) {
+        if !self.qualified(version, &image, &observation, || self.attest(&image)) {
             return Err("control_unverified");
         }
         Ok(Box::new(ClaudeGate {
