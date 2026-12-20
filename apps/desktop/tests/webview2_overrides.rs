@@ -518,10 +518,10 @@ fn the_policy_agrees_with_webview2() {
     let exe = std::env::current_exe().unwrap();
     let exe = exe.file_name().unwrap().to_str().unwrap();
     let expected = bundle.join("data").join("webview");
-    let outside = dir.path().join("bÃªn ngoÃ i");
+    let outside = dir.path().join("bên ngoài");
 
     let tokio = tokio::runtime::Runtime::new().unwrap();
-    // The real L1â€“L5 sequence: the typed failure arrives before the runner, the root or any folder.
+    // The real L1–L5 sequence: the typed failure arrives before the runner, the root or any folder.
     let refused = |code: &str, source: &str| {
         let launched = tokio.block_on(launch(LaunchOptions {
             launcher_exe: Some(bundle.join("apollo-desktop.exe")),
