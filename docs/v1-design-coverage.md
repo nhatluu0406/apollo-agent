@@ -1,6 +1,6 @@
 # Apollo v1 design coverage
 
-The [delivery plan](../PLAN.md) tracks implementation and release gates. This map traces the full [Claude handoff](../artifacts/apollo-v0/README.md), including its [screen map](../artifacts/apollo-v0/docs/apollo-v0/SCREENS.md), [nine frontend journeys](../artifacts/apollo-v0/design/apollo-v0/README.md#journeys-about-5-minutes), [scenarios](../artifacts/apollo-v0/docs/apollo-v0/SCENARIOS.md), [component map](../artifacts/apollo-v0/skills/apollo-frontend/references/components.md) and [implementation skills](../artifacts/apollo-v0/skills/README.md). The [architecture review](v0-architecture-review.md) and [UX review](v0-design-review.md) retain the detailed findings. The [v1 contracts](../contracts/v1/) govern implemented behavior.
+The [delivery plan](../PLAN.md) tracks implementation and release gates. This map traces the full [Claude handoff](../artifacts/apollo-v0.0.0/README.md), including its [screen map](../artifacts/apollo-v0.0.0/docs/apollo-v0/SCREENS.md), [nine frontend journeys](../artifacts/apollo-v0.0.0/design/README.md#journeys-about-5-minutes), [scenarios](../artifacts/apollo-v0.0.0/docs/apollo-v0/SCENARIOS.md), [component map](../artifacts/apollo-v0.0.0/skills/apollo-frontend/references/components.md) and [implementation skills](../artifacts/apollo-v0.0.0/skills/README.md). The [architecture review](v0-architecture-review.md) and [UX review](v0-design-review.md) retain the detailed findings. The [v1 contracts](../contracts/v1/) govern implemented behavior.
 
 ## Release scope and sequence
 
@@ -64,9 +64,26 @@ Routes are names from the HTML reference. The [desktop screen contract](desktop-
 - At D1.3, walk each in-scope journey in the Claude reference and the actual Desktop. Record user steps, approval prompts, exact reopen targets and recovery behavior. Require zero approvals after setup for the two-note path and one necessary decision for the one-note path. Explain any extra step by the authority or outcome it changes. Verify that focus, visual hierarchy and the next action remain clear in both themes. Any remaining regression in an in-scope journey needs a fix or explicit scope approval before Desktop acceptance.
 - The delivered verifiers passed 477/477 in Node and 648/648 in a fresh headless Edge profile on this review. The browser matrix covers eight English width/theme combinations and Vietnamese Light at 1024 px. Its IME assertion uses a synthetic key event. The existing UX review documents why exact-run links, schedule effects, Wiki restore and resume need independent tests against the service and native WebView2.
 
+## D2.1 workspace design baseline
+
+[PLAN D2.1](../PLAN.md#d2-workspace-and-document-experience-design) accepts [v0.0.1](../artifacts/apollo-v0.0.1/README.md) as the active design baseline. The [original v0.0.0 handoff](../artifacts/apollo-v0.0.0/README.md) remains available as an archive. The revision carries forward the nine original journeys and adds the surfaces below. The design README maps them to their delivery gates and records the verification evidence.
+
+| Revised surface | Gate |
+| --- | --- |
+| First-use workspace selection, missing-workspace recovery, Settings relocation and backup | FD1.1, R1.0a |
+| Files > Wiki and Digest, project reports and documents, report origin | K1.1, K1.2, F1.3 |
+| Exact-revision tabs beside Chat, citation highlight and return to Chat | F1.3 |
+| URL opening in the system browser versus approved ingestion | K1.1 (OD-4), K1.2 |
+| Separate Files and Knowledge graphs | K1.4, W1.4 |
+| Knowledge scope and readers, private Agent Memory, cited promotion | W1.1, W1.3, AM1.1–AM1.3 |
+| Inspectable audit, staged refresh and optimistic conflict recovery | FD1.1, FD1.2, W1.3 |
+| Files Overview landing and Explorer (folder tree, breadcrumbs, sortable windowed list, scoped search, preview) over 1,000+ files | F1.3, FD1.1 |
+| Managed-folder create, rename, move, Trash and restore with stable document IDs and revision links; read-only project sources | F1.2, FD1.1 |
+| Workspace tab strip beside Chat with empty state, `+` picker, exact-revision citations and narrow-window return | F1.3 |
+
 ## Remaining product decisions
 
-R0.1 accepted the following Core and navigation baseline after the pre-Desktop Windows gate at `157cc44`. The entries below govern the R1 preview. R7 qualifies v1.0.0 stable against the full accepted product scope and the evidence from the intervening milestones.
+R0.1 accepted the following Core and navigation baseline after the pre-Desktop Windows gate at `157cc44`. The entries below govern the R1 preview. The stable release gate follows R11 and qualifies v1.0.0 against the full accepted product scope.
 
 | Area | R1 preview scope and gate |
 | --- | --- |

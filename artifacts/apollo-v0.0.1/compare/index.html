@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apollo design comparison · v0.0.0 and v0.0.1</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font: 13px/1.4 "Segoe UI", system-ui, sans-serif; background: #E9EBEF; color: #15171C; }
+  body.dark { background: #0E1014; color: #E6E8EC; }
+  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid #C9CDD4; }
+  body.dark header { border-color: #2A2E36; }
+  header h1 { font-size: 14px; margin: 0 8px 0 0; }
+  label { display: inline-flex; gap: 6px; align-items: center; }
+  select { font: inherit; padding: 3px 6px; }
+  .stage { display: flex; gap: 16px; padding: 12px 14px; align-items: flex-start; overflow-x: auto; }
+  figure { margin: 0; flex: none; }
+  figcaption { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; padding: 0 2px 6px; }
+  figcaption span { font-weight: 400; opacity: .7; }
+  iframe { border: 1px solid #B9BEC7; border-radius: 6px; background: #fff; display: block; }
+  body.dark iframe { border-color: #333842; background: #111; }
+  .note { padding: 0 14px 14px; max-width: 1200px; opacity: .8; }
+  body.capture header, body.capture .note { display: none; }
+  body.capture .stage { padding: 10px; gap: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Apollo design comparison</h1>
+  <label>Journey <select id="scene"></select></label>
+  <label>Width <select id="w"><option>720</option><option selected>1024</option><option>1180</option><option>1280</option></select></label>
+  <label>Theme <select id="theme"><option>light</option><option>dark</option></select></label>
+  <label>Language <select id="lang"><option value="en">EN</option><option value="vi">VI</option></select></label>
+</header>
+<div class="stage">
+  <figure><figcaption>v0.0.0 · original handoff <span id="ra"></span></figcaption><iframe id="fa" title="Apollo v0.0.0"></iframe></figure>
+  <figure><figcaption>v0.0.1 · revision <span id="rb"></span></figcaption><iframe id="fb" title="Apollo v0.0.1"></iframe></figure>
+</div>
+<p class="note">Open over http://127.0.0.1 (for example <code>node compare/capture.mjs --serve</code>) so the page can prepare both designs. Each frame starts from fresh fixture data. Scenes marked “new” have no v0.0.0 counterpart; the left frame shows the closest original screen.</p>
+<script src="scenes.js"></script>
+<script>
+"use strict";
+const qp = new URLSearchParams(location.search);
+const A0 = "../../apollo-v0.0.0/design/index.html", A1 = "../design/index.html";
+const $ = (id) => document.getElementById(id);
+SCENES.forEach((s) => $("scene").insertAdjacentHTML("beforeend", `<option value="${s.id}">${s.title}${s.a ? "" : " (new)"}</option>`));
+["scene", "w", "theme", "lang"].forEach((k) => { if (qp.get(k)) $(k).value = qp.get(k); $(k).addEventListener("change", load); });
+if (qp.get("capture")) document.body.classList.add("capture");
+const H = Number(qp.get("h") || 760);
+function frameLoad(f, src) { return new Promise((ok) => { f.onload = () => ok(f.contentWindow); f.src = src; }); }
+async function until(fn, ms = 4000) { const t = Date.now(); while (Date.now() - t < ms) { try { const v = fn(); if (v) return v; } catch (e) {} await new Promise((r) => setTimeout(r, 25)); } return null; }
+async function prep(win, steps) { if (!steps) return; await until(() => win.__a0 && win.document.querySelector(".view [data-title]")); for (const st of steps) { await st(win, win.__a0); await new Promise((r) => setTimeout(r, 60)); } }
+async function load() {
+  const s = SCENES.find((x) => x.id === $("scene").value) || SCENES[0]; const w = Number($("w").value), theme = $("theme").value, lang = $("lang").value;
+  document.body.classList.toggle("dark", theme === "dark"); window.__ready = false;
+  const q = `?clock=manual&fresh=1&theme=${theme}&lang=${lang}`;
+  const sa = s.a || s.near, sb = s.b;
+  $("ra").textContent = sa.route + (s.a ? "" : " · closest original"); $("rb").textContent = sb.route;
+  for (const [f, side, base] of [[$("fa"), sa, A0], [$("fb"), sb, A1]]) { f.width = w; f.height = H; const win = await frameLoad(f, base + q + (side.start || side.route.split(" ")[0])); await prep(win, side.prep); }
+  await new Promise((r) => setTimeout(r, 250)); window.__ready = true;
+}
+load();
+</script>
+</body>
+</html>

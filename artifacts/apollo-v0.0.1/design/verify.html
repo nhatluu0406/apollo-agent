@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apollo v0.0.1 — in-browser verifier</title>
+<style>
+  body { font: 13px/1.45 "Segoe UI", system-ui, sans-serif; margin: 0; padding: 16px; background: #F7F7F8; color: #15171C; }
+  h1 { font-size: 18px; margin: 0 0 4px; } .sum { font-size: 15px; font-weight: 600; margin: 8px 0; }
+  .ok { color: #1F7A4D; } .bad { color: #B42318; }
+  table { border-collapse: collapse; width: 100%; background: #fff; } td, th { border-bottom: 1px solid #E4E6EA; padding: 4px 8px; text-align: left; vertical-align: top; }
+  #stage { position: fixed; left: -6000px; top: 0; } #stage iframe { border: 0; }
+</style>
+</head>
+<body>
+<h1>Apollo v0.0.1 · in-browser verifier</h1>
+<p>Runs <code>index.html</code> in a same-origin iframe at 720, 1024, 1180 and 1280 CSS px in Light and Dark (plus Vietnamese on one cell). It drives the journeys through the real DOM. Open over <code>http://localhost</code> (<code>python -m http.server</code>); Chrome and Edge isolate <code>file://</code> iframes.</p>
+<p class="sum" id="sum">Running…</p>
+<table><thead><tr><th>Cell</th><th>Passed</th><th>Failed</th><th>Failures</th></tr></thead><tbody id="rows"></tbody></table>
+<details><summary>JSON</summary><pre id="json"></pre></details>
+<div id="stage"></div>
+<script>
+"use strict";
+const qp = new URLSearchParams(location.search);
+const WIDTHS = (qp.get("widths") || "720,1024,1180,1280").split(",").map(Number), THEMES = (qp.get("themes") || "light,dark").split(",");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const report = { started: new Date().toISOString(), cells: [] }; window.__verify = report;
+async function cell(width, theme, lang) {
+  const res = { width, theme, lang, checks: [], failures: [] };
+  const stage = document.getElementById("stage"); stage.innerHTML = ""; const f = document.createElement("iframe"); f.width = width; f.height = 900; stage.appendChild(f);
+  let W, D; await new Promise((ok) => { f.onload = () => { W = f.contentWindow; D = W.document; ok(); }; f.src = `index.html?clock=manual&fresh=1&theme=${theme}&lang=${lang}#/home`; });
+  const until = async (fn, label, ms = 3000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (fn()) return; } catch (e) {} await sleep(15); } throw new Error("timeout: " + label); };
+  const check = (n, c, d) => { res.checks.push({ n, ok: !!c, d: d || "" }); if (!c) res.failures.push(n + (d ? " — " + d : "")); };
+  const k = (key) => D.querySelector(`[data-k="${key}"]`); const $ = (s) => D.querySelector(s);
+  const at = (h) => until(() => D.body.dataset.route === h, "route " + h);
+  const nav = async (h) => { W.location.hash = h; await at(h); await sleep(10); };
+  const click = async (key) => { const el = typeof key === "string" ? k(key) : key; if (!el || !el.getClientRects().length) throw new Error("missing control " + key); el.focus(); el.click(); await sleep(25); };
+  const fits = () => { if (D.documentElement.scrollWidth > W.innerWidth) return "document"; const bad = [...D.querySelectorAll(".page-scroll,.detail,.timeline,.view,.composer,.blk,.card,.banner,.topbar,.wpanel,.listpane,.convo-h")].filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== "auto"); return bad.map((e) => e.className.split(" ")[0] + " " + e.scrollWidth + ">" + e.clientWidth).slice(0, 3).join(", "); };
+  const step = async (n, fn) => { try { await fn(); } catch (e) { check(n, false, e.message); } };
+  await until(() => W.__a0 && D.querySelector(".view [data-title]"), "boot"); const X = () => W.__a0;
+  check("theme", D.documentElement.dataset.theme === theme);
+  await until(() => [...D.fonts].some((x) => x.family.includes("Be Vietnam Pro") && x.status === "loaded"), "font", 4000).catch(() => {});
+  check("local font loaded", [...D.fonts].some((x) => x.family.includes("Be Vietnam Pro") && x.status === "loaded"));
+  const routes = ["#/home", "#/chat", "#/inbox", "#/agents", "#/agents/coder", "#/agents/coder/skills", "#/agents/manager/memory", "#/agents/writer/budget", "#/skills", "#/skills/excel-cleanup", "#/mcp", "#/mcp/github", "#/usage", "#/files", "#/files/lame/brief%2Fmenu-mua-dong.docx", "#/files/lame/finance%2Fdoanh-thu-2026.xlsx", "#/files/lame/brief%2Fke-hoach-ra-mat.pptx", "#/files/lame/brief%2Fbrand-guide.md", "#/knowledge", "#/knowledge/lame/brand", "#/knowledge/lame?tab=audit", "#/labs", "#/labs/lab_site", "#/schedules", "#/schedules?view=month", "#/schedules?view=agenda", "#/schedules/sch_audit", "#/knowledge/lame?tab=graph", "#/activity", "#/settings/general", "#/settings/channels", "#/welcome", "#/states"];
+  for (const h of routes) await step("route " + h, async () => { await nav(h); const n = D.querySelectorAll(".view [data-title]").length; const fit = fits();
+    check("route " + h, n === 1 && !/Something went wrong|Đã xảy ra lỗi/.test(D.body.innerText) && !fit, fit || n + " titles");
+    const unnamed = [...D.querySelectorAll("button, a[href], input, select, textarea")].filter((el) => el.getClientRects().length && !(el.getAttribute("aria-label") || el.innerText.trim() || el.title || (el.id && D.querySelector(`label[for="${el.id}"]`)) || el.closest("label")));
+    if (unnamed.length) check("names " + h, false, unnamed.slice(0, 2).map((x) => x.outerHTML.slice(0, 90)).join(" | ")); });
+  /* J1: Manager delegation, zero decisions */
+  await step("J1", async () => { await nav("#/home"); await click("sg-home-landing"); check("J1 suggestion fills composer", k("in-home").value.length > 20); await click("send-home"); await at("#/chat/task_3001");
+    check("J1 opens task", true); X().A.sim.flush(); await sleep(30); X().render();
+    check("J1 verified result", !!$(".blk.result") && /3\/3/.test($(".blk.result").innerText));
+    check("J1 reassignment receipt", /not signed in/.test(D.body.innerText));
+    check("J1 no decision block", !$(".blk.decision"));
+    check("J1 chat fits", !fits(), fits());
+    await click(D.querySelector('[data-act="open-art"][data-i="1"]')); await sleep(20);
+    check("J1 artifact opens in panel", !!D.querySelector(".wpanel .browser, .wpanel .site") || !!D.querySelector(".wpanel"));
+    await nav("#/tasks/task_3001"); check("J1 plan graph with 4 nodes", D.querySelectorAll(".dag .node").length === 4); });
+  /* J2: direct + T3 decision answered in Inbox */
+  await step("J2", async () => { await nav("#/home"); await click("sg-home-fix"); await click("send-home"); await at("#/chat/task_3002"); X().A.sim.flush(); await sleep(20); X().render();
+    check("J2 decision in chat", !!D.querySelector('[data-k="ans-dec_3002-push-Chat"]'));
+    await click("dec-inbox-dec_3002"); await at("#/inbox/dec_3002"); await click("ans-dec_3002-push-Inbox");
+    check("J2 focus moves to decision heading", D.activeElement && D.activeElement.dataset.k === "dh-dec_3002-Inbox");
+    X().A.sim.flush(); await nav("#/chat/task_3002"); check("J2 resolved shows in chat", /answered in/i.test(D.body.innerText) || /đã trả lời/.test(D.body.innerText)); check("J2 succeeded", X().A.task("task_3002").status === "succeeded"); });
+  /* J3: quota reroute */
+  await step("J3", async () => { await nav("#/home"); await click("sg-home-quota"); await click("send-home"); await at("#/chat/task_3003"); X().A.sim.flush(); await sleep(20); X().render();
+    check("J3 rerouted to Researcher", X().A.task("task_3003").plan[0].agent === "research" && /Codex quota exhausted/.test(D.body.innerText));
+    await nav("#/usage"); check("J3 usage shows Codex 100%", /100%/.test(D.body.innerText)); });
+  /* Composer: ! popover, attach, voice */
+  await step("composer", async () => { await nav("#/chat"); const ta = k("in-new"); ta.focus(); ta.value = "!co"; ta.setSelectionRange(3, 3); ta.dispatchEvent(new W.Event("input", { bubbles: true })); await sleep(20);
+    check("! opens agent list", !!D.querySelector(".pop [role=option]"));
+    k("in-new").dispatchEvent(new W.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await sleep(20);
+    check("Enter picks agent", /^!Coder /.test(k("in-new").value));
+    await click("mic-new"); check("voice recording state", !!D.querySelector(".rec")); await click("rec-stop"); check("transcript inserted", k("in-new").value.length > 20);
+    k("in-new").dispatchEvent(new W.KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true })); await sleep(10); check("IME Enter does not send", D.body.dataset.route === "#/chat"); });
+  /* Editing with Notify Manager */
+  await step("edit", async () => { await nav("#/files/lame/brief%2Fbrand-guide.md"); await click("ed-start"); const ta = k("ed-area"); ta.value += "\n\nThêm dòng."; ta.dispatchEvent(new W.Event("input", { bubbles: true })); await click("ed-save");
+    check("file saved as r5 and Manager notified", /r5/.test(D.body.innerText) && X().A.S.notes[0].text.includes("Manager")); });
+  /* Catch-up, calendar and graph */
+  await step("time", async () => { X().actions.reset({}); await nav("#/home");
+    check("away panel on Home", !!$(".away") && /While you were away|Trong lúc bạn vắng mặt/.test($(".away").innerText));
+    await click("aw-aw4-run"); check("overdue run from catch-up", X().A.S.events.find((e) => e.id === "ev_report").status === "done");
+    await nav("#/schedules?view=week"); check("week calendar with events", D.querySelectorAll(".cal-ev").length >= 10 && !!$(".cal-now"));
+    await click("ev-ev_price"); check("event drawer focused", D.activeElement && D.activeElement.dataset.k === "ev-close");
+    D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(20); check("Esc returns focus to event", D.activeElement && D.activeElement.dataset.k === "ev-ev_price");
+    const n0 = X().A.S.events.length; await click("new-event"); await click("ne-create"); check("dated task added", X().A.S.events.length === n0 + 1);
+    await nav("#/knowledge/lame?tab=graph"); check("graph canvas drawn", !!D.getElementById("kg") && D.getElementById("kg").width > 0);
+    await click("kga-menu"); check("area filter toggles", X().ui && true && D.querySelector('[data-k="kga-menu"]').getAttribute("aria-pressed") === "false");
+    await click("kg-list"); check("graph list alternative", D.querySelectorAll(".kg-listview tr").length > 20); await click("kg-reset");
+  });
+  /* v0.0.1 D1: find a project report from anywhere (2 activations) */
+  await step("D1 report", async () => { X().actions.reset({}); await nav("#/home"); let n = 0; await click("nav-files"); n++; await at("#/files");
+    const first = D.querySelector('[data-k^="fh-r-"]'); check("D1 reports listed first on Files", !!first && D.querySelector("#fh-rep") && D.querySelector(".page > section").getAttribute("aria-labelledby") === "fh-rep");
+    await click(first); n++; await until(() => /^#\/files\/[a-z]+\/reports/.test(D.body.dataset.route), "report route");
+    check("D1 report opens with origin task and revision", !!D.querySelector('[data-k="fv-origin"]') && / r\d+ /.test(D.querySelector(".viewer-h .stack .xs").innerText + " ")); check("D1 two activations", n === 2); check("D1 fits", !fits(), fits()); });
+  /* v0.0.1 D2: check a citation beside Chat and return */
+  await step("D2 cite", async () => { X().applyState("d-cite", "#/chat/task_3001"); await at("#/chat/task_3001"); await sleep(30);
+    await click(D.querySelector('[data-act="open-cite"][data-n="0"]')); await sleep(40);
+    check("D2 source opens beside Chat at its pinned revision", !!D.querySelector(".wpanel .cite-hl") && /r2/.test(D.querySelector(".wpanel .doc-h").innerText));
+    check("D2 Chat stays on the task", /^#\/chat\/task_3001/.test(W.location.hash) && !!D.querySelector(".blk.result"));
+    check("D2 tab is deep-linkable", /tab=/.test(W.location.hash));
+    check("D2 focus moves into the tab", D.activeElement && D.activeElement.dataset.k === "ptab-d0");
+    D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(30);
+    check("D2 Esc returns focus to the citation", D.activeElement && D.activeElement.dataset.k === "cite-res-1");
+    if (width < 1280) { check("D2 narrow: panel closes and Chat is back", !D.querySelector(".wpanel")); await click(D.querySelector('[data-act="open-cite"][data-n="1"]')); await sleep(30); check("D2 narrow: Back to Chat visible", !!D.querySelector('[data-k="panel-back"]').getClientRects().length); await click("panel-back"); check("D2 Back to Chat restores focus", !D.querySelector(".wpanel") && D.activeElement && D.activeElement.dataset.k === "cite-res-2"); }
+    else check("D2 wide: panel stays docked", !!D.querySelector(".wpanel"));
+    X().ui.tabOpener = null; await click(D.querySelector('[data-act="open-cite"][data-n="1"]')); await sleep(30); check("D2 older revision is labelled", /r4/.test(D.querySelector(".wpanel .doc-h").innerText));
+    await click(D.querySelector('.wpanel [data-k^="doc-files-"]')); await until(() => /^#\/files\/lame\/brief/.test(D.body.dataset.route), "files route");
+    check("D2 Open in Files keeps revision and highlight", /rev=4/.test(D.body.dataset.route) && !!D.querySelector(".cite-hl"));
+    await click("fv-tochat"); await until(() => /^#\/chat\/task_3001/.test(D.body.dataset.route), "back route"); await sleep(30);
+    check("D2 Back to Chat reopens the same tab", !!D.querySelector(".wpanel .cite-hl") || /tab=/.test(W.location.hash)); });
+  /* v0.0.1 D3: Personal Wiki and Knowledge are distinguishable */
+  await step("D3 scope", async () => { await nav("#/files/wiki/wikipedia%2Fca-phe-u-lanh.md"); check("D3 Wiki article shows Personal scope", !!D.querySelector(".viewer-h .scope.personal") && /files\/wiki\//.test(D.querySelector(".viewer-h").innerText));
+    check("D3 Wiki uses its own icon", !!D.querySelector('.files-pane use[href="#i-note"]'));
+    await nav("#/knowledge/lame/menu"); check("D3 Knowledge shows Shared scope and readers", !!D.querySelector(".page-head .scope.shared") && !!D.querySelector(".kread") && D.querySelectorAll(".kscope .avatar").length >= 2);
+    await nav("#/files?tab=graph"); check("D3 Files graph is titled and scoped", /Files graph|Đồ thị Tệp/.test(D.querySelector("[data-title]").innerText) && !!D.querySelector(".kg-scope .scope.personal"));
+    await nav("#/knowledge/lame?tab=graph"); check("D3 Knowledge graph is scoped", !!D.querySelector(".kg-scope .scope.shared"));
+    await nav("#/agents/manager/memory"); check("D3 Agent Memory is private", !!D.querySelector(".mem .scope.private")); });
+  /* v0.0.1 conflict recovery */
+  await step("conflict", async () => { X().applyState("d-conflict-k", "#/knowledge/lame/menu"); await at("#/knowledge/lame/menu"); await sleep(20); await click("ed-save");
+    check("conflict shown, focus on its heading", !!D.querySelector(".blk.conflict") && D.activeElement && D.activeElement.dataset.k === "cf-h");
+    check("conflict: no option preselected", [...D.querySelectorAll(".cf-opt .btn")].every((b) => !b.classList.contains("primary")));
+    await click("cf-both"); check("conflict resolved as a new revision", /r6/.test(D.body.innerText) && !D.querySelector(".blk.conflict")); });
+  /* v0.0.1 URL opening versus approved ingestion */
+  await step("ingest", async () => { await nav("#/files/wiki"); await click("wc-add"); check("ingest dialog focused", D.activeElement && D.activeElement.id === "ig-url");
+    await click("ig-ex-web"); check("unsupported page cannot be saved", k("ig-save").disabled && !!k("ig-open"));
+    await click("ig-ex-arxiv"); check("approved source shows pin and requests", /arxiv\.org/.test(D.querySelector(".dialog").innerText) && !k("ig-save").disabled);
+    await click("ig-save"); await until(() => /^#\/files\/wiki\/arxiv/.test(D.body.dataset.route), "ingested route"); check("saved as a Wiki document with a pin", /r1/.test(D.querySelector(".viewer-h").innerText) && !!D.querySelector(".meta")); });
+  /* v0.0.1 workspace first use and recovery */
+  await step("workspace", async () => { X().applyState("w-denied", "#/welcome?ws=denied"); await at("#/welcome?ws=denied"); check("denied folder blocks Use", k("ws-use").disabled && !!D.querySelector('.notice.err[role="alert"]'));
+    X().applyState("w-setup", "#/welcome"); await at("#/welcome"); await click("ws-use"); check("default workspace accepted", /data\\workspace/.test(D.querySelector(".notice.ok").innerText));
+    X().applyState("w-missing", "#/welcome/recover"); await at("#/welcome/recover"); check("recovery lists four actions", D.querySelectorAll('[data-act="ws-recover"]').length === 4);
+    await click("rc-locate"); check("located workspace connects, focus on Open", /F:\\Apollo/.test(D.body.innerText) && D.activeElement && D.activeElement.dataset.k === "rc-open"); });
+  /* v0.0.1 promote private memory with a citation */
+  await step("promote", async () => { await nav("#/agents/manager/memory"); await click("mp-m1"); check("promote dialog focused on topic", D.activeElement && D.activeElement.id === "pm-topic");
+    check("promote needs topic and citation", k("pm-save").getAttribute("aria-disabled") === "true");
+    const sel = k("pm-topic"); sel.value = "brand"; sel.dispatchEvent(new W.Event("change", { bubbles: true })); await sleep(20); const c = k("pm-cite"); c.value = "0"; c.dispatchEvent(new W.Event("change", { bubbles: true })); await sleep(20);
+    await click("pm-save"); check("promoted as a new Knowledge revision", X().A.S.promoted.length === 1 && D.activeElement && D.activeElement.dataset.k === "mp-m1"); });
+  /* v0.0.1 E1: Explorer over 1,000+ files renders only a window of the active folder */
+  await step("E1 explorer", async () => { X().actions.reset({}); await nav("#/files/wiki?dir=clippings"); await sleep(60);
+    let l = D.querySelector(".xl"); const opts = () => D.querySelectorAll('.xl [role="option"]').length;
+    check("E1 workspace holds 1,000+ synthetic files", Number(l.dataset.workspaceTotal) >= 1000, l.dataset.workspaceTotal);
+    check("E1 active folder has 600+ entries", Number(l.dataset.total) >= 600, l.dataset.total);
+    check("E1 only a window of rows is in the DOM", opts() <= 60 && D.querySelectorAll("[role=option]").length <= 60, String(opts()));
+    check("E1 tree lists folders, not documents", !D.querySelector(".xtree .fi") && D.querySelectorAll(".files-pane .xtree a").length < 40);
+    check("E1 breadcrumbs name the folder", /clippings/.test(D.querySelector(".crumbs [aria-current]").innerText));
+    l.scrollTop = l.scrollHeight; l.dispatchEvent(new W.Event("scroll")); await sleep(90);
+    const last = [...D.querySelectorAll('.xl [role="option"]')].sort((a, b) => b.getAttribute("aria-posinset") - a.getAttribute("aria-posinset"))[0];
+    check("E1 scrolling to the end renders the end window only", last && last.getAttribute("aria-posinset") === l.dataset.total && opts() <= 60, last && last.getAttribute("aria-posinset"));
+    l.scrollTop = 0; l.dispatchEvent(new W.Event("scroll")); await sleep(60);
+    D.querySelector('.xl [role="option"]').focus(); D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "End", bubbles: true })); await sleep(80);
+    l = D.querySelector(".xl"); check("E1 End selects and focuses the last entry", D.activeElement && D.activeElement.getAttribute("aria-posinset") === l.dataset.total && D.activeElement.getAttribute("aria-selected") === "true", D.activeElement && D.activeElement.dataset.k);
+    D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); await sleep(60);
+    check("E1 ArrowUp moves the selection", D.activeElement && D.activeElement.getAttribute("aria-posinset") === String(Number(l.dataset.total) - 1) && /sel=/.test(W.location.hash));
+    if (width >= 1180) check("E1 preview shows the document ID and revision", /doc_/.test(D.querySelector(".xp-prev").innerText) && / r\d/.test(" " + D.querySelector(".xp-prev").innerText));
+    else { D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: " ", bubbles: true })); await sleep(60); check("E1 narrow: Space opens the preview sheet with focus", !!D.querySelector(".xp-prev.sheet") && D.activeElement && D.activeElement.dataset.k === "xpv-h");
+      D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(60); check("E1 narrow: Esc closes the sheet and returns to the row", !D.querySelector(".xp-prev.sheet") && D.activeElement && D.activeElement.getAttribute("role") === "option"); }
+    await click("xs-date"); check("E1 sort by modified", /sort=date/.test(W.location.hash) && /Modified|Sửa đổi/.test(k("xs-date").getAttribute("aria-label")));
+    await click("xs-date"); check("E1 sort direction toggles", /desc=1/.test(W.location.hash));
+    D.activeElement.blur && D.activeElement.blur(); D.querySelector('.xl [role="option"]').focus(); D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await until(() => /^#\/files\/wiki\/clippings/.test(D.body.dataset.route), "open file");
+    check("E1 Enter opens the document; Back returns to its folder", /clippings/.test(k("fv-back").getAttribute("href"))); });
+  /* v0.0.1 E2: a deep folder and scoped search stay small */
+  await step("E2 deep search", async () => { await nav("#/files/digest?dir=archive%2F2025%2F11"); await sleep(40);
+    check("E2 deep folder lists its 30 files only", D.querySelector(".xl").dataset.total === "30" && D.querySelectorAll("[role=option]").length <= 30);
+    check("E2 breadcrumbs show the full path", D.querySelectorAll(".crumbs li").length === 5);
+    if (width >= 1024) check("E2 tree expands to the current folder", /11/.test(D.querySelector(".files-pane .xtree .tn.on").innerText) && D.querySelectorAll(".files-pane .xtree .tt[aria-expanded=true]").length >= 3);
+    else { await click("xp-folders"); check("E2 narrow: folders drawer opens on the current folder", !!D.querySelector(".xdrawer") && D.activeElement && D.activeElement.dataset.k === "d-tn-digest|archive/2025/11");
+      D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(40); check("E2 narrow: Esc closes the drawer, focus back", !D.querySelector(".xdrawer") && D.activeElement && D.activeElement.dataset.k === "xp-folders"); }
+    const q = k("xq"); q.focus(); q.value = "11-0"; q.dispatchEvent(new W.Event("input", { bubbles: true })); await sleep(60);
+    check("E2 search is scoped to the folder", D.querySelector(".xl").dataset.total === "9" && /9/.test(k("xp-status") ? "" : D.querySelector("#xp-status").innerText) && D.activeElement && D.activeElement.dataset.k === "xq");
+    const sc = k("xscope"); sc.value = "all"; sc.dispatchEvent(new W.Event("change", { bubbles: true })); await sleep(60);
+    check("E2 widening to all Files finds more, still windowed", Number(D.querySelector(".xl").dataset.total) > 9 && D.querySelectorAll("[role=option]").length <= 60);
+    await nav("#/files/wiki?dir=clippings&q=cold"); await sleep(40); check("E2 search in a 640-file folder renders a window", Number(D.querySelector(".xl").dataset.total) > 10 && D.querySelectorAll("[role=option]").length <= 60);
+    await nav("#/files/wiki?dir=clippings&q=zzzz"); check("E2 no-match state offers a wider search", !!k("xq-all")); });
+  /* v0.0.1 E3: new folder, rename, move, trash and restore keep IDs and links */
+  await step("E3 operations", async () => { X().actions.reset({}); const A0 = X().A; const id = A0.file("wiki", "wikipedia/ca-phe-u-lanh.md").id;
+    await nav("#/files/wiki"); await click("x-new"); check("E3 new folder dialog focused", D.activeElement && D.activeElement.id === "xn-name");
+    D.activeElement.value = "notes"; await click("xn-save"); check("E3 name conflict explained with a suggestion", !!D.querySelector('#layer [role="alert"]') && !!k("xn-suggest") && D.activeElement.id === "xn-name");
+    k("xn-name").value = "drafts"; await click("xn-save"); await sleep(40); check("E3 folder created and focused", /sel=d%3Adrafts|sel=d:drafts/.test(W.location.hash) && D.activeElement && D.activeElement.dataset.k === "xr-d:drafts");
+    await nav("#/files/wiki?dir=wikipedia&sel=f%3A" + id); await click("x-rename"); const inp = k("xn-name"); check("E3 rename selects the name without the extension", inp.selectionStart === 0 && inp.selectionEnd === "ca-phe-u-lanh".length);
+    inp.value = "cold-brew.md"; await click("xn-save"); await sleep(30); check("E3 renamed with the same document ID", A0.fs.byId(id).path === "wikipedia/cold-brew.md" && /doc_/.test(D.querySelector(".xp-msg").innerText));
+    await nav("#/files/wiki/wikipedia%2Fca-phe-u-lanh.md?rev=3"); check("E3 old revision link still opens the document", !!k("fv-moved") && /cold-brew\.md/.test(D.querySelector(".viewer-h").innerText) && / r3 /.test(D.querySelector(".viewer-h .stack .xs").innerText + " "));
+    check("E3 backlinks resolve by document ID", !!D.querySelector('[data-k^="bl-"]'));
+    await nav("#/files/wiki?dir=wikipedia&sel=f%3A" + id); await click("x-move"); check("E3 move dialog focuses a destination", D.activeElement && D.activeElement.classList.contains("xm-o"));
+    const srcOpt = [...D.querySelectorAll("#layer .xm-o")].find((b) => b.querySelector('use[href="#i-external"]')); check("E3 source folders are not offered as writable", srcOpt && srcOpt.getAttribute("aria-disabled") === "true");
+    await click([...D.querySelectorAll("#layer .xm-o")].find((b) => /^drafts/.test(b.innerText.trim()))); await click("xm-go"); await sleep(40);
+    check("E3 moved: same ID, new folder, focus on the file", A0.fs.byId(id).path === "drafts/cold-brew.md" && /dir=drafts/.test(W.location.hash) && D.activeElement && D.activeElement.dataset.k === "xr-f:" + id);
+    check("E3 Files graph node follows the document", A0.fs.byId(W.APOLLO0.fgraph.open.f_cold).path === "drafts/cold-brew.md");
+    await nav("#/files/wiki?dir=drafts"); await click("x-new"); k("xn-name").value = "notes"; await click("xn-save"); await sleep(30);
+    await nav("#/files/wiki?sel=d%3Anotes"); await click("x-move"); await click([...D.querySelectorAll("#layer .xm-o")].find((b) => /^drafts/.test(b.innerText.trim()))); await click("xm-go");
+    check("E3 move conflict offers Keep both", !!k("xm-keep") && D.activeElement && D.activeElement.dataset.k === "xm-keep"); await click("xm-keep"); await sleep(30);
+    check("E3 Keep both moves the folder as a numbered copy", A0.file("wiki", "notes/y-tuong-menu-tet.md").path === "drafts/notes (2)/y-tuong-menu-tet.md");
+    await nav("#/files/wiki?dir=drafts&sel=f%3A" + id); await click("x-trash"); check("E3 trash offers Undo with focus", D.activeElement && D.activeElement.dataset.k === "x-undo" && !A0.fs.byId(id));
+    await nav("#/files/wiki/drafts%2Fcold-brew.md"); check("E3 a link to a trashed document explains and offers Restore", /Trash|thùng rác/.test(D.querySelector(".detail").innerText) && !!D.querySelector('[data-act="xrestore"]'));
+    await click(D.querySelector('.detail [data-act="xrestore"]')); check("E3 restored with the same ID", A0.fs.byId(id) && A0.fs.byId(id).path === "drafts/cold-brew.md");
+    await nav("#/files/wiki"); await click("x-new"); k("xn-name").value = "tmp"; await click("xn-save"); await sleep(30); await click("x-trash"); await click("x-new"); k("xn-name").value = "tmp"; await click("xn-save"); await sleep(30);
+    await nav("#/files/trash"); await click(D.querySelector('[data-act="xrestore"]')); check("E3 restore conflict asks before renaming", !!k("xr-as") && D.activeElement && D.activeElement.dataset.k === "xr-as");
+    await click("xr-as"); check("E3 restored as a numbered copy", !!A0.fs.folderAt("wiki", "tmp (2)") && D.activeElement && D.activeElement.dataset.k === "tr-go"); });
+  /* v0.0.1 E4: a read grant never shows write actions as available */
+  await step("E4 authority", async () => { X().actions.reset({}); await nav("#/files/lame?dir=%40source%2Fbrief"); await sleep(30);
+    check("E4 source folder is labelled read-only", !!D.querySelector(".xp-ro") && !!D.querySelector(".xp-title .scope.ro"));
+    check("E4 write actions are unavailable", ["x-new", "x-rename", "x-move", "x-trash"].every((x) => k(x).getAttribute("aria-disabled") === "true"));
+    D.querySelector('.xl [role="option"]').focus(); D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "F2", bubbles: true })); await sleep(40);
+    check("E4 F2 explains the read grant instead of renaming", !!D.querySelector('.xp-msg[role="alert"]') && D.activeElement && D.activeElement.dataset.k === "xp-msg" && !D.querySelector("#layer .dialog"));
+    const am = D.querySelector(".xp-msg").innerText, ro = D.querySelector(".xp-ro").innerText;
+    check("E4 the alert names the denied action and the reason once", /Rename denied|Không được đổi tên/.test(am) && (am.match(/read access|quyền đọc/g) || []).length === 1 && !/Windows/.test(am), am);
+    check("E4 the standing read-only cue stays brief", ro.length < 90 && !/Windows/.test(ro), ro.length + " " + ro);
+    check("E4 API refuses source writes", X().A.ops.fsRename({ id: X().A.file("lame", "brief/brand-guide.md").id }, "x.md").reason === "read_grant");
+    await nav("#/files/lame"); check("E4 project root layout is fixed", k("x-new").getAttribute("aria-disabled") === "true"); });
+  /* v0.0.1 E5: workspace tab strip beside Chat */
+  await step("E5 tabs", async () => { X().actions.reset({}); X().G.tabs = {}; X().G.ptab = {}; X().G.panelNew = false; await nav("#/chat"); const ta = D.querySelector('textarea[data-input="new"]'); ta.value = "Draft: compare Q4 prices"; ta.dispatchEvent(new W.Event("input", { bubbles: true }));
+    await click("panel-toggle"); check("E5 panel opens with a visible tab strip and empty state", !!D.querySelector('.wpanel .wp-h[role="tablist"]') && !!k("wp-add").getClientRects().length && !!D.querySelector(".wp-empty") && D.activeElement && D.activeElement.dataset.k === "wp-empty-open");
+    await click("wp-add"); check("E5 + opens the file picker", D.activeElement && D.activeElement.id === "pk-q");
+    const pk = k("pk-q"); pk.value = "brand-guide"; pk.dispatchEvent(new W.Event("input", { bubbles: true })); await sleep(20); k("pk-q").dispatchEvent(new W.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await sleep(40);
+    check("E5 first file opens in a tab", D.querySelectorAll(".wpanel .doctab").length === 1 && D.activeElement && D.activeElement.dataset.k === "ptab-d0");
+    await click("wp-add"); const pk2 = k("pk-q"); pk2.value = "so-sanh"; pk2.dispatchEvent(new W.Event("input", { bubbles: true })); await sleep(20); k("pk-q").dispatchEvent(new W.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await sleep(40);
+    check("E5 second file opens in its own tab", D.querySelectorAll(".wpanel .doctab").length === 2 && k("ptab-d1").getAttribute("aria-selected") === "true");
+    D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); await sleep(40); check("E5 arrow keys switch tabs", k("ptab-d0").getAttribute("aria-selected") === "true" && /brand-guide/.test(D.querySelector(".wpanel .doc-h").innerText));
+    D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "Delete", bubbles: true })); await sleep(40); check("E5 Delete closes the tab, focus stays in the strip", D.querySelectorAll(".wpanel .doctab").length === 1 && D.activeElement && /^ptab-d0$/.test(D.activeElement.dataset.k));
+    check("E5 Chat draft and route are preserved", D.body.dataset.route === "#/chat" && D.querySelector('textarea[data-input="new"]').value === "Draft: compare Q4 prices");
+    X().applyState("d-cite", "#/chat/task_3001"); await at("#/chat/task_3001"); await sleep(30); X().G.panel = true; await click(D.querySelector('[data-act="open-cite"][data-n="0"]')); await sleep(30);
+    await click("wp-add"); const pk3 = k("pk-q"); pk3.value = "so-sanh"; pk3.dispatchEvent(new W.Event("input", { bubbles: true })); await sleep(20); k("pk-q").dispatchEvent(new W.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await sleep(40);
+    check("E5 a picked file opens beside the citation tab", D.querySelectorAll(".wpanel .doctab").length === 2);
+    await click("ptab-d0"); check("E5 citation tab keeps its exact revision and highlight", /r2/.test(D.querySelector(".wpanel .doc-h").innerText) && !!D.querySelector(".wpanel .cite-hl"));
+    check("E5 Chat result stays in view", !!D.querySelector(".blk.result") && /^#\/chat\/task_3001/.test(W.location.hash));
+    if (width < 1280) { check("E5 narrow: Back to Chat is visible", !!k("panel-back").getClientRects().length); D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(40);
+      check("E5 narrow: Esc returns to Chat with focus on the opener", !D.querySelector(".wpanel") && D.activeElement && ["cite-res-1", "src-task_3001-0", "panel-toggle"].includes(D.activeElement.dataset.k), D.activeElement && D.activeElement.dataset.k); } });
+  /* v0.0.1 E6 (D2.1 closeout): + stays visible outside the scrolling tab list; closing an inactive tab keeps the current one */
+  await step("E6 crowded tabs", async () => { X().actions.reset({}); X().G.tabs = {}; X().G.ptab = {};
+    X().applyState("d-cite", "#/chat/task_3001"); await at("#/chat/task_3001"); await sleep(30); X().G.panel = true; await click(D.querySelector('[data-act="open-cite"][data-n="0"]')); await sleep(30);
+    const pick = async (q) => { await click("wp-add"); const p = k("pk-q"); p.value = q; p.dispatchEvent(new W.Event("input", { bubbles: true })); await sleep(20); k("pk-q").dispatchEvent(new W.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await sleep(40); };
+    for (const q of ["mo-hinh-the-gioi", "ke-hoach-khai-truong", "tong-quan-chuong", "local-first-sync"]) await pick(q);
+    check("E6 five long-titled tabs are open", D.querySelectorAll(".wpanel .doctab").length === 5);
+    await click("ptab-d0"); await sleep(30);
+    const add = k("wp-add"), list = $(".wpanel .wp-tabs"), panel = $(".wpanel").getBoundingClientRect();
+    check("E6 + sits outside the scrolling tab list", !add.closest(".wp-tabs") && !!list && (width >= 1280 || list.scrollWidth > list.clientWidth), list && list.scrollWidth + "/" + list.clientWidth);
+    const r = add.getBoundingClientRect(); const hit = D.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    check("E6 + is visible and takes the pointer with the first tab selected", r.width > 0 && r.left >= panel.left && r.right <= panel.right && !!hit && hit.closest('[data-k="wp-add"]') === add, hit && (hit.dataset.k || hit.className));
+    const foc = [...D.querySelectorAll(".wpanel .wp-h button")].filter((b) => b.tabIndex >= 0 && !b.disabled && b.getClientRects().length);
+    check("E6 keyboard: Tab from the current tab reaches +", foc.indexOf(add) === foc.indexOf(k("ptab-d0")) + 1, foc.map((b) => b.dataset.k).join(","));
+    hit.closest("button").click(); await sleep(30); check("E6 the visible + opens the picker", D.activeElement && D.activeElement.id === "pk-q");
+    const p = k("pk-q"); p.value = "release-notes"; p.dispatchEvent(new W.Event("input", { bubbles: true })); await sleep(20); k("pk-q").dispatchEvent(new W.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await sleep(40);
+    check("E6 the picked file opens as a new current tab", D.querySelectorAll(".wpanel .doctab").length === 6 && k("ptab-d5").getAttribute("aria-selected") === "true" && /release-notes/.test($(".wpanel .doc-h").innerText));
+    await click("ptab-d0"); await sleep(30); const x2 = k("tabx-2"); x2.scrollIntoView({ inline: "nearest", block: "nearest" }); await sleep(20); x2.click(); await sleep(40);
+    check("E6 closing an inactive tab keeps the current citation tab", D.querySelectorAll(".wpanel .doctab").length === 5 && k("ptab-d0").getAttribute("aria-selected") === "true" && /r2/.test($(".wpanel .doc-h").innerText) && !!$(".wpanel .cite-hl"));
+    check("E6 focus returns to the current tab after closing another", D.activeElement && D.activeElement.dataset.k === "ptab-d0", D.activeElement && D.activeElement.dataset.k);
+    check("E6 the closed tab is the one that went", ![...D.querySelectorAll(".wpanel .doctab")].some((t) => /ke-hoach-khai-truong/.test(t.innerText))); });
+  /* Keyboard and overlays */
+  await step("keyboard", async () => { await nav("#/home"); D.body.focus(); D.dispatchEvent(new W.KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true })); await sleep(20);
+    check("Ctrl+K opens palette with focus", D.activeElement && D.activeElement.id === "pal");
+    D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(20); check("Esc closes palette, focus back", !D.querySelector(".palette") && D.activeElement && D.activeElement.dataset.k === "search");
+    D.dispatchEvent(new W.KeyboardEvent("keydown", { key: "4", altKey: true, bubbles: true })); await at("#/agents"); check("Alt+4 → Agents", true);
+    await click("top-notes"); check("notifications drawer focused", D.activeElement && D.activeElement.dataset.k === "nt-close"); D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(20); check("Esc returns focus to bell", D.activeElement && D.activeElement.dataset.k === "top-notes");
+    await click("top-lang"); check("language toggle", D.documentElement.lang === (lang === "en" ? "vi" : "en")); await click("top-lang"); });
+  /* Offline */
+  await step("offline", async () => { X().A.sim.runner("down"); await nav("#/home"); check("offline banner + send disabled", !!$(".banner.err") && k("send-home").disabled); await click("banner-reconnect"); check("reconnect notice", /Reconnected|Đã kết nối lại/.test(D.body.innerText)); });
+  stage.innerHTML = ""; return res;
+}
+(async () => {
+  const cells = []; THEMES.forEach((t) => WIDTHS.forEach((w) => cells.push([w, t, "en"]))); cells.push([1024, "light", "vi"]);
+  for (const [w, t, l] of cells) { let r; try { r = await cell(w, t, l); } catch (e) { r = { width: w, theme: t, lang: l, checks: [], failures: ["crash: " + e.message] }; }
+    report.cells.push(r); document.getElementById("rows").insertAdjacentHTML("beforeend", `<tr><td>${t} ${w} ${l}</td><td class="ok">${r.checks.filter((c) => c.ok).length}</td><td class="${r.failures.length ? "bad" : "ok"}">${r.failures.length}</td><td>${r.failures.map((x) => x.slice(0, 60).replace(/</g, "&lt;")).join("<br>")}</td></tr>`); }
+  const total = report.cells.reduce((a, c) => a + c.checks.length, 0), failed = report.cells.reduce((a, c) => a + c.failures.length, 0);
+  Object.assign(report, { total, failed, done: true, finished: new Date().toISOString() });
+  const uniq = [...new Set(report.cells.flatMap((c) => c.failures.map((f) => f.slice(0, 140))))]; document.getElementById("sum").insertAdjacentHTML("afterend", uniq.length ? `<ol style="font-size:12px">${uniq.map((u) => `<li>${u.replace(/</g, "&lt;")}</li>`).join("")}</ol>` : "");
+  document.getElementById("sum").innerHTML = `<span class="${failed ? "bad" : "ok"}">${total - failed} of ${total} checks passed across ${report.cells.length} cells${failed ? " · " + failed + " failed" : ""}</span>`;
+  document.getElementById("json").textContent = JSON.stringify(report, null, 1);
+})();
+</script>
+</body>
+</html>

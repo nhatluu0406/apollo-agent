@@ -2,7 +2,7 @@
 
 - Runtime: independent, Windows-first Rust modular monolith. SQLite holds durable runtime state. Exact artifacts and evidence have stable revision references.
 - Clients: CLI and the Tauri 2 Rust bridge use the same authenticated, versioned loopback API. WebView2 presents runtime state through the bridge.
-- Design: use the [Claude handoff](artifacts/apollo-v0/README.md) as the offline UX reference and the [coverage map](docs/v1-design-coverage.md) for feature ownership. Put accepted behavior and screen contracts in `docs/` and production UI in `apps/desktop/` when its gate passes.
+- Design: use the [accepted v0.0.1 design](artifacts/apollo-v0.0.1/README.md) as the offline UX reference and the [coverage map](docs/v1-design-coverage.md) for feature ownership. Put accepted behavior and screen contracts in `docs/` and production UI in `apps/desktop/` when its gate passes.
 - Development workflow: LeanLoop tier 0 and 1, installed from upstream commit `8442e9e9e3f567c980aceb244294c786d6f376b8` (`1.0.0-rc.1` with later installer, skill sync, and doctor fixes). Verify with `python scripts/leanloop/doctor.py --strict`.
 
 ## Project layout
@@ -17,7 +17,8 @@
 | `apps/desktop/` | Tauri shell, typed bridge and production interface, starting at D1 |
 | `tests/fixtures/` | Synthetic fixtures used across packages or clients. Package-specific tests and fixtures live with their package. |
 | `docs/` | Product decisions, architecture, accepted screen behavior and review evidence |
-| `artifacts/apollo-v0/` | Preserved Claude handoff, including the clickable HTML and supporting documentation |
+| `artifacts/apollo-v0.0.0/` | Historical snapshot of the original Claude handoff, including the clickable HTML, screenshots and supporting documentation |
+| `artifacts/apollo-v0.0.1/` | Accepted D2.1 design baseline, clickable HTML, fixture verifiers and side-by-side comparison tooling |
 | `scripts/`, `state/` | Developer tools and LeanLoop workflow state. Generate the local repository map as needed. |
 | `state/dev/` | Ignored workspace for local development sessions, disposable profiles and verification captures |
 
@@ -43,4 +44,4 @@
 
 - Distribute Apollo for Windows as a portable ZIP. Extract it to a writable local NTFS folder and launch as a standard user. For the release, both executables default to `data/` beside the executable, independent of the current directory and how the CLI was invoked. Keep every Apollo-owned profile file under that root. An explicit absolute `--data-dir` selects a separate profile deliberately. Report an invalid or inaccessible root as a typed error. R1.0p replaces the current raw CLI default documented in the bootstrap contract. Apollo distribution has no installer, Installed Apps registration, Windows service or startup entries.
 - The root holds profile metadata, SQLite and its sidecars, report artifacts, evidence, logs, runtime discovery and temporary staging. Add Wiki storage and an explicit WebView2 user data directory beneath the root when those features land. Keep user-selected source documents and explicit exports at their authorized locations.
-- Keep one runnable v1.0.0 preview at the ignored path `artifacts/apollo-v1.0.0/`. Refresh the binaries and guide after the build passes its gate and preserve the existing `data/` root. Ship release archives without profile contents. Verify the Desktop bundle against its documented WebView2 prerequisite. The tracked `artifacts/apollo-v0/` remains the design reference. Use ignored `state/reports/` for temporary reviews.
+- Keep one runnable v1.0.0 preview at the ignored path `artifacts/apollo-v1.0.0/`. Refresh the binaries and guide after the build passes its gate and preserve the existing `data/` root. Ship release archives without profile contents. Verify the Desktop bundle against its documented WebView2 prerequisite. The tracked `artifacts/apollo-v0.0.1/` holds the active design reference. Use ignored `state/reports/` for temporary reviews.

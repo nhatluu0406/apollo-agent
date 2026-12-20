@@ -5,7 +5,7 @@ description: Evaluate or implement an Apollo v1 provider adapter, including capa
 
 # Apollo provider adapter
 
-Read [Core ownership](../../../docs/core-architecture.md) and use the adapter details in [Claude's orchestration proposal](../../../artifacts/apollo-v0/docs/apollo-v0/ORCHESTRATION.md#2-adapters) as design input. Start with one deterministic adapter and qualify one live provider separately.
+Read [Core ownership](../../../docs/core-architecture.md) and use the adapter details in [Claude's orchestration proposal](../../../artifacts/apollo-v0.0.0/docs/apollo-v0/ORCHESTRATION.md#2-adapters) as design input. Start with one deterministic adapter and qualify one live provider separately.
 
 - Normalize detection, capabilities, normalized events, usage estimates and outcomes. Record the exact adapter version and unknown capabilities.
 - Keep configuration and credentials scoped to the run. Qualify which native tools the host can control and verify cancellation and process-tree cleanup on Windows.
