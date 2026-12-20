@@ -23,7 +23,7 @@ use uuid::Uuid;
 use super::cli_supervision::{
     named_job_state, run_in_job, run_job_name, Captured, JobTree, NamedJob, RunSpec,
 };
-use super::codex::{is_exe, parse_semver, TeardownObserver};
+use super::codex::{is_exe, parse_semver, LockedImage, TeardownObserver};
 
 /// Bound on every readiness probe child.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -749,6 +749,81 @@ pub const CLAUDE_FIXTURE_BINDING_ENV: &str = "APOLLO_CLAUDE_QUALIFIED_FIXTURE_BI
 pub const CLAUDE_FIXTURE_SERVER_MANAGED_ENV: &str =
     "APOLLO_CLAUDE_QUALIFIED_FIXTURE_SERVER_MANAGED_EXCLUDED";
 
+/// Reads a 64-hex fixture pin (image digest or identity) from the service environment,
+/// lowercased. Only a qualification-fixture build reads it.
+#[cfg(feature = "qualification-fixture")]
+pub fn fixture_pin_from_env(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .filter(|pin| pin.len() == 64 && pin.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|pin| pin.to_ascii_lowercase())
+}
+
+#[cfg(not(feature = "qualification-fixture"))]
+pub fn fixture_pin_from_env(_key: &str) -> Option<String> {
+    None
+}
+
+/// Whether trusted build inputs name `image` as the synthetic fixture: a pinned digest equal to
+/// the locked image and a pinned identity equal to the adapter's compiled-in identity. Nothing
+/// the executable prints contributes; its attestation is only a consistency check afterwards.
+pub(super) fn synthetic_fixture_provenance(
+    pinned_sha: Option<&str>,
+    pinned_identity: Option<&str>,
+    expected_identity: &str,
+    image: &LockedImage,
+) -> bool {
+    pinned_identity == Some(expected_identity)
+        && pinned_sha
+            .is_some_and(|pin| pin.len() == 64 && pin.eq_ignore_ascii_case(&image.image_sha256))
+}
+
+/// The synthetic-fixture pin an adapter approved at construction (or a test set later).
+#[derive(Debug, Clone, Default)]
+pub struct FixturePin {
+    pub image_sha256: Option<String>,
+    pub identity: Option<String>,
+}
+
+impl FixturePin {
+    /// The pin wired for `kind` in the service environment; empty outside qualification builds.
+    pub fn from_env(kind: AdapterKind) -> Self {
+        #[cfg(feature = "qualification-fixture")]
+        {
+            let (sha, identity) = match kind {
+                AdapterKind::CliAgy => (AGY_FIXTURE_PIN_ENV, AGY_FIXTURE_IDENTITY_ENV),
+                AdapterKind::CliClaude => (CLAUDE_FIXTURE_PIN_ENV, CLAUDE_FIXTURE_IDENTITY_ENV),
+                _ => return Self::default(),
+            };
+            Self {
+                image_sha256: fixture_pin_from_env(sha),
+                identity: fixture_pin_from_env(identity),
+            }
+        }
+        #[cfg(not(feature = "qualification-fixture"))]
+        {
+            let _ = kind;
+            Self::default()
+        }
+    }
+
+    pub(super) fn provenance(&self, expected_identity: &str, image: &LockedImage) -> bool {
+        synthetic_fixture_provenance(
+            self.image_sha256.as_deref(),
+            self.identity.as_deref(),
+            expected_identity,
+            image,
+        )
+    }
+}
+
+/// Whether the compiled-in production table lists `image` for `kind` at any version.
+pub(super) fn production_image_listed(kind: AdapterKind, image: &LockedImage) -> bool {
+    production_builds(kind)
+        .iter()
+        .any(|e| e.image_sha256.eq_ignore_ascii_case(&image.image_sha256))
+}
+
 /// Installs one fixture table entry from the service environment. Production const tables stay
 /// empty; this never reads configuration files or CLI self-reports.
 #[cfg(feature = "qualification-fixture")]
@@ -778,11 +853,11 @@ pub fn apply_qualification_fixture_pin(table: &BuildTable, kind: AdapterKind) {
         ),
         _ => return,
     };
-    let Ok(sha) = std::env::var(env_key) else {
+    let Some(sha) = fixture_pin_from_env(env_key) else {
         return;
     };
     // An image digest alone never qualifies: the wiring must also name the synthetic identity.
-    if sha.is_empty() || std::env::var(identity_key).ok().as_deref() != Some(identity) {
+    if fixture_pin_from_env(identity_key).as_deref() != Some(identity) {
         return;
     }
     let binding = if kind == CliClaude {
@@ -922,6 +997,38 @@ mod tests {
         assert!(first.starts_with("present:"), "{first}");
         std::fs::write(&file, b"synthetic-longer").unwrap();
         assert_ne!(attribute_metadata(&file), first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn synthetic_provenance_needs_pinned_digest_and_identity() {
+        use crate::execution::{agy, claude};
+        let dir = std::env::temp_dir().join(format!("apollo-prov-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let exe = dir.join("fixture.exe");
+        std::fs::write(&exe, b"synthetic image").unwrap();
+        let image = LockedImage::open(&exe).expect("locked image");
+        let sha = sha256_hex(b"synthetic image");
+        let upper = sha.to_ascii_uppercase();
+        let other = "0".repeat(64);
+        let id = agy::FIXTURE_IDENTITY;
+        let prov = |sha: Option<&str>, identity: Option<&str>| {
+            synthetic_fixture_provenance(sha, identity, id, &image)
+        };
+        assert!(prov(Some(&sha), Some(id)));
+        assert!(prov(Some(&upper), Some(id)));
+        assert!(!prov(Some(&sha), None), "digest alone");
+        assert!(
+            !prov(Some(&sha), Some(claude::FIXTURE_IDENTITY)),
+            "other identity"
+        );
+        assert!(!prov(Some(&other), Some(id)), "other image");
+        assert!(!prov(None, Some(id)), "identity alone");
+        assert!(!prov(Some(""), Some(id)));
+        assert!(!production_image_listed(AdapterKind::CliAgy, &image));
+        assert!(!production_image_listed(AdapterKind::CliClaude, &image));
+        drop(image);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

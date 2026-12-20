@@ -2,11 +2,12 @@
 //!
 //! The executable comes from `APOLLO_CLAUDE_CLI_EXECUTABLE` or `claude.exe` on `PATH`. Probes
 //! run only `--version` and `auth status --json`, under the run's environment allowlist, in an
-//! empty scratch directory, against one locked image. A build dispatches only when its locked
-//! image matches a qualified-build entry (§4.3.1) that records an accepted probe-to-spawn
-//! binding and server-managed exclusion, and no managed-policy source or cache exists. The
-//! production table is empty, so production builds are `control_unverified` at admission and
-//! at `may_dispatch`.
+//! empty scratch directory, against one locked image the production table lists or the
+//! synthetic-fixture wiring pins; any other image starts no diagnostic child. A build
+//! dispatches only when its locked image matches a qualified-build entry (§4.3.1) that records
+//! an accepted probe-to-spawn binding and server-managed exclusion, and no managed-policy source
+//! or cache exists. The production table is empty, so production builds start no child and are
+//! never admitted.
 //!
 //! The dispatch-gate fingerprint includes `.credentials.json` metadata read through an
 //! attribute-only handle and the managed-policy observations, so any change is
@@ -29,8 +30,9 @@ use uuid::Uuid;
 
 use super::cli_boundary::{
     attribute_metadata, base_env, content_state, fixture_attestation_valid, parse_version,
-    registry_state, resolve_executable, run_probe, same_path, BoundaryObservation, BuildKey,
-    BuildTable, CliRuns, PostRun, RegistryHive, RegistryValue, Unresolved,
+    production_image_listed, registry_state, resolve_executable, run_probe, same_path,
+    BoundaryObservation, BuildKey, BuildTable, CliRuns, FixturePin, PostRun, RegistryHive,
+    RegistryValue, Unresolved,
 };
 use super::cli_supervision::{tree_kill_supported, Captured, Ended};
 use super::codex::{
@@ -150,6 +152,9 @@ impl ClaudeCliConfig {
 pub struct ClaudeCliAdapter {
     config: ClaudeCliConfig,
     table: BuildTable,
+    /// Synthetic-fixture image approved by trusted wiring; the only basis for starting a
+    /// diagnostic child on an image the production table does not list.
+    synthetic_pin: Mutex<FixturePin>,
     boundary_revision: Mutex<String>,
     runs: CliRuns,
 }
@@ -168,6 +173,7 @@ impl ClaudeCliAdapter {
         Self {
             config,
             table,
+            synthetic_pin: Mutex::new(FixturePin::from_env(AdapterKind::CliClaude)),
             boundary_revision: Mutex::new(BOUNDARY_REVISION.to_string()),
             runs: CliRuns::default(),
         }
@@ -187,6 +193,23 @@ impl ClaudeCliAdapter {
     #[cfg(feature = "qualification-fixture")]
     pub fn set_boundary_revision(&self, revision: &str) {
         *self.boundary_revision.lock().unwrap() = revision.to_string();
+    }
+
+    /// Test-only: approves `image_sha256` as the synthetic fixture image, as the pin and
+    /// identity wiring would.
+    #[cfg(feature = "qualification-fixture")]
+    pub fn set_synthetic_provenance(&self, image_sha256: &str) {
+        *self.synthetic_pin.lock().unwrap() = FixturePin {
+            image_sha256: Some(image_sha256.to_ascii_lowercase()),
+            identity: Some(FIXTURE_IDENTITY.to_string()),
+        };
+    }
+
+    fn fixture_provenance(&self, image: &LockedImage) -> bool {
+        self.synthetic_pin
+            .lock()
+            .unwrap()
+            .provenance(FIXTURE_IDENTITY, image)
     }
 
     /// Number of attempts that reached `execute` (each one starts at most one print run).
@@ -320,12 +343,15 @@ impl ClaudeCliAdapter {
         entry.binding_accepted()
             && entry.server_managed_excluded()
             && policy_absent(observation)
-            && (!entry.synthetic() || attested())
+            && (!entry.synthetic() || (self.fixture_provenance(image) && attested()))
     }
 
     /// Re-runs `auth status --json` on the locked image and checks it still attests the
-    /// synthetic fixture identity.
+    /// synthetic fixture identity. Without fixture provenance no child starts.
     fn attest(&self, image: &LockedImage) -> bool {
+        if !self.fixture_provenance(image) {
+            return false;
+        }
         let Some(scratch) = ScratchDir::create_with("apollo-claude-probe") else {
             return false;
         };
@@ -447,6 +473,19 @@ impl ExecutionAdapter for ClaudeCliAdapter {
                 tree_kill,
             );
         };
+        // Diagnostics run only on an image trusted build inputs name; executable output never
+        // establishes trust.
+        if !self.fixture_provenance(&image)
+            && !production_image_listed(AdapterKind::CliClaude, &image)
+        {
+            let mut obs = self.observation(
+                CapabilityState::CapabilityUnknown,
+                &["fixture_provenance", "qualified_build"],
+                tree_kill,
+            );
+            obs.executable_path_hash = Some(image.fingerprint.clone());
+            return obs;
+        }
         let Some(scratch) = ScratchDir::create_with("apollo-claude-probe") else {
             return self.observation(CapabilityState::CapabilityUnknown, &["scratch"], tree_kill);
         };

@@ -78,8 +78,16 @@ async fn start(clock: Option<ManualClock>) -> AgyRig {
     .await
 }
 
-/// Installs the test-only table entry that qualifies the installed fixture image.
+/// Approves the installed fixture image as the pin and identity wiring would, without a table
+/// entry.
+fn trust(rig: &AgyRig) {
+    rig.adapter
+        .set_synthetic_provenance(&rig.fixture.image_sha256());
+}
+
+/// Approves the installed fixture image and installs the test-only table entry that qualifies it.
 fn qualify(rig: &AgyRig) {
+    trust(rig);
     rig.table(vec![entry(
         AGY,
         VERSION,
@@ -124,7 +132,7 @@ fn home_spec(rig: &AgyRig) -> HomeSpec {
 // ---------------------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn xf_production_table_keeps_agy_control_unverified_with_zero_spawns() {
+async fn xf_production_table_starts_no_agy_child_without_provenance() {
     let mut registry = AdapterRegistry::default();
     register_production_adapters(&mut registry);
     for kind in [AdapterKind::CliCodex, AGY, AdapterKind::CliClaude] {
@@ -133,16 +141,28 @@ async fn xf_production_table_keeps_agy_control_unverified_with_zero_spawns() {
 
     let rig = start(None).await;
     let status = rig.ready(PROFILE, None).await;
-    assert_eq!(status.capability_state, CapabilityState::Ready);
-    assert_eq!(status.sign_in_state, SignInState::SignedIn);
+    assert_eq!(
+        status.capability_state,
+        CapabilityState::CapabilityUnknown,
+        "{status:?}"
+    );
+    assert_eq!(status.adapter_version, None);
+    assert!(status
+        .unknown_fields
+        .iter()
+        .any(|f| f == "fixture_provenance"));
     assert_eq!(
         status.required_controls.non_interactive,
         ControlVerification::Unverified
     );
-    rig.assert_rejected("agy.prod", PROFILE, "control_unverified")
+    rig.assert_rejected("agy.prod", PROFILE, "capability_unavailable")
         .await;
     assert_eq!(rig.adapter.dispatch_count(), 0);
-    assert!(rig.fixture.runs().is_empty());
+    assert_eq!(
+        rig.fixture.invocation_count(),
+        0,
+        "no diagnostic or run child"
+    );
     rig.shutdown().await;
 }
 
@@ -274,7 +294,9 @@ async fn xf02_xf03_xf06_xf17_admission_rejections_spawn_nothing() {
     rig.assert_rejected("agy.cold", PROFILE, "readiness_unknown")
         .await;
 
-    // XF-03: no entry; entries for another hash, version or boundary revision.
+    // XF-03: a trusted fixture image with no entry; entries for another hash, version or
+    // boundary revision.
+    trust(&rig);
     rig.probe(PROFILE).await;
     rig.assert_rejected("agy.no_entry", PROFILE, "control_unverified")
         .await;
@@ -880,11 +902,105 @@ async fn xf18_verifying_revocation_beats_boundary_failure_atomically() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn xf_untrusted_stand_in_with_matching_digest_spawns_nothing() {
+async fn xf_untrusted_stand_in_with_approved_pin_spawns_nothing() {
+    let rig = start(None).await;
+    qualify(&rig);
+    let approved = rig.fixture.image_sha256();
+    // Another repo-built image; the pin and the table entry still name the approved digest.
+    std::fs::copy(
+        env!("CARGO_BIN_EXE_apollo-claude-fixture"),
+        &rig.fixture.exe,
+    )
+    .unwrap();
+    assert_ne!(rig.fixture.image_sha256(), approved);
+    let status = rig.ready(PROFILE, None).await;
+    assert_eq!(
+        status.capability_state,
+        CapabilityState::CapabilityUnknown,
+        "{status:?}"
+    );
+    assert!(status
+        .unknown_fields
+        .iter()
+        .any(|f| f == "fixture_provenance"));
+    rig.assert_rejected("agy.stand_in", PROFILE, "capability_unavailable")
+        .await;
+
+    // Swapped in after a trusted probe: refused at the gate before any child starts.
+    std::fs::copy(env!("CARGO_BIN_EXE_apollo-agy-fixture"), &rig.fixture.exe).unwrap();
+    let status = rig.probe(PROFILE).await;
+    assert_eq!(status.required_controls.first_unproven(AGY), None);
+    let probes = rig.fixture.invocation_count();
+    std::fs::copy(
+        env!("CARGO_BIN_EXE_apollo-claude-fixture"),
+        &rig.fixture.exe,
+    )
+    .unwrap();
+    rig.assert_denied_before_spawn(
+        "agy.stand_in.gate",
+        PROFILE,
+        RunState::Failed,
+        "readiness_stale",
+    )
+    .await;
+    assert_eq!(rig.fixture.invocation_count(), probes, "no stand-in child");
+    assert_eq!(rig.adapter.dispatch_count(), 0);
+    rig.shutdown().await;
+}
+
+/// §4.3.7 "0 spawns": a table entry for the installed image without synthetic-fixture provenance
+/// starts no diagnostic or work child, at the probe or at the gate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn xf_unapproved_synthetic_image_zero_diagnostic_and_work_children() {
+    let rig = start(None).await;
+    rig.table(vec![entry(
+        AGY,
+        VERSION,
+        &rig.fixture.image_sha256(),
+        BOUNDARY_REVISION,
+        ACCOUNT_CLASS,
+        None,
+        None,
+    )]);
+    let status = rig.ready(PROFILE, None).await;
+    assert_eq!(
+        status.capability_state,
+        CapabilityState::CapabilityUnknown,
+        "{status:?}"
+    );
+    assert!(status
+        .unknown_fields
+        .iter()
+        .any(|f| f == "fixture_provenance"));
+    rig.assert_rejected("agy.unapproved", PROFILE, "capability_unavailable")
+        .await;
+    assert_eq!(rig.fixture.invocation_count(), 0, "no diagnostic child");
+
+    // Provenance withdrawn after a trusted probe: the gate starts no attestation child.
+    trust(&rig);
+    let status = rig.probe(PROFILE).await;
+    assert_eq!(status.required_controls.first_unproven(AGY), None);
+    let probes = rig.fixture.invocation_count();
+    assert!(probes > 0, "trusted probe ran diagnostics");
+    rig.adapter.set_synthetic_provenance(&"0".repeat(64));
+    rig.assert_denied_before_spawn(
+        "agy.unapproved.gate",
+        PROFILE,
+        RunState::Failed,
+        "control_unverified",
+    )
+    .await;
+    assert_eq!(rig.fixture.invocation_count(), probes, "no gate child");
+    assert_eq!(rig.adapter.dispatch_count(), 0);
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn xf_inconsistent_attestation_after_provenance_spawns_no_run() {
     let wrong = format!("fixture_identity={}", "0".repeat(64));
     let rig = start(None).await;
     qualify(&rig);
-    // Same image, table digest and boundary metadata; only the attested identity differs.
+    // Same image, pin, table digest and boundary metadata; only the attested identity differs.
     rig.fixture.conf(&["scenario=ok", &wrong]);
     let status = rig.ready(PROFILE, None).await;
     assert_eq!(status.capability_state, CapabilityState::Ready);
@@ -949,12 +1065,13 @@ async fn xf_cli_subprocess_verified_comparison_and_reopen() {
         ForegroundServe::start(&serve_exe, &rig.root, env, &ALLOWED_ENV_KEYS)
     };
 
-    // A digest pin without the synthetic identity never qualifies the serve child.
+    // A digest pin without the synthetic identity is no provenance: no child at all.
+    let children = rig.fixture.invocation_count();
     {
         let _serve = serve(&pinned);
         journey.assert_unqualified("agy.cli.unattested").await;
     }
-    assert!(rig.fixture.runs().is_empty(), "zero run spawns");
+    assert_eq!(rig.fixture.invocation_count(), children, "zero spawns");
 
     let mut attested = pinned.to_vec();
     attested.push((AGY_FIXTURE_IDENTITY_ENV, OsStr::new(FIXTURE_IDENTITY)));

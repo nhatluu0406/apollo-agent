@@ -842,16 +842,17 @@ impl CliJourney<'_> {
         self.cli(&submit).await
     }
 
-    /// Without a qualified fixture the probe leaves the build unqualified and admission
-    /// refuses the submission.
+    /// Without synthetic-fixture provenance the probe starts no diagnostic child, leaves the
+    /// build unqualified and admission refuses the submission.
     pub async fn assert_unqualified(&self, key: &str) {
         let probe = self.prepare().await;
         let unknown = probe["unknown_fields"].as_array().expect("unknown_fields");
         assert!(unknown.iter().any(|f| f == "qualified_build"), "{probe}");
+        assert!(unknown.iter().any(|f| f == "fixture_provenance"), "{probe}");
         let (code, adm, err) = self.submit(key).await;
         assert_ne!(code, Some(0), "{adm} {err}");
         assert!(
-            format!("{adm}{err}").contains("control_unverified"),
+            format!("{adm}{err}").contains("capability_unavailable"),
             "{adm} {err}"
         );
     }

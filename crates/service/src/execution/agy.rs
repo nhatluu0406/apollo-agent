@@ -2,9 +2,11 @@
 //!
 //! The executable comes from `APOLLO_AGY_CLI_EXECUTABLE` or `agy.exe` on `PATH`. Probes run
 //! only `--version` and `login --status`, in an empty scratch directory whose `home` is the
-//! probe's relocated home, against one locked image. A build dispatches only when its locked
-//! image matches the compiled-in qualified-build table (§4.3.1) and host `useG1Credits` is not
-//! `true`; the production table is empty, so production builds are `control_unverified`.
+//! probe's relocated home, against one locked image the production table lists or the
+//! synthetic-fixture wiring pins; any other image starts no diagnostic child. A build
+//! dispatches only when its locked image matches the compiled-in qualified-build table (§4.3.1)
+//! and host `useG1Credits` is not `true`; the production table is empty, so production builds
+//! start no child and are never admitted.
 //!
 //! A run gets print mode with the pinned flag bundle, a per-run settings overlay, a relocated
 //! home inside the per-run directory, a cleared environment, the goal and pinned sources on
@@ -28,8 +30,8 @@ use uuid::Uuid;
 
 use super::cli_boundary::{
     attribute_metadata, base_env, classify_home, content_state, fixture_attestation_valid,
-    parse_version, resolve_executable, run_probe, BoundaryObservation, BuildKey, BuildTable,
-    CliRuns, HomeClass, PostRun, Unresolved,
+    parse_version, production_image_listed, resolve_executable, run_probe, BoundaryObservation,
+    BuildKey, BuildTable, CliRuns, FixturePin, HomeClass, PostRun, Unresolved,
 };
 use super::cli_supervision::{tree_kill_supported, Captured, Ended};
 use super::codex::{
@@ -142,6 +144,9 @@ impl AgyCliConfig {
 pub struct AgyCliAdapter {
     config: AgyCliConfig,
     table: BuildTable,
+    /// Synthetic-fixture image approved by trusted wiring; the only basis for starting a
+    /// diagnostic child on an image the production table does not list.
+    synthetic_pin: Mutex<FixturePin>,
     boundary_revision: Mutex<String>,
     runs: CliRuns,
 }
@@ -154,6 +159,7 @@ impl AgyCliAdapter {
         Self {
             config,
             table,
+            synthetic_pin: Mutex::new(FixturePin::from_env(AdapterKind::CliAgy)),
             boundary_revision: Mutex::new(BOUNDARY_REVISION.to_string()),
             runs: CliRuns::default(),
         }
@@ -173,6 +179,23 @@ impl AgyCliAdapter {
     #[cfg(feature = "qualification-fixture")]
     pub fn set_boundary_revision(&self, revision: &str) {
         *self.boundary_revision.lock().unwrap() = revision.to_string();
+    }
+
+    /// Test-only: approves `image_sha256` as the synthetic fixture image, as the pin and
+    /// identity wiring would.
+    #[cfg(feature = "qualification-fixture")]
+    pub fn set_synthetic_provenance(&self, image_sha256: &str) {
+        *self.synthetic_pin.lock().unwrap() = FixturePin {
+            image_sha256: Some(image_sha256.to_ascii_lowercase()),
+            identity: Some(FIXTURE_IDENTITY.to_string()),
+        };
+    }
+
+    fn fixture_provenance(&self, image: &LockedImage) -> bool {
+        self.synthetic_pin
+            .lock()
+            .unwrap()
+            .provenance(FIXTURE_IDENTITY, image)
     }
 
     /// Number of attempts that reached `execute` (each one starts at most one print run).
@@ -283,12 +306,17 @@ impl AgyCliAdapter {
                 boundary_revision: &self.revision(),
                 account_class: ACCOUNT_CLASS,
             })
-            .is_some_and(|entry| !entry.synthetic() || attested())
+            .is_some_and(|entry| {
+                !entry.synthetic() || (self.fixture_provenance(image) && attested())
+            })
     }
 
     /// Re-runs `--version` on the locked image and checks it still attests the synthetic
-    /// fixture identity at `version`.
+    /// fixture identity at `version`. Without fixture provenance no child starts.
     fn attest(&self, image: &LockedImage, version: &str) -> bool {
+        if !self.fixture_provenance(image) {
+            return false;
+        }
         let Some(scratch) = ScratchDir::create_with("apollo-agy-probe") else {
             return false;
         };
@@ -342,6 +370,18 @@ impl ExecutionAdapter for AgyCliAdapter {
                 tree_kill,
             );
         };
+        // Diagnostics run only on an image trusted build inputs name; executable output never
+        // establishes trust.
+        if !self.fixture_provenance(&image) && !production_image_listed(AdapterKind::CliAgy, &image)
+        {
+            let mut obs = self.observation(
+                CapabilityState::CapabilityUnknown,
+                &["fixture_provenance", "qualified_build"],
+                tree_kill,
+            );
+            obs.executable_path_hash = Some(image.fingerprint.clone());
+            return obs;
+        }
         let Some(scratch) = ScratchDir::create_with("apollo-agy-probe") else {
             return self.observation(CapabilityState::CapabilityUnknown, &["scratch"], tree_kill);
         };
