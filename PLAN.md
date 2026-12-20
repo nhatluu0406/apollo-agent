@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, D1.3a, O1.0–O1.2a, O1.3 and O1.5 are accepted. **Next: Sonnet D1.3b + D1.3c, then Composer O1.6 + O1.7.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, D1.3a, O1.0–O1.2a, O1.3 and O1.5 are accepted. **Next: full UX review, then Sonnet D1.3b + D1.3c and Composer O1.6 + O1.7.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -60,7 +60,7 @@ Baseline after candidate `9a34690`. Count accepted mandatory checkbox rows, excl
 
 ### UX delivery
 
-Review the next milestone's journeys early with the existing v0 reference and synthetic fixtures. Cover normal, empty, denied, reconnect and recovery states before locking the UI contract. Implement and qualify each working slice from user action through the service and back to visible evidence. Use fixtures for fast local layout, copy and interaction iteration. Enable production routes after the underlying operation and its permissions are qualified. Use the short Desktop or browser check that covers the changed behavior. Retain native, full hosted and live gates where they provide distinct evidence.
+Start with a whole-product UX pass over the accepted R1–R11 scope, using the existing v0 reference and synthetic fixtures. Review complete journeys, navigation, shared components, permission decisions, empty and failure states, recovery, EN/VI and keyboard interaction. Record a navigable fixture or a walkthrough of the existing reference, a screen-to-capability map and concrete design gaps. Review that package before starting new backend feature batches. Keep the reference immutable and use existing frontend tooling where it fits. Fixture state stays outside production entry points. After approval, prioritize backend implementation and integration by milestone, with targeted UI corrections as real behavior exposes gaps. Enable production routes after the underlying operation and permissions are qualified.
 
 ## Preparation and contract review
 
@@ -137,7 +137,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **D1.3b + D1.3c → O1.6 + O1.7** finish the Desktop closeout and qualify the preview smoke. Owner-assisted checks can finish separately once the Desktop candidate is fixed and there is no active writer. Then batch the hosted WebView2 test remediation, test-latency and staging audit, and Cargo manifest audit. Review and close O1.6–O1.7 on a green full hosted gate. Eligible local work can proceed while CI runs.
+1. **Whole-product UX review → D1.3b + D1.3c → O1.6 + O1.7** review the complete UX before further feature implementation. Finish the existing Desktop closeout and qualify the preview smoke. Owner-assisted checks can finish separately once the Desktop candidate is fixed and there is no active writer. Then batch hosted WebView2 remediation with test-latency, staging and Cargo manifest work. Review and close O1.6–O1.7 on a green full hosted gate.
 2. **X1.3a → X1.4a** establish both adapter boundaries in one contract batch. After acceptance, **X1.3b → X1.4b** qualify both offline implementations in order. Use one controlled live verification batch for eligible **X1.2 Live, X1.3c and X1.4c** after approval for each provider. An unavailable account holds its own gate. **X1.5a → X1.5b** follow the three CLI qualifications for readiness, usage and native direct selection.
 3. **C5.3 → C5.6a → C5.6b** qualify live OpenAI, then service and CLI setup, then native setup and selection after D1. Slot C5.6a through the shared write order below. When both native provider prerequisites pass, give Agy Claude Sonnet **X1.5b + C5.6b** together. A blocked provider holds only its own surface.
 4. **FD1.1 → W1.1 → S1.1** define the shared revision, Knowledge scope and schedule contracts in sequence. After contract acceptance and the offline CLI store slots, **FD1.2 → W1.2a–b → S1.2a–b → S1.3** qualify the deterministic stores and headless journeys. Split the Composer implementation at FD1.2 acceptance. FD1.1 must be accepted before W1.2, F1.2 or K1.1 commits a storage assumption. This chain can proceed while live provider checks are blocked.
@@ -164,6 +164,7 @@ Use Cursor Composer for implementation against accepted contracts and reproducib
 
 | R1 batch | Lead | Handoff boundary |
 | --- | --- | --- |
+| Whole-product UX review for R1–R11 | Agy Claude Sonnet | One reviewable design packet covering working and planned journeys. Codex reconciles scope and accepts the design before backend batches |
 | D1.3b + D1.3c and development preview | Claude Code Sonnet | Close the remaining native checks and isolate IME state changes. Produce one staged preview pair with focused smoke evidence for Codex to publish |
 | O1.6 + O1.7 and Cargo manifest audit | Cursor Composer | Fix the hosted test, audit stale binaries, copied bundles, expected dialogs and repeated tests, and measure a focused run against a comparable baseline. Commit substantiated warning cleanup separately. Codex checks one full hosted gate |
 | X1.3a + X1.4a | Claude Code Opus | One accepted controls packet for both adapters, with fail-closed cases and provider-specific evidence |

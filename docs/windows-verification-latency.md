@@ -38,7 +38,9 @@ $env:CARGO_INCREMENTAL='0'
 python scripts/windows_verify.py --mode focused --slices desktop_webview2
 ```
 
-For coordinated integration work (shared `crates/`, contracts, migrations, toolchain, release qualification), use **`--mode full`**.
+For shared crates, contracts, migrations or toolchain changes, identify impacted packages and test their dependents. Use the hosted full gate for integration sign-off and reproduce it locally when the task needs that evidence. Use the full release gate for release qualification.
+
+Keep one warm build directory and reuse artifacts for the same source inputs, toolchain, target, profile and feature set. Cargo can rebuild changed units while reusing unchanged inputs. When staging runtime bundles, resolve and verify the binary pair once and reuse the pair across disposable profiles. Count Cargo test executables separately from staged copies. Avoid starting a second build inside a test when the verified artifact is available.
 
 ### Named release serve probe (full gate only)
 
@@ -72,7 +74,7 @@ Native WebView2 / goal suites stay serial per desktop (`--test-threads=1`). `nat
 | OpenAI harness gates | `cargo test --locked -p apollo-cli --test openai_smoke_harness_gates -- --test-threads=1` | Synthetic fixtures in harness gates; live OpenAI uses its own clean-tree release build. |
 | Codex headless CLI gate | `cargo test --locked -p apollo-cli --features qualification-fixture --test codex_cli_headless -- --test-threads=1` | Separate from service `execution_codex_cli` teardown tests. |
 | Service x12 teardown | `cargo test --locked -p apollo-service --test execution_codex_cli unconfirmed_teardown -- --test-threads=1` | Bounded waits in the x12 fixture path only. |
-| Native goal UI | `cargo test --locked -p apollo-desktop --test native_goal -- --test-threads=1` | Resolves `apollo.exe` via Cargo JSON / bundle layout, not existence of `target/debug/apollo.exe` alone. |
+| Native goal UI | `cargo test --locked -p apollo-desktop --test native_goal -- --test-threads=1` | The current helper uses a sibling `apollo.exe` if present and falls back to Cargo JSON. O1.7 verifies or replaces the sibling shortcut so a stale runner cannot qualify a candidate. |
 
 ## Hosted baseline (pending re-measure after O1.7 closeout SHA)
 
