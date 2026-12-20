@@ -9,12 +9,15 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use apollo_desktop::{shell, Bridge};
+use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics};
 use serde_json::{json, Value};
 use tauri::LogicalSize;
+use tokio::runtime::Runtime;
 
 use crate::cdp::{call, screenshot};
 use crate::decisions::{go, submit_one, wait_state};
-use crate::page::Page;
+use crate::page::{attach, with_bridge, Page};
 use crate::scenarios::{attempt_shown, on_home, ready, stage, type_goal};
 use crate::ui::Ui;
 
@@ -147,6 +150,56 @@ fn contrast(ui: &Ui, theme: &str, findings: &mut BTreeSet<String>) -> Value {
         findings.insert(format!("contrast {theme}: {}", low.as_str().unwrap()));
     }
     audit
+}
+
+/// The first-run route, on a runner with no project. It has its own header and no sidebar.
+pub fn welcome(dir: &Path) {
+    let runtime = Runtime::new().unwrap();
+    let root = dir.join("data");
+    let service = runtime
+        .block_on(start_service_with_metrics(
+            &root,
+            ListenerMetrics::default(),
+        ))
+        .unwrap();
+    let generation = runtime.block_on(attach(&root));
+    let out = std::env::var_os("APOLLO_A11Y_OUT").map(PathBuf::from);
+    if let Some(out) = &out {
+        std::fs::create_dir_all(out).unwrap();
+    }
+    with_bridge(
+        &root,
+        shell::context(),
+        Bridge::new(generation),
+        move |page| {
+            let ui = Ui(&page);
+            ui.wait("location.hash === '#/welcome' && document.querySelector('[data-step]')");
+            let mut findings = BTreeSet::new();
+            for lang in ["en", "vi"] {
+                for theme in ["light", "dark"] {
+                    set_lang(&ui, lang);
+                    set_theme(&ui, theme);
+                    for width in WIDTHS {
+                        resize(&ui, width);
+                        let audit = contrast(&ui, theme, &mut findings);
+                        if audit["overflow"] != json!([]) {
+                            findings
+                                .insert(format!("overflow {width} {lang}: {}", audit["overflow"]));
+                        }
+                        for role in reading_order(&page).1 {
+                            findings.insert(format!("unnamed {role} {lang}"));
+                        }
+                        if let Some(out) = &out {
+                            let file = format!("{lang}-{theme}-{width}-welcome.png");
+                            std::fs::write(out.join(file), screenshot(&page.window)).unwrap();
+                        }
+                    }
+                }
+            }
+            assert!(findings.is_empty(), "{findings:#?}");
+        },
+    );
+    runtime.block_on(service.shutdown()).unwrap();
 }
 
 pub fn english(dir: &Path) {

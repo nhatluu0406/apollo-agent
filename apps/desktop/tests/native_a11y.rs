@@ -37,6 +37,7 @@ mod ui;
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
     page::main(&[
+        ("a11y_matrix_welcome", matrix::welcome),
         ("a11y_matrix_english", matrix::english),
         ("a11y_matrix_vietnamese", matrix::vietnamese),
         ("a11y_keyboard_journey_and_focus_return", keys::journey),
