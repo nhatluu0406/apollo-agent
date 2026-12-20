@@ -1,4 +1,4 @@
-"""Focused and full Windows verification orchestration (O1.7)."""
+"""Local Windows verification: explicit full gate or focused slices (O1.7)."""
 
 from __future__ import annotations
 
@@ -7,28 +7,12 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Iterable
-from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-
-FULL_FALLBACK_PREFIXES = (
-    "Cargo.toml",
-    "Cargo.lock",
-    ".github/",
-    "contracts/",
-    "crates/",
-    "rust-toolchain",
-    "rust-toolchain.toml",
-    "migrations/",
-)
-
-FULL_FALLBACK_CONTAINS = (
-    "/migrations/",
-    "scripts/sync_project_skills.py",
-    "scripts/leanloop/",
-)
+RELEASE_EXE = ROOT / "target" / "release" / "apollo.exe"
+MANIFEST_PATH = ROOT / "target" / ".apollo-release-candidate.json"
+PROBE_SCRIPT = ROOT / "scripts" / "windows_release_probe.py"
 
 FOCUSED_SLICES: dict[str, tuple[str, ...]] = {
     "cli_harness": (
@@ -76,105 +60,53 @@ FOCUSED_SLICES: dict[str, tuple[str, ...]] = {
         "--",
         "--test-threads=1",
     ),
+    "desktop_webview2": (
+        "cargo",
+        "test",
+        "-j",
+        "1",
+        "--locked",
+        "-p",
+        "apollo-desktop",
+        "--test",
+        "webview2_overrides",
+        "--",
+        "--test-threads=1",
+    ),
+}
+
+SLICE_PACKAGES: dict[str, tuple[str, ...]] = {
+    "cli_harness": ("apollo-cli",),
+    "cli_runner_shutdown": ("apollo-cli",),
+    "desktop_launcher": ("apollo-desktop",),
+    "desktop_webview2": ("apollo-desktop",),
 }
 
 
-@dataclass(frozen=True)
-class RouteDecision:
-    mode: str
-    reason: str
-    slices: tuple[str, ...]
-
-
-def git_diff_paths(base: str) -> list[str] | None:
-    completed = subprocess.run(
-        ["git", "diff", "--name-only", base, "HEAD"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if completed.returncode != 0:
-        return None
-    return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-
-
-def requires_full_gate(paths: Iterable[str]) -> str | None:
-    for path in paths:
-        normalized = path.replace("\\", "/")
-        for prefix in FULL_FALLBACK_PREFIXES:
-            if normalized == prefix or normalized.startswith(prefix):
-                return f"matched full-only prefix: {prefix!r} in {normalized!r}"
-        for needle in FULL_FALLBACK_CONTAINS:
-            if needle in normalized:
-                return f"matched full-only pattern: {needle!r} in {normalized!r}"
-    return None
-
-
-def path_eligible_for_focused_gate(path: str) -> bool:
-    normalized = path.replace("\\", "/")
-    if requires_full_gate([path]):
-        return False
-    if normalized.startswith("apps/cli/"):
-        return True
-    if normalized.startswith("apps/desktop/"):
-        return True
-    if normalized.startswith("scripts/openai"):
-        return True
-    return False
-
-
-def route_focused_slices(paths: list[str]) -> set[str]:
-    chosen: set[str] = set()
-    for path in paths:
-        normalized = path.replace("\\", "/")
-        if normalized.startswith("apps/cli/") or normalized.startswith("scripts/openai"):
-            chosen.update({"cli_harness", "cli_runner_shutdown"})
-        if normalized.startswith("apps/desktop/"):
-            chosen.add("desktop_launcher")
-    return chosen
-
-
-def decide_route(paths: list[str] | None) -> RouteDecision:
-    if paths is None:
-        return RouteDecision("full", "git diff unavailable; conservative full gate", ())
-    if not paths:
-        return RouteDecision("full", "empty diff; conservative full gate", ())
-    full_reason = requires_full_gate(paths)
-    if full_reason:
-        return RouteDecision("full", full_reason, ())
-    outside = [p for p in paths if not path_eligible_for_focused_gate(p)]
-    if outside:
-        sample = ", ".join(outside[:5])
-        suffix = "…" if len(outside) > 5 else ""
-        return RouteDecision(
-            "full",
-            f"diff includes paths outside focused CLI/desktop domains ({sample}{suffix})",
-            (),
-        )
-    slices = route_focused_slices(paths)
-    if not slices:
-        sample = ", ".join(paths[:5])
-        suffix = "…" if len(paths) > 5 else ""
-        return RouteDecision(
-            "full",
-            f"no focused slice mapping for diff ({sample}{suffix}); conservative full gate",
-            (),
-        )
-    return RouteDecision(
-        "focused",
-        f"diff touches {len(paths)} path(s); running slices: {', '.join(sorted(slices))}",
-        tuple(sorted(slices)),
-    )
-
-
-def inventory_before_after() -> str:
-    lines = ["# integration test binaries (apollo-cli)",]
-    cli_tests = sorted((ROOT / "apps/cli/tests").glob("*.rs"))
-    for path in cli_tests:
+def inventory_gate() -> str:
+    lines = [
+        "# Core Windows gate (hosted: always --mode full)",
+        "  - cargo fmt --check",
+        "  - cargo clippy --workspace --all-targets",
+        "  - cargo build --release -p apollo-cli",
+        "  - release serve probe (manifest-backed runner_shutdown_release_probe)",
+        "  - cargo test --workspace",
+        "  - codex_cli_headless (qualification-fixture)",
+        "  - verify_core_contracts, doctor --strict, sync_project_skills --check",
+        "  - git diff --check",
+        "",
+        "# Local focused slices (explicit --slices; no release build)",
+    ]
+    for name in sorted(FOCUSED_SLICES):
+        pkgs = ", ".join(SLICE_PACKAGES[name])
+        lines.append(f"  - {name} (packages: {pkgs})")
+    lines.append("# integration test binaries (apollo-cli)")
+    for path in sorted((ROOT / "apps/cli/tests").glob("*.rs")):
         lines.append(f"  - {path.name}")
-    lines.append("# named qualification (ignored in default cargo test --workspace)")
-    lines.append("  - runner_shutdown_release_probe.rs (via scripts/windows_release_probe.py)")
+    lines.append(
+        "# named qualification (ignored in default cargo test --workspace): "
+        "runner_shutdown_release_probe.rs"
+    )
     return "\n".join(lines)
 
 
@@ -197,87 +129,92 @@ def common_env() -> dict[str, str]:
     return env
 
 
-def run_focused(slice_names: tuple[str, ...] | None, ci: bool) -> int:
+def packages_for_slices(slice_names: tuple[str, ...]) -> tuple[str, ...]:
+    names: set[str] = set()
+    for slice_name in slice_names:
+        if slice_name not in SLICE_PACKAGES:
+            raise SystemExit(f"unknown focused slice: {slice_name}")
+        names.update(SLICE_PACKAGES[slice_name])
+    return tuple(sorted(names))
+
+
+def build_packages(packages: tuple[str, ...], env: dict[str, str]) -> float:
+    started = time.perf_counter()
+    for package in packages:
+        run_step(
+            f"Build ({package})",
+            ("cargo", "build", "-j", "1", "--locked", "-p", package),
+            env,
+        )
+    return time.perf_counter() - started
+
+
+def clippy_packages(packages: tuple[str, ...], env: dict[str, str]) -> float:
+    started = time.perf_counter()
+    for package in packages:
+        run_step(
+            f"Clippy ({package})",
+            (
+                "cargo",
+                "clippy",
+                "-j",
+                "1",
+                "--locked",
+                "-p",
+                package,
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ),
+            env,
+        )
+    return time.perf_counter() - started
+
+
+def record_release_manifest(env: dict[str, str]) -> None:
+    run_step(
+        "Record release candidate manifest",
+        (
+            sys.executable,
+            str(PROBE_SCRIPT),
+            "--write-manifest-for",
+            str(RELEASE_EXE),
+        ),
+        env,
+    )
+    if not MANIFEST_PATH.is_file():
+        raise SystemExit("release probe: manifest was not written after release build")
+
+
+def run_release_probe(env: dict[str, str]) -> float:
+    started = time.perf_counter()
+    run_step(
+        "Release serve probe",
+        (sys.executable, str(PROBE_SCRIPT), "--manifest", str(MANIFEST_PATH)),
+        env,
+    )
+    return time.perf_counter() - started
+
+
+def run_focused(slice_names: tuple[str, ...]) -> int:
     env = common_env()
-    names = slice_names or tuple(FOCUSED_SLICES)
     timings: list[tuple[str, float]] = []
+    packages = packages_for_slices(slice_names)
 
     timings.append(
         ("fmt", run_step("Format (fmt --check)", ("cargo", "fmt", "--check"), env))
     )
-    build_started = time.perf_counter()
-    run_step(
-        "Focused build (debug, cli+desktop)",
-        (
-            "cargo",
-            "build",
-            "-j",
-            "1",
-            "--locked",
-            "-p",
-            "apollo-cli",
-            "-p",
-            "apollo-desktop",
-        ),
-        env,
-    )
-    timings.append(("focused_build", time.perf_counter() - build_started))
-    run_step(
-        "Clippy (cli+desktop)",
-        (
-            "cargo",
-            "clippy",
-            "-j",
-            "1",
-            "--locked",
-            "-p",
-            "apollo-cli",
-            "-p",
-            "apollo-desktop",
-            "--all-targets",
-            "--",
-            "-D",
-            "warnings",
-        ),
-        env,
-    )
-    for name in names:
-        if name not in FOCUSED_SLICES:
-            raise SystemExit(f"unknown focused slice: {name}")
+    timings.append(("focused_build", build_packages(packages, env)))
+    timings.append(("focused_clippy", clippy_packages(packages, env)))
+    for name in slice_names:
         timings.append(
             (name, run_step(f"Slice {name}", FOCUSED_SLICES[name], env))
         )
 
-    release_build_started = time.perf_counter()
-    run_step(
-        "Release candidate build",
-        ("cargo", "build", "-j", "1", "--locked", "--release", "-p", "apollo-cli"),
-        env,
-    )
-    timings.append(("release_build", time.perf_counter() - release_build_started))
-
-    probe_started = time.perf_counter()
-    run_step(
-        "Release serve probe",
-        (sys.executable, str(ROOT / "scripts" / "windows_release_probe.py"),),
-        env,
-    )
-    timings.append(("release_probe_exec", time.perf_counter() - probe_started))
-
-    run_step("Core contracts", (sys.executable, "scripts/verify_core_contracts.py"), env)
-    run_step("LeanLoop doctor", (sys.executable, "scripts/leanloop/doctor.py", "--strict"), env)
-    run_step(
-        "Skill sync check",
-        (sys.executable, "scripts/sync_project_skills.py", "--check"),
-        env,
-    )
-    run_step("Whitespace", ("git", "diff", "--check"), env)
-
     print("\n# focused timings (wall seconds)")
     for label, secs in timings:
         print(f"  {label}: {secs:.1f}")
-    if ci:
-        print("focused mode complete (CI PR path)")
     return 0
 
 
@@ -312,14 +249,8 @@ def run_full(ci: bool) -> int:
         env,
     )
     timings.append(("release_build", time.perf_counter() - release_started))
-
-    probe_started = time.perf_counter()
-    run_step(
-        "Release serve probe",
-        (sys.executable, str(ROOT / "scripts" / "windows_release_probe.py"),),
-        env,
-    )
-    timings.append(("release_probe_exec", time.perf_counter() - probe_started))
+    record_release_manifest(env)
+    timings.append(("release_probe_exec", run_release_probe(env)))
 
     tests_started = time.perf_counter()
     run_step(
@@ -357,7 +288,7 @@ def run_full(ci: bool) -> int:
     for label, secs in timings:
         print(f"  {label}: {secs:.1f}")
     if ci:
-        print("full mode complete (CI push path)")
+        print("full gate complete (hosted path)")
     return 0
 
 
@@ -365,53 +296,36 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--mode",
-        choices=("focused", "full", "auto", "route", "inventory"),
+        choices=("focused", "full", "inventory"),
         required=True,
     )
     parser.add_argument(
-        "--diff-base",
-        default="HEAD~1",
-        help="Git ref for --mode auto|route (default: HEAD~1)",
+        "--slices",
+        required=False,
+        help="Comma-separated focused slices (required for --mode focused)",
     )
     parser.add_argument(
         "--ci",
         action="store_true",
         help="Annotate output for hosted runners",
     )
-    parser.add_argument(
-        "--slices",
-        help="Comma-separated focused slices (focused mode only)",
-    )
     args = parser.parse_args()
 
     if args.mode == "inventory":
-        print(inventory_before_after())
+        print(inventory_gate())
         return 0
-
-    if args.mode == "route":
-        paths = git_diff_paths(args.diff_base)
-        decision = decide_route(paths)
-        print(f"mode={decision.mode}")
-        print(f"reason={decision.reason}")
-        if decision.slices:
-            print(f"slices={','.join(decision.slices)}")
-        return 0
-
-    if args.mode == "auto":
-        paths = git_diff_paths(args.diff_base)
-        decision = decide_route(paths)
-        print(f"auto route: {decision.mode} ({decision.reason})")
-        if decision.mode == "full":
-            return run_full(args.ci)
-        return run_focused(decision.slices, args.ci)
 
     if args.mode == "full":
         return run_full(args.ci)
 
-    slice_names: tuple[str, ...] | None = None
-    if args.slices:
-        slice_names = tuple(s.strip() for s in args.slices.split(",") if s.strip())
-    return run_focused(slice_names, args.ci)
+    if not args.slices:
+        raise SystemExit(
+            "focused mode requires --slices (for example: desktop_webview2 or cli_harness)"
+        )
+    slice_names = tuple(s.strip() for s in args.slices.split(",") if s.strip())
+    if not slice_names:
+        raise SystemExit("focused mode: --slices was empty")
+    return run_focused(slice_names)
 
 
 if __name__ == "__main__":

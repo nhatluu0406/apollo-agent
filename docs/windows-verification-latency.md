@@ -2,95 +2,92 @@
 
 Local Windows gates use one Cargo job (`-j 1`), incremental off (`CARGO_INCREMENTAL=0`), and a single workspace `target/` tree unless a slice documents a disposable `CARGO_TARGET_DIR`.
 
-## Modes (O1.7)
+## Hosted Core Windows gate
 
-| Mode | When | Entry |
+Job name **`core-windows`** (`.github/workflows/core-windows.yml`). Every **push** and **pull_request** to `main` / `dev/v*` runs the **full** gate:
+
+```powershell
+python scripts/windows_verify.py --mode full --ci
+```
+
+No diff-based routing on hosted runners.
+
+## Local modes
+
+| Mode | Entry | Builds release / probe? |
 | --- | --- | --- |
-| **Focused** | Routine PR / domain edits | `python scripts/windows_verify.py --mode focused` |
-| **Full** | Push to `main` / `dev/v*`, shared runtime, contracts, CI, toolchain | `python scripts/windows_verify.py --mode full` |
-| **Auto** | Local pre-push routing | `python scripts/windows_verify.py --mode auto --diff-base origin/dev/v1.0.0` |
-| **Route** | Inspect routing only | `python scripts/windows_verify.py --mode route --diff-base HEAD~1` |
-| **Inventory** | List integration surfaces | `python scripts/windows_verify.py --mode inventory` |
+| **Full** | `python scripts/windows_verify.py --mode full` | Yes — one `cargo build --release -p apollo-cli`, manifest, named probe |
+| **Focused** | `python scripts/windows_verify.py --mode focused --slices <name>[,…]` | No — only packages required by named slices |
+| **Inventory** | `python scripts/windows_verify.py --mode inventory` | Lists hosted steps and local slice names |
 
-Hosted **Core Windows gate** (`.github/workflows/core-windows.yml`) keeps the required job name `core-windows`:
+### Focused slices
 
-- **pull_request** → route from diff vs base (`windows_verify.py --mode route`); unmapped, shared runtime, contracts, toolchain, or unreadable diff → **full**.
-- **push** → always **full** (workspace tests, Codex qualification, release probe, contracts, doctor, skill sync, whitespace).
-
-### Focused coverage (representative slices)
-
-| Slice | Command fragment | Covers |
+| Slice | Packages built | Test command |
 | --- | --- | --- |
-| `cli_harness` | `cargo test -p apollo-cli --test openai_smoke_harness_gates` | OpenAI negative gates + restricted `PSModulePath` |
-| `cli_runner_shutdown` | `cargo test -p apollo-cli --test runner_shutdown_cli` | V2 CLI shutdown gate (debug `apollo` via `CARGO_BIN_EXE_apollo`) |
-| `desktop_launcher` | `startup_deadline`, `launcher_v4`, `launcher_race`, `portable_paths` | Launcher deadline, portable paths, attach race |
+| `cli_harness` | `apollo-cli` | `openai_smoke_harness_gates` |
+| `cli_runner_shutdown` | `apollo-cli` | `runner_shutdown_cli` |
+| `desktop_launcher` | `apollo-desktop` | `startup_deadline`, `launcher_v4`, `launcher_race`, `portable_paths` |
+| `desktop_webview2` | `apollo-desktop` | `webview2_overrides` |
 
-Also runs: `cargo fmt --check`, `clippy` on `apollo-cli` + `apollo-desktop`, **one** `cargo build --release -p apollo-cli`, the **named release serve probe**, contracts, doctor, skill sync, `git diff --check`.
+Focused runs `cargo fmt --check`, **per-slice** `cargo build` / `clippy` (not both apps unless both slice families are selected), then the slice tests only.
 
-### Full-only coverage
+Example:
 
-Everything in focused, plus:
+```powershell
+$env:CARGO_INCREMENTAL='0'
+python scripts/windows_verify.py --mode focused --slices desktop_webview2
+```
 
+For coordinated integration work (shared `crates/`, contracts, migrations, toolchain, release qualification), use **`--mode full`**.
+
+### Named release serve probe (full gate only)
+
+1. `cargo build --locked --release -p apollo-cli`
+2. `python scripts/windows_release_probe.py --write-manifest-for target/release/apollo.exe` → `target/.apollo-release-candidate.json`
+3. `python scripts/windows_release_probe.py --manifest target/.apollo-release-candidate.json`
+
+The manifest records schema `apollo.release_probe_manifest.v1`, absolute exe path, and SHA-256 from **immediately after** this gate's release build. The probe rejects missing manifest, digest mismatch (stale/replaced exe), or missing `APOLLO_RELEASE_PROBE_MANIFEST` in the ignored Rust test. Passing only `--exe` without a gate manifest is not supported.
+
+`cargo test -p apollo-cli --test runner_shutdown_cli` does **not** nest a release `cargo build`.
+
+### Full gate coverage (hosted = local full)
+
+- `cargo fmt --check`
 - `cargo clippy --locked --workspace --all-targets`
-- `cargo test --locked --workspace` (default harness **skips** ignored release probe)
+- Release build + manifest-backed probe
+- `cargo test --locked --workspace` (ignored release probe excluded by default)
 - `cargo test -p apollo-cli --features qualification-fixture --test codex_cli_headless`
+- `python scripts/verify_core_contracts.py`
+- `python scripts/leanloop/doctor.py --strict`
+- `python scripts/sync_project_skills.py --check`
+- `git diff --check`
 
-### Conservative full fallback (`auto` / `route`)
-
-Diffs touching any of the following route to **full** (unknown or unavailable diffs included when `auto` cannot read git):
-
-- Root `Cargo.toml` / `Cargo.lock`
-- `.github/workflows/`
-- `contracts/`
-- `crates/` (shared runtime)
-- `rust-toolchain*` files
-- Any path under `migrations/`
-- `scripts/sync_project_skills.py`, `scripts/leanloop/`
-- Any path outside `apps/cli/`, `apps/desktop/`, or `scripts/openai*` (even when mixed with mapped paths)
-- Unavailable or empty `git diff` in **auto** / PR **route** mode
-
-### Named release serve probe
-
-Release-only assertion moved out of the default workspace path:
-
-1. Build candidate once: `cargo build --locked --release -p apollo-cli`
-2. Run probe with verified digest: `python scripts/windows_release_probe.py`
-
-The probe sets `APOLLO_RELEASE_PROBE_EXE` and `APOLLO_RELEASE_PROBE_SHA256`, then runs the **ignored** test `release_serve_ignores_shutdown_test_fixture_env` in `apps/cli/tests/runner_shutdown_release_probe.rs`. Missing path, missing digest, or digest mismatch fails before spawn. This is independent of the OpenAI live harness clean-tree release build.
-
-`cargo test -p apollo-cli --test runner_shutdown_cli` no longer nests a release `cargo build`.
+Native WebView2 / goal suites stay serial per desktop (`--test-threads=1`). `native_keyboard` remains a separate interactive release check.
 
 ## Baseline slices (O1.5)
 
 | Slice | Command | Notes |
 | --- | --- | --- |
 | Warm CLI + desktop | `$env:CARGO_INCREMENTAL='0'; cargo build -j 1 --locked -p apollo-cli -p apollo-desktop` | Report **compile/link wall** separately from test wall. |
-| OpenAI harness gates | `cargo test --locked -p apollo-cli --test openai_smoke_harness_gates -- --test-threads=1` | PowerShell `HarnessGates` uses **synthetic** release fixtures; no nested release `cargo build`. Live mode always runs a clean-tree `cargo build --release -p apollo-cli --locked` and records source SHA + exe digest. |
+| OpenAI harness gates | `cargo test --locked -p apollo-cli --test openai_smoke_harness_gates -- --test-threads=1` | Synthetic fixtures in harness gates; live OpenAI uses its own clean-tree release build. |
 | Codex headless CLI gate | `cargo test --locked -p apollo-cli --features qualification-fixture --test codex_cli_headless -- --test-threads=1` | Separate from service `execution_codex_cli` teardown tests. |
-| Service x12 teardown | `cargo test --locked -p apollo-service --test execution_codex_cli unconfirmed_teardown -- --test-threads=1` | Bounded `wait_for_run` / service shutdown in the x12 fixture path only. |
-| Native goal UI | `cargo test --locked -p apollo-desktop --test native_goal -- --test-threads=1` | Desktop tests resolve `apollo.exe` beside the desktop test binary or via **Cargo JSON** (`cargo build -p apollo-cli`), not `target/debug/apollo.exe` existence alone. |
+| Service x12 teardown | `cargo test --locked -p apollo-service --test execution_codex_cli unconfirmed_teardown -- --test-threads=1` | Bounded waits in the x12 fixture path only. |
+| Native goal UI | `cargo test --locked -p apollo-desktop --test native_goal -- --test-threads=1` | Resolves `apollo.exe` via Cargo JSON / bundle layout, not existence of `target/debug/apollo.exe` alone. |
 
-## Hosted baseline (pending re-measure on O1.7 SHA)
+## Hosted baseline (pending re-measure after O1.7 closeout SHA)
 
-Prior full gate on `3de68c0` ancestor (~39 min total before unrelated fail): clippy ~7m20s, release build ~8m07s, workspace test compile ~11m37s, nested release build inside `runner_shutdown_cli` ~2m51s (removed by O1.7), `native_goal` ~4m38s. Re-record build/link vs test execution after coordinator’s acceptance hosted run.
+Prior full gate (~39 min total on `3de68c0` ancestor): clippy ~7m20s, release build ~8m07s, workspace test compile ~11m37s, nested release build inside `runner_shutdown_cli` ~2m51s (**removed**), `native_goal` ~4m38s. Record build/link vs test execution separately on the next hosted full run.
 
 ## Hang hygiene
 
 - Do not add automatic retries or skips for intermittent Windows teardown; fix fixtures or bound waits instead.
-- Native WebView2, clipboard, and keyboard cases stay serial on one desktop (`--test-threads=1` for those suites).
-- `native_keyboard` remains a separate interactive release step.
+- Do not compare mismatched scopes (aggregated test time vs full wall including compile).
 
-## Timing comparisons
+## Failure surfaces
 
-- Do **not** compare O1.3 aggregated **test execution** totals with a new full-workspace **wall** time as proof of regression or improvement; match scope, thread flags, and whether compile/link is included.
-- Cold slice behavior needs a disposable `CARGO_TARGET_DIR` or an explicit note when shared `target/` prevents a true cold measurement.
-- Route map unit tests: `python -m unittest discover -s scripts -p test_windows_verify_routing.py`
-
-## Failure surfaces (actionable)
-
-| Failure | Typical message / exit |
+| Failure | Message / exit |
 | --- | --- |
-| Focused slice regression | `Slice cli_runner_shutdown failed` or named slice from `windows_verify.py` |
-| Full-only gap on PR | Coordinator push path; locally use `--mode full` when diff hits contracts/toolchain |
-| Release probe without provenance | `APOLLO_RELEASE_PROBE_EXE is not set` / `digest mismatch` |
-| Missing candidate binary | `release probe: missing candidate executable` from `windows_release_probe.py` |
+| Focused slice | `Slice <name> failed (exit …)` from `windows_verify.py` |
+| Missing manifest | `release probe: --manifest is required` |
+| Stale exe vs manifest | `on-disk executable digest does not match manifest` |
+| Probe without provenance env | `APOLLO_RELEASE_PROBE_MANIFEST is not set` (Rust test) |

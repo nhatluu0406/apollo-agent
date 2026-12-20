@@ -10,47 +10,23 @@ jobs:
   core-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Python deps
         run: pip install jsonschema
 
-      - name: Resolve verification mode
-        id: gate
-        shell: pwsh
-        run: |
-          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
-            $base = '${{ github.event.pull_request.base.sha }}'
-            $route = python scripts/windows_verify.py --mode route --diff-base $base
-            $route
-            if ($route -match '(?m)^mode=full$') {
-              "mode=full" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            } else {
-              "mode=focused" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            }
-          } else {
-            "mode=full" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          }
-
       - name: Gate inventory
         run: python scripts/windows_verify.py --mode inventory
 
-      - name: Windows verification (focused PR path)
-        if: steps.gate.outputs.mode == 'focused'
-        env:
-          CARGO_INCREMENTAL: "0"
-        run: python scripts/windows_verify.py --mode focused --ci
-
-      - name: Windows verification (full integration path)
-        if: steps.gate.outputs.mode == 'full'
+      - name: Windows verification (full gate)
         env:
           CARGO_INCREMENTAL: "0"
         run: python scripts/windows_verify.py --mode full --ci
