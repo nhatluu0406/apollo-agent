@@ -35,7 +35,39 @@ pub fn startup_deadline_stub_exe() -> PathBuf {
         .clone()
 }
 
+/// The CLI a qualifying run staged, with its digest (`scripts/windows_verify.py`).
+const QUALIFIED_EXE: &str = "APOLLO_TEST_APOLLO_EXE";
+const QUALIFIED_SHA256: &str = "APOLLO_TEST_APOLLO_SHA256";
+
+/// A qualifying run names the CLI it built for this source and its digest, so a stale sibling
+/// such as a feature build left in `target/debug` cannot be picked up. A local run without them
+/// keeps the sibling, and says so.
 fn resolve_apollo_exe() -> PathBuf {
+    match (
+        std::env::var_os(QUALIFIED_EXE),
+        std::env::var(QUALIFIED_SHA256),
+    ) {
+        (Some(exe), Ok(expected)) => return qualified_apollo_exe(PathBuf::from(exe), &expected),
+        (None, Err(std::env::VarError::NotPresent)) => {}
+        _ => panic!("{QUALIFIED_EXE} and {QUALIFIED_SHA256} must be set together"),
+    }
+    let exe = unqualified_apollo_exe();
+    eprintln!("apollo.exe provenance: unqualified local run ({QUALIFIED_EXE} not set)");
+    exe
+}
+
+fn qualified_apollo_exe(exe: PathBuf, expected: &str) -> PathBuf {
+    let bytes = fs::read(&exe).unwrap_or_else(|e| panic!("{QUALIFIED_EXE}: {e}"));
+    let actual = apollo_core::sources::sha256_hex(&bytes);
+    assert_eq!(
+        actual,
+        expected.to_ascii_lowercase(),
+        "{QUALIFIED_EXE} does not match the digest this run recorded"
+    );
+    exe
+}
+
+fn unqualified_apollo_exe() -> PathBuf {
     if let Some(parent) = desktop_exe().parent() {
         let beside = parent.join("apollo.exe");
         if beside.is_file() {

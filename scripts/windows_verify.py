@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -13,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RELEASE_EXE = ROOT / "target" / "release" / "apollo.exe"
 MANIFEST_PATH = ROOT / "target" / ".apollo-release-candidate.json"
 PROBE_SCRIPT = ROOT / "scripts" / "windows_release_probe.py"
+# Desktop native tests stage this copy of the CLI, never a sibling left in target/debug.
+TEST_CLI = ROOT / "target" / "apollo-test-cli" / "apollo.exe"
 
 FOCUSED_SLICES: dict[str, tuple[str, ...]] = {
     "cli_harness": (
@@ -104,6 +109,7 @@ def inventory_gate() -> str:
         "  - cargo clippy --workspace --all-targets",
         "  - cargo build --release -p apollo-cli",
         "  - release serve probe (manifest-backed runner_shutdown_release_probe)",
+        "  - cargo test --workspace --no-run, then stage the test CLI with its sha256",
         "  - cargo test --workspace",
         "  - codex_cli_headless (qualification-fixture)",
         "  - verify_core_contracts, doctor --strict, sync_project_skills --check",
@@ -135,6 +141,47 @@ def run_step(name: str, cmd: tuple[str, ...], env: dict[str, str]) -> float:
         )
     print(f"<== {name} ok ({elapsed:.1f}s wall)")
     return elapsed
+
+
+def bin_artifact(name: str, cmd: tuple[str, ...], env: dict[str, str]) -> tuple[Path, bool]:
+    """Run a cargo build step and return the named binary it produced and whether it was fresh."""
+    print(f"\n==> Build {name} for provenance\n$ {' '.join(cmd)}")
+    started = time.perf_counter()
+    completed = subprocess.run(
+        cmd, cwd=ROOT, env=env, check=False, stdout=subprocess.PIPE, text=True
+    )
+    if completed.returncode != 0:
+        raise SystemExit(f"Build {name} failed (exit {completed.returncode})")
+    found: tuple[Path, bool] | None = None
+    for line in completed.stdout.splitlines():
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        target = message.get("target") or {}
+        if (
+            message.get("reason") == "compiler-artifact"
+            and target.get("name") == name
+            and "bin" in target.get("kind", [])
+            and not (message.get("profile") or {}).get("test")
+            and message.get("executable")
+        ):
+            found = (Path(message["executable"]), bool(message.get("fresh")))
+    if found is None:
+        raise SystemExit(f"provenance: the build reported no {name} executable")
+    print(f"<== Build {name} ok ({time.perf_counter() - started:.1f}s wall)")
+    return found
+
+
+def stage_test_cli(built: tuple[Path, bool], env: dict[str, str]) -> None:
+    """Copy the CLI this run built for its source and name it, with its digest, to the tests."""
+    source, fresh = built
+    TEST_CLI.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, TEST_CLI)
+    digest = hashlib.sha256(TEST_CLI.read_bytes()).hexdigest()
+    env["APOLLO_TEST_APOLLO_EXE"] = str(TEST_CLI)
+    env["APOLLO_TEST_APOLLO_SHA256"] = digest
+    print(f"provenance: test CLI sha256 {digest} (cargo fresh: {str(fresh).lower()})")
 
 
 def common_env() -> dict[str, str]:
@@ -220,6 +267,28 @@ def run_focused(slice_names: tuple[str, ...]) -> int:
         ("fmt", run_step("Format (fmt --check)", ("cargo", "fmt", "--check"), env))
     )
     timings.append(("focused_build", build_packages(packages, env)))
+    if "apollo-desktop" in packages:
+        cli_started = time.perf_counter()
+        stage_test_cli(
+            bin_artifact(
+                "apollo",
+                (
+                    "cargo",
+                    "build",
+                    "-j",
+                    "1",
+                    "--locked",
+                    "-p",
+                    "apollo-cli",
+                    "--bin",
+                    "apollo",
+                    "--message-format=json-render-diagnostics",
+                ),
+                env,
+            ),
+            env,
+        )
+        timings.append(("test_cli_build", time.perf_counter() - cli_started))
     timings.append(("focused_clippy", clippy_packages(packages, env)))
     for name in slice_names:
         timings.append(
@@ -267,12 +336,30 @@ def run_full(ci: bool) -> int:
     timings.append(("release_probe_exec", run_release_probe(env)))
 
     tests_started = time.perf_counter()
+    # Build first so the desktop tests stage the CLI from this exact build.
+    stage_test_cli(
+        bin_artifact(
+            "apollo",
+            (
+                "cargo",
+                "test",
+                "--locked",
+                "--workspace",
+                "--no-run",
+                "--message-format=json-render-diagnostics",
+            ),
+            env,
+        ),
+        env,
+    )
+    timings.append(("workspace_test_build", time.perf_counter() - tests_started))
+    run_started = time.perf_counter()
     run_step(
         "Workspace tests",
         ("cargo", "test", "--locked", "--workspace"),
         env,
     )
-    timings.append(("workspace_tests", time.perf_counter() - tests_started))
+    timings.append(("workspace_tests", time.perf_counter() - run_started))
 
     run_step(
         "Codex fixture qualification",
