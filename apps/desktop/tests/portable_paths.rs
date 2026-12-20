@@ -47,6 +47,7 @@ async fn portable_sibling_data_from_external_cwd_vietnamese() {
         data_dir: None,
         launcher_exe: Some(desktop),
         skip_webview2_check: false,
+        startup_deadline: None,
     })
     .await
     .expect("launch");
@@ -79,6 +80,7 @@ async fn explicit_data_dir_absolute_vietnamese() {
         data_dir: Some(root.clone()),
         launcher_exe: Some(bundle.join("apollo-desktop.exe")),
         skip_webview2_check: false,
+        startup_deadline: None,
     })
     .await
     .expect("launch with --data-dir");
@@ -100,6 +102,7 @@ async fn relative_data_dir_is_invalid_request() {
         data_dir: Some(std::path::PathBuf::from("relative-data")),
         launcher_exe: Some(bundle.join("apollo-desktop.exe")),
         skip_webview2_check: true,
+        startup_deadline: None,
     })
     .await
     {

@@ -16,6 +16,11 @@ path = "src/lib.rs"
 name = "apollo-desktop"
 path = "src/main.rs"
 
+# Parks forever so launcher startup-deadline tests can distinguish poll exhaustion from fast child exit.
+[[bin]]
+name = "startup-deadline-stub"
+path = "tests/fixtures/startup_deadline_stub.rs"
+
 [features]
 # Enables the interactive keyboard test target. It changes no library or binary code.
 interactive = []

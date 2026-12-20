@@ -24,11 +24,13 @@ async fn v10_competing_launchers_one_runner_loser_attaches() {
         data_dir: None,
         launcher_exe: Some(desktop_image.clone()),
         skip_webview2_check: false,
+        startup_deadline: None,
     };
     let opts_b = LaunchOptions {
         data_dir: None,
         launcher_exe: Some(desktop_image),
         skip_webview2_check: false,
+        startup_deadline: None,
     };
 
     let (a, b) = tokio::join!(launch(opts_a), launch(opts_b));

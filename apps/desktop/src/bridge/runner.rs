@@ -141,7 +141,7 @@ pub(super) async fn runner_start(
     };
     let (mut child, spawned) = spawn_runner(&runner, &root).map_err(|err| start_failed(&err))?;
     let pid = child.pid;
-    let observed = wait_for_attach_after_spawn(&root, &mut child).await;
+    let observed = wait_for_attach_after_spawn(&root, &mut child, None).await;
     // The runner outlives this window whatever the attach found.
     child.detach();
     let observation = observed.map_err(|err| start_failed(&err))?;

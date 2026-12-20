@@ -20,6 +20,7 @@ fn launch_opts(bundle: &std::path::Path) -> LaunchOptions {
         data_dir: None,
         launcher_exe: Some(bundle.join("apollo-desktop.exe")),
         skip_webview2_check: false,
+        startup_deadline: None,
     }
 }
 

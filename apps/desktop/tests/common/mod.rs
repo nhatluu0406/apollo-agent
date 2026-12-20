@@ -17,6 +17,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 static APOLLO_EXE: OnceLock<PathBuf> = OnceLock::new();
+static STARTUP_DEADLINE_STUB: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn apollo_exe() -> PathBuf {
     APOLLO_EXE.get_or_init(resolve_apollo_exe).clone()
@@ -24,6 +25,13 @@ pub fn apollo_exe() -> PathBuf {
 
 pub fn desktop_exe() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_apollo-desktop"))
+}
+
+/// Runner image that stays alive without writing discovery (startup deadline tests).
+pub fn startup_deadline_stub_exe() -> PathBuf {
+    STARTUP_DEADLINE_STUB
+        .get_or_init(|| PathBuf::from(env!("CARGO_BIN_EXE_startup-deadline-stub")))
+        .clone()
 }
 
 fn resolve_apollo_exe() -> PathBuf {

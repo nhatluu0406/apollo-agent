@@ -1,6 +1,7 @@
 //! Portable launch sequence L1–L5 (contract 2.3). The binary continues with L6 and L7.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::json;
 
@@ -17,6 +18,9 @@ pub struct LaunchOptions {
     pub launcher_exe: Option<PathBuf>,
     /// Skip L2 for launcher-only tests; production never sets this.
     pub skip_webview2_check: bool,
+    /// Caps the L5 startup attach poll (tests and `APOLLO_DESKTOP_STARTUP_DEADLINE_MS` otherwise).
+    #[doc(hidden)]
+    pub startup_deadline: Option<Duration>,
 }
 
 /// Result of L1–L5. On `Attached`, `runner` is present only when this launch spawned it.
@@ -113,7 +117,9 @@ pub async fn launch(options: LaunchOptions) -> Result<LaunchResult, LaunchError>
         let (mut child, spawn_outcome) = spawn_runner(&bundle.runner, &profile_root)?;
         warnings.extend(spawn_outcome.warnings.iter().copied());
         let spawned_pid = child.pid;
-        observation = wait_for_attach_after_spawn(&profile_root, &mut child).await?;
+        observation =
+            wait_for_attach_after_spawn(&profile_root, &mut child, options.startup_deadline)
+                .await?;
         if observation.state == AttachState::Attached {
             runner_owned = observation
                 .generation

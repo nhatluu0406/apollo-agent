@@ -155,8 +155,9 @@ fn is_access_denied(err: &std::io::Error) -> bool {
 pub async fn wait_for_attach_after_spawn(
     root: &Path,
     runner: &mut DetachedRunner,
+    deadline_override: Option<Duration>,
 ) -> Result<AttachObservation, LaunchError> {
-    let deadline = Instant::now() + startup_deadline();
+    let deadline = Instant::now() + deadline_override.unwrap_or_else(startup_deadline);
     let mut saw_profile_locked = false;
     let mut child_exit_code: Option<String> = None;
     let mut child_exit_message = String::new();

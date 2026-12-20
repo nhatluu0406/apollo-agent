@@ -136,7 +136,7 @@ fn stop_and_start(dir: &Path) {
     let runtime = Runtime::new().unwrap();
     let (generation, run_id) = runtime.block_on(async {
         let (mut child, _) = spawn_runner(&runner, &root).unwrap();
-        let observation = wait_for_attach_after_spawn(&root, &mut child)
+        let observation = wait_for_attach_after_spawn(&root, &mut child, None)
             .await
             .unwrap();
         child.detach();
