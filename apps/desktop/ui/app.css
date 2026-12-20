@@ -1,5 +1,5 @@
 /* Apollo Desktop: base, shell and the shared components that the Welcome journey (J0) uses.
-   Derived from the v0 design handoff (artifacts/apollo-v0/design/apollo-v0/assets/app.css).
+   Derived from the v0 design handoff (artifacts/apollo-v0.0.0/design/apollo-v0/assets/app.css).
    The content security policy forbids inline styles, so every presentation rule lives here. */
 
 * { box-sizing: border-box; }

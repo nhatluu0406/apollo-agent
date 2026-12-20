@@ -2,7 +2,7 @@
 
 Status: accepted for the deterministic Desktop Core slice defined by [R0.1](v1-design-coverage.md#remaining-product-decisions). This contract covers Welcome/runner attachment, Home, Chat, Inbox, History, report and evidence views, and Settings. It maps each route to fields, operations, ownership, states and journeys. The [gap register](#gap-register) assigns the remaining service and bridge contracts.
 
-Sources: [PLAN D1](../PLAN.md#d1-desktop-core), [STACK](../STACK.md), the [design coverage map](v1-design-coverage.md#screen-and-workflow-map), the [API/CLI](../contracts/v1/api-cli.md), [run](../contracts/v1/runs.md), [outcome](../contracts/v1/outcomes.md) and [bootstrap](../contracts/v1/runtime-bootstrap.md) contracts, the [execution contract](../contracts/v1/execution.md) where it affects visibility, the [Claude handoff](../artifacts/apollo-v0/docs/apollo-v0/SCREENS.md) and the [UX review](v0-design-review.md).
+Sources: [PLAN D1](../PLAN.md#d1-desktop-core), [STACK](../STACK.md), the [design coverage map](v1-design-coverage.md#screen-and-workflow-map), the [API/CLI](../contracts/v1/api-cli.md), [run](../contracts/v1/runs.md), [outcome](../contracts/v1/outcomes.md) and [bootstrap](../contracts/v1/runtime-bootstrap.md) contracts, the [execution contract](../contracts/v1/execution.md) where it affects visibility, the [Claude handoff](../artifacts/apollo-v0.0.0/docs/apollo-v0/SCREENS.md) and the [UX review](v0-design-review.md).
 
 Out of scope: Desktop code, service or CLI additions, bridge command names, native verification and live provider qualification. D1.0a, D1.1, D1.2 and D1.3 own those.
 
@@ -336,7 +336,7 @@ Heading focus uses `tabindex="-1"`. Row links, not click handlers, carry the des
 
 ### Light and Dark, widths, language
 
-- Use semantic tokens from the [handoff tokens](../artifacts/apollo-v0/design/apollo-v0/assets/tokens.css). Status text always accompanies icon and colour. Contrast meets WCAG AA in both themes.
+- Use semantic tokens from the [handoff tokens](../artifacts/apollo-v0.0.0/design/apollo-v0/assets/tokens.css). Status text always accompanies icon and colour. Contrast meets WCAG AA in both themes.
 - Layout at 1280 and 1180: sidebar, main column, optional right pane. At 1024: collapsible sidebar. At 720: icon rail or overlay sidebar, right pane as overlay with trap and return focus. No document-level horizontal overflow at any width.
 - EN and VI cover every operational string, error copy, reason copy, check sentence, state chip and empty state. Dates and times use the selected locale and local time zone. Quoted user content (goals, file names, report text) is never translated. IDs and digests stay verbatim.
 - Telex and VNI composition must not submit, lose characters or move focus. Enter during composition inserts nothing.

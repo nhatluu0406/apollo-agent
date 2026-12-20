@@ -183,7 +183,7 @@ Use one writer on the version branch. Follow the [Git workflow](AGENTS.md#git-wo
 
 ### X1. CLI agents
 
-After C5.2 and Core cancellation qualification. High risk, sequential. Codex CLI, Antigravity (`agy`) and Claude Code are v1.0.0 release requirements, as described by the [v0 architecture](artifacts/apollo-v0/docs/apollo-v0/ARCHITECTURE.md) and [agent decisions](artifacts/apollo-v0/docs/apollo-v0/DECISIONS.md). The service owns execution and policy. The CLI and Desktop share the agent and run contracts. Full Manager routing, provider fallback, Labs, skill installation and MCP have separate scope and acceptance decisions.
+After C5.2 and Core cancellation qualification. High risk, sequential. Codex CLI, Antigravity (`agy`) and Claude Code are v1.0.0 release requirements, as described by the [v0 architecture](artifacts/apollo-v0.0.0/docs/apollo-v0/ARCHITECTURE.md) and [agent decisions](artifacts/apollo-v0.0.0/docs/apollo-v0/DECISIONS.md). The service owns execution and policy. The CLI and Desktop share the agent and run contracts. Full Manager routing, provider fallback, Labs, skill installation and MCP have separate scope and acceptance decisions.
 
 - [x] **X1.1** Accepted the [CLI and cloud execution contract](contracts/v1/execution.md) at `e834f30`.
 - **X1.2** Qualify the Codex CLI Coder profile for scoped Markdown comparison through the Apollo service and CLI.
@@ -215,7 +215,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 - [x] **D1.3** Qualified native Desktop Core and release WebView2 behavior.
   - Native J0–J6 and CLI parity at `feb1568`, including runner recovery, revocation and retained History.
   - Release IPC and [V11 network isolation](docs/desktop-bridge-contract.md#62-verifiers) at `6381786` on WebView2 `159.0.4402.72`. Release DNS evidence is indirect. Repeat V11 when the Runtime changes.
-  - Preview `dc81ef9` delivers keyboard and NVDA support, Vietnamese input, the full refusal diagnostic, the [sunrise icon](artifacts/apollo-v0/design/apollo-v0/assets/ui.js) and result-first Chat with exact evidence links.
+  - Preview `dc81ef9` delivers keyboard and NVDA support, Vietnamese input, the full refusal diagnostic, the [sunrise icon](artifacts/apollo-v0.0.0/design/apollo-v0/assets/ui.js) and result-first Chat with exact evidence links.
 
 ### D2. Workspace and document experience design
 

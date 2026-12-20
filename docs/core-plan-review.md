@@ -126,7 +126,7 @@ The Windows-first headless Core architecture can reach verified completion (C1�
 
 ### m1. Skill drift in `apollo-orchestrator` and `apollo-frontend` (Manager framing, stale design path, WebView2 XSS)
 - **File/section:** `skills/apollo-orchestrator/SKILL.md`; `skills/apollo-frontend/SKILL.md`; `STACK.md`; `PLAN.md` (D1).
-- **Conflict/scenario:** `apollo-orchestrator` states "The Manager proposes work", pulling a deferred abstraction into C1–C4. `apollo-frontend` points only to `artifacts/apollo-v0/...` (omitting `design/apollo-v1/` from `STACK.md`) and omits safe Markdown sanitization in WebView2 (XSS in WebView2 can invoke every Tauri bridge command) and Desktop-to-service boot/version-mismatch handling.
+- **Conflict/scenario:** `apollo-orchestrator` states "The Manager proposes work", pulling a deferred abstraction into C1–C4. `apollo-frontend` points only to `artifacts/apollo-v0.0.0/...` (omitting `design/apollo-v1/` from `STACK.md`) and omits safe Markdown sanitization in WebView2 (XSS in WebView2 can invoke every Tauri bridge command) and Desktop-to-service boot/version-mismatch handling.
 - **Smallest resolution:** Scope `apollo-orchestrator` to the fixed deterministic workflow in Core before Manager; update `apollo-frontend` to reference `design/apollo-v1/`, require sanitized Markdown rendering with no raw `file://` navigation, and specify service-attach/mismatch UX for D1.
 - **Affects:** Steps C2–C4, D1; skills `apollo-orchestrator`, `apollo-frontend`.
 

@@ -1,6 +1,6 @@
 # Apollo v1 design coverage
 
-The [delivery plan](../PLAN.md) tracks implementation and release gates. This map traces the full [Claude handoff](../artifacts/apollo-v0/README.md), including its [screen map](../artifacts/apollo-v0/docs/apollo-v0/SCREENS.md), [nine frontend journeys](../artifacts/apollo-v0/design/apollo-v0/README.md#journeys-about-5-minutes), [scenarios](../artifacts/apollo-v0/docs/apollo-v0/SCENARIOS.md), [component map](../artifacts/apollo-v0/skills/apollo-frontend/references/components.md) and [implementation skills](../artifacts/apollo-v0/skills/README.md). The [architecture review](v0-architecture-review.md) and [UX review](v0-design-review.md) retain the detailed findings. The [v1 contracts](../contracts/v1/) govern implemented behavior.
+The [delivery plan](../PLAN.md) tracks implementation and release gates. This map traces the full [Claude handoff](../artifacts/apollo-v0.0.0/README.md), including its [screen map](../artifacts/apollo-v0.0.0/docs/apollo-v0/SCREENS.md), [nine frontend journeys](../artifacts/apollo-v0.0.0/design/apollo-v0/README.md#journeys-about-5-minutes), [scenarios](../artifacts/apollo-v0.0.0/docs/apollo-v0/SCENARIOS.md), [component map](../artifacts/apollo-v0.0.0/skills/apollo-frontend/references/components.md) and [implementation skills](../artifacts/apollo-v0.0.0/skills/README.md). The [architecture review](v0-architecture-review.md) and [UX review](v0-design-review.md) retain the detailed findings. The [v1 contracts](../contracts/v1/) govern implemented behavior.
 
 ## Release scope and sequence
 
@@ -63,6 +63,20 @@ Routes are names from the HTML reference. The [desktop screen contract](desktop-
 - Native acceptance covers EN/VI operational text, locale-aware time, WebView2 Telex/VNI, keyboard and target-specific focus return, accessible names, contrast, reduced motion and an NVDA reading pass. Test Light/Dark at 720/1024/1180/1280 CSS px with direct links, reload and Back. Keep right-pane overlay and focus behavior usable in the compact layout. Palette and shortcuts expose only available actions. Each native milestone applies these criteria to its routes and the stable gate repeats them across all shipped routes.
 - At D1.3, walk each in-scope journey in the Claude reference and the actual Desktop. Record user steps, approval prompts, exact reopen targets and recovery behavior. Require zero approvals after setup for the two-note path and one necessary decision for the one-note path. Explain any extra step by the authority or outcome it changes. Verify that focus, visual hierarchy and the next action remain clear in both themes. Any remaining regression in an in-scope journey needs a fix or explicit scope approval before Desktop acceptance.
 - The delivered verifiers passed 477/477 in Node and 648/648 in a fresh headless Edge profile on this review. The browser matrix covers eight English width/theme combinations and Vietnamese Light at 1024 px. Its IME assertion uses a synthetic key event. The existing UX review documents why exact-run links, schedule effects, Wiki restore and resume need independent tests against the service and native WebView2.
+
+## D2.1 candidate design revision
+
+[PLAN D2.1](../PLAN.md) archives the original handoff as `artifacts/apollo-v0.0.0/` and adds the candidate revision at [artifacts/apollo-v0.0.1](../artifacts/apollo-v0.0.1/README.md). v0.0.0 remains the active design baseline until D2.1 acceptance. The revision carries forward the nine original journeys and adds these surfaces; its README maps each one to its gate and records the evidence.
+
+| Revised surface | Gate |
+| --- | --- |
+| First-use workspace selection, missing-workspace recovery, Settings relocation and backup | FD1.1, R1.0a |
+| Files > Wiki and Digest, project reports and documents, report origin | K1.1, K1.2, F1.3 |
+| Exact-revision tabs beside Chat, citation highlight and return to Chat | F1.3 |
+| URL opening in the system browser versus approved ingestion | K1.1 (OD-4), K1.2 |
+| Separate Files and Knowledge graphs | K1.4, W1.4 |
+| Knowledge scope and readers, private Agent Memory, cited promotion | W1.1, W1.3, AM1.1–AM1.3 |
+| Inspectable audit, staged refresh and optimistic conflict recovery | FD1.1, FD1.2, W1.3 |
 
 ## Remaining product decisions
 
