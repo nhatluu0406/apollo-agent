@@ -116,7 +116,7 @@ function Build-ReleaseApolloExe {
     Pop-Location
     if (-not (Test-Path -LiteralPath $exe)) { throw "Release executable missing after build: $exe" }
     $sourceSha = (git -C $RepoRoot rev-parse HEAD).Trim()
-    $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $hash = Get-ApolloFileSha256Hex -FilePath $exe
     return @{ Path = (Resolve-Path -LiteralPath $exe).Path; SourceSha = $sourceSha; Sha256 = $hash }
 }
 
@@ -382,7 +382,7 @@ function Invoke-OfflineOrchestrate {
             path = $apollo
             build_profile = 'debug+qualification-fixture'
             source_sha = (git -C $RepoRoot rev-parse HEAD)
-            sha256 = (Get-FileHash -Path $apollo -Algorithm SHA256).Hash.ToLowerInvariant()
+            sha256 = Get-ApolloFileSha256Hex -FilePath $apollo
         }
         $evidencePath = Join-Path $RepoRoot 'state\reports\openai-smoke-offline-evidence.json'
         Write-SmokeEvidence -Path $evidencePath -Body @{

@@ -1,5 +1,47 @@
 # Shared OpenAI smoke helpers (dot-sourced from openai_windows_smoke.ps1).
 
+function Get-ApolloFileSha256Hex {
+    param(
+        [Parameter(Mandatory)][Alias('Path', 'LiteralPath')][string] $FilePath
+    )
+    $resolved = (Resolve-Path -LiteralPath $FilePath).Path
+    $stream = [System.IO.File]::Open(
+        $resolved,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Read,
+        [System.IO.FileShare]::Read)
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $hash = $sha.ComputeHash($stream)
+            return ([System.BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
+        }
+        finally {
+            $sha.Dispose()
+        }
+    }
+    finally {
+        $stream.Dispose()
+    }
+}
+
+function Test-ApolloSmokeDigestHelper {
+    $dir = Join-Path $env:TEMP ('apollo-smoke-digest-' + [guid]::NewGuid().ToString('n'))
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $file = Join-Path $dir 'probe.bin'
+    try {
+        [IO.File]::WriteAllBytes($file, [byte[]](0x61, 0x62, 0x63))
+        $expected = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+        $actual = Get-ApolloFileSha256Hex -FilePath $file
+        if ($actual -ne $expected) {
+            throw "digest helper mismatch: expected $expected got $actual"
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function New-SmokeAttemptId {
     return [guid]::NewGuid().ToString('n')
 }
@@ -150,7 +192,7 @@ function Assert-AuthorizedLiveReleaseExe {
     if ($resolved -ne $Authorized.Path) {
         throw 'alternate executable rejected: path does not match clean-candidate release build'
     }
-    $hash = (Get-FileHash -Path $resolved -Algorithm SHA256).Hash.ToLowerInvariant()
+    $hash = Get-ApolloFileSha256Hex -FilePath $resolved
     if ($hash -ne $Authorized.Sha256) {
         throw 'alternate executable rejected: sha256 does not match clean-candidate release build'
     }
@@ -196,7 +238,7 @@ function Test-LiveReleaseProvenanceOffline {
     $legacyProbe = Join-Path $RepoRoot 'docs\.o15-clean-tree-probe.tmp'
     $legacyDigest = $null
     if (Test-Path -LiteralPath $legacyProbe) {
-        $legacyDigest = (Get-FileHash -LiteralPath $legacyProbe -Algorithm SHA256).Hash
+        $legacyDigest = Get-ApolloFileSha256Hex -FilePath $legacyProbe
     }
     $probeId = [guid]::NewGuid().ToString('n')
     $probeRel = "docs/.o15-clean-tree-probe-$probeId.tmp"
@@ -223,7 +265,7 @@ function Test-LiveReleaseProvenanceOffline {
             Remove-Item -LiteralPath $probe -Force -ErrorAction Stop
         }
         if ($legacyDigest -and (Test-Path -LiteralPath $legacyProbe)) {
-            $after = (Get-FileHash -LiteralPath $legacyProbe -Algorithm SHA256).Hash
+            $after = Get-ApolloFileSha256Hex -FilePath $legacyProbe
             if ($after -ne $legacyDigest) {
                 throw 'provenance gate: legacy probe path docs\.o15-clean-tree-probe.tmp was mutated'
             }
@@ -250,7 +292,7 @@ function New-SyntheticReleaseFixture {
     $bytes = New-Object byte[] 48
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     [IO.File]::WriteAllBytes($canon, $bytes)
-    $sha = (Get-FileHash -LiteralPath $canon -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sha = Get-ApolloFileSha256Hex -FilePath $canon
     $debugLike = Join-Path $dir 'apollo-debug.exe'
     [IO.File]::WriteAllBytes($debugLike, $bytes)
     $portableLike = Join-Path $dir 'apollo-portable.exe'
@@ -267,6 +309,7 @@ function New-SyntheticReleaseFixture {
 }
 
 function Test-SmokeHarnessNegativeGates {
+    Test-ApolloSmokeDigestHelper
     $fixture = New-SyntheticReleaseFixture
   $authorized = $fixture.Canonical
     try {
