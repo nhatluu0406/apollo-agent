@@ -23,29 +23,27 @@ jobs:
       - name: Python deps
         run: pip install jsonschema
 
-      - name: Format
-        run: cargo fmt --check
+      - name: Resolve verification mode
+        id: gate
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            "mode=focused" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "mode=full" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
 
-      - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Gate inventory
+        run: python scripts/windows_verify.py --mode inventory
 
-      - name: Release CLI
-        run: cargo build --locked --release -p apollo-cli
+      - name: Windows verification (focused PR path)
+        if: steps.gate.outputs.mode == 'focused'
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: python scripts/windows_verify.py --mode focused --ci
 
-      - name: Workspace tests
-        run: cargo test --locked --workspace
-
-      - name: Codex fixture qualification
-        run: cargo test --locked -p apollo-cli --features qualification-fixture --test codex_cli_headless
-
-      - name: Core contract verifier
-        run: python scripts/verify_core_contracts.py
-
-      - name: LeanLoop doctor
-        run: python scripts/leanloop/doctor.py --strict
-
-      - name: Project skill sync
-        run: python scripts/sync_project_skills.py --check
-
-      - name: Whitespace check
-        run: git diff --check
+      - name: Windows verification (full integration path)
+        if: steps.gate.outputs.mode == 'full'
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: python scripts/windows_verify.py --mode full --ci

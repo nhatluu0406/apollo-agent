@@ -394,7 +394,7 @@ Slice 1 is G-S only. It needs no Tauri dependency. Start with:
 5. `apps/cli/src/main.rs`: the `shutdown` subcommand and the serve stdout envelope.
 6. Tests `crates/service/tests/runtime_shutdown.rs` and `apps/cli/tests/runner_shutdown_cli.rs`.
 
-Commands: `python scripts/verify_core_contracts.py`, `cargo test -p apollo-service --test runtime_shutdown`, `cargo test -p apollo-cli --test runner_shutdown_cli`, `cargo test --workspace --locked`, strict doctor, and `git diff --check`.
+Commands: `python scripts/verify_core_contracts.py`, `cargo test -p apollo-service --test runtime_shutdown`, `cargo test -p apollo-cli --test runner_shutdown_cli`, `python scripts/windows_release_probe.py` (named release serve qualification), `cargo test --workspace --locked`, strict doctor, and `git diff --check`.
 
 Later slices, in order:
 
