@@ -6,6 +6,14 @@ Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, D1.3a.1, O1.0–O1.2a, O1.3 and O1.5 
 
 The first workflow runs on Windows without a GUI. A person submits one goal, Apollo compares two registered Markdown revisions, and the runtime produces a versioned internal report with independent checks. The normal case has zero decisions. An incomplete case asks once for a required source from existing grants. Apollo supports two execution modes: installed CLI agents and configured cloud APIs. The portable release targets Desktop Core, the three CLI agents in X1, and at least one qualified cloud API. OpenAI is the first cloud target, with Gemini and DeepSeek explicitly planned. The [coverage map](docs/v1-design-coverage.md#remaining-product-decisions) records release decisions for the additional providers and features.
 
+### Binding product decisions
+
+- Apollo owns routine planning, delegation, execution, verification and reporting. The user submits a request, answers a concise question only when authority or material judgment requires it, and receives a checked outcome with exact links. Apply the [Desktop acceptance criteria](docs/v1-design-coverage.md#desktop-acceptance) to new native journeys, including progress, empty and failure states, recovery, EN/VI, keyboard and visual consistency.
+- **Files** is the native document workspace for both personal collections and project files. The personal collection holds the documents Apollo produces or the user adds, including project reports, specifications, research notes, Hacker News digests, GitHub analyses and arXiv articles. Apollo manages the folder structure, Markdown, related assets, revisions and the personal document graph. Apollo is the complete authoring and viewing experience. `C:/Workspace/knowledge-base` is a workflow and template reference.
+- **Memory** is the shared LLM Wiki for all Apollo agents, subject to the effective read scope of each run. Users can inspect, edit and restore its sourced knowledge. Memory has its own graph. Files and Memory may share revision, citation, search and graph components. Their collections and graph queries remain separately scoped. Using a Files revision as Wiki evidence records the exact revision and the applicable grant.
+- Apollo assigns agents to maintain both collections. New or supplemental evidence from an authorized request or workflow triggers a targeted update of relevant entries. Preserve user edits, past revisions and source provenance. Ask when evidence conflicts or a material change exceeds the standing authority. Personal Files has no default periodic sweep of external sources. Scheduled Wiki audit remains in S1 and checks recorded knowledge and evidence.
+- **R0.1 remains the binding v1.0.0 scope.** Every accepted design feature keeps an explicit workstream, release placement and observable gate in the [release coverage](#release-coverage-after-r1). Research and open design options stay labelled as such. Proposed changes to an accepted scope require an owner decision recorded here.
+
 ## Tracking
 
 The checklists below are the release progress record. Use the subtask ID in handoffs, review notes and implementation PRs. Check a subtask after its verifier passes and Codex accepts the candidate, or after its decision is recorded with a link. A stage passes when the required and selected subtasks and the stage gate pass. Record deferred scope and blocked dependencies without marking those implementation steps complete.
@@ -202,23 +210,34 @@ Follow-on after v1.0.0 and X1. High risk. Claude's default proposal is DeepSeek 
 - [ ] **M1.1** After M1.0 approval, qualify the two-step Manager fixture through service and CLI. Verify direct selection, one durable exception decision and Stop/restart without duplicate effects.
 - [ ] **M1.2** After M1.1, verify one native Manager journey with the shared result, parent/child evidence and visible decision state.
 
-### F1. Project Files and follow-ups
+### F1. Files and follow-ups
 
 Follow-on after v1.0.0 and D1.0a. Sequential ownership of scoped file reads and writes. D1 already opens exact run artifacts.
 
 - [ ] **F1.1** Qualify authorized project tree/read through service and CLI with exact revision references.
 - [ ] **F1.2** Qualify Markdown edits, optimistic conflicts, preservation of originals and explicit export. Verify a follow-up uses the selected revision and creates a new checked output version.
-- [ ] **F1.3** After the corresponding service gates, qualify native browsing, editing and revision-aware follow-up. Office/PDF and OnlyOffice have separate release decisions.
+- [ ] **F1.3** After the corresponding service gates, qualify native browsing, editing and revision-aware follow-up. From a run result, open its exact saved revision in Files and return to the originating attempt.
+- [ ] **F1.4** Qualify document attachments, isolated Office/PDF preview and Office output through format-specific gates. Start with DOCX, then cover XLSX, PPTX and PDF preview. Verify unsupported, corrupt and large inputs, read-only preview and exact artifact links. Qualify optional OnlyOffice editing separately from embedded preview and agent-created output.
 
-### W1. Wiki
+### K1. Personal document collection
+
+Apollo-managed Files collection. Sequence shared revision and evidence contracts with F1 and W1. Qualify each new source and destination before enabling it.
+
+- [ ] **K1.1** Define collection ownership, versioned templates, authorized source collection and Markdown/asset layout. Qualify a local document and one supported URL through service and CLI, from pinned evidence to an independently checked Markdown revision. Verify publication survives restart and refuses stale writes.
+- [ ] **K1.2** Open the personal collection in Files. Verify folder browsing, search, exact report and evidence links, revision history, manual edit and restore. Route an incoming document or URL from the request to a saved file without a manual copy step.
+- [ ] **K1.3** Assign agents to update affected documents when new evidence arrives. Verify unchanged inputs produce no revision, supplemental evidence updates the right document, conflicts preserve user edits and unrelated files remain untouched. Qualify separate workflows for Hacker News digests, GitHub analysis and arXiv summaries. Track supporting assets and any generated illustration provenance.
+- [ ] **K1.4** Qualify the personal document graph from document links and citations. Verify navigation to exact revisions, filtering, focused and empty states, keyboard access and a list alternative. Add evidence-based research suggestions with reasons and dismiss controls.
+
+### W1. Shared agent Memory
 
 Headless design can start after O1.0. W1.2 takes its store slot after X1.3b and X1.4b and uses deterministic fixtures. High risk, sequential wire/migration ownership. Use F1's file contract if general file editing or external reconciliation is selected.
 
-- [ ] **W1.1** Define scoped Markdown ownership, source and evidence retention pins, optimistic external-edit checks and restore semantics.
+- [ ] **W1.1** Define shared agent Wiki ownership, source and evidence retention pins, optimistic external-edit checks and restore semantics. Define scoped retrieval for all eligible agents and the explicit reference from Wiki evidence to a Files revision.
 - **W1.2** Qualify headless Wiki after W1.1.
   - [ ] **W1.2a** Verify scoped ingest, query and audit through service and CLI, with exact citations and cross-project denial.
   - [ ] **W1.2b** Verify conflict detection, protection of user-authored edits, restart and restore-as-new. Reopen an old revision with its original citations.
 - [ ] **W1.3** Follow-on. Integrate native Wiki after W1.2 and the Desktop Core gate. Verify exact topic revisions and citations, conflict recovery and restore-as-new in WebView2.
+- [ ] **W1.4** Qualify the separate Memory graph and assigned agent upkeep. Verify scoped lookup by two eligible agents, a targeted update from supplemental evidence, retained citations and links to exact topic revisions. Verify denied scope, keyboard access and a list alternative.
 
 ### S1. Schedules
 
@@ -242,6 +261,20 @@ After D1, X1, live OpenAI acceptance (C5.3), C5.6, headless Wiki and schedules, 
   - [ ] **R1.1a** Verify clean launch from another cwd, the shared sibling `data/` root, a first verified result, missing WebView2 and absence of Installed Apps registration, startup entries, Windows service or separate profile. Verify local diagnostics and redaction in the portable bundle (O1.3). On a disposable Windows host, exercise actual HKCU/HKLM WebView2 policy against the packaged executable and verify typed refusal with no runner start or writes outside the profile.
   - [ ] **R1.1b** Verify binary replacement, backup/restore and rollback across schema versions. Compare exact evidence and diagnostics and confirm restored schedules stay paused.
 - [ ] **R1.2** Record green hosted Windows checks including both contract verifiers and compile-only keyboard lint, plus a passing [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate) for the exact candidate, and review licenses for redistributed dependencies, fonts and assets. Confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
+
+### Release coverage after R1
+
+These groups propose reviewable portable increments. R1 retains v1.0.0 scope. R2 onward are planning IDs. Assign public version numbers when scope and dependencies are reviewed. Qualify each increment through its normal entry points, native journeys where applicable, and an upgrade and recovery rehearsal on the preceding bundle.
+
+| Release group | Workstreams and delivery gate |
+| --- | --- |
+| R2. Files and personal documents | F1.1–F1.3, K1.1–K1.2. From a local document or approved URL, produce an exact, browsable Markdown revision in the native Files collection. Verify preservation of user edits and reopening from a project result. |
+| R3. Personal Knowledge and shared Memory | K1.3–K1.4, W1.3–W1.4 and S1.4. Demonstrate targeted updates driven by new evidence, separate graphs with exact links, native schedule controls and catch-up. Apply the agreed source and grant gates first. |
+| R4. Delegation and agent tooling | M1, C5.4–C5.5, remaining team configuration, Skills and MCP. Qualify reviewable routing and provider fallback, profile configuration, usage visibility, skill policy and recorded scoped tool calls. Decide the placement of the proposed Q1 requirements comparison and evaluation during roadmap review. |
+| R5. Document formats and Labs | F1.4 and Labs. Qualify Office/PDF previews and outputs and optional OnlyOffice. On a supported Docker host, qualify isolated work, logs/test results, reviewed diff and promotion. |
+| R6. Additional product surfaces | Plan and gate the remaining accepted scenarios, including richer schedule views, notifications, local voice, channels and portable updates. Track unresolved lifecycle and provider choices explicitly against the [design coverage map](docs/v1-design-coverage.md). |
+
+Before scheduling implementation beyond R1, reconcile the original screen, journey, roadmap and decision inventories with these groups. Split each remaining committed capability into a tracked slice with an owner, dependencies, verifier and release group. Surface any open design decision and its evidence separately from implementation completion.
 
 ### E1. Product research
 
