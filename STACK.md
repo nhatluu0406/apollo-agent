@@ -34,7 +34,7 @@
 ## Local Windows build workflow
 
 - Keep reproducible Windows development sessions under `state/dev/`. Give each session its own disposable `data/` root and pass that same absolute path to Desktop, CLI and runner. See the [development and diagnostics proposal](docs/development-diagnostics.md). Keep the preview profile separate from development sessions.
-- Use the workspace Cargo defaults of one build job and disabled incremental compilation. Keep build, test and clippy invocations sequential and reuse the workspace target directory with consistent flags. Use focused tests during implementation and run the locked workspace suite once per final verification candidate.
+- Use the workspace Cargo defaults of one build job and disabled incremental compilation. Keep build, test and clippy invocations sequential and reuse the workspace target directory with consistent flags across batches. Use focused tests for routine local work. Run the full locked workspace gate for hosted pushes and PRs and for qualified integration or release candidates. Measure before cleaning the warm target and retain it unless a cleanup condition in PLAN applies.
 - Capture long test output in a file and check Cargo's exit code before reading the tail. Set `--test-threads=1` for suites that need serial execution. This controls test execution after compilation. Cargo's build job limit controls compilation and link concurrency.
 - If a single MSVC link still exhausts memory, measure the failing target before changing debugger or linker flags. An MSVC process name does not establish its linker options. Preserve the normal release verifier.
 
