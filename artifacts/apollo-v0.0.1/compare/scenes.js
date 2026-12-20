@@ -6,6 +6,7 @@ const click = (sel) => async (w) => { const el = w.document.querySelector(sel); 
 const landing = async (w, X) => { X.A.sim.reset(); X.A.submit({ text: X.A.journeys.landing.prompt, project: "lame" }); X.A.sim.flush(); X.go("#/chat/task_3001"); };
 const fixDecision = async (w, X) => { X.A.sim.reset(); X.A.submit({ text: X.A.journeys.fix.prompt, project: "site" }); X.A.sim.flush(); X.go("#/inbox/dec_3002"); };
 const state = (id, h) => async (w, X) => { X.applyState(id, h); };
+const wait = (ms) => async () => new Promise((r) => setTimeout(r, ms));
 const R = (route, prep, start) => ({ route, prep, start });
 const SCENES = [
   { id: "home", title: "Home", a: R("#/home"), b: R("#/home") },
@@ -31,6 +32,16 @@ const SCENES = [
   { id: "schedules", title: "Schedules week", a: R("#/schedules?view=week"), b: R("#/schedules?view=week") },
   { id: "agents", title: "Agents", a: R("#/agents"), b: R("#/agents") },
   { id: "storage", title: "Settings › Storage", a: R("#/settings/storage"), b: R("#/settings/storage") },
-  { id: "lab", title: "Lab diff", a: R("#/labs/lab_site?tab=changes"), b: R("#/labs/lab_site?tab=changes") }
+  { id: "lab", title: "Lab diff", a: R("#/labs/lab_site?tab=changes"), b: R("#/labs/lab_site?tab=changes") },
+  { id: "explorer-big", title: "Explorer: large folder (windowed)", near: R("#/files/lame"), b: R("#/files/wiki?dir=clippings") },
+  { id: "explorer-deep", title: "Explorer: deep folder search", near: R("#/files"), b: R("#/files/digest?dir=archive%2F2025%2F11&q=11-0") },
+  { id: "explorer-denied", title: "Explorer: source folder is read-only", near: R("#/files/lame"), b: R("#/files/lame?dir=%40source", [state("x-denied", "#/files/lame?dir=%40source"), wait(250)]) },
+  { id: "name-conflict", title: "Rename: name already taken", near: R("#/files/lame"), b: R("#/files/wiki?dir=clippings", [state("x-conflict", "#/files/wiki?dir=clippings"), wait(250)]) },
+  { id: "move", title: "Move to another folder", near: R("#/files/lame"), b: R("#/files/wiki?dir=clippings", [state("x-move", "#/files/wiki?dir=clippings"), wait(250)]) },
+  { id: "trash", title: "Trash and restore", near: R("#/files"), b: R("#/files/trash", [state("x-trash", "#/files/trash"), wait(250)]) },
+  { id: "moved-link", title: "Opened from an old link", near: R("#/files/wiki/wikipedia%2Fca-phe-u-lanh.md"), b: R("#/files/wiki?dir=clippings", [state("x-moved", "#/files/wiki?dir=clippings"), wait(250)]) },
+  { id: "panel-empty", title: "Workspace panel: nothing open", near: R("#/chat"), b: R("#/chat", [state("p-empty", "#/chat"), wait(250)]) },
+  { id: "picker", title: "Open a file in a new tab", near: R("#/chat"), b: R("#/chat", [state("p-picker", "#/chat"), wait(250)]) },
+  { id: "panel-tabs", title: "Two files and a citation in tabs", a: R("#/chat/task_3001 → source in panel", [landing, click('[data-act="open-art"][data-path]')]), b: R("#/chat/task_3001", [state("p-tabs", "#/chat/task_3001"), wait(250)]) }
 ];
 if (typeof module !== "undefined") module.exports = { SCENES };

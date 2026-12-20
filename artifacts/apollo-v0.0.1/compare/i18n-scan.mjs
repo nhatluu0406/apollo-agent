@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import { serve, launch, sleep } from "./edge.mjs";
 
 const URLS = { "v0.0.0": "/apollo-v0.0.0/design/index.html", "v0.0.1": "/apollo-v0.0.1/design/index.html" };
-const ROUTES = ["#/home", "#/files", "#/files/wiki", "#/files/digest", "#/files/lame", "#/files/lame/reports%2Fso-sanh-gia-q4.md", "#/files/wiki/wikipedia%2Fca-phe-u-lanh.md",
+const ROUTES = ["#/home", "#/files", "#/files/wiki", "#/files/digest", "#/files/lame", "#/files/wiki?dir=clippings", "#/files/digest?dir=archive%2F2025%2F11&q=11-0", "#/files/lame?dir=%40source", "#/files/trash", "#/files/lame/reports%2Fso-sanh-gia-q4.md", "#/files/wiki/wikipedia%2Fca-phe-u-lanh.md",
   "#/files?tab=graph", "#/knowledge", "#/knowledge/lame", "#/knowledge/lame/menu", "#/knowledge/lame?tab=audit", "#/knowledge/lame?tab=graph", "#/knowledge/thesis/framework",
   "#/welcome", "#/welcome/recover", "#/agents/manager/memory", "#/settings/storage", "#/states"];
 const which = process.argv[2] && !process.argv[2].startsWith("--") && process.argv[2] !== "both" ? [process.argv[2]] : Object.keys(URLS);

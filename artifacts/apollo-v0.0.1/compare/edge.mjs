@@ -49,7 +49,7 @@ export async function launch() {
     const evaluate = async (expr) => { const r = await s("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text); return r.result.value; };
     const goto = async (url) => { await s("Page.navigate", { url }); const t = Date.now(); while (Date.now() - t < 15000) { try { if (await evaluate("document.readyState") === "complete") break; } catch (e) {} await new Promise((r) => setTimeout(r, 50)); } };
     const shot = async (clip) => Buffer.from((await s("Page.captureScreenshot", Object.assign({ format: "jpeg", quality: 82 }, clip ? { clip: Object.assign({ scale: 1 }, clip) } : {}))).data, "base64");
-    const key = async (key, mods = 0, code) => { const base = { key, code: code || key, modifiers: mods, windowsVirtualKeyCode: { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39 }[key] || key.toUpperCase().charCodeAt(0) };
+    const key = async (key, mods = 0, code) => { const base = { key, code: code || key, modifiers: mods, windowsVirtualKeyCode: { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Delete: 46, F2: 113, Home: 36, End: 35, PageDown: 34, PageUp: 33, Backspace: 8, " ": 32 }[key] || key.toUpperCase().charCodeAt(0) };
       if (key === "Enter") Object.assign(base, { text: "\r", unmodifiedText: "\r" });
       await s("Input.dispatchKeyEvent", Object.assign({ type: "keyDown" }, base)); await s("Input.dispatchKeyEvent", Object.assign({ type: "keyUp" }, base)); };
     const close = () => send("Target.closeTarget", { targetId });

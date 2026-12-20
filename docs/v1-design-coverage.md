@@ -77,6 +77,9 @@ Routes are names from the HTML reference. The [desktop screen contract](desktop-
 | Separate Files and Knowledge graphs | K1.4, W1.4 |
 | Knowledge scope and readers, private Agent Memory, cited promotion | W1.1, W1.3, AM1.1–AM1.3 |
 | Inspectable audit, staged refresh and optimistic conflict recovery | FD1.1, FD1.2, W1.3 |
+| Files Overview landing and Explorer (folder tree, breadcrumbs, sortable windowed list, scoped search, preview) over 1,000+ files | F1.3, FD1.1 |
+| Managed-folder create, rename, move, Trash and restore with stable document IDs and revision links; read-only project sources | F1.2, FD1.1 |
+| Workspace tab strip beside Chat with empty state, `+` picker, exact-revision citations and narrow-window return | F1.3 |
 
 ## Remaining product decisions
 

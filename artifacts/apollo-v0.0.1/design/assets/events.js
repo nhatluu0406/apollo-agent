@@ -35,6 +35,16 @@ function applyState(id, href) {
   if (id === "d-conflict-k") { A.ops.armConflict("wiki:lame/menu"); ui.edit["wiki:lame/menu"] = A.S.wiki.lame.find((x) => x.id === "menu").body + "\n\nThêm: món mới phục vụ từ 7:00."; }
   if (id === "d-conflict-f") { A.ops.armConflict("lame/brief/brand-guide.md"); ui.edit["lame/brief/brand-guide.md"] = A.file("lame", "brief/brand-guide.md").content + "\n\nThêm màu phụ: cam đất."; }
   if (id === "d-offline-edit") { ui.edit["lame/documents/ke-hoach-khai-truong.md"] = A.file("lame", "documents/ke-hoach-khai-truong.md").content + "\n- Mời 20 khách quen chạy thử."; A.sim.runner("down"); }
+  /* v0.0.1 Explorer and workspace tab states */
+  const later = (fn) => setTimeout(fn, 80); const firstFiles = () => XV.items.filter((x) => x.kind === "file");
+  if (id === "x-denied") later(() => actions.xnew({ dataset: { k: "x-new" } }));
+  if (id === "x-conflict") later(() => { const [a, b] = firstFiles(); xNavSel(xKey(a)); render(); actions.xrename({ dataset: { k: "x-rename" } }); document.getElementById("xn-name").value = A.fs.nameOf(b.e.path); actions["xn-save"](); });
+  if (id === "x-move") later(() => { const [a] = firstFiles(); xNavSel(xKey(a)); render(); actions.xmove({ dataset: { k: "x-move" } }); });
+  if (id === "x-trash" && !A.fs.trash().length) { const e = A.fs.list("wiki", "clippings").files[0]; A.ops.fsTrash([{ id: e.id }]); }
+  if (id === "x-moved") { const e = A.fs.list("wiki", "clippings").files[2]; const old = e.path; A.ops.fsMove([{ id: e.id }], "wiki", "reference"); href = "#/files/wiki/" + enc(old); }
+  if (id === "p-empty" || id === "p-picker") { G.panelNew = true; if (id === "p-picker") later(() => document.querySelector('[data-k="wp-add"]').click()); }
+  if (id === "p-tabs") { A.sim.reset(); A.submit({ text: A.journeys.landing.prompt, project: "lame" }); A.sim.flush(); G.tabs = {}; G.ptab = {}; G.panel = true; const t = ptask("task_3001");
+    openDoc(t, { c: "lame", p: "documents/ke-hoach-khai-truong.md" }, true); openDoc(t, { c: "lame", p: "brief/brand-guide.md" }, true); later(() => { const b = document.querySelector('[data-act="open-cite"][data-n="0"]'); if (b) b.click(); }); }
   saveG(); go(href);
 }
 
@@ -54,17 +64,18 @@ const actions = {
   "rec-cancel": () => { const k = ui.rec.key; ui.rec = null; ui.restore = "mic-" + k; render(); },
   "rec-stop": () => { const k = ui.rec.key; ui.rec = null; G.drafts[k] = ((G.drafts[k] || "") + " Tóm tắt giúp mình doanh thu tháng 11 của ba chi nhánh và so sánh với tháng 10.").trim(); saveG(); ui.notice = { text: T("Transcribed locally (preview fixture). Review the text, then send. Local STT is planned."), kind: "info" }; ui.restore = "in-" + k; render(); },
   "pop-pick": (el) => pickPop(Number(el.dataset.i)),
-  panel: () => { G.panel = G.panel === false; saveG(); render(); },
-  ptab: (el) => { G.ptab[el.dataset.id] = el.dataset.tab; saveG(); ui.restore = "ptab-" + el.dataset.tab; render(); },
+  panel: () => { if (route().name === "chat" && !route().a) return actions["panel-new"](); G.panel = G.panel === false; saveG(); render(); },
+  "panel-new": () => { G.panelNew = G.panelNew !== true; saveG(); ui.restore = G.panelNew ? (docTabs(ptask("new")).length ? "ptab-" + (G.ptab.new || "d0") : "wp-empty-open") : "panel-toggle"; render(); },
+  ptab: (el) => { G.ptab[el.dataset.id] = el.dataset.tab; ui.tabOpener = ui.tabOpener || null; saveG(); ui.restore = "ptab-" + el.dataset.tab; render(); },
   "sel-art": (el) => { G.sel[el.dataset.id] = Number(el.dataset.i); saveG(); ui.restore = el.dataset.k; render(); },
   "open-art": (el) => { const t = A.task(el.dataset.id); let i;
     if (el.dataset.path) { const f = A.file(t.project, el.dataset.path); i = openDoc(t, { c: t.project, p: el.dataset.path, rev: f ? f.rev : null }); }
     else { const a = t.artifacts[Number(el.dataset.i)]; i = a.rev ? openDoc(t, { c: t.project, p: a.path, rev: a.rev }) : openDoc(t, { art: Number(el.dataset.i) }); }
     ui.tabOpener = el.dataset.k; ui.restore = "ptab-d" + i; render(); },
   "open-cite": (el) => { const t = A.task(el.dataset.id); const n = Number(el.dataset.n); const c = t.result.cites[n]; const i = openDoc(t, { c: c.c, p: c.p, rev: c.rev, hl: c.span, n }); ui.tabOpener = el.dataset.k; ui.restore = "ptab-d" + i; render(); },
-  "tab-close": (el) => { const t = A.task(el.dataset.id); const tabs = docTabs(t); const i = Number(el.dataset.i); tabs.splice(i, 1); const cur = G.ptab[t.id]; G.ptab[t.id] = tabs.length ? "d" + Math.min(i, tabs.length - 1) : "outputs"; if (cur && cur !== "d" + i && /^d\d+$/.test(cur) && Number(cur.slice(1)) > i) G.ptab[t.id] = "d" + (Number(cur.slice(1)) - 1); saveG(); try { history.replaceState(null, "", "#/chat/" + t.id); } catch (e) {} ui.restore = "ptab-" + G.ptab[t.id]; render(); },
-  "tab-current": (el) => { const t = A.task(el.dataset.id); const d = docTabs(t)[Number(el.dataset.i)]; const cur = A.file(d.c, d.p); const i = openDoc(t, { c: d.c, p: d.p, rev: cur.rev }); ui.restore = "ptab-d" + i; render(); },
-  "panel-back": () => { const r = route(); G.panel = false; saveG(); try { history.replaceState(null, "", "#/chat/" + r.a); } catch (e) {} ui.restore = ui.tabOpener && document.querySelector(`[data-k="${CSS.escape(ui.tabOpener)}"]`) ? ui.tabOpener : "panel-toggle"; render(); },
+  "tab-close": (el) => { const t = ptask(el.dataset.id); const tabs = docTabs(t); const i = Number(el.dataset.i); tabs.splice(i, 1); const cur = G.ptab[t.id]; G.ptab[t.id] = tabs.length ? "d" + Math.min(i, tabs.length - 1) : t.isNew ? null : "outputs"; if (cur && cur !== "d" + i && /^d\d+$/.test(cur) && Number(cur.slice(1)) > i) G.ptab[t.id] = "d" + (Number(cur.slice(1)) - 1); saveG(); if (!t.isNew) try { history.replaceState(null, "", "#/chat/" + t.id); } catch (e) {} ui.restore = G.ptab[t.id] ? "ptab-" + G.ptab[t.id] : "wp-add"; render(); },
+  "tab-current": (el) => { const t = ptask(el.dataset.id); const d = docTabs(t)[Number(el.dataset.i)]; const cur = A.file(d.c, d.p); const i = openDoc(t, { c: cur.c, p: cur.path, rev: cur.rev }, t.isNew); ui.restore = "ptab-d" + i; render(); },
+  "panel-back": () => { const r = route(); G.panel = false; if (!r.a) G.panelNew = false; saveG(); try { history.replaceState(null, "", r.a ? "#/chat/" + r.a : "#/chat"); } catch (e) {} const opEl = ui.tabOpener && document.querySelector(`[data-k="${CSS.escape(ui.tabOpener)}"]`); ui.restore = opEl && !opEl.closest(".wpanel") ? ui.tabOpener : "panel-toggle"; render(); },
   "use-in-followup": (el) => { const k = "task:" + el.dataset.id; (G.atts[k] = G.atts[k] || []).push(el.dataset.path); saveG(); if (W() < 1280) G.panel = false; ui.restore = "in-" + k; render(); toast(T("Attached to your follow-up")); },
   ext: (el) => toast(T("Opens in your default browser. Apollo does not fetch or save the page.") + " " + el.dataset.url.replace(/^https?:\/\//, "").slice(0, 48)),
   "ingest-open": (el) => { ui.overlay = "ingest"; ui.ingest = null; ui.ingestUrl = ""; ui.opener = el && el.dataset ? el.dataset.k : ui.opener; renderLayer(); const i = document.getElementById("ig-url"); if (i) i.focus(); },
@@ -130,6 +141,7 @@ VIEWS.knowledge = (r) => (r.q.get("tab") === "graph" ? vGraph(r, "knowledge") : 
 AFTER.push(() => { if (!ui.scrollHl) return; ui.scrollHl = false; const m = document.querySelector(".wpanel .wp-b [aria-selected], .wpanel .cite-hl"); const hl = document.querySelector(".wpanel .cite-hl"); if (hl && hl.scrollIntoView) hl.scrollIntoView({ block: "center" }); });
 
 /* ---------- Composer popover (! @ / #) ---------- */
+if (typeof XACTIONS !== "undefined") Object.assign(actions, XACTIONS);
 function popCheck(el) {
   const v = el.value.slice(0, el.selectionStart); const m = v.match(/(^|\s)([!@/#])([^\s]*)$/);
   const key = el.dataset.input;
@@ -201,8 +213,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !composing) {
     if (ui.menu || ui.overlay || ui.drawer) { e.preventDefault(); closeLayer(); return; }
     if (ui.rec) { actions["rec-cancel"](); return; }
-    const inPanel = el.closest && el.closest(".wpanel"); const opener = ui.tabOpener && document.querySelector(`[data-k="${CSS.escape(ui.tabOpener)}"]`) ? ui.tabOpener : null;
-    if (route().name === "chat" && G.panel !== false && W() < 1280 && route().a) { G.panel = false; saveG(); try { history.replaceState(null, "", "#/chat/" + route().a); } catch (e2) {} ui.restore = opener || "panel-toggle"; render(); return; }
+    const inPanel = el.closest && el.closest(".wpanel"); const opEl = ui.tabOpener && document.querySelector(`[data-k="${CSS.escape(ui.tabOpener)}"]`); const opener = opEl && !opEl.closest(".wpanel") ? ui.tabOpener : null;
+    if (route().name === "chat" && (route().a ? G.panel !== false : G.panelNew === true) && W() < 1280 && (route().a || inPanel)) { G.panel = false; G.panelNew = false; saveG(); try { history.replaceState(null, "", route().a ? "#/chat/" + route().a : "#/chat"); } catch (e2) {} ui.restore = opener || "panel-toggle"; render(); return; }
     if (route().name === "chat" && inPanel && opener) { e.preventDefault(); document.querySelector(`[data-k="${CSS.escape(opener)}"]`).focus(); return; }
   }
   const mod = e.ctrlKey || e.metaKey;
@@ -220,7 +232,7 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("dragover", (e) => { if (e.target.closest && e.target.closest(".composer")) e.preventDefault(); });
 document.addEventListener("drop", (e) => { const c = e.target.closest && e.target.closest(".composer"); if (!c) return; e.preventDefault(); const k = c.dataset.composer; const names = [...(e.dataTransfer.files || [])].map((f) => f.name); if (names.length) { (G.atts[k] = G.atts[k] || []).push(...names); saveG(); render(); toast(T("Attached (fixture: the file stays in this browser)")); } });
 document.querySelector(".skip").addEventListener("click", (e) => { e.preventDefault(); document.getElementById("main").focus(); });
-window.addEventListener("hashchange", () => { ui.tabFrom = null; ui.isBack = !ui.fwd; ui.fwd = false; ui.menu = null; ui.overlay = null; ui.drawer = null; ui.pop = null; ui.notice = ui.keepNotice ? ui.notice : null; if (W() < 1280 && route().name === "chat") G.panel = false; render(true); });
+window.addEventListener("hashchange", () => { ui.tabFrom = null; ui.xdlg = null; ui.xdrawer = false; ui.xpv = null; ui.isBack = !ui.fwd; ui.fwd = false; ui.menu = null; ui.overlay = null; ui.drawer = null; ui.pop = null; ui.notice = ui.keepNotice ? ui.notice : null; if (W() < 1280 && route().name === "chat") G.panel = false; render(true); });
 let band = 0; const bandOf = () => (W() >= 1280 ? 3 : W() >= 1180 ? 2 : W() >= 1024 ? 1 : 0);
 window.addEventListener("resize", () => { const b = bandOf(); if (b !== band) { band = b; render(); } });
 if (window.matchMedia) matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (prefs.theme === "system") applyPrefs(); });

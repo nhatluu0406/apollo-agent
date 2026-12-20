@@ -3,7 +3,7 @@
 Open `index.html` in Edge or Chrome. It runs offline with a local font and no network calls. Everything is a deterministic fixture: no model, CLI, Docker or file system is touched. The orange **Preview** tag next to the logo marks this. This revision forks [v0.0.0](../../apollo-v0.0.0/design/README.md); see the [package README](../README.md) for status, the change-to-gate map and evidence.
 
 - **Language:** EN/VI button in the top bar (English default). **Theme:** sun/moon menu. **Search and commands:** Ctrl+K.
-- **Design states:** `#/states` (also in the palette). Each card sets fixture data and opens a route. The *Workspace and documents (v0.0.1)* group covers the new states.
+- **Design states:** `#/states` (also in the palette). Each card sets fixture data and opens a route. The *Workspace and documents (v0.0.1)* and *Files Explorer and workspace tabs (v0.0.1)* groups cover the new states.
 - **Architecture and contracts:** [docs/apollo-v0](../../apollo-v0.0.0/docs/apollo-v0/README.md) in the original handoff; [PLAN](../../../PLAN.md) gates govern the revision.
 
 ## Retained journeys (about 5 minutes)
@@ -27,10 +27,13 @@ Open `index.html` in Edge or Chrome. It runs offline with a local font and no ne
 - **14. Open versus save a URL.** A link in any document opens in your browser. Files › Wiki › *Add to Wiki…* detects the source, shows the approved destination and pin, and saves only on explicit confirmation. Unsupported sources say why.
 - **15. Private Agent Memory.** Agents › Manager › Memory is private to that agent and shows the last load receipt. *Promote to Knowledge…* requires a topic and a citation.
 - **16. Audit and conflict.** Knowledge › Audit expands each item with one action. Refresh stages a revision to Publish or Discard. Saving over a newer revision offers Keep both, Use my version or Keep current with no preselection.
+- **17. Browse a large workspace.** Files › Overview → a pinned location, or Wiki › clippings in the tree. The list holds 640 files but renders only the visible rows. Sort by name, date or size; search this folder, or switch to everything. Select a row to preview it; Enter opens it. Digest › archive › 2025 › 11 shows search scoped to a deep folder.
+- **18. Organise managed files.** In a Wiki folder, use New folder, Rename (F2), Move or Trash (Delete). Reusing a taken name shows an inline error with a suggestion; moving onto a taken name offers *Keep both*. Files › Trash restores to the original location. The preview keeps the same document ID, and an old link opens the moved document with a notice. A project's Source folder is read-only: actions explain that a read grant does not allow changes.
+- **19. Tabs beside Chat.** Open the panel on a new chat to see the empty state, then `+` to pick files from the whole workspace. After journey 1, open two files and a citation: each tab keeps its file and exact revision, and switching or closing tabs leaves the conversation as it was. Below 1280 px, *Back to Chat* or Escape returns focus to the opener.
 
 ## Files
 
-`index.html` · `assets/tokens.css` · `assets/app.css` (v0.0.1 block at the end) · `assets/i18n.js` (EN keys, VI dictionary, v0.0.1 block) · `assets/fixtures.js` · `assets/fixtures2.js` · `assets/fixtures-v001.js` (workspace, collections, reports, Wiki, citations, Files graph) · `assets/client.js` (mock API boundary with revisions, conflicts, ingestion, promotion and workspace actions) · `assets/ui.js` · `assets/views-work.js` (Chat and revision tabs) · `assets/views-content.js` (Files, Knowledge, Welcome, dialogs) · `assets/views-team.js` · `assets/views-space.js` · `assets/views-time.js` · `assets/graph.js` (Files and Knowledge graphs) · `assets/events.js` · `assets/fonts/` (Be Vietnam Pro, OFL).
+`index.html` · `assets/tokens.css` · `assets/app.css` (v0.0.1 block at the end) · `assets/i18n.js` (EN keys, VI dictionary, v0.0.1 block) · `assets/fixtures.js` · `assets/fixtures2.js` · `assets/fixtures-v001.js` (workspace, collections, reports, Wiki, citations, Files graph) · `assets/client.js` (mock API boundary with revisions, conflicts, ingestion, promotion and workspace actions) · `assets/ui.js` · `assets/views-work.js` (Chat and revision tabs) · `assets/views-content.js` (Files Overview and file view, Knowledge, Welcome, dialogs) · `assets/explorer.js` (Files Explorer, Trash, file operation dialogs, `+` picker and workspace tab strip) · `assets/views-team.js` · `assets/views-space.js` · `assets/views-time.js` · `assets/graph.js` (Files and Knowledge graphs) · `assets/events.js` · `assets/fonts/` (Be Vietnam Pro, OFL).
 
 ## Verify
 
@@ -39,4 +42,4 @@ node design/verify-node.js                   # from artifacts/apollo-v0.0.1: cli
 node compare/run-verify.mjs both             # verify.html for v0.0.0 and v0.0.1 in headless Edge
 ```
 
-`verify.html` runs the original 9 cells (720, 1024, 1180 and 1280 px in Light and Dark, plus Vietnamese at 1024) and adds report, citation, scope, conflict, ingestion, workspace and promotion steps.
+`verify.html` runs the original 9 cells (720, 1024, 1180 and 1280 px in Light and Dark, plus Vietnamese at 1024) and adds report, citation, scope, conflict, ingestion, workspace, promotion, Explorer, file operation, authority and tab-strip steps.

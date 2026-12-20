@@ -102,3 +102,43 @@
   nodes.slice(16).forEach((n, i) => { E(n.id, nodes[(i * 7) % 16].id, i % 3 ? "link" : "cites"); if (i % 4 === 0) E(n.id, nodes[16 + ((i + 5) % 26)].id, "link"); });
   F.fgraph = { areas, nodes, edges, days: 120, open: { f_idx: "wiki/00-index.md", f_cold: "wiki/wikipedia/ca-phe-u-lanh.md", f_arx: "wiki/arxiv/mo-hinh-the-gioi-thich-ung.md", f_gh: "wiki/github/local-first-sync.md", f_tet: "wiki/notes/y-tuong-menu-tet.md", f_d20: "digest/2026-12-20-hacker-news.md", f_d19: "digest/2026-12-19-hacker-news.md", f_q4: "lame/reports/so-sanh-gia-q4.md", f_fb: "lame/reports/phan-hoi-thang-11.md", f_rel: "site/reports/release-notes-12.md", f_ch2: "thesis/reports/tong-quan-chuong-2.md", f_kh: "lame/documents/ke-hoach-khai-truong.md", s_xlsx: "lame/finance/doanh-thu-2026.xlsx", s_docx: "lame/brief/menu-mua-dong.docx", s_readme: "site/README.md", s_ch2: "thesis/chuong-2.md" } };
 })();
+
+/* ---------- Explorer (F1.2, F1.3): stable document IDs and a synthetic corpus of more than 1,000 files ---------- */
+(function () {
+  "use strict";
+  const F = window.APOLLO0;
+  const hash = (s) => { let x = 2166136261; for (const ch of s) { x ^= ch.codePointAt(0); x = Math.imul(x, 16777619) >>> 0; } return x.toString(36).padStart(7, "0").slice(-7); };
+  F.docId = (c, path) => "doc_" + hash(c + "/" + path);
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  /* Day number since 2024-01-01 for sorting. Fixture dates without a year are in Dec 2026; "Today" is Mon 21 Dec 2026. */
+  const DAY0 = Date.UTC(2024, 0, 1);
+  const dayOf = (y, m, d) => Math.round((Date.UTC(y, m, d) - DAY0) / 864e5);
+  F.dayOfAt = (at) => { const s = String(at || ""); if (/^Today/.test(s)) return dayOf(2026, 11, 21); const m = s.match(/(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: (\d{4}))?/); return m ? dayOf(m[3] ? Number(m[3]) : 2026, MON.indexOf(m[2]), Number(m[1])) : 0; };
+  Object.entries(F.files).forEach(([c, list]) => list.forEach((x) => { x.id = x.id || F.docId(c, x.path); x.c = c; }));
+  /* Files graph nodes open documents by ID, so a rename or move keeps them working. */
+  Object.keys(F.fgraph.open).forEach((k) => { const v = F.fgraph.open[k]; const c = v.split("/")[0]; F.fgraph.open[k] = F.docId(c, v.slice(c.length + 1)); });
+
+  let seed = 20261221; const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  const bulk = []; const add = (c, path, type, y, m, d, by, extra) => bulk.push(Object.assign({ id: F.docId(c, path), c, path, type, size: Math.max(1, Math.round(rnd() * (type === "pdf" ? 900 : 18))) + " KB", rev: 1 + Math.floor(rnd() * 3), by, at: `${d} ${MON[m]} ${y}`, bulk: true }, extra || {}));
+  /* Digest archive: two years of daily digests in digest/archive/<year>/<month>/ (731 files). */
+  for (let t = Date.UTC(2024, 11, 1); t <= Date.UTC(2026, 10, 30); t += 864e5) { const dt = new Date(t); const y = dt.getUTCFullYear(), m = dt.getUTCMonth(), d = dt.getUTCDate();
+    add("digest", `archive/${y}/${String(m + 1).padStart(2, "0")}/${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}-hacker-news.md`, "md", y, m, d, "Researcher", { meta: { source: "hacker-news", pin: "snapshot 07:30" } }); }
+  /* Web clippings: one flat folder with 640 files to exercise the windowed list. */
+  const topics = ["ca-phe-muoi", "cold-brew", "latte-art", "rang-xay", "may-pha-espresso", "menu-mua-he", "tra-trai-cay", "banh-ngot", "khong-gian-quan", "gia-nguyen-lieu", "marketing-dia-phuong", "local-first", "markdown-db", "sync-offline", "agent-evals", "do-thi-xanh", "thoat-nuoc", "ha-tang-xanh"];
+  const sources = ["vnexpress", "wikipedia", "blog", "github", "arxiv", "tuoitre", "hn"];
+  for (let i = 1; i <= 640; i++) { const y = rnd() < 0.5 ? 2025 : 2026; const m = Math.floor(rnd() * (y === 2026 ? 12 : 12)); const d = 1 + Math.floor(rnd() * 28);
+    add("wiki", `clippings/${pick(topics)}-${pick(sources)}-${String(i).padStart(3, "0")}.${rnd() < 0.12 ? "pdf" : "md"}`.replace(/\.pdf$/, ".pdf"), "", y, m, d, "Researcher"); }
+  bulk.forEach((b) => { if (!b.type) b.type = /\.pdf$/.test(b.path) ? "pdf" : "md"; });
+  /* A deep reference tree: wiki/reference/<area>/<topic>/<subtopic>/ */
+  [["coffee/brewing/cold-brew", ["ti-le-u", "thoi-gian-u", "loc-va-bao-quan", "so-sanh-hat"]], ["coffee/brewing/espresso", ["ap-suat", "do-min", "nhiet-do"]], ["coffee/roasting/profiles", ["light", "medium", "dark", "omni"]], ["software/local-first/crdt", ["yjs", "automerge", "loro"]], ["urban/green-infrastructure/drainage", ["mua-lon", "be-tham", "mai-xanh"]]]
+    .forEach(([dir, names]) => names.forEach((n) => add("wiki", `reference/${dir}/${n}.md`, "md", 2026, 10 + Math.floor(rnd() * 2), 1 + Math.floor(rnd() * 27), pick(["Researcher", "You"]))));
+  /* Project documents: a menu archive in Cà phê Lá Me. */
+  for (let i = 0; i < 36; i++) { const y = 2025 + (i >= 24 ? 1 : 0); const m = i % 12; add("lame", `documents/menu-archive/${y}/thuc-don-${String(m + 1).padStart(2, "0")}-${y}.${i % 5 === 0 ? "docx" : "md"}`, i % 5 === 0 ? "docx" : "md", y, m, 5, "Linh"); }
+  bulk.forEach((b) => { b.day = F.dayOfAt(b.at); });
+  F.bulk = bulk;
+  /* Pinned locations on Files Overview: [collection, folder] */
+  F.pins = [["wiki", "clippings"], ["lame", "reports"], ["digest", "archive/2026"], ["wiki", "reference/coffee/brewing/cold-brew"]];
+  /* Files audit (FD1.3 upkeep): stale source pins and similar upkeep items, each with one action. */
+  F.filesAudit = [{ k: "stale", c: "wiki", path: "wikipedia/ca-phe-u-lanh.md", txt: "Wikipedia has a newer revision than the pinned oldid 71834402", act: "refresh" }];
+})();

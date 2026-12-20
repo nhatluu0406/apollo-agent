@@ -255,10 +255,12 @@ function renderLayer() {
   if (ui.menu) { const m = ui.menu; h += `<div class="menu" role="menu" style="left:${m.x}px;top:${m.y}px" aria-label="${esc(m.label)}">${m.items.map((it, i) => it.sep ? `<div style="height:1px;background:var(--line);margin:4px 0"></div>` : `<button role="${it.check != null ? "menuitemradio" : "menuitem"}" ${it.check != null ? `aria-checked="${!!it.check}"` : ""} data-act="menu-pick" data-i="${i}" data-k="menu-${i}">${it.icon ? ic(it.icon, "s") : ""}${it.html || esc(it.t)}</button>`).join("")}</div>`; }
   if (typeof layerExtra === "function") h += layerExtra();
   if (typeof layerContent === "function") h += layerContent();
+  if (typeof layerExplorer === "function") h += layerExplorer();
+  if (typeof layerPicker === "function") h += layerPicker();
   L.innerHTML = h;
 }
 function openMenu(el, label, items) { const r = el.getBoundingClientRect(); const x = Math.min(r.left, innerWidth - 240); const below = r.bottom + 4; const y = below + 40 * items.length > innerHeight ? Math.max(8, r.top - 8 - 34 * items.length) : below; ui.menu = { x, y, label, items }; ui.opener = el.dataset.k; renderLayer(); const f = document.querySelector('#layer .menu [aria-checked="true"]') || document.querySelector("#layer .menu [role^=menuitem]"); if (f) f.focus(); }
-function closeLayer(restore) { const op = ui.opener; ui.menu = null; ui.overlay = null; ui.drawer = null; renderLayer(); if (restore !== false && op) { const t = document.querySelector(`[data-k="${CSS.escape(op)}"]`); if (t) t.focus(); } }
+function closeLayer(restore) { const op = ui.opener; ui.menu = null; ui.overlay = null; ui.drawer = null; ui.xdlg = null; renderLayer(); if (restore !== false && op) { const t = document.querySelector(`[data-k="${CSS.escape(op)}"]`); if (t) t.focus(); } }
 function toast(msg, link, href) { const box = document.getElementById("toasts"); const el = document.createElement("div"); el.className = "toast"; el.innerHTML = `<span>${esc(msg)}</span>${link ? `<a href="${href}">${esc(link)}</a>` : ""}`; box.appendChild(el); setTimeout(() => el.remove(), 5000); }
 
 /* ---------- Render loop ---------- */

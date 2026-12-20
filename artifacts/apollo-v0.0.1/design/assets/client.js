@@ -6,7 +6,7 @@
   const F = root.APOLLO0;
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const fold = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
-  const KEY = "apollo-v001-state", VERSION = 1;
+  const KEY = "apollo-v001-state", VERSION = 2;
 
   function create(storage) {
     let S, subs = [];
@@ -14,11 +14,12 @@
       v: VERSION, clock: 0, tasks: {}, order: [], decisions: {}, ledger: [], notes: [], used: {},
       agents: clone(F.agents), adapters: clone(F.adapters), labs: clone(F.labs), files: clone(F.files), wiki: clone(F.wiki), audit: clone(F.audit), schedules: clone(F.schedules), mcp: clone(F.mcp), skills: clone(F.skills),
       events: clone(F.events), away: clone(F.away), awayDone: {}, awayDismissed: false, wikiRevs: {}, fileRevs: clone(F.fileHistory || {}), history: clone(F.history), runner: "up", policy: { fallback: true, threshold: 80, askOverBudget: true }, n: 3005,
-      workspace: Object.assign({ state: "ok" }, clone(F.workspace)), conflicts: {}, arm: null, ingested: [], promoted: [], auditDone: {}, staged: {}
+      workspace: Object.assign({ state: "ok" }, clone(F.workspace)), conflicts: {}, arm: null, ingested: [], promoted: [], auditDone: {}, staged: {},
+      fs: { ops: {}, trash: [], folders: [], alias: {}, pins: clone(F.pins || []), n: 0 }
     });
     const load = () => { try { const s = storage && JSON.parse(storage.getItem(KEY) || "null"); if (s && s.v === VERSION) return s; } catch (e) {} return fresh(); };
     const save = () => { try { storage && storage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
-    const emit = () => { save(); subs.forEach((f) => { try { f(); } catch (e) { console.error(e); } }); };
+    const emit = () => { IDX = null; save(); subs.forEach((f) => { try { f(); } catch (e) { console.error(e); } }); };
     S = load();
 
     /* ---------- time ---------- */
@@ -30,8 +31,81 @@
     const adapter = (id) => S.adapters.find((a) => a.id === id);
     const project = (id) => F.projects.find((p) => p.id === id) || null;
     const collection = (id) => (F.collections[id] ? Object.assign({ id }, F.collections[id]) : project(id));
-    const file = (c, path) => (S.files[c] || []).find((x) => x.path === path);
-    const fileAt = (c, path, rev) => { const f = file(c, path); if (!f) return null; if (rev == null || rev === f.rev) return f; const old = (S.fileRevs[c + "/" + path] || []).find((r) => r.rev === rev); return old ? Object.assign({}, f, old, { current: f.rev }) : null; };
+    /* Files resolve by path, then by the alias left behind when a document was renamed or moved: document IDs stay stable. */
+    const file = (c, path) => { const real = (S.files[c] || []).find((x) => x.path === path); if (real) return real; const ix = index(); const hit = ix.byKey[c + "/" + path]; if (hit) return hit; const id = S.fs.alias[c + "/" + path]; return id ? ix.byId[id] || null : null; };
+    const fileAt = (c, path, rev) => { const f = file(c, path); if (!f) return null; if (rev == null || rev === f.rev) return f; const old = (S.fileRevs[f.c + "/" + f.path] || []).find((r) => r.rev === rev); return old ? Object.assign({}, f, old, { current: f.rev }) : null; };
+
+    /* ---------- Workspace file system (FD1.1 layout, F1.2 managed folders, F1.3 Explorer) ---------- */
+    const BULK = F.bulk || []; const MAT = {}; let IDX = null;
+    const isProj = (c) => !!project(c);
+    const isSrcPath = (c, path) => isProj(c) && !/^(reports|documents)(\/|$)/.test(path);
+    const parentOf = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+    const nameOf = (p) => p.split("/").pop();
+    const isSrcDir = (dir) => dir === "@source" || dir.startsWith("@source/");
+    const dirOf = (c, path) => { const par = parentOf(path); return isSrcPath(c, path) ? "@source" + (par ? "/" + par : "") : par; };
+    const parentDir = (dir) => (dir === "@source" ? "" : isSrcDir(dir) ? (parentOf(dir.slice(8)) ? "@source/" + parentOf(dir.slice(8)) : "@source") : parentOf(dir));
+    const pathFor = (c, dir, name) => (isSrcDir(dir) ? (dir.slice(8) ? dir.slice(8) + "/" : "") : dir ? dir + "/" : "") + name;
+    const inDir = (e, c, dir) => e.c === c && (dir === "" || dirOf(e.c, e.path) === dir || dirOf(e.c, e.path).startsWith(dir + "/"));
+    function bulkContent(b) {
+      const name = nameOf(b.path).replace(/\.[^.]+$/, ""); const where = "files/" + (isProj(b.c) ? "projects/" + b.c + "/" : b.c + "/") + parentOf(b.path);
+      if (b.type === "pdf") return [name.replace(/-/g, " ").toUpperCase(), "Synthetic fixture PDF for the Explorer.", "Folder: " + where, "Pages: " + (2 + (b.rev % 5))];
+      if (b.type === "docx") return { title: name, blocks: [["h1", name.replace(/-/g, " ")], ["p", "Synthetic fixture document in " + where + "."]] };
+      const dm = b.path.match(/(\d{4})-(\d{2})-(\d{2})-hacker-news/);
+      if (dm) return `# Hacker News · ${dm[3]}/${dm[2]}/${dm[1]}\n\n1. **Local-first sync notes** — 210 điểm.\n2. **Markdown as a database** — 144 điểm.\n3. **Small models on laptops** — 98 điểm.\n\nNguồn: snapshot 07:30, mục 30 bài đầu.`;
+      return `# ${name.replace(/-\d{3}$/, "").replace(/-/g, " ")}\n\n> Synthetic fixture document for the Explorer.\n\n- Folder: \`${where}\`\n- Document ID: \`${b.id}\`\n- Revision: r${b.rev}`;
+    }
+    function mat(b) { const o = S.fs.ops[b.id]; const m = MAT[b.id] || (MAT[b.id] = Object.assign({}, b, { content: bulkContent(b) })); m.c = o && o.c ? o.c : b.c; m.path = o && o.path ? o.path : b.path; return m; }
+    function index() {
+      if (IDX) return IDX;
+      const all = [], byKey = {}, byId = {}, folders = {};
+      const ensure = (c, dir) => { const k = c + "|" + dir; if (folders[k]) return folders[k]; const f = folders[k] = { c, dir, name: dir === "@source" ? "@source" : nameOf(dir), subs: [], files: [] }; if (dir) { const p = ensure(c, parentDir(dir)); if (!p.subs.includes(dir)) p.subs.push(dir); } return f; };
+      Object.keys(F.collections).forEach((c) => ensure(c, "")); F.projects.forEach((p) => ["reports", "documents", "@source"].forEach((z) => ensure(p.id, z)));
+      const put = (e) => { e.day = F.dayOfAt(e.at); all.push(e); byKey[e.c + "/" + e.path] = e; byId[e.id] = e; ensure(e.c, dirOf(e.c, e.path)).files.push(e.id); };
+      Object.entries(S.files).forEach(([c, list]) => list.forEach((x) => { x.c = c; x.id = x.id || F.docId(c, x.path); put(x); }));
+      BULK.forEach((b) => { const o = S.fs.ops[b.id]; if (!(o && o.trashed)) put(mat(b)); });
+      S.fs.folders.forEach((k) => { const i = k.indexOf("|"); ensure(k.slice(0, i), k.slice(i + 1)); });
+      return (IDX = { all, byKey, byId, folders });
+    }
+    const dirty = () => { IDX = null; };
+    const folderAt = (c, dir) => index().folders[c + "|" + dir] || null;
+    const FIXED = (c, dir) => dir === "" || (isProj(c) && ["reports", "documents", "@source"].includes(dir));
+    function canWrite(c, dir) {
+      if (!collection(c)) return { ok: false, code: "not_found" };
+      if (isSrcDir(dir)) return { ok: false, code: "denied", reason: "read_grant", grant: (project(c) || {}).grant || "" };
+      if (isProj(c) && dir === "") return { ok: false, code: "denied", reason: "layout" };
+      return { ok: true };
+    }
+    const badName = (n) => (!n || !n.trim() ? "empty" : /[\\/:*?"<>|]/.test(n) || /^\.+$/.test(n.trim()) || /[. ]$/.test(n) ? "chars" : n.length > 120 ? "long" : null);
+    const childNames = (c, dir) => { const f = folderAt(c, dir); if (!f) return []; const ix = index(); return f.subs.map((d) => nameOf(d)).concat(f.files.map((id) => nameOf(ix.byId[id].path))); };
+    const taken = (c, dir, name, own) => childNames(c, dir).some((n) => n.toLowerCase() === name.toLowerCase() && !(own && n.toLowerCase() === own.toLowerCase()));
+    const suggest = (c, dir, name, folder) => { const m = folder ? [name, name, ""] : name.match(/^(.+?)(\.[^.]+)?$/); const stem = m[1], ext = m[2] || ""; for (let i = 2; i < 9999; i++) { const n = `${stem} (${i})${ext}`; if (!taken(c, dir, n)) return n; } return name; };
+    function relocate(e, c2, p2) {
+      const k1 = e.c + "/" + e.path, k2 = c2 + "/" + p2; if (k1 === k2) return; S.fs.alias[k1] = e.id; if (S.fs.alias[k2] === e.id) delete S.fs.alias[k2];
+      if (e.bulk) S.fs.ops[e.id] = { c: c2, path: p2 };
+      else { if (e.c !== c2) { S.files[e.c] = S.files[e.c].filter((x) => x !== e); (S.files[c2] = S.files[c2] || []).push(e); }
+        if (S.fileRevs[k1]) { S.fileRevs[k2] = S.fileRevs[k1]; delete S.fileRevs[k1]; } if (S.conflicts[k1]) { S.conflicts[k2] = Object.assign(S.conflicts[k1], { pid: c2, id: p2 }); delete S.conflicts[k1]; } }
+      e.c = c2; e.path = p2;
+    }
+    function moveTree(c, dir, c2, dir2) {
+      index().all.filter((e) => inDir(e, c, dir)).forEach((e) => relocate(e, c2, dir2 + "/" + e.path.slice(dir.length + 1)));
+      S.fs.folders = S.fs.folders.map((k) => { const i = k.indexOf("|"), fc = k.slice(0, i), fd = k.slice(i + 1); return fc === c && (fd === dir || fd.startsWith(dir + "/")) ? c2 + "|" + dir2 + fd.slice(dir.length) : k; });
+      if (!S.fs.folders.includes(c2 + "|" + dir2)) S.fs.folders.push(c2 + "|" + dir2);
+      S.fs.pins = S.fs.pins.map(([pc, pd]) => (pc === c && (pd === dir || pd.startsWith(dir + "/")) ? [c2, dir2 + pd.slice(dir.length)] : [pc, pd]));
+    }
+    const itemDir = (it) => (it.id ? dirOf(index().byId[it.id].c, index().byId[it.id].path) : parentDir(it.dir));
+    const itemC = (it) => (it.id ? index().byId[it.id].c : it.c);
+    const itemName = (it) => (it.id ? nameOf(index().byId[it.id].path) : nameOf(it.dir));
+    function itemAuthority(it) { const c = itemC(it), d = itemDir(it); if (!it.id && FIXED(c, it.dir)) return { ok: false, code: "denied", reason: "layout" }; return canWrite(c, d); }
+    const fs = {
+      index, folderAt, canWrite, dirOf, parentDir, nameOf, pathFor, isSrcDir, inDir,
+      byId: (id) => index().byId[id] || null, total: () => index().all.length,
+      list(c, dir) { const f = folderAt(c, dir); if (!f) return null; const ix = index(); return { folder: f, subs: f.subs.map((d) => { const s = folderAt(c, d); return { c, dir: d, name: nameOf(d), count: s.subs.length + s.files.length }; }), files: f.files.map((id) => ix.byId[id]) }; },
+      search(c, dir, q, scope) { const v = fold(q || "").trim(); if (!v) return []; return index().all.filter((e) => (scope === "all" || inDir(e, c, dir)) && fold(e.path).includes(v)); },
+      trash: () => S.fs.trash, pins: () => S.fs.pins, alias: (c, path) => S.fs.alias[c + "/" + path] || null,
+      trashedAt: (c, path) => S.fs.trash.find((r) => r.files.some((f) => f.c === c && f.path === path)) || null,
+      suggest, badName
+    };
+
     const lab = (id) => S.labs.find((l) => l.id === id);
     const task = (id) => S.tasks[id];
     const tasks = () => S.order.map((id) => S.tasks[id]);
@@ -77,7 +151,7 @@
         case "start": { const s = step(t, a1); s.status = "running"; s.progress = 10; s.started = now(); break; }
         case "progress": { const s = step(t, a1); s.progress = a2; s.note = a3; break; }
         case "art": { const s = step(t, a1); const art = Object.assign({ step: a1, agent: s.agent, at: now(), project: t.project }, a2); s.arts.push(art); t.artifacts.push(art);
-          if (t.project && /^reports\//.test(art.path) && !file(t.project, art.path)) { art.rev = 1; S.files[t.project].push({ path: art.path, type: art.type, size: "1 KB", rev: 1, by: (agent(s.agent) || {}).name, at: "Today " + now(), origin: { task: t.id, title: t.title, at: "Today " + now() }, cites: t.cites || [], content: (F.reports || {})[art.path] || "" }); }
+          if (t.project && /^reports\//.test(art.path) && !file(t.project, art.path)) { art.rev = 1; S.files[t.project].push({ id: F.docId(t.project, art.path), c: t.project, path: art.path, type: art.type, size: "1 KB", rev: 1, by: (agent(s.agent) || {}).name, at: "Today " + now(), origin: { task: t.id, title: t.title, at: "Today " + now() }, cites: t.cites || [], content: (F.reports || {})[art.path] || "" }); }
           break; }
         case "usage": { const ad = adapter(a1); const s = t.plan.find((x) => x.status === "running") || t.plan[0];
           if (ad.kind === "prepaid") { ad.balance = +(ad.balance - a2).toFixed(4); ad.month = +(ad.month + a2).toFixed(4); const ag = agent(s.agent); if (ag && ag.budget.type === "money") ag.budget.spent = +(ag.budget.spent + a2).toFixed(4); t.cost = +(t.cost + a2).toFixed(4); }
@@ -134,6 +208,35 @@
       awayAction(id, a) { S.awayDone[id] = a; const map = { aw4: "ev_report", aw5: "ev_price" }; const e = S.events.find((x) => x.id === map[id]); if (e) { if (a === "run" || a === "once") { e.status = "done"; e.note = (a === "once" ? "Ran once (coalesced)" : "Ran now") + " · " + now(); } if (a === "skip") e.status = "skipped"; if (a === "resched") { e.day = Math.min(6, e.day + 1); e.status = "planned"; } } emit(); },
       dismissAway() { S.awayDismissed = true; emit(); },
       readNotes() { S.notes.forEach((n) => { n.read = true; }); emit(); },
+      /* ---------- Explorer operations (F1.2): managed folders only; source folders follow their grant ---------- */
+      fsNewFolder(c, dir, name) { const w = canWrite(c, dir); if (!w.ok) return w; const bad = badName(name); if (bad) return { ok: false, code: "invalid_name", why: bad }; name = name.trim();
+        if (taken(c, dir, name)) return { ok: false, code: "name_conflict", name, suggestion: suggest(c, dir, name, true) }; const nd = dir ? dir + "/" + name : name; S.fs.folders.push(c + "|" + nd); emit(); return { ok: true, c, dir: nd }; },
+      fsRename(it, name) { const w = itemAuthority(it); if (!w.ok) return w; const bad = badName(name); if (bad) return { ok: false, code: "invalid_name", why: bad }; name = name.trim(); const c = itemC(it), d = itemDir(it), old = itemName(it);
+        if (name === old) return { ok: true, same: true }; if (taken(c, d, name, old)) return { ok: false, code: "name_conflict", name, suggestion: suggest(c, d, name, !it.id) };
+        if (it.id) { const e = index().byId[it.id]; relocate(e, c, pathFor(c, d, name)); emit(); return { ok: true, id: e.id, c: e.c, path: e.path }; }
+        const nd = d ? d + "/" + name : name; moveTree(c, it.dir, c, nd); emit(); return { ok: true, c, dir: nd }; },
+      fsMove(items, c2, dir2, opts) { opts = opts || {}; const w = canWrite(c2, dir2); if (!w.ok) return Object.assign({ target: true }, w);
+        for (const it of items) { const a = itemAuthority(it); if (!a.ok) return a; if (!it.id && it.c === c2 && (dir2 === it.dir || dir2.startsWith(it.dir + "/"))) return { ok: false, code: "into_itself" }; }
+        const plan = items.filter((it) => !(itemC(it) === c2 && itemDir(it) === dir2)); const clash = plan.filter((it) => taken(c2, dir2, itemName(it)));
+        if (clash.length && !opts.keepBoth) return { ok: false, code: "name_conflict", names: clash.map(itemName), suggestion: suggest(c2, dir2, itemName(clash[0]), !clash[0].id) };
+        plan.forEach((it) => { const n = taken(c2, dir2, itemName(it)) ? suggest(c2, dir2, itemName(it), !it.id) : itemName(it);
+          if (it.id) { relocate(index().byId[it.id], c2, pathFor(c2, dir2, n)); dirty(); } else { moveTree(it.c, it.dir, c2, dir2 ? dir2 + "/" + n : n); dirty(); } });
+        emit(); return { ok: true, moved: plan.length, c: c2, dir: dir2 }; },
+      fsTrash(items) { for (const it of items) { const a = itemAuthority(it); if (!a.ok) return a; } const tids = [];
+        items.forEach((it) => { const c = itemC(it), dir = itemDir(it); const tid = "tr_" + (++S.fs.n); const rec = { tid, kind: it.id ? "file" : "folder", name: itemName(it), c, dir, at: "Today " + now(), files: [], folders: [] };
+          const es = it.id ? [index().byId[it.id]] : index().all.filter((e) => inDir(e, it.c, it.dir));
+          es.forEach((e) => { rec.files.push({ id: e.id, c: e.c, path: e.path, obj: e.bulk ? null : e }); if (e.bulk) S.fs.ops[e.id] = { c: e.c, path: e.path, trashed: tid }; else S.files[e.c] = S.files[e.c].filter((x) => x !== e); });
+          if (!it.id) { rec.folders = S.fs.folders.filter((k) => k === c + "|" + it.dir || k.startsWith(c + "|" + it.dir + "/")); S.fs.folders = S.fs.folders.filter((k) => !rec.folders.includes(k)); rec.root = it.dir; S.fs.pins = S.fs.pins.filter(([pc, pd]) => !(pc === c && (pd === it.dir || pd.startsWith(it.dir + "/")))); }
+          S.fs.trash.unshift(rec); tids.push(tid); dirty(); });
+        emit(); return { ok: true, tids }; },
+      fsRestore(tid, opts) { opts = opts || {}; const rec = S.fs.trash.find((r) => r.tid === tid); if (!rec) return { ok: false, code: "not_found" }; const w = canWrite(rec.c, rec.dir); if (!w.ok) return w;
+        const name = opts.as || rec.name; if (taken(rec.c, rec.dir, name)) return { ok: false, code: "name_conflict", name, suggestion: suggest(rec.c, rec.dir, name, rec.kind === "folder") };
+        const newRoot = rec.kind === "folder" ? (rec.dir ? rec.dir + "/" : "") + name : null;
+        rec.files.forEach((f) => { const p2 = rec.kind === "file" ? pathFor(rec.c, rec.dir, name) : newRoot + f.path.slice(rec.root.length); if (p2 !== f.path) S.fs.alias[f.c + "/" + f.path] = f.id;
+          if (f.obj) { f.obj.path = p2; f.obj.c = rec.c; (S.files[rec.c] = S.files[rec.c] || []).push(f.obj); } else S.fs.ops[f.id] = { c: rec.c, path: p2 }; });
+        if (rec.kind === "folder") { rec.folders.forEach((k) => S.fs.folders.push(rec.c + "|" + newRoot + k.slice((rec.c + "|" + rec.root).length))); if (!S.fs.folders.includes(rec.c + "|" + newRoot)) S.fs.folders.push(rec.c + "|" + newRoot); }
+        S.fs.trash = S.fs.trash.filter((r) => r !== rec); emit(); return rec.kind === "file" ? { ok: true, c: rec.c, path: pathFor(rec.c, rec.dir, name), id: rec.files[0].id } : { ok: true, c: rec.c, dir: newRoot }; },
+      fsPin(c, dir) { const i = S.fs.pins.findIndex(([pc, pd]) => pc === c && pd === dir); if (i >= 0) S.fs.pins.splice(i, 1); else S.fs.pins.push([c, dir]); emit(); return { ok: true, pinned: i < 0 }; },
       /* ---------- v0.0.1 operations ---------- */
       restoreFile(c, path, rev) { const f = file(c, path); const old = (S.fileRevs[c + "/" + path] || []).find((r) => r.rev === rev); if (!f || !old) return { ok: false, code: "not_found" }; S.fileRevs[c + "/" + path].push({ rev: f.rev, content: f.content, by: f.by, at: f.at }); f.rev += 1; f.content = old.content; f.by = "Linh (restored r" + rev + ")"; f.at = "Today " + now(); emit(); return { ok: true, rev: f.rev }; },
       armConflict(key) { S.arm = key; emit(); },
@@ -143,7 +246,7 @@
         revs.push({ rev: tgt.rev, [field]: tgt[field], body: tgt[field], content: tgt[field], by: tgt.by, at: tgt.at }); tgt.rev += 1; tgt[field] = body; tgt.by = "Linh"; tgt.at = "Today " + now(); if (c.kind === "topic") tgt.authored = "user";
         S.audit.items.unshift(["fixed", `Conflict on “${c.title}” resolved by you · r${c.base} + r${c.theirs.rev} → r${tgt.rev}`, c.kind === "topic" ? c.id : null, "Both parent revisions stay in history.", "au-c" + tgt.rev]); delete S.conflicts[key]; emit(); return { ok: true, rev: tgt.rev }; },
       ingest(id) { const g = (F.ingest || []).find((x) => x.id === id); if (!g || !g.ok) return { ok: false, code: "destination_not_approved" }; const path = g.dest.replace(/^wiki\//, "") + g.slug + ".md"; if (file("wiki", path)) return { ok: true, path, replay: true };
-        S.files.wiki.push({ path, type: "md", size: "2 KB", rev: 1, by: "Researcher", at: "Today " + now(), meta: { source: g.id === "wiki" ? "wikipedia" : g.id, url: g.url, pin: g.pin.split(" and ")[0] + " (pinned)", captured: "Today " + now(), summary: "Saved from an approved source with its evidence pin." }, sections: [["Ý chính", "agent"]], content: `# ${g.title}\n\n## Ý chính\n\n- Bản tóm tắt được tạo từ nguồn đã ghim, kèm trích dẫn.\n- Sửa phần nào, phần đó thành của bạn.` });
+        S.files.wiki.push({ id: F.docId("wiki", path), c: "wiki", path, type: "md", size: "2 KB", rev: 1, by: "Researcher", at: "Today " + now(), meta: { source: g.id === "wiki" ? "wikipedia" : g.id, url: g.url, pin: g.pin.split(" and ")[0] + " (pinned)", captured: "Today " + now(), summary: "Saved from an approved source with its evidence pin." }, sections: [["Ý chính", "agent"]], content: `# ${g.title}\n\n## Ý chính\n\n- Bản tóm tắt được tạo từ nguồn đã ghim, kèm trích dẫn.\n- Sửa phần nào, phần đó thành của bạn.` });
         S.ingested.push(path); S.ledger.unshift({ at: now(), task: "ingest", agent: "research", adapter: "cli:antigravity", amount: 1, unit: "% window" }); notify(`Saved to Wiki: ${g.title} · 1 request to ${g.host}`, "#/files/wiki/" + encodeURIComponent(path), "ok"); emit(); return { ok: true, path }; },
       promoteMemory(agentId, mid, pid, topicId, cite) { const a = agent(agentId); const m = a && a.memory.find((x) => x.id === mid); const t = S.wiki[pid] && S.wiki[pid].find((x) => x.id === topicId); if (!m || !t) return { ok: false, code: "not_found" }; if (cite == null || !t.sources[cite]) return { ok: false, code: "citation_required" };
         (S.wikiRevs[pid + "/" + topicId] = S.wikiRevs[pid + "/" + topicId] || []).push({ rev: t.rev, body: t.body, by: t.by, at: t.at }); t.rev += 1; t.body += `\n\n${m.text} [${cite + 1}]`; t.by = "You · promoted from " + a.name + " memory"; t.at = "Today " + now();
@@ -171,7 +274,7 @@
       state: () => S
     };
 
-    return { fold, now, agent, adapter, project, collection, file, fileAt, lab, task, tasks, agentState, submit, ops, sim, subscribe: (f) => subs.push(f),
+    return { fold, now, agent, adapter, project, collection, file, fileAt, fs, lab, task, tasks, agentState, submit, ops, sim, subscribe: (f) => subs.push(f),
       get S() { return S; }, projects: F.projects, journeys: F.journeys, spend: F.spend };
   }
   root.Apollo0 = { create };

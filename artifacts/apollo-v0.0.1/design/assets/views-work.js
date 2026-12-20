@@ -53,9 +53,9 @@ function taskRow(t) {
 function vChat(r) {
   const t = r.a ? A.task(r.a) : null;
   if (r.a && !t) return notFound(T("No task with ID") + " " + r.a);
-  if (!t) return `<div class="chat"><section class="convo"><div class="convo-h"><h1 data-title tabindex="-1">${T("New task")}</h1></div>
+  if (!t) { const panelN = G.panelNew === true; const dockN = W() >= 1280; return `<div class="chat"><section class="convo"><div class="convo-h"><h1 data-title tabindex="-1">${T("New task")}</h1><span class="grow"></span><button class="ibtn" data-act="panel-new" aria-label="${T("Toggle side panel")}" aria-pressed="${panelN}" data-k="panel-toggle" title="${T("Toggle side panel")} · Ctrl+.">${ic("sidebar-r")}</button></div>
     <div class="timeline" data-scroll="new"><div class="tl"><div class="empty" style="padding-top:8vh">${mark(48)}<p class="t" style="font-size:20px">${T("One message. The team does the rest.")}</p><p class="small" style="max-width:520px">${T("The Manager plans, splits the work across agents, runs code in labs and returns one verified result. Address an agent directly with ! to skip planning.")}</p>${suggestions("new")}</div></div></div>
-    <div class="composer-wrap">${composer("new")}</div></section></div>`;
+    <div class="composer-wrap">${composer("new")}</div></section>${panelN ? `${!dockN ? `<div class="scrim" data-act="panel-new"></div>` : ""}<aside class="wpanel ${dockN ? "" : "dock"} ${W() < 1024 ? "full" : ""}" id="wpanel" aria-label="${T("Workspace panel")}">${newPanel()}</aside>` : ""}</div>`; }
   const live = ["planning", "running", "waiting"].includes(t.status) ? t.id : null;
   const tq = r.q.get("tab"); if (tq && ui.tabFrom !== r.hash) { ui.tabFrom = r.hash; const m = tq.match(/^([^:]+):(.+)@(\d*)$/); if (m) openDoc(t, { c: m[1], p: m[2], rev: m[3] ? Number(m[3]) : null }, true); }
   const panel = G.panel !== false; const dock = W() >= 1280;
@@ -115,7 +115,7 @@ function openDoc(t, d, quiet) {
   return i;
 }
 const tabRev = (d) => (d.art == null && d.rev ? `<span class="faint">r${d.rev}</span>` : "");
-function tabLabel(t, d) { if (d.art != null) { const a = t.artifacts[d.art]; return a ? a.name : "?"; } return d.p.split("/").pop() + (d.rev ? " · r" + d.rev : ""); }
+function tabLabel(t, d) { if (d.art != null) { const a = t.artifacts[d.art]; return a ? a.name : "?"; } const f = A.file(d.c, d.p); return (f ? f.path : d.p).split("/").pop() + (d.rev ? " · r" + d.rev : ""); }
 function workPanel(t) {
   const tabs = docTabs(t); let tab = G.ptab[t.id] || "outputs"; if (tab === "files") tab = "outputs"; if (/^d\d+$/.test(tab) && !tabs[Number(tab.slice(1))]) tab = "outputs";
   const hasLab = t.plan.some((s) => s.lab); const nOut = t.artifacts.length + (t.feed[0].attach || []).length;
@@ -128,18 +128,15 @@ function workPanel(t) {
   }
   if (tab === "lab") { const l = A.lab(t.plan.find((s) => s.lab).lab); body = l ? `<div style="padding:14px;display:grid;gap:10px"><div class="row">${st(l.status)}<span class="small mono ell">${esc(l.image)}</span></div>${meter("RAM", (l.ram / l.ramMax) * 100, l.ram.toFixed(1) + " GB")}<pre class="term">${labLog(l)}</pre><a class="btn sm" href="#/labs/${l.id}" data-k="pl-lab">${T("Open lab")}</a></div>` : `<div style="padding:14px" class="small faint">${T("The lab starts when its step begins.")}</div>`; }
   if (/^d\d+$/.test(tab)) body = docBody(t, tabs[Number(tab.slice(1))], Number(tab.slice(1)));
-  const tabBtn = (id, label, extra) => `<button class="tab" role="tab" aria-selected="${tab === id}" data-act="ptab" data-id="${t.id}" data-tab="${id}" data-k="ptab-${id}" ${extra || ""}>${label}</button>`;
-  return `<div class="wp-h" role="tablist" aria-label="${T("Panel")}"><button class="btn xs wp-back" data-act="panel-back" data-k="panel-back">${ic("back", "xs")}${T("Back to Chat")}</button>${fixed.map(([id, l]) => tabBtn(id, esc(l))).join("")}
-    ${tabs.map((d, i) => `<span class="doctab ${tab === "d" + i ? "on" : ""}">${tabBtn("d" + i, `${fi(d.art != null ? (t.artifacts[d.art] || {}).type : ftype(d.p))}<span class="ell">${esc(d.art != null ? tabLabel(t, d) : d.p.split("/").pop())}</span>${tabRev(d)}`, `title="${esc(tabLabel(t, d))}"`)}<button class="ibtn xs" data-act="tab-close" data-id="${t.id}" data-i="${i}" aria-label="${T("Close tab")} ${esc(tabLabel(t, d))}" data-k="tabx-${i}">${ic("x", "xs")}</button></span>`).join("")}
-    <span class="grow"></span><button class="ibtn sm" data-act="panel" aria-label="${T("Close panel")}" data-k="panel-close">${ic("x", "s")}</button></div><div class="wp-b" data-scroll="wp-${t.id}">${body}</div>`;
+  return panelStrip(t, fixed, tab) + `<div class="wp-b" data-scroll="wp-${t.id}">${body}</div>`;
 }
 function docBody(t, d, i) {
   if (d.art != null) { const a = t.artifacts[d.art]; const c = artifactContent(a); return `<div class="doc-h">${fi(a.type)}<span class="stack grow"><b class="ell">${esc(a.name)}</b><span class="xs faint ell">${esc(a.path)} · ${esc(A.agent(a.agent).name)} · ${T("lab output")}</span></span><button class="btn xs" data-act="use-in-followup" data-id="${t.id}" data-path="${esc(a.path)}" data-k="doc-use-${i}">${T("Use in chat")}</button></div><div class="doc-b">${viewer(c.type, c.content)}</div>`; }
   const f = A.fileAt(d.c, d.p, d.rev); const cur = A.file(d.c, d.p);
   if (!f) return empty("file", T("Revision not available"), T("This revision is not in the retained history."));
-  const where = `${T("Files")} › ${esc(pname(d.c))}${/^reports\//.test(d.p) ? " › " + T("Reports") : ""}`;
-  return `<div class="doc-h">${fi(f.type)}<span class="stack grow"><b class="ell">${esc(d.p.split("/").pop())}</b><span class="xs faint ell">${where} · r${f.rev} · ${esc(f.by)} · ${esc(f.at)}</span></span>
-      <a class="btn xs" href="${citeHref({ c: d.c, p: d.p, rev: f.rev, span: d.hl }, t.id)}" data-k="doc-files-${i}">${ic("folder", "xs")}${T("Open in Files")}</a><button class="btn xs" data-act="use-in-followup" data-id="${t.id}" data-path="${esc(d.p)}" data-k="doc-use-${i}">${T("Use in chat")}</button>
+  const where = `${T("Files")} › ${esc(pname(cur.c))}${/^reports\//.test(cur.path) ? " › " + T("Reports") : ""}`;
+  return `<div class="doc-h">${fi(f.type)}<span class="stack grow"><b class="ell">${esc(cur.path.split("/").pop())}</b><span class="xs faint ell">${where} · r${f.rev} · ${esc(f.by)} · ${esc(f.at)}</span></span>
+      <a class="btn xs" href="${citeHref({ c: cur.c, p: cur.path, rev: f.rev, span: d.hl }, t.isNew ? null : t.id)}" data-k="doc-files-${i}">${ic("folder", "xs")}${T("Open in Files")}</a><button class="btn xs" data-act="use-in-followup" data-id="${t.id}" data-path="${esc(d.p)}" data-k="doc-use-${i}">${T("Use in chat")}</button>
     ${cur && d.rev && cur.rev !== d.rev ? `<div class="notice info doc-note">${ic("info", "s")}<span class="grow">${T("This is")} <b>r${d.rev}</b>${d.n != null ? `, ${T("the revision source")} [${d.n + 1}] ${T("cites")}` : ""}. ${T("Current is")} r${cur.rev}.</span><button class="btn xs" data-act="tab-current" data-id="${t.id}" data-i="${i}" data-k="doc-cur-${i}">${T("Open current")}</button></div>` : d.n != null ? `<div class="notice ok doc-note">${ic("check", "s")}<span class="grow">${T("Source")} [${d.n + 1}] · r${f.rev} ${T("is the current revision. The cited passage is highlighted.")}</span></div>` : ""}</div>
     <div class="doc-b">${viewer(f.type, f.content, { hl: d.hl, cites: f.cites, hlId: "hl-" + i })}</div>`;
 }

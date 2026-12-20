@@ -23,6 +23,11 @@
 | Private Agent Memory with item kind, revision and last-load receipt; *Promote to Knowledge…* requires a topic and a citation | `#/agents/<a>/memory` | AM1.1–AM1.3 |
 | Inspectable audit items with one action each; Refresh stages a revision to Publish or Discard | `#/knowledge/<p>?tab=audit` | W1.3 |
 | Optimistic conflict on save: Keep both, Use my version or Keep current, equal weight and no preselection | Files and Knowledge editors | FD1.1, FD1.2, W1.3 |
+| Files Overview stays a short landing page: project reports, recent changes, pinned locations and *Needs attention* audit items. It shows no document tree | `#/files` | F1.3 |
+| Files Explorer: collapsible folder-only tree, breadcrumbs, the active folder as a sortable windowed list, scoped search (this folder or everything) and a preview pane that becomes a sheet below 1180 px. 1,444 fixture files; a 640-file folder renders about 24 rows | `#/files/<c>?dir=…&q=…&scope=…` | F1.3, FD1.1 |
+| Managed-folder operations: new folder, rename, move, Trash and restore, with name-conflict suggestions and *Keep both*. Document IDs, revision links, citations and Files graph links survive rename and move, and an old link opens the moved document by ID | Explorer, `#/files/trash` | F1.2, FD1.1 |
+| Write authority comes from the managed workspace only. Project source folders show a read-only notice and deny create, rename, move and delete with the reason, because a read grant never implies write. Fixed layout folders can't be renamed, moved or deleted | `#/files/<project>?dir=@source` | F1.2 |
+| Workspace tab strip beside Chat: visible whenever the panel is open, with an empty state, a `+` file picker, independent document tabs, switch and close by mouse or keyboard, and citations opened at their exact revision. Chat keeps its draft, route and result in view | Chat panel, new chat | F1.3 |
 | Navigation groups Work, Content and Team; palette separates *Files › Wiki*, *Project reports* and *Knowledge (shared)*, and never lists Agent Memory | Sidebar, Ctrl+K | D1 |
 
 ## Retained journeys
@@ -31,7 +36,7 @@ All nine v0.0.0 journeys remain, with the same routes and fixtures. The original
 
 ## States
 
-`#/states` keeps every original card and adds the *Workspace and documents (v0.0.1)* group, which has 17 cards:
+`#/states` keeps every original card and adds two groups. *Workspace and documents (v0.0.1)* has 17 cards:
 
 - workspace setup, denied folder, existing workspace and missing workspace;
 - report, citation, Wiki and empty Wiki;
@@ -39,6 +44,8 @@ All nine v0.0.0 journeys remain, with the same routes and fixtures. The original
 - hidden Knowledge and denied source file;
 - Knowledge conflict and file conflict;
 - Agent Memory and offline editing.
+
+*Files Explorer and workspace tabs (v0.0.1)* has 10 cards: large windowed folder, deep folder search, read-only source folder, rename conflict, move, Trash and restore, moved link, empty panel, `+` picker, and two files plus a citation.
 
 Empty, denied, offline and conflict states each have a card and a verifier route.
 
@@ -48,10 +55,12 @@ The comparison covers every width in PLAN (720, 1024, 1180 and 1280 CSS px), EN 
 
 | Check | v0.0.0 | v0.0.1 |
 | --- | --- | --- |
-| `node design/verify-node.js` (client, routes in EN and VI, i18n coverage) | 477/477 | 631/631 |
-| `verify.html` in headless Edge, 9 cells | 648/648 | 959/959 |
+| `node design/verify-node.js` (client, routes in EN and VI, i18n coverage) | 477/477 | 663/663 |
+| `verify.html` in headless Edge, 9 cells, including Explorer, file operation, authority and tab-strip steps E1–E5 | 648/648 | 1448/1448 |
 | Side-by-side captures: 24 scenes × 4 widths × 2 themes × 2 languages | — | 384 pairs, 0 with errors or overflow |
-| English sentences left in the VI UI on 19 content routes (`compare/i18n-scan.mjs`) | fixture data only | the same fixture data only |
+| Explorer and tab follow-up: the 14 changed or added scenes (Files Overview, citation, report, Wiki, large folder, deep search, read-only source, rename conflict, move, Trash, moved link, empty panel, picker, tabs) × 4 widths × 2 themes × 2 languages | — | 224 pairs, 0 with errors or overflow |
+| Rows in the DOM for a 640-file folder / for a search in a deep folder | — | about 24 of 640 / 9 matches, against 1,444 workspace files |
+| English sentences left in the VI UI on 23 content routes (`compare/i18n-scan.mjs`) | fixture data only | the same fixture data only |
 | Repository references (`compare/check-refs.mjs`) | — | 0 broken links, 0 references to the retired pre-archive handoff path |
 
 ### The three journeys this revision makes easier
@@ -78,6 +87,8 @@ These are measured by `compare/journeys.mjs` with real CDP input at 720, 1024 an
 - The Add to Wiki dialog focuses the URL field and keeps focus inside the dialog over 12 Tabs. Escape returns focus to *Add to Wiki…*.
 - The conflict block takes focus on its heading.
 - Revision tabs are closable buttons. Escape inside the panel returns focus to the opener; below 1280 px it also closes the panel.
+- The workspace tab strip is a `tablist`: Left/Right, Home/End move between tabs and Delete closes a document tab. `+` opens the picker, a combobox with arrow keys and Enter. Below 1280 px, *Back to Chat* and Escape close the panel and return focus to the element outside the panel that opened it, or to the panel toggle.
+- The Explorer list is a `listbox` with `aria-setsize` and `aria-posinset` on each rendered row. Arrows, Home/End and PageUp/PageDown move the selection, Enter opens, F2 renames, Delete moves to Trash and Alt+Up (or Backspace) goes to the parent folder. Name and move dialogs return focus to their opener.
 
 ## Run
 
