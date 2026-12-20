@@ -17,6 +17,9 @@ use crate::common::{prepare_profile, profile_id_from_root, write_protected_disco
 use crate::page::attach;
 use crate::page::{attached_to_fixture, bridge_context, second_window, with_window, Scenario};
 
+mod netlog;
+use netlog::NetLog;
+
 pub const ALL: &[Scenario] = &[
     ("v3_reads_match_the_cli", reads_match_the_cli),
     ("v3_invalid_arguments_send_no_request", invalid_arguments),
@@ -533,32 +536,36 @@ fn network_observed(dir: &Path) {
     let control_folder = dir.join("control-webview");
     // Logging only. Read when each environment is created; the scenario process is our own.
     std::env::set_var(NETLOG_ARGUMENTS, netlog_switch(&app_log));
-    let (app_accepts, control_accepts) = {
+    let (app_accepts, control_accepts, app, control) = {
         let control_log = control_log.clone();
+        let app_log = app_log.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
         with_window(&root, bridge_context(), generation, move |page| {
             assert_eq!(drain(&listener), 0, "fixture contacted before the probe");
             probe(&page, port);
-            let app = accepts_within(&listener, Duration::from_millis(1500));
+            let app_accepts = accepts_within(&listener, Duration::from_millis(1500));
             mark_end(&page, end_port);
+            // Read while the production WebView2 process is still alive; some hosts never flush or
+            // remove the log only after teardown.
+            let app = NetLog::read(&app_log, end_port);
 
             std::env::set_var(NETLOG_ARGUMENTS, netlog_switch(&control_log));
-            let control = control_window(&page, control_folder);
-            probe(&control, port);
-            let reached = accepts_within(&listener, Duration::from_secs(5));
-            mark_end(&control, end_port);
+            let control_page = control_window(&page, control_folder);
+            probe(&control_page, port);
+            let control_accepts = accepts_within(&listener, Duration::from_secs(5));
+            mark_end(&control_page, end_port);
+            let control = NetLog::read(&control_log, end_port);
             std::thread::sleep(Duration::from_millis(500));
-            control.window.destroy().unwrap();
-            sender.send((app, reached)).unwrap();
+            control_page.window.destroy().unwrap();
+            sender
+                .send((app_accepts, control_accepts, app, control))
+                .unwrap();
         });
         receiver.recv().unwrap()
     };
     std::env::remove_var(NETLOG_ARGUMENTS);
     assert_eq!(api.take_connections(), 0);
     drop(end);
-
-    let app = NetLog::read(&app_log, end_port);
-    let control = NetLog::read(&control_log, end_port);
     // The production window kept its own arguments and gained only the log switch.
     assert!(
         app.command_line
@@ -702,137 +709,6 @@ fn accepts_within(listener: &TcpListener, window: Duration) -> usize {
         std::thread::sleep(Duration::from_millis(25));
     }
     count
-}
-
-/// The parts of a Chromium network log (`--log-net-log`) that this scenario reads.
-struct NetLog {
-    command_line: String,
-    /// Event type ID to name.
-    types: std::collections::HashMap<u64, String>,
-    lines: Vec<Value>,
-    events: usize,
-}
-
-impl NetLog {
-    /// The log as far as the end marker for `end_port` (see `mark_end`).
-    ///
-    /// The browser keeps the file open while the test process runs, so the log is never closed when
-    /// it is read. Reading waits until the marker request is written, which proves that every earlier
-    /// event is in the file, and fails if it is not written within 15 s.
-    fn read(path: &Path, end_port: u16) -> Self {
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let marker = format!(":{end_port}");
-        loop {
-            let text = std::fs::read_to_string(path).unwrap_or_default();
-            let log = Self::parse(&text);
-            let marked = log
-                .as_ref()
-                .is_some_and(|log| log.requested_hosts().iter().any(|h| h.ends_with(&marker)));
-            if let (true, Some(log)) = (marked, log) {
-                return log;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "network log at {} has no end marker {marker} after 15 s ({} bytes)",
-                path.display(),
-                text.len()
-            );
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
-
-    /// One JSON value per line: the constants first, then one event per line.
-    fn parse(text: &str) -> Option<Self> {
-        let mut constants = None;
-        let mut lines = Vec::new();
-        for line in text.lines() {
-            let line = line.trim().trim_end_matches(',');
-            if let Some(rest) = line.strip_prefix("{\"constants\":") {
-                constants = serde_json::from_str::<Value>(rest).ok();
-            } else if let Ok(event @ Value::Object(_)) = serde_json::from_str::<Value>(line) {
-                if event.get("type").is_some() {
-                    lines.push(event);
-                }
-            }
-        }
-        let constants = constants?;
-        let types = constants["logEventTypes"]
-            .as_object()?
-            .iter()
-            .filter_map(|(name, id)| Some((id.as_u64()?, name.clone())))
-            .collect();
-        let command_line = constants["clientInfo"]["command_line"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        let events = lines.len();
-        Some(Self {
-            command_line,
-            types,
-            lines,
-            events,
-        })
-    }
-
-    fn name(&self, event: &Value) -> &str {
-        let id = event["type"].as_u64().unwrap_or(u64::MAX);
-        self.types.get(&id).map_or("", String::as_str)
-    }
-
-    fn named(&self, prefix: &'static str) -> impl Iterator<Item = &Value> + '_ {
-        self.lines
-            .iter()
-            .filter(move |event| self.name(event).starts_with(prefix))
-    }
-
-    /// The `host` of every request made to the host resolver, sorted and without repeats.
-    ///
-    /// Under the production rule the resolver receives `~NOTFOUND` in place of every name. The page
-    /// origin can still appear in other parameters, such as the network anonymization key.
-    fn requested_hosts(&self) -> Vec<String> {
-        let mut hosts: Vec<String> = self
-            .named("HOST_RESOLVER_MANAGER_REQUEST")
-            .filter_map(|event| event["params"]["host"].as_str())
-            .map(str::to_ascii_lowercase)
-            .collect();
-        hosts.sort();
-        hosts.dedup();
-        hosts
-    }
-
-    /// Resolution work beyond the request itself: jobs, DNS or system tasks and DNS transactions.
-    fn resolution_work(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .lines
-            .iter()
-            .map(|event| self.name(event))
-            .filter(|name| {
-                name.starts_with("DNS_TRANSACTION")
-                    || (name.starts_with("HOST_RESOLVER")
-                        && (name.contains("JOB") || name.contains("_TASK"))
-                        && !name.contains("TASK_SEQUENCE"))
-            })
-            .map(str::to_string)
-            .collect();
-        names.sort();
-        names.dedup();
-        names
-    }
-
-    /// Socket connect attempts to any address, as their parameters.
-    fn connect_attempts(&self) -> Vec<String> {
-        self.named("TCP_CONNECT_ATTEMPT")
-            .map(|event| event["params"].to_string())
-            .filter(|params| params != "null")
-            .collect()
-    }
-
-    fn connects_to(&self, port: u16) -> bool {
-        let suffix = format!(":{port}\"");
-        self.connect_attempts()
-            .iter()
-            .any(|params| params.contains(&suffix))
-    }
 }
 
 /// A shared client can answer from runner B while the bridge generation still names runner A.

@@ -27,6 +27,10 @@ interactive = []
 
 # Runs each scenario in its own process, because the native event loop needs the main thread.
 [[test]]
+name = "read_bridge_netlog"
+path = "tests/read_bridge_netlog.rs"
+
+[[test]]
 name = "native_read_bridge"
 harness = false
 
