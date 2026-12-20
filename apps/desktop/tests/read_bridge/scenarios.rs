@@ -534,36 +534,57 @@ fn network_observed(dir: &Path) {
     let app_log = dir.join("netlog-app.json");
     let control_log = dir.join("netlog-control.json");
     let control_folder = dir.join("control-webview");
-    // Logging only. Read when each environment is created; the scenario process is our own.
+    // Logging only. Read when each environment is created; the scenario process is our own. The
+    // production window can take the switch only from the environment; the control window takes
+    // it from its own options, so its capture does not depend on that channel.
     std::env::set_var(NETLOG_ARGUMENTS, netlog_switch(&app_log));
-    let (app_accepts, control_accepts, app, control) = {
+    let (app_accepts, control_accepts, app, control, app_start, control_start) = {
         let control_log = control_log.clone();
         let app_log = app_log.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
         with_window(&root, bridge_context(), generation, move |page| {
+            let app_start = CaptureStart::observe(&page.window, "environment", &app_log);
             assert_eq!(drain(&listener), 0, "fixture contacted before the probe");
             probe(&page, port);
             let app_accepts = accepts_within(&listener, Duration::from_millis(1500));
             mark_end(&page, end_port);
             // Read while the production WebView2 process is still alive; some hosts never flush or
             // remove the log only after teardown.
-            let app = NetLog::read(&app_log, end_port);
+            let app = NetLog::try_read(&app_log, end_port);
 
-            std::env::set_var(NETLOG_ARGUMENTS, netlog_switch(&control_log));
-            let control_page = control_window(&page, control_folder);
+            std::env::remove_var(NETLOG_ARGUMENTS);
+            let control_page = control_window(&page, control_folder, &control_log);
+            let control_start =
+                CaptureStart::observe(&control_page.window, "options", &control_log);
             probe(&control_page, port);
             let control_accepts = accepts_within(&listener, Duration::from_secs(5));
             mark_end(&control_page, end_port);
-            let control = NetLog::read(&control_log, end_port);
+            let control = NetLog::try_read(&control_log, end_port);
             std::thread::sleep(Duration::from_millis(500));
             control_page.window.destroy().unwrap();
             sender
-                .send((app_accepts, control_accepts, app, control))
+                .send((
+                    app_accepts,
+                    control_accepts,
+                    app,
+                    control,
+                    app_start,
+                    control_start,
+                ))
                 .unwrap();
         });
         receiver.recv().unwrap()
     };
-    std::env::remove_var(NETLOG_ARGUMENTS);
+    // A missing or inconclusive capture fails, with how each browser was started for it.
+    let (app, control) = match (app, control) {
+        (Ok(app), Ok(control)) => (app, control),
+        (app, control) => panic!(
+            "V11 capture incomplete\n  app: {}\n    start: {app_start}\n  control: {}\n    start: \
+             {control_start}",
+            app.err().unwrap_or_else(|| "captured".into()),
+            control.err().unwrap_or_else(|| "captured".into()),
+        ),
+    };
     assert_eq!(api.take_connections(), 0);
     drop(end);
     // The production window kept its own arguments and gained only the log switch.
@@ -628,7 +649,7 @@ fn network_observed(dir: &Path) {
         "observed: app {} log events, resolver hosts {app_hosts:?}, resolution work none, \
          connect attempts none, listener accepts 0; control {} log events, resolver hosts \
          {control_hosts:?}, resolution work {:?}, connect attempts {}, listener accepts \
-         {control_accepts}",
+         {control_accepts}; app start: {app_start}; control start: {control_start}",
         app.events,
         control.events,
         control.resolution_work(),
@@ -645,8 +666,11 @@ const PROBE_HOST: &str = "apollo-v11-probe.localhost";
 
 /// A window in its own WebView2 environment whose rule spares only the probe name, so the control
 /// can resolve and reach the local listener while WebView2's own services stay offline.
-fn control_window(page: &crate::page::Page, folder: PathBuf) -> crate::page::Page {
-    let rule = format!("--host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE {PROBE_HOST}\"");
+fn control_window(page: &crate::page::Page, folder: PathBuf, log: &Path) -> crate::page::Page {
+    let rule = format!(
+        "--host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE {PROBE_HOST}\" {}",
+        netlog_switch(log)
+    );
     let url = tauri::WebviewUrl::App("index.html".into());
     let window = tauri::WebviewWindowBuilder::new(page.app(), "control", url)
         .data_directory(folder)
@@ -662,6 +686,156 @@ fn control_window(page: &crate::page::Page, folder: PathBuf) -> crate::page::Pag
 
 fn netlog_switch(path: &Path) -> String {
     format!("--log-net-log=\"{}\"", path.display())
+}
+
+/// How the browser behind one window was started for its capture, in log-safe form: typed status
+/// and switch names only, never the command line or a path.
+struct CaptureStart {
+    /// Where the log switch came from: `environment` or `options`.
+    channel: &'static str,
+    host: String,
+    runtime: String,
+    log_switch: LogSwitch,
+    resolver_rules: bool,
+    destination: String,
+}
+
+/// The `--log-net-log` switch among the browser's parsed arguments.
+enum LogSwitch {
+    /// Exactly once, naming the expected file.
+    Exact,
+    OtherValue,
+    Repeated(usize),
+    Absent,
+    Unread(String),
+}
+
+impl std::fmt::Display for LogSwitch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Exact => write!(f, "exact"),
+            Self::OtherValue => write!(f, "other value"),
+            Self::Repeated(count) => write!(f, "repeated {count} times"),
+            Self::Absent => write!(f, "absent"),
+            Self::Unread(error) => write!(f, "unread ({error})"),
+        }
+    }
+}
+
+impl CaptureStart {
+    fn observe(window: &tauri::WebviewWindow, channel: &'static str, log: &Path) -> Self {
+        let host = crate::common::browser::elevation()
+            .map_or_else(|error| error, |elevation| elevation.to_string());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        window
+            .with_webview(move |webview| {
+                let mut pid = 0u32;
+                let mut version = windows_core::PWSTR::null();
+                // SAFETY: COM calls on the window's own thread with owned out parameters.
+                let result = unsafe {
+                    webview
+                        .controller()
+                        .CoreWebView2()
+                        .and_then(|core| core.BrowserProcessId(&mut pid))
+                        .and_then(|()| webview.environment().BrowserVersionString(&mut version))
+                };
+                let version = webview2_com::take_pwstr(version);
+                let _ = sender.send(result.map(|()| (pid, version)).map_err(|e| e.to_string()));
+            })
+            .unwrap();
+        let started = receiver
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|error| error.to_string())
+            .and_then(|result| result);
+        let (runtime, arguments) = match started {
+            Ok((pid, version)) => (
+                // Version characters only, so the label is safe to print.
+                version
+                    .chars()
+                    .filter(|c| c.is_ascii_digit() || *c == '.')
+                    .collect(),
+                crate::common::browser::command_line(pid)
+                    .and_then(|line| crate::common::browser::windows_arguments(&line)),
+            ),
+            Err(error) => ("unknown".into(), Err(format!("browser process: {error}"))),
+        };
+        let (log_switch, resolver_rules) = match arguments {
+            Ok(arguments) => {
+                // The first argument is the executable, never a switch.
+                let arguments = arguments.get(1..).unwrap_or_default();
+                let named = |name: &str| {
+                    arguments
+                        .iter()
+                        .filter_map(move |argument| {
+                            let (switch, value) =
+                                argument.split_once('=').unwrap_or((argument, ""));
+                            (switch == name).then_some(value)
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let values = named("--log-net-log");
+                let expected = log.display().to_string();
+                let log_switch = match values.as_slice() {
+                    [] => LogSwitch::Absent,
+                    [value] if *value == expected => LogSwitch::Exact,
+                    [_] => LogSwitch::OtherValue,
+                    values => LogSwitch::Repeated(values.len()),
+                };
+                (log_switch, !named("--host-resolver-rules").is_empty())
+            }
+            Err(error) => (LogSwitch::Unread(error), false),
+        };
+        Self {
+            channel,
+            host,
+            runtime,
+            log_switch,
+            resolver_rules,
+            destination: destination(log),
+        }
+    }
+}
+
+impl std::fmt::Display for CaptureStart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "channel {}, {}, runtime {}, log switch {}, host-resolver-rules {}, destination {}",
+            self.channel,
+            self.host,
+            self.runtime,
+            self.log_switch,
+            if self.resolver_rules {
+                "present"
+            } else {
+                "absent"
+            },
+            self.destination
+        )
+    }
+}
+
+/// Whether the folder of `log` exists and accepts a new file. The probe file is removed again.
+fn destination(log: &Path) -> String {
+    let Some(folder) = log.parent() else {
+        return "without folder".into();
+    };
+    if !folder.is_dir() {
+        return "folder missing".into();
+    }
+    let probe = folder.join(format!("capture-probe-{}.tmp", Uuid::new_v4()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(file) => {
+            drop(file);
+            let _ = std::fs::remove_file(&probe);
+            "writable".into()
+        }
+        Err(error) => format!("not writable ({:?})", error.kind()),
+    }
 }
 
 /// Every route out of a page that needs a host name or an address: navigation, a new window, a form,

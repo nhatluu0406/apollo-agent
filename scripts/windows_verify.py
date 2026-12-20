@@ -60,6 +60,19 @@ FOCUSED_SLICES: dict[str, tuple[str, ...]] = {
         "--",
         "--test-threads=1",
     ),
+    # V11 capture startup: the three V11 scenarios with sanitized capture diagnostics.
+    "desktop_v11": (
+        "cargo",
+        "test",
+        "-j",
+        "1",
+        "--locked",
+        "-p",
+        "apollo-desktop",
+        "--test",
+        "native_read_bridge",
+        "v11_",
+    ),
     "desktop_webview2": (
         "cargo",
         "test",
@@ -79,6 +92,7 @@ SLICE_PACKAGES: dict[str, tuple[str, ...]] = {
     "cli_harness": ("apollo-cli",),
     "cli_runner_shutdown": ("apollo-cli",),
     "desktop_launcher": ("apollo-desktop",),
+    "desktop_v11": ("apollo-desktop",),
     "desktop_webview2": ("apollo-desktop",),
 }
 

@@ -127,6 +127,11 @@ impl NetLog {
     /// Prefer calling while the owning WebView2 process is still running: on some hosts the file
     /// stays empty or is removed only after teardown.
     pub fn read(path: &Path, end_port: u16) -> Self {
+        Self::try_read(path, end_port).unwrap_or_else(|failure| panic!("{failure}"))
+    }
+
+    /// As [`NetLog::read`], with the failure returned so the caller can add capture diagnostics.
+    pub fn try_read(path: &Path, end_port: u16) -> Result<Self, String> {
         let deadline = Instant::now() + Duration::from_secs(15);
         let marker = format!(":{end_port}");
         let label = netlog_label(path);
@@ -136,13 +141,15 @@ impl NetLog {
                 if let Some(log) = Self::parse(text) {
                     let marked = log.requested_hosts().iter().any(|h| h.ends_with(&marker));
                     if marked {
-                        return log;
+                        return Ok(log);
                     }
                 }
             }
             if Instant::now() >= deadline {
                 let state = NetLogCaptureState::diagnose_snapshot(&last, end_port);
-                panic!("network log {label}: no end marker {marker} after 15 s — {state}");
+                return Err(format!(
+                    "network log {label}: no end marker {marker} after 15 s — {state}"
+                ));
             }
             std::thread::sleep(Duration::from_millis(100));
         }

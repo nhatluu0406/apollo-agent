@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod api_fixture;
+pub mod browser;
 pub mod mock_status;
 pub mod native;
 

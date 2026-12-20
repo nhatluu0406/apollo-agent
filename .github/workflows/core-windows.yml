@@ -5,6 +5,14 @@ on:
     branches: [main, "dev/v*"]
   pull_request:
     branches: [main, "dev/v*"]
+  # A targeted diagnostic run. Pushes and PRs always run the full gate.
+  workflow_dispatch:
+    inputs:
+      focus:
+        description: "full gate, or the focused V11 and WebView2 slices"
+        type: choice
+        options: [full, v11]
+        default: full
 
 jobs:
   core-windows:
@@ -27,6 +35,21 @@ jobs:
         run: python scripts/windows_verify.py --mode inventory
 
       - name: Windows verification (full gate)
+        if: github.event_name != 'workflow_dispatch' || inputs.focus == 'full'
         env:
           CARGO_INCREMENTAL: "0"
         run: python scripts/windows_verify.py --mode full --ci
+
+      - name: Focused V11 and WebView2 slices (diagnostic dispatch)
+        if: github.event_name == 'workflow_dispatch' && inputs.focus == 'v11'
+        env:
+          CARGO_INCREMENTAL: "0"
+          APOLLO_V11_EVIDENCE: ${{ runner.temp }}\v11-evidence.txt
+        run: python scripts/windows_verify.py --mode focused --slices desktop_v11,desktop_webview2
+
+      - name: V11 evidence
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.focus == 'v11'
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'v11-evidence.txt'
+          if (Test-Path $path) { Get-Content $path } else { 'no V11 evidence file (scenario failed or did not run)' }
