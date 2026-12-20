@@ -25,9 +25,9 @@
 | Optimistic conflict on save: Keep both, Use my version or Keep current, equal weight and no preselection | Files and Knowledge editors | FD1.1, FD1.2, W1.3 |
 | Files Overview stays a short landing page: project reports, recent changes, pinned locations and *Needs attention* audit items. It shows no document tree | `#/files` | F1.3 |
 | Files Explorer: collapsible folder-only tree, breadcrumbs, the active folder as a sortable windowed list, scoped search (this folder or everything) and a preview pane that becomes a sheet below 1180 px. 1,444 fixture files; a 640-file folder renders about 24 rows | `#/files/<c>?dir=…&q=…&scope=…` | F1.3, FD1.1 |
-| Managed-folder operations: new folder, rename, move, Trash and restore, with name-conflict suggestions and *Keep both*. Document IDs, revision links, citations and Files graph links survive rename and move, and an old link opens the moved document by ID | Explorer, `#/files/trash` | F1.2, FD1.1 |
-| Write authority comes from the managed workspace only. Project source folders show a read-only notice and deny create, rename, move and delete with the reason, because a read grant never implies write. Fixed layout folders can't be renamed, moved or deleted | `#/files/<project>?dir=@source` | F1.2 |
-| Workspace tab strip beside Chat: visible whenever the panel is open, with an empty state, a `+` file picker, independent document tabs, switch and close by mouse or keyboard, and citations opened at their exact revision. Chat keeps its draft, route and result in view | Chat panel, new chat | F1.3 |
+| Managed-folder operations: new folder, rename, move, Trash and restore, with name-conflict suggestions and *Keep both*. Document IDs, revision links, citations and Files graph links survive rename and move, and an old link opens the moved document by ID. Exact revision links and tabs carry the document ID, so they keep their document when another document later takes the old path, while ordinary navigation opens the path's new occupant | Explorer, `#/files/trash` | F1.2, FD1.1 |
+| Write authority comes from the managed workspace only. Project source folders show a one-line read-only cue and deny create, rename, move and delete with one alert naming the action and the reason, because a read grant never implies write. Fixed layout folders can't be renamed, moved or deleted | `#/files/<project>?dir=@source` | F1.2 |
+| Workspace tab strip beside Chat: visible whenever the panel is open, with an empty state, a `+` file picker, independent document tabs, switch and close by mouse or keyboard, `+` kept outside the scrolling tab list, closing an inactive tab without leaving the current one, and citations opened at their exact revision. Chat keeps its draft, route and result in view | Chat panel, new chat | F1.3 |
 | Navigation groups Work, Content and Team; palette separates *Files › Wiki*, *Project reports* and *Knowledge (shared)*, and never lists Agent Memory | Sidebar, Ctrl+K | D1 |
 
 ## Retained journeys
@@ -55,10 +55,11 @@ The comparison covers every width in PLAN (720, 1024, 1180 and 1280 CSS px), EN 
 
 | Check | v0.0.0 | v0.0.1 |
 | --- | --- | --- |
-| `node design/verify-node.js` (client, routes in EN and VI, i18n coverage) | 477/477 | 663/663 |
-| `verify.html` in headless Edge, 9 cells, including Explorer, file operation, authority and tab-strip steps E1–E5 | 648/648 | 1448/1448 |
+| `node design/verify-node.js` (client, routes in EN and VI, i18n coverage) | 477/477 | 686/686, including path-reuse and inactive-tab-close regressions |
+| `verify.html` in headless Edge, 9 cells, including Explorer, file operation, authority and tab-strip steps E1–E6 | 648/648 | 1547/1547 |
 | Side-by-side captures: 24 scenes × 4 widths × 2 themes × 2 languages | — | 384 pairs, 0 with errors or overflow |
 | Explorer and tab follow-up: the 14 changed or added scenes (Files Overview, citation, report, Wiki, large folder, deep search, read-only source, rename conflict, move, Trash, moved link, empty panel, picker, tabs) × 4 widths × 2 themes × 2 languages | — | 224 pairs, 0 with errors or overflow |
+| Closeout re-capture of the 6 scenes changed by the identity, tab-strip and read-only fixes (read-only source, citation, moved link, empty panel, picker, tabs) × 4 widths × 2 themes × 2 languages | — | 96 pairs, 0 with errors or overflow |
 | Rows in the DOM for a 640-file folder / for a search in a deep folder | — | about 24 of 640 / 9 matches, against 1,444 workspace files |
 | English sentences left in the VI UI on 23 content routes (`compare/i18n-scan.mjs`) | fixture data only | the same fixture data only |
 | Repository references (`compare/check-refs.mjs`) | — | 0 broken links, 0 references to the retired pre-archive handoff path |

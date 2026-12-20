@@ -115,6 +115,8 @@
   const dayOf = (y, m, d) => Math.round((Date.UTC(y, m, d) - DAY0) / 864e5);
   F.dayOfAt = (at) => { const s = String(at || ""); if (/^Today/.test(s)) return dayOf(2026, 11, 21); const m = s.match(/(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: (\d{4}))?/); return m ? dayOf(m[3] ? Number(m[3]) : 2026, MON.indexOf(m[2]), Number(m[1])) : 0; };
   Object.entries(F.files).forEach(([c, list]) => list.forEach((x) => { x.id = x.id || F.docId(c, x.path); x.c = c; }));
+  /* Fixture citations name the path their document had when cited, so they carry that document's ID. */
+  Object.values(F.files).forEach((list) => list.forEach((x) => (x.cites || []).forEach((k) => { if (k.c && !k.id) k.id = F.docId(k.c, k.p); })));
   /* Files graph nodes open documents by ID, so a rename or move keeps them working. */
   Object.keys(F.fgraph.open).forEach((k) => { const v = F.fgraph.open[k]; const c = v.split("/")[0]; F.fgraph.open[k] = F.docId(c, v.slice(c.length + 1)); });
 

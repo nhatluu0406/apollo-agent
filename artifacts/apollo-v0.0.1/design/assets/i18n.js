@@ -212,6 +212,14 @@ Object.assign(VI, {
   "Tab strip with + beside a new chat": "Dải tab có nút + cạnh cuộc trò chuyện mới",
   "+ picker with search across the workspace": "Bộ chọn + tìm trong cả vùng làm việc",
   "Two files and a citation": "Hai tệp và một trích dẫn",
-  "Independent tabs, citation at its exact revision": "Các tab độc lập, trích dẫn đúng bản sửa"
+  "Independent tabs, citation at its exact revision": "Các tab độc lập, trích dẫn đúng bản sửa",
+  "This document is not available": "Tài liệu này không còn",
+  "Project grant": "Quyền của dự án",
+  "New folder not created.": "Chưa tạo thư mục mới.",
+  "Rename denied.": "Không được đổi tên.",
+  "Move denied.": "Không được di chuyển.",
+  "Move to Trash denied.": "Không được chuyển vào Thùng rác.",
+  "The project grants read access only, so Apollo can't change this source folder.": "Dự án chỉ cấp quyền đọc, nên Apollo không thể thay đổi thư mục nguồn này.",
+  "It was moved to Trash or removed. Restoring it from Trash keeps its document ID, history and links.": "Tài liệu đã vào Thùng rác hoặc bị gỡ. Khôi phục từ Thùng rác vẫn giữ ID tài liệu, lịch sử và liên kết."
 });
 function T(s) { if (s == null) return ""; const lang = (typeof prefs !== "undefined" && prefs.lang) || "en"; return lang === "vi" && VI[s] ? VI[s] : s; }

@@ -639,11 +639,13 @@ button.cite:hover, a.cite:hover { background: var(--accent); color: #fff; }
 .xm-o[aria-disabled="true"]:hover { background: none; }
 /* Workspace panel tab strip and picker */
 .wpanel .wp-h { overflow: hidden; }
-.wp-tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; height: 100%; scroll-padding-inline: 72px; }
+/* The tab list scrolls; + and Close stay outside it so they are always visible. */
+.wp-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; height: 100%; scroll-padding-inline: 72px; }
 .wp-tabs .tab { height: 47px; flex: none; }
 .wp-sep { width: 1px; height: 20px; background: var(--line-2); flex: none; margin: 0 4px; }
 .wp-add { flex: none; margin-left: 2px; }
 .wp-hint { flex: none; margin-left: 4px; white-space: nowrap; }
+.wpanel .wp-h > [data-act="panel"] { margin-left: auto; flex: none; }
 .wp-empty { padding: 8vh 20px; }
 .picker .pk-g { padding: 8px 16px 0; }
 .picker li { display: flex; align-items: center; gap: 10px; }

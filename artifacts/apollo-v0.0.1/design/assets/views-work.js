@@ -57,7 +57,7 @@ function vChat(r) {
     <div class="timeline" data-scroll="new"><div class="tl"><div class="empty" style="padding-top:8vh">${mark(48)}<p class="t" style="font-size:20px">${T("One message. The team does the rest.")}</p><p class="small" style="max-width:520px">${T("The Manager plans, splits the work across agents, runs code in labs and returns one verified result. Address an agent directly with ! to skip planning.")}</p>${suggestions("new")}</div></div></div>
     <div class="composer-wrap">${composer("new")}</div></section>${panelN ? `${!dockN ? `<div class="scrim" data-act="panel-new"></div>` : ""}<aside class="wpanel ${dockN ? "" : "dock"} ${W() < 1024 ? "full" : ""}" id="wpanel" aria-label="${T("Workspace panel")}">${newPanel()}</aside>` : ""}</div>`; }
   const live = ["planning", "running", "waiting"].includes(t.status) ? t.id : null;
-  const tq = r.q.get("tab"); if (tq && ui.tabFrom !== r.hash) { ui.tabFrom = r.hash; const m = tq.match(/^([^:]+):(.+)@(\d*)$/); if (m) openDoc(t, { c: m[1], p: m[2], rev: m[3] ? Number(m[3]) : null }, true); }
+  const tq = r.q.get("tab"); if (tq && ui.tabFrom !== r.hash) { ui.tabFrom = r.hash; const m = tq.match(/^([^:]+):(.+)@(\d*)$/); if (m) openDoc(t, { c: m[1], p: m[2], rev: m[3] ? Number(m[3]) : null, id: r.q.get("doc") || undefined }, true); }
   const panel = G.panel !== false; const dock = W() >= 1280;
   return `<div class="chat">
     <section class="convo"><div class="convo-h"><h1 class="ell" data-title tabindex="-1">${esc(t.title)}</h1>${st(t.status)}<span class="grow"></span>
@@ -105,17 +105,20 @@ function resultBlock(t) {
       ${t.artifacts.length ? `<div style="display:grid;gap:6px">${t.artifacts.map((a, i) => `<button class="art" data-act="open-art" data-id="${t.id}" data-i="${i}" data-k="art-${t.id}-${i}">${fi(a.type)}<span class="stack grow"><span style="font-weight:600" class="ell">${esc(a.name)}</span><span class="xs faint ell">${a.rev ? `${T("Report")} · r${a.rev} · ${T("Files")} › ${esc(pname(t.project))} › ${T("Reports")}` : `${esc(a.path)} · ${esc(A.agent(a.agent).name)}`}</span></span>${ic("sidebar-r", "s")}</button>`).join("")}</div>` : ""}
     </div><div class="blk-f"><span class="xs faint grow">${money(t.cost)}${quota ? " · " + esc(quota) : ""} · ${t.plan.filter((s) => s.from).length} ${T("reassignments")} · ${Object.values(A.S.decisions).filter((d) => d.task === t.id).length} ${T("decisions")}</span><a class="btn xs ghost tech" href="#/tasks/${t.id}" data-k="res-plan-${t.id}">${T("Plan & runs")}</a></div></section>`;
 }
-/* Workspace tabs (F1.3): exact files, reports and citations open beside Chat. Each tab pins a revision. */
+/* Workspace tabs (F1.3): exact files, reports and citations open beside Chat. Each tab pins a document ID and a revision,
+   so a rename, a move or another document taking the old path never changes what the tab shows. */
 const docTabs = (t) => G.tabs[t.id] || (G.tabs[t.id] = []);
+const tabDoc = (d) => (d.id ? A.fs.byId(d.id) : A.file(d.c, d.p));
 function openDoc(t, d, quiet) {
-  const tabs = docTabs(t); let i = tabs.findIndex((x) => (d.art != null ? x.art === d.art : x.c === d.c && x.p === d.p && x.rev === d.rev));
+  if (d.art == null && !d.id) { const f = A.file(d.c, d.p); if (f) d.id = f.id; }
+  const tabs = docTabs(t); let i = tabs.findIndex((x) => (d.art != null ? x.art === d.art : x.art == null && (x.id && d.id ? x.id === d.id : x.c === d.c && x.p === d.p) && x.rev === d.rev));
   if (i < 0) { tabs.push(d); i = tabs.length - 1; } else { tabs[i].hl = d.hl; tabs[i].n = d.n; }
   G.ptab[t.id] = "d" + i; G.panel = true; saveG(); ui.scrollHl = true;
-  if (!quiet) { const q = d.art != null ? "" : `?tab=${enc(d.c + ":" + d.p + "@" + (d.rev || ""))}`; try { history.replaceState(null, "", `#/chat/${t.id}${q}`); ui.tabFrom = `#/chat/${t.id}${q}`; } catch (e) {} }
+  if (!quiet) { const q = d.art != null ? "" : `?tab=${enc(d.c + ":" + d.p + "@" + (d.rev || ""))}${d.id ? "&doc=" + d.id : ""}`; try { history.replaceState(null, "", `#/chat/${t.id}${q}`); ui.tabFrom = `#/chat/${t.id}${q}`; } catch (e) {} }
   return i;
 }
 const tabRev = (d) => (d.art == null && d.rev ? `<span class="faint">r${d.rev}</span>` : "");
-function tabLabel(t, d) { if (d.art != null) { const a = t.artifacts[d.art]; return a ? a.name : "?"; } const f = A.file(d.c, d.p); return (f ? f.path : d.p).split("/").pop() + (d.rev ? " · r" + d.rev : ""); }
+function tabLabel(t, d) { if (d.art != null) { const a = t.artifacts[d.art]; return a ? a.name : "?"; } const f = tabDoc(d); return (f ? f.path : d.p).split("/").pop() + (d.rev ? " · r" + d.rev : ""); }
 function workPanel(t) {
   const tabs = docTabs(t); let tab = G.ptab[t.id] || "outputs"; if (tab === "files") tab = "outputs"; if (/^d\d+$/.test(tab) && !tabs[Number(tab.slice(1))]) tab = "outputs";
   const hasLab = t.plan.some((s) => s.lab); const nOut = t.artifacts.length + (t.feed[0].attach || []).length;
@@ -132,11 +135,12 @@ function workPanel(t) {
 }
 function docBody(t, d, i) {
   if (d.art != null) { const a = t.artifacts[d.art]; const c = artifactContent(a); return `<div class="doc-h">${fi(a.type)}<span class="stack grow"><b class="ell">${esc(a.name)}</b><span class="xs faint ell">${esc(a.path)} · ${esc(A.agent(a.agent).name)} · ${T("lab output")}</span></span><button class="btn xs" data-act="use-in-followup" data-id="${t.id}" data-path="${esc(a.path)}" data-k="doc-use-${i}">${T("Use in chat")}</button></div><div class="doc-b">${viewer(c.type, c.content)}</div>`; }
-  const f = A.fileAt(d.c, d.p, d.rev); const cur = A.file(d.c, d.p);
+  const cur = tabDoc(d); const f = cur && A.fileAt(cur.c, cur.path, d.rev, cur.id);
+  if (!cur) return empty("trash", T("This document is not available"), T("It was moved to Trash or removed. Restoring it from Trash keeps its document ID, history and links."));
   if (!f) return empty("file", T("Revision not available"), T("This revision is not in the retained history."));
   const where = `${T("Files")} › ${esc(pname(cur.c))}${/^reports\//.test(cur.path) ? " › " + T("Reports") : ""}`;
   return `<div class="doc-h">${fi(f.type)}<span class="stack grow"><b class="ell">${esc(cur.path.split("/").pop())}</b><span class="xs faint ell">${where} · r${f.rev} · ${esc(f.by)} · ${esc(f.at)}</span></span>
-      <a class="btn xs" href="${citeHref({ c: cur.c, p: cur.path, rev: f.rev, span: d.hl }, t.isNew ? null : t.id)}" data-k="doc-files-${i}">${ic("folder", "xs")}${T("Open in Files")}</a><button class="btn xs" data-act="use-in-followup" data-id="${t.id}" data-path="${esc(d.p)}" data-k="doc-use-${i}">${T("Use in chat")}</button>
+      <a class="btn xs" href="${citeHref({ c: cur.c, p: cur.path, rev: f.rev, span: d.hl }, t.isNew ? null : t.id)}" data-k="doc-files-${i}">${ic("folder", "xs")}${T("Open in Files")}</a><button class="btn xs" data-act="use-in-followup" data-id="${t.id}" data-path="${esc(cur.path)}" data-k="doc-use-${i}">${T("Use in chat")}</button>
     ${cur && d.rev && cur.rev !== d.rev ? `<div class="notice info doc-note">${ic("info", "s")}<span class="grow">${T("This is")} <b>r${d.rev}</b>${d.n != null ? `, ${T("the revision source")} [${d.n + 1}] ${T("cites")}` : ""}. ${T("Current is")} r${cur.rev}.</span><button class="btn xs" data-act="tab-current" data-id="${t.id}" data-i="${i}" data-k="doc-cur-${i}">${T("Open current")}</button></div>` : d.n != null ? `<div class="notice ok doc-note">${ic("check", "s")}<span class="grow">${T("Source")} [${d.n + 1}] · r${f.rev} ${T("is the current revision. The cited passage is highlighted.")}</span></div>` : ""}</div>
     <div class="doc-b">${viewer(f.type, f.content, { hl: d.hl, cites: f.cites, hlId: "hl-" + i })}</div>`;
 }

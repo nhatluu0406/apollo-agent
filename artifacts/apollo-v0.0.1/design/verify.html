@@ -202,6 +202,9 @@ async function cell(width, theme, lang) {
     check("E4 write actions are unavailable", ["x-new", "x-rename", "x-move", "x-trash"].every((x) => k(x).getAttribute("aria-disabled") === "true"));
     D.querySelector('.xl [role="option"]').focus(); D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "F2", bubbles: true })); await sleep(40);
     check("E4 F2 explains the read grant instead of renaming", !!D.querySelector('.xp-msg[role="alert"]') && D.activeElement && D.activeElement.dataset.k === "xp-msg" && !D.querySelector("#layer .dialog"));
+    const am = D.querySelector(".xp-msg").innerText, ro = D.querySelector(".xp-ro").innerText;
+    check("E4 the alert names the denied action and the reason once", /Rename denied|Không được đổi tên/.test(am) && (am.match(/read access|quyền đọc/g) || []).length === 1 && !/Windows/.test(am), am);
+    check("E4 the standing read-only cue stays brief", ro.length < 90 && !/Windows/.test(ro), ro.length + " " + ro);
     check("E4 API refuses source writes", X().A.ops.fsRename({ id: X().A.file("lame", "brief/brand-guide.md").id }, "x.md").reason === "read_grant");
     await nav("#/files/lame"); check("E4 project root layout is fixed", k("x-new").getAttribute("aria-disabled") === "true"); });
   /* v0.0.1 E5: workspace tab strip beside Chat */
@@ -222,6 +225,26 @@ async function cell(width, theme, lang) {
     check("E5 Chat result stays in view", !!D.querySelector(".blk.result") && /^#\/chat\/task_3001/.test(W.location.hash));
     if (width < 1280) { check("E5 narrow: Back to Chat is visible", !!k("panel-back").getClientRects().length); D.activeElement.dispatchEvent(new W.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(40);
       check("E5 narrow: Esc returns to Chat with focus on the opener", !D.querySelector(".wpanel") && D.activeElement && ["cite-res-1", "src-task_3001-0", "panel-toggle"].includes(D.activeElement.dataset.k), D.activeElement && D.activeElement.dataset.k); } });
+  /* v0.0.1 E6 (D2.1 closeout): + stays visible outside the scrolling tab list; closing an inactive tab keeps the current one */
+  await step("E6 crowded tabs", async () => { X().actions.reset({}); X().G.tabs = {}; X().G.ptab = {};
+    X().applyState("d-cite", "#/chat/task_3001"); await at("#/chat/task_3001"); await sleep(30); X().G.panel = true; await click(D.querySelector('[data-act="open-cite"][data-n="0"]')); await sleep(30);
+    const pick = async (q) => { await click("wp-add"); const p = k("pk-q"); p.value = q; p.dispatchEvent(new W.Event("input", { bubbles: true })); await sleep(20); k("pk-q").dispatchEvent(new W.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await sleep(40); };
+    for (const q of ["mo-hinh-the-gioi", "ke-hoach-khai-truong", "tong-quan-chuong", "local-first-sync"]) await pick(q);
+    check("E6 five long-titled tabs are open", D.querySelectorAll(".wpanel .doctab").length === 5);
+    await click("ptab-d0"); await sleep(30);
+    const add = k("wp-add"), list = $(".wpanel .wp-tabs"), panel = $(".wpanel").getBoundingClientRect();
+    check("E6 + sits outside the scrolling tab list", !add.closest(".wp-tabs") && !!list && (width >= 1280 || list.scrollWidth > list.clientWidth), list && list.scrollWidth + "/" + list.clientWidth);
+    const r = add.getBoundingClientRect(); const hit = D.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    check("E6 + is visible and takes the pointer with the first tab selected", r.width > 0 && r.left >= panel.left && r.right <= panel.right && !!hit && hit.closest('[data-k="wp-add"]') === add, hit && (hit.dataset.k || hit.className));
+    const foc = [...D.querySelectorAll(".wpanel .wp-h button")].filter((b) => b.tabIndex >= 0 && !b.disabled && b.getClientRects().length);
+    check("E6 keyboard: Tab from the current tab reaches +", foc.indexOf(add) === foc.indexOf(k("ptab-d0")) + 1, foc.map((b) => b.dataset.k).join(","));
+    hit.closest("button").click(); await sleep(30); check("E6 the visible + opens the picker", D.activeElement && D.activeElement.id === "pk-q");
+    const p = k("pk-q"); p.value = "release-notes"; p.dispatchEvent(new W.Event("input", { bubbles: true })); await sleep(20); k("pk-q").dispatchEvent(new W.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await sleep(40);
+    check("E6 the picked file opens as a new current tab", D.querySelectorAll(".wpanel .doctab").length === 6 && k("ptab-d5").getAttribute("aria-selected") === "true" && /release-notes/.test($(".wpanel .doc-h").innerText));
+    await click("ptab-d0"); await sleep(30); const x2 = k("tabx-2"); x2.scrollIntoView({ inline: "nearest", block: "nearest" }); await sleep(20); x2.click(); await sleep(40);
+    check("E6 closing an inactive tab keeps the current citation tab", D.querySelectorAll(".wpanel .doctab").length === 5 && k("ptab-d0").getAttribute("aria-selected") === "true" && /r2/.test($(".wpanel .doc-h").innerText) && !!$(".wpanel .cite-hl"));
+    check("E6 focus returns to the current tab after closing another", D.activeElement && D.activeElement.dataset.k === "ptab-d0", D.activeElement && D.activeElement.dataset.k);
+    check("E6 the closed tab is the one that went", ![...D.querySelectorAll(".wpanel .doctab")].some((t) => /ke-hoach-khai-truong/.test(t.innerText))); });
   /* Keyboard and overlays */
   await step("keyboard", async () => { await nav("#/home"); D.body.focus(); D.dispatchEvent(new W.KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true })); await sleep(20);
     check("Ctrl+K opens palette with focus", D.activeElement && D.activeElement.id === "pal");

@@ -91,6 +91,42 @@ function boot(lang) {
   const memTexts = A.S.agents.flatMap((a) => a.memory.map((m) => m.text)); ok("Agent Memory never appears in the palette", !items.some((x) => memTexts.includes(x.t)));
   ok("palette keeps Files and Knowledge apart", /Knowledge \(shared\)/.test(vm.runInContext("paletteItems('Thực đơn')", ctx).map((x) => x.g).join("|")) && /Files › Wiki/.test(vm.runInContext("paletteItems('ca-phe')", ctx).map((x) => x.g).join("|")) && /Project reports/.test(vm.runInContext("paletteItems('so-sanh')", ctx).map((x) => x.g).join("|")));
 }
+/* 1b. path reuse (D2.1 closeout): saved revision links and workspace tabs keep their document, not their old path */
+{
+  const P = "wikipedia/ca-phe-u-lanh.md", P2 = "wikipedia/cold-brew.md";
+  /* Case 1, as reported: the old path is reused by notes/y-tuong-menu-tet.md (r4). */
+  {
+    const { A } = boot("en"); A.sim.reset(); const orig = A.file("wiki", P); const id0 = orig.id; const body0 = orig.content;
+    const y = A.file("wiki", "notes/y-tuong-menu-tet.md");
+    ok("reuse: exact lookup before reuse", A.fileAt("wiki", P, 3, id0) && A.fileAt("wiki", P, 3, id0).id === id0);
+    ok("reuse: rename keeps the ID", A.ops.fsRename({ id: id0 }, "cold-brew.md").ok && A.fs.byId(id0).path === P2);
+    ok("reuse: move then rename into the old path", A.ops.fsMove([{ id: y.id }], "wiki", "wikipedia").ok && A.ops.fsRename({ id: y.id }, "ca-phe-u-lanh.md").ok && A.file("wiki", P).id === y.id);
+    const f = A.fileAt("wiki", P, 3, id0); ok("reuse: doc ID + r3 still resolves the original after reuse", f && f.id === id0 && f.content === body0, f && f.id);
+    ok("reuse: the live path opens its new occupant", A.fileAt("wiki", P).id === y.id);
+  }
+  /* Case 2: the replacement (documents/ke-hoach-khai-truong.md) is also at r3, so path + rev alone would return the wrong content. */
+  for (const lang of ["en", "vi"]) {
+    const { A, ctx, view } = boot(lang); A.sim.reset(); const run = (js) => vm.runInContext(js, ctx);
+    const orig = A.file("wiki", P); const id0 = orig.id; const body0 = orig.content; const cite = orig.cites[0];
+    const link = run(`citeHref(${JSON.stringify(cite)})`);
+    ok(`[${lang}] reuse: saved citation link carries the document ID`, link.includes("doc=" + id0) && link.includes("rev=3"), link);
+    run(`G.tabs = {}; G.ptab = {}; openDoc(ptask("new"), { c: "wiki", p: ${JSON.stringify(P)}, rev: 3, hl: "1:8", n: 0 }, true)`);
+    const k = A.file("lame", "documents/ke-hoach-khai-truong.md"); const bodyK = k.content; const idK = k.id;
+    A.ops.fsRename({ id: id0 }, "cold-brew.md"); A.ops.fsMove([{ id: idK }], "wiki", "wikipedia"); A.ops.fsRename({ id: idK }, "ca-phe-u-lanh.md");
+    ok(`[${lang}] reuse: replacement holds the old path at an overlapping r3`, A.file("wiki", P).id === idK && A.file("wiki", P).rev === 3);
+    const viaLink = A.fileAt("wiki", P, 3, id0); ok(`[${lang}] reuse: link lookup compares identity and content`, viaLink.id === id0 && viaLink.content === body0 && viaLink.content !== bodyK);
+    const page = view(link); ok(`[${lang}] reuse: saved link renders the original document`, page.includes(id0) && page.includes("cold-brew.md") && page.includes('data-k="fv-moved"') && !page.includes("Thảo Điền"), page.length);
+    const plain = view("#/files/wiki/" + encodeURIComponent(P)); ok(`[${lang}] reuse: ordinary navigation opens the new occupant`, plain.includes("Thảo Điền") && !plain.includes('data-k="fv-moved"'));
+    const tab0 = run(`docBody(ptask("new"), docTabs(ptask("new"))[0], 0)`);
+    ok(`[${lang}] reuse: open tab keeps its document and revision`, run(`docTabs(ptask("new"))[0].id`) === id0 && tab0.includes("cold-brew.md") && !tab0.includes("Thảo Điền") && /r3/.test(tab0));
+    ok(`[${lang}] reuse: tab label follows the document`, run(`tabName(ptask("new"), docTabs(ptask("new"))[0])`) === "cold-brew.md");
+    const i2 = run(`openDoc(ptask("new"), { c: "wiki", p: ${JSON.stringify(P)}, rev: 3 }, true)`);
+    ok(`[${lang}] reuse: the occupant at r3 opens as a separate tab`, i2 === 1 && run(`docTabs(ptask("new"))[1].id`) === idK && run(`docBody(ptask("new"), docTabs(ptask("new"))[1], 1)`).includes("Thảo Điền"));
+    run(`G.ptab.new = "d0"; document.querySelector = () => null`);
+    run(`actions["tab-close"]({ dataset: { id: "new", i: "1" } })`);
+    ok(`[${lang}] close inactive tab keeps the current tab and citation`, run(`G.ptab.new`) === "d0" && run(`docTabs(ptask("new")).length`) === 1 && run(`docTabs(ptask("new"))[0].hl`) === "1:8");
+  }
+}
 /* 2. render */
 for (const lang of ["en", "vi"]) {
   const { view, A } = boot(lang); A.sim.reset(); A.submit({ text: A.journeys.landing.prompt, project: "lame" }); A.sim.tick(); A.sim.tick(); A.sim.tick();

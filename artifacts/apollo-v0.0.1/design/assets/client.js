@@ -33,7 +33,8 @@
     const collection = (id) => (F.collections[id] ? Object.assign({ id }, F.collections[id]) : project(id));
     /* Files resolve by path, then by the alias left behind when a document was renamed or moved: document IDs stay stable. */
     const file = (c, path) => { const real = (S.files[c] || []).find((x) => x.path === path); if (real) return real; const ix = index(); const hit = ix.byKey[c + "/" + path]; if (hit) return hit; const id = S.fs.alias[c + "/" + path]; return id ? ix.byId[id] || null : null; };
-    const fileAt = (c, path, rev) => { const f = file(c, path); if (!f) return null; if (rev == null || rev === f.rev) return f; const old = (S.fileRevs[f.c + "/" + f.path] || []).find((r) => r.rev === rev); return old ? Object.assign({}, f, old, { current: f.rev }) : null; };
+    /* Pinned links and workspace tabs pass the document ID: an exact revision stays with its document even after another document reuses the old path. */
+    const fileAt = (c, path, rev, id) => { const f = id ? index().byId[id] || null : file(c, path); if (!f) return null; if (rev == null || rev === f.rev) return f; const old = (S.fileRevs[f.c + "/" + f.path] || []).find((r) => r.rev === rev); return old ? Object.assign({}, f, old, { current: f.rev }) : null; };
 
     /* ---------- Workspace file system (FD1.1 layout, F1.2 managed folders, F1.3 Explorer) ---------- */
     const BULK = F.bulk || []; const MAT = {}; let IDX = null;
@@ -67,6 +68,8 @@
       return (IDX = { all, byKey, byId, folders });
     }
     const dirty = () => { IDX = null; };
+    /* A new document never inherits the ID of an earlier document that once lived at the same path. */
+    const newId = (c, path) => { const used = (id) => index().byId[id] || S.fs.trash.some((r) => r.files.some((f) => f.id === id)); let id = F.docId(c, path); for (let i = 2; used(id); i++) id = F.docId(c, path + "#" + i); return id; };
     const folderAt = (c, dir) => index().folders[c + "|" + dir] || null;
     const FIXED = (c, dir) => dir === "" || (isProj(c) && ["reports", "documents", "@source"].includes(dir));
     function canWrite(c, dir) {
@@ -102,6 +105,7 @@
       list(c, dir) { const f = folderAt(c, dir); if (!f) return null; const ix = index(); return { folder: f, subs: f.subs.map((d) => { const s = folderAt(c, d); return { c, dir: d, name: nameOf(d), count: s.subs.length + s.files.length }; }), files: f.files.map((id) => ix.byId[id]) }; },
       search(c, dir, q, scope) { const v = fold(q || "").trim(); if (!v) return []; return index().all.filter((e) => (scope === "all" || inDir(e, c, dir)) && fold(e.path).includes(v)); },
       trash: () => S.fs.trash, pins: () => S.fs.pins, alias: (c, path) => S.fs.alias[c + "/" + path] || null,
+      trashedById: (id) => S.fs.trash.find((r) => r.files.some((f) => f.id === id)) || null,
       trashedAt: (c, path) => S.fs.trash.find((r) => r.files.some((f) => f.c === c && f.path === path)) || null,
       suggest, badName
     };
@@ -131,7 +135,7 @@
       S.used[jk] = true; if (key) S.used["key:" + key] = id;
       const t = { id, journey: jk, title: jk === "quick" ? (text.length > 48 ? text.slice(0, 46) + "…" : text) : J.title, project: pid !== undefined ? pid : J.project, mode: direct ? "direct" : J.mode, agent: direct ? direct.id : J.agent || null,
         created: S.clock, at: now(), status: "planning", beat: 0, beats: J.beats, branches: J.branches || {}, plan: J.plan.map((s) => Object.assign({ status: "todo", progress: 0, note: "", arts: [] }, s)),
-        feed: [{ k: "user", text, attach: attach && attach.length ? attach : J.attach || [], at: now() }], artifacts: [], cost: 0, quota: {}, result: null, decision: null, cites: J.cites || [], report: J.report || null };
+        feed: [{ k: "user", text, attach: attach && attach.length ? attach : J.attach || [], at: now() }], artifacts: [], cost: 0, quota: {}, result: null, decision: null, cites: (J.cites || []).map((x) => Object.assign({ id: (file(x.c, x.p) || {}).id }, x)), report: J.report || null };
       if (direct && jk === "quick") t.plan[0].agent = direct.id;
       if (direct && J.mode !== "direct") t.plan.forEach((s) => { if (s.agent !== direct.id && t.plan.length === 1) s.agent = direct.id; });
       S.tasks[id] = t; S.order.unshift(id); emit(); return { ok: true, id };
@@ -151,7 +155,7 @@
         case "start": { const s = step(t, a1); s.status = "running"; s.progress = 10; s.started = now(); break; }
         case "progress": { const s = step(t, a1); s.progress = a2; s.note = a3; break; }
         case "art": { const s = step(t, a1); const art = Object.assign({ step: a1, agent: s.agent, at: now(), project: t.project }, a2); s.arts.push(art); t.artifacts.push(art);
-          if (t.project && /^reports\//.test(art.path) && !file(t.project, art.path)) { art.rev = 1; S.files[t.project].push({ id: F.docId(t.project, art.path), c: t.project, path: art.path, type: art.type, size: "1 KB", rev: 1, by: (agent(s.agent) || {}).name, at: "Today " + now(), origin: { task: t.id, title: t.title, at: "Today " + now() }, cites: t.cites || [], content: (F.reports || {})[art.path] || "" }); }
+          if (t.project && /^reports\//.test(art.path) && !file(t.project, art.path)) { art.rev = 1; art.id = newId(t.project, art.path); S.files[t.project].push({ id: art.id, c: t.project, path: art.path, type: art.type, size: "1 KB", rev: 1, by: (agent(s.agent) || {}).name, at: "Today " + now(), origin: { task: t.id, title: t.title, at: "Today " + now() }, cites: t.cites || [], content: (F.reports || {})[art.path] || "" }); }
           break; }
         case "usage": { const ad = adapter(a1); const s = t.plan.find((x) => x.status === "running") || t.plan[0];
           if (ad.kind === "prepaid") { ad.balance = +(ad.balance - a2).toFixed(4); ad.month = +(ad.month + a2).toFixed(4); const ag = agent(s.agent); if (ag && ag.budget.type === "money") ag.budget.spent = +(ag.budget.spent + a2).toFixed(4); t.cost = +(t.cost + a2).toFixed(4); }
@@ -246,7 +250,7 @@
         revs.push({ rev: tgt.rev, [field]: tgt[field], body: tgt[field], content: tgt[field], by: tgt.by, at: tgt.at }); tgt.rev += 1; tgt[field] = body; tgt.by = "Linh"; tgt.at = "Today " + now(); if (c.kind === "topic") tgt.authored = "user";
         S.audit.items.unshift(["fixed", `Conflict on “${c.title}” resolved by you · r${c.base} + r${c.theirs.rev} → r${tgt.rev}`, c.kind === "topic" ? c.id : null, "Both parent revisions stay in history.", "au-c" + tgt.rev]); delete S.conflicts[key]; emit(); return { ok: true, rev: tgt.rev }; },
       ingest(id) { const g = (F.ingest || []).find((x) => x.id === id); if (!g || !g.ok) return { ok: false, code: "destination_not_approved" }; const path = g.dest.replace(/^wiki\//, "") + g.slug + ".md"; if (file("wiki", path)) return { ok: true, path, replay: true };
-        S.files.wiki.push({ id: F.docId("wiki", path), c: "wiki", path, type: "md", size: "2 KB", rev: 1, by: "Researcher", at: "Today " + now(), meta: { source: g.id === "wiki" ? "wikipedia" : g.id, url: g.url, pin: g.pin.split(" and ")[0] + " (pinned)", captured: "Today " + now(), summary: "Saved from an approved source with its evidence pin." }, sections: [["Ý chính", "agent"]], content: `# ${g.title}\n\n## Ý chính\n\n- Bản tóm tắt được tạo từ nguồn đã ghim, kèm trích dẫn.\n- Sửa phần nào, phần đó thành của bạn.` });
+        S.files.wiki.push({ id: newId("wiki", path), c: "wiki", path, type: "md", size: "2 KB", rev: 1, by: "Researcher", at: "Today " + now(), meta: { source: g.id === "wiki" ? "wikipedia" : g.id, url: g.url, pin: g.pin.split(" and ")[0] + " (pinned)", captured: "Today " + now(), summary: "Saved from an approved source with its evidence pin." }, sections: [["Ý chính", "agent"]], content: `# ${g.title}\n\n## Ý chính\n\n- Bản tóm tắt được tạo từ nguồn đã ghim, kèm trích dẫn.\n- Sửa phần nào, phần đó thành của bạn.` });
         S.ingested.push(path); S.ledger.unshift({ at: now(), task: "ingest", agent: "research", adapter: "cli:antigravity", amount: 1, unit: "% window" }); notify(`Saved to Wiki: ${g.title} · 1 request to ${g.host}`, "#/files/wiki/" + encodeURIComponent(path), "ok"); emit(); return { ok: true, path }; },
       promoteMemory(agentId, mid, pid, topicId, cite) { const a = agent(agentId); const m = a && a.memory.find((x) => x.id === mid); const t = S.wiki[pid] && S.wiki[pid].find((x) => x.id === topicId); if (!m || !t) return { ok: false, code: "not_found" }; if (cite == null || !t.sources[cite]) return { ok: false, code: "citation_required" };
         (S.wikiRevs[pid + "/" + topicId] = S.wikiRevs[pid + "/" + topicId] || []).push({ rev: t.rev, body: t.body, by: t.by, at: t.at }); t.rev += 1; t.body += `\n\n${m.text} [${cite + 1}]`; t.by = "You · promoted from " + a.name + " memory"; t.at = "Today " + now();

@@ -65,9 +65,9 @@ const empty = (icon, title, body, act) => `<div class="empty">${ic(icon)}<p clas
 const notFound = (what) => `<div class="page-scroll"><div class="page">${titleH1(T("Not found"))}<p class="sub">${esc(what)}</p><p class="mt-16"><a class="btn" href="#/home">${T("Go home")}</a></p></div></div>`;
 
 /* ---------- Markdown ---------- */
-/* Citations carry an exact revision: { c: collection, p: path, rev, span }. Older Knowledge cites use { p: project, f: path }. */
-const citeOf = (x) => (x.c ? x : { c: x.p, p: x.f, rev: x.rev, span: x.span });
-const citeHref = (x, from) => { const c = citeOf(x); const q = [c.rev ? "rev=" + c.rev : "", c.span ? "hl=" + enc(c.span) : "", from ? "from=" + from : ""].filter(Boolean).join("&"); return `#/files/${c.c}/${enc(c.p)}${q ? "?" + q : ""}`; };
+/* Citations carry an exact revision: { c: collection, p: path, id: document ID, rev, span }. The ID keeps the link on its document after a rename, a move or path reuse. Older Knowledge cites use { p: project, f: path }. */
+const citeOf = (x) => (x.c ? x : { c: x.p, p: x.f, id: x.id, rev: x.rev, span: x.span });
+const citeHref = (x, from) => { const c = citeOf(x); const q = [c.id && c.rev ? "doc=" + c.id : "", c.rev ? "rev=" + c.rev : "", c.span ? "hl=" + enc(c.span) : "", from ? "from=" + from : ""].filter(Boolean).join("&"); return `#/files/${c.c}/${enc(c.p)}${q ? "?" + q : ""}`; };
 function inline(s, cites, ctx) {
   let h = esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   h = h.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, txt, to) => {

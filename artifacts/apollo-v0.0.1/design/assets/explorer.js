@@ -102,7 +102,8 @@ function vExplorer(r, c) {
       <button class="btn sm" data-act="xtrash" data-k="x-trash" aria-label="${T("Move to Trash")}" ${dis(!selIt || selRo, selWhy)}>${ic("trash", "xs")}<span class="hide-1440">${T("Move to Trash")}</span></button>
       ${c === "wiki" && dir === "" ? `<button class="btn sm" data-act="ingest-open" data-k="wc-add">${ic("plus", "xs")}<span class="hide-800">${T("Add to Wiki")}</span></button>` : ""}</div>`;
   const msg = ui.xmsg && ui.xmsg.at === r.hash.split("?")[0] ? `<div class="notice ${ui.xmsg.kind || "err"} xp-msg" role="alert" tabindex="-1" data-k="xp-msg">${ic(ui.xmsg.kind === "ok" ? "check" : "lock", "s")}<span class="grow">${ui.xmsg.html}</span><button class="ibtn xs" data-act="xmsg-x" aria-label="${T("Dismiss")}" data-k="xp-msg-x">${ic("x", "xs")}</button></div>` : "";
-  const roNote = ro ? `<div class="notice off xp-ro">${ic("lock", "s")}<span class="grow"><b>${T("Read-only source folder.")}</b> ${T("The project grant is")} “${esc((A.project(c) || {}).grant || "")}”. ${T("Apollo can read and cite these files but cannot create, rename, move or delete them. Change them in Windows, or ask for a write grant.")}</span></div>` : "";
+  /* The standing cue stays one short line; a denied action announces its own outcome once in the alert above it. */
+  const roNote = ro ? `<div class="notice off xp-ro">${ic("lock", "s")}<span class="grow"><b>${T("Read-only source folder.")}</b> ${T("Project grant")}: “${esc((A.project(c) || {}).grant || "")}”.</span></div>` : "";
   const sortH = (k, label, cls) => `<button class="xh-b ${cls}" data-act="xsort" data-v="${k}" data-k="xs-${k}" aria-label="${T("Sort by")} ${label}${sort === k ? ", " + T(desc ? "descending" : "ascending") : ""}">${label}${sort === k ? ic(desc ? "down" : "up", "xs") : ""}</button>`;
   const si = XV.items.findIndex((x) => xKey(x) === XV.sel); const winFrom = Math.max(0, (si >= 0 ? si : 0) - 10); const first = xSlice(winFrom, winFrom + 30);
   const emptyList = n ? "" : q ? `<div class="xp-empty">${empty("search", T("No matches"), esc(T("Nothing in") + " " + xLabel(c, dir) + " " + T("matches") + " “" + q + "”."), scopeQ === "folder" ? `<button class="btn sm" data-act="xscope-all" data-k="xq-all">${T("Search all Files")}</button>` : "")}</div>`
@@ -133,7 +134,7 @@ function xPreview(c, dir, it, sheet) {
   const prev = typeof e.content === "string" ? `<div class="md xp-md">${md(e.content.split("\n").slice(0, 14).join("\n"))}</div>` : `<div class="xp-viewer">${viewer(e.type, e.content)}</div>`;
   return `<aside class="${cls}" aria-label="${T("Preview")}" ${sheet ? 'role="dialog" aria-modal="false"' : ""}>${back}<div class="xp-ph">${fi(e.type)}<h2 class="h3 ell" tabindex="-1" data-k="xpv-h" title="${esc(A.fs.nameOf(e.path))}">${esc(A.fs.nameOf(e.path))}</h2></div>
     <dl class="kv small"><dt>${T("Location")}</dt><dd class="mono ell" title="${esc(xWhere(e.c, loc))}">${esc(xWhere(e.c, loc))}</dd><dt>${T("Revision")}</dt><dd>r${e.rev} · ${esc(e.by)} · ${esc(e.at)}</dd><dt>${T("Document ID")}</dt><dd><span class="mono">${esc(e.id)}</span> <span class="xs faint">${T("stays the same after rename or move")}</span></dd>${ro ? `<dt>${T("Access")}</dt><dd>${ic("lock", "xs")} ${T("Read-only · project read grant")}</dd>` : ""}</dl>
-    <div class="row wrap mt-8"><a class="btn sm primary" href="${href}" data-k="xpv-open">${T("Open")}</a><a class="btn sm" href="${fileHref(e.c, e.path, "rev=" + e.rev)}" data-k="xpv-rev" title="${T("Link to this exact revision")}">r${e.rev} ${T("link")}</a>${e.c === "wiki" || e.c === "digest" || /^reports\//.test(e.path) ? `<a class="btn sm ghost" href="#/files?tab=graph" data-k="xpv-graph">${ic("graph", "xs")}${T("Files graph")}</a>` : ""}</div>
+    <div class="row wrap mt-8"><a class="btn sm primary" href="${href}" data-k="xpv-open">${T("Open")}</a><a class="btn sm" href="${fileHref(e.c, e.path, "doc=" + e.id + "&rev=" + e.rev)}" data-k="xpv-rev" title="${T("Link to this exact revision")}">r${e.rev} ${T("link")}</a>${e.c === "wiki" || e.c === "digest" || /^reports\//.test(e.path) ? `<a class="btn sm ghost" href="#/files?tab=graph" data-k="xpv-graph">${ic("graph", "xs")}${T("Files graph")}</a>` : ""}</div>
     <div class="xp-pb">${prev}</div></aside>`;
 }
 
@@ -207,11 +208,11 @@ function panelStrip(t, fixed, tab) {
   const tabBtn = (id, label, extra) => `<button class="tab" role="tab" aria-selected="${tab === id}" tabindex="${tab === id ? 0 : -1}" data-act="ptab" data-id="${t.id}" data-tab="${id}" data-k="ptab-${id}" ${extra || ""}>${label}</button>`;
   return `<div class="wp-h" role="tablist" aria-label="${T("Workspace tabs")}"><button class="btn xs wp-back" data-act="panel-back" data-k="panel-back" aria-label="${T("Back to Chat")}" title="${T("Back to Chat")}">${ic("back", "xs")}<span class="wp-back-l">${T("Back to Chat")}</span></button>
     <div class="wp-tabs">${fixed.map(([id, l]) => tabBtn(id, esc(l))).join("")}${fixed.length && tabs.length ? `<span class="wp-sep" aria-hidden="true"></span>` : ""}
-    ${tabs.map((d, i) => { const name = tabName(t, d); return `<span class="doctab ${tab === "d" + i ? "on" : ""}">${tabBtn("d" + i, `${fi(d.art != null ? (t.artifacts[d.art] || {}).type : ftype(name))}<span class="ell">${esc(name)}</span>${tabRev(d)}`, `title="${esc(tabLabel(t, d))}" aria-label="${esc(tabLabel(t, d))}"`)}<button class="ibtn xs" data-act="tab-close" data-id="${t.id}" data-i="${i}" aria-label="${T("Close tab")} ${esc(tabLabel(t, d))}" data-k="tabx-${i}" tabindex="-1">${ic("x", "xs")}</button></span>`; }).join("")}
-    <button class="ibtn sm wp-add" data-act="pk-open" data-id="${t.id}" aria-label="${T("Open a file in a new tab")}" title="${T("Open a file in a new tab")}" data-k="wp-add" aria-haspopup="dialog">${ic("plus", "s")}</button>${tabs.length ? "" : `<span class="xs faint wp-hint hide-1180">${T("No files open")}</span>`}</div>
+    ${tabs.map((d, i) => { const name = tabName(t, d); return `<span class="doctab ${tab === "d" + i ? "on" : ""}">${tabBtn("d" + i, `${fi(d.art != null ? (t.artifacts[d.art] || {}).type : ftype(name))}<span class="ell">${esc(name)}</span>${tabRev(d)}`, `title="${esc(tabLabel(t, d))}" aria-label="${esc(tabLabel(t, d))}" aria-keyshortcuts="Delete"`)}<button class="ibtn xs" data-act="tab-close" data-id="${t.id}" data-i="${i}" aria-label="${T("Close tab")} ${esc(tabLabel(t, d))}" data-k="tabx-${i}" tabindex="-1">${ic("x", "xs")}</button></span>`; }).join("")}</div>
+    <button class="ibtn sm wp-add" data-act="pk-open" data-id="${t.id}" aria-label="${T("Open a file in a new tab")}" title="${T("Open a file in a new tab")}" data-k="wp-add" aria-haspopup="dialog">${ic("plus", "s")}</button>${tabs.length ? "" : `<span class="xs faint wp-hint hide-1180">${T("No files open")}</span>`}
     <button class="ibtn sm" data-act="panel" aria-label="${T("Close panel")}" data-k="panel-close">${ic("x", "s")}</button></div>`;
 }
-function tabName(t, d) { if (d.art != null) { const a = t.artifacts[d.art]; return a ? a.name : "?"; } const f = A.file(d.c, d.p); return (f ? f.path : d.p).split("/").pop(); }
+function tabName(t, d) { if (d.art != null) { const a = t.artifacts[d.art]; return a ? a.name : "?"; } const f = tabDoc(d); return (f ? f.path : d.p).split("/").pop(); }
 
 /* ---------- Actions ---------- */
 function xNavSel(key, opts) { const r = route(); const q = new URLSearchParams(r.q); if (key) q.set("sel", key); else q.delete("sel"); const h = `#/files/${r.a}?${q}`.replace(/\?$/, ""); try { history.replaceState(null, "", h); } catch (e) {} ui.restore = opts && opts.restore ? opts.restore : key ? "xr-" + key : null; render(); }
@@ -219,9 +220,11 @@ function xSetQuery(patch) { const r = route(); const q = new URLSearchParams(r.q
 function xOpenItem(it) { if (!it) return; if (it.kind === "dir") go(xHref(XV.c, it.dir)); else go(fileHref(it.e.c, it.e.path)); }
 function xSelItem() { return XV.items.find((x) => xKey(x) === XV.sel) || null; }
 function xItemRef(it) { return it.kind === "dir" ? { c: XV.c, dir: it.dir } : { id: it.e.id }; }
-function xDenied(res) {
-  const why = res.reason === "read_grant" ? `<b>${T("This source folder is read-only.")}</b> ${T("The project grants Apollo read access, not write access, so it can't create, rename, move or delete files here. Change them in Windows, or ask for a write grant.")}`
-    : res.reason === "layout" ? `<b>${T("Not allowed here.")}</b> ${T("Apollo keeps this level of the workspace layout fixed. Use Reports or Documents inside the project.")}` : esc(res.code || "");
+/* A denial says once what was refused and why; the standing cue already names the grant, so the alert does not repeat it. */
+function xDenied(res, action) {
+  const what = { "create folders": T("New folder not created."), rename: T("Rename denied."), move: T("Move denied."), delete: T("Move to Trash denied.") }[action] || T("Not allowed here.");
+  const why = res.reason === "read_grant" ? `<b>${what}</b> ${T("The project grants read access only, so Apollo can't change this source folder.")}`
+    : res.reason === "layout" ? `<b>${what}</b> ${T("Apollo keeps this level of the workspace layout fixed. Use Reports or Documents inside the project.")}` : esc(res.code || "");
   ui.xmsg = { at: route().hash.split("?")[0], kind: "err", html: why }; ui.restore = "xp-msg"; render();
 }
 const XACTIONS = {
@@ -271,7 +274,7 @@ const XACTIONS = {
     if (res.code === "name_conflict") { const rec = A.fs.trash().find((x) => x.tid === el.dataset.tid); ui.xdlg = { type: "restore", tid: rec.tid, name: res.name, suggestion: res.suggestion, c: rec.c, dir: rec.dir }; ui.overlay = "xdlg"; ui.opener = el.dataset.k; renderLayer(); document.querySelector('#layer [data-k="xr-as"]').focus(); } },
   "xr-as": () => { const d = ui.xdlg; const res = A.ops.fsRestore(d.tid, { as: d.suggestion }); ui.xdlg = null; ui.overlay = null; renderLayer(); if (res.ok) { ui.xmsg = { at: "#/files/trash", kind: "ok", html: `${T("Restored as")} <a href="${res.path ? fileHref(res.c, res.path) : xHref(res.c, res.dir)}" data-k="tr-go">${esc(d.suggestion)}</a>. ${T("Document IDs and history are unchanged.")}` }; ui.restore = "tr-go"; render(); } },
   "pk-open": (el) => { ui.pk = { q: "", i: 0, task: el.dataset.id }; ui.overlay = "picker"; ui.opener = el.dataset.k; renderLayer(); document.getElementById("pk-q").focus(); },
-  "pk-go": (el) => { const e = ui.pkList[Number(el.dataset.i)]; if (!e) return; const t = ptask(ui.pk.task); ui.overlay = null; renderLayer(); const i = openDoc(t, { c: e.c, p: e.path, rev: e.rev }, t.isNew); if (t.isNew) G.panelNew = true; else G.panel = true; saveG(); ui.tabOpener = "wp-add"; ui.restore = "ptab-d" + i; render(); }
+  "pk-go": (el) => { const e = ui.pkList[Number(el.dataset.i)]; if (!e) return; const t = ptask(ui.pk.task); ui.overlay = null; renderLayer(); const i = openDoc(t, { c: e.c, p: e.path, id: e.id, rev: e.rev }, t.isNew); if (t.isNew) G.panelNew = true; else G.panel = true; saveG(); ui.tabOpener = "wp-add"; ui.restore = "ptab-d" + i; render(); }
 };
 
 /* ---------- Keyboard: list, tabs and picker ---------- */
