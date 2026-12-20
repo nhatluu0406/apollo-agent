@@ -164,8 +164,8 @@ One attempt in one reading column: goal, outcome or current step, one decision w
 
 | Block | Fields | Operation | Contract |
 | --- | --- | --- | --- |
-| Header | Goal as the visible heading, attempt N (retry of attempt M link), admitted and settled times, state chip | G3 and Snapshot | [Snapshot](../contracts/v1/core.schema.json) |
-| Progress | Durable events as short sentences, current state | `GET /v1/runs/{id}` then SSE watch from `cursor_seq` | [Run contract](../contracts/v1/runs.md#snapshot-watch-and-reconnect) |
+| Header | Goal as the visible heading, attempt N (retry of attempt M link), admitted and settled times | G3 and Snapshot | [Snapshot](../contracts/v1/core.schema.json) |
+| Progress | State chip and durable events as short sentences | `GET /v1/runs/{id}` then SSE watch from `cursor_seq` | [Run contract](../contracts/v1/runs.md#snapshot-watch-and-reconnect) |
 | Decision | Prompt, source options, expiry countdown, Answer and Deny | Snapshot decision, `POST .../decisions/{decision_id}` | [Decision](../contracts/v1/outcomes.md#decision-and-checks) |
 | Outcome | Headline, reason copy, check summary, report and evidence links | Snapshot outcome | [Outcome](../contracts/v1/outcomes.md) |
 | Report preview | Bounded sanitized Markdown from the exact report. Clear it on observed denial or profile change and ignore late results from the previous authority context | `GET .../artifacts/{ref_id}` | Content |
