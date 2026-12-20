@@ -18,6 +18,7 @@ FULL_FALLBACK_PREFIXES = (
     "Cargo.lock",
     ".github/",
     "contracts/",
+    "crates/",
     "rust-toolchain",
     "rust-toolchain.toml",
     "migrations/",
@@ -85,14 +86,16 @@ class RouteDecision:
     slices: tuple[str, ...]
 
 
-def git_diff_paths(base: str) -> list[str]:
+def git_diff_paths(base: str) -> list[str] | None:
     completed = subprocess.run(
         ["git", "diff", "--name-only", base, "HEAD"],
         cwd=ROOT,
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
+    if completed.returncode != 0:
+        return None
     return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
 
 
@@ -116,16 +119,26 @@ def route_focused_slices(paths: list[str]) -> set[str]:
             chosen.update({"cli_harness", "cli_runner_shutdown"})
         if normalized.startswith("apps/desktop/"):
             chosen.add("desktop_launcher")
-    if not chosen:
-        chosen = set(FOCUSED_SLICES)
     return chosen
 
 
-def decide_route(paths: list[str]) -> RouteDecision:
+def decide_route(paths: list[str] | None) -> RouteDecision:
+    if paths is None:
+        return RouteDecision("full", "git diff unavailable; conservative full gate", ())
+    if not paths:
+        return RouteDecision("full", "empty diff; conservative full gate", ())
     full_reason = requires_full_gate(paths)
     if full_reason:
         return RouteDecision("full", full_reason, ())
     slices = route_focused_slices(paths)
+    if not slices:
+        sample = ", ".join(paths[:5])
+        suffix = "…" if len(paths) > 5 else ""
+        return RouteDecision(
+            "full",
+            f"no focused slice mapping for diff ({sample}{suffix}); conservative full gate",
+            (),
+        )
     return RouteDecision(
         "focused",
         f"diff touches {len(paths)} path(s); running slices: {', '.join(sorted(slices))}",

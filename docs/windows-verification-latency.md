@@ -14,8 +14,8 @@ Local Windows gates use one Cargo job (`-j 1`), incremental off (`CARGO_INCREMEN
 
 Hosted **Core Windows gate** (`.github/workflows/core-windows.yml`) keeps the required job name `core-windows`:
 
-- **pull_request** → focused path (no whole-workspace test sweep).
-- **push** → full path (workspace tests, Codex qualification, release probe, contracts, doctor, skill sync, whitespace).
+- **pull_request** → route from diff vs base (`windows_verify.py --mode route`); unmapped, shared runtime, contracts, toolchain, or unreadable diff → **full**.
+- **push** → always **full** (workspace tests, Codex qualification, release probe, contracts, doctor, skill sync, whitespace).
 
 ### Focused coverage (representative slices)
 
@@ -42,9 +42,12 @@ Diffs touching any of the following route to **full** (unknown or unavailable di
 - Root `Cargo.toml` / `Cargo.lock`
 - `.github/workflows/`
 - `contracts/`
+- `crates/` (shared runtime)
 - `rust-toolchain*` files
 - Any path under `migrations/`
 - `scripts/sync_project_skills.py`, `scripts/leanloop/`
+- Paths with no CLI/desktop focused slice mapping (conservative **full**)
+- Unavailable or empty `git diff` in **auto** mode
 
 ### Named release serve probe
 

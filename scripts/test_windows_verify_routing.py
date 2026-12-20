@@ -30,9 +30,17 @@ class WindowsVerifyRoutingTests(unittest.TestCase):
         self.assertIn("cli_harness", slices)
         self.assertIn("cli_runner_shutdown", slices)
 
-    def test_unknown_paths_default_all_focused_slices(self) -> None:
-        slices = route_focused_slices(["README.md"])
-        self.assertEqual(slices, set(FOCUSED_SLICES))
+    def test_crates_routes_full(self) -> None:
+        decision = decide_route(["crates/service/src/main.rs"])
+        self.assertEqual(decision.mode, "full")
+
+    def test_unmapped_paths_route_full(self) -> None:
+        decision = decide_route(["README.md"])
+        self.assertEqual(decision.mode, "full")
+
+    def test_unavailable_diff_routes_full(self) -> None:
+        decision = decide_route(None)
+        self.assertEqual(decision.mode, "full")
 
 
 if __name__ == "__main__":

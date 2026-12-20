@@ -28,7 +28,14 @@ jobs:
         shell: pwsh
         run: |
           if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
-            "mode=focused" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            $base = '${{ github.event.pull_request.base.sha }}'
+            $route = python scripts/windows_verify.py --mode route --diff-base $base
+            $route
+            if ($route -match '(?m)^mode=full$') {
+              "mode=full" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            } else {
+              "mode=focused" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            }
           } else {
             "mode=full" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
