@@ -15,6 +15,7 @@ ul.clean, ol.clean { list-style: none; padding: 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 svg.i.s { width: 16px; height: 16px; } svg.i.xs { width: 14px; height: 14px; } svg.i.l { width: 22px; height: 22px; }
+::placeholder { color: var(--text-3); }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
 [tabindex="-1"]:focus-visible { outline: none; }
@@ -249,8 +250,6 @@ summary { cursor: pointer; font-weight: 600; }
 }
 @media (max-width: 799px) {
   .hide-800 { display: none !important; }
-  .status-pill { padding: 0 9px; }
-  .status-pill .pill-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .step { padding: 14px 12px; gap: 4px 10px; }
 }
 @media (prefers-reduced-motion: reduce) {

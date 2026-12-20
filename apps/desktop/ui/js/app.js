@@ -13,7 +13,7 @@ import { t } from "./i18n.js";
 import { closePalette, openPalette, paletteOpen, refreshPalette } from "./palette.js";
 import { forgetHistory, queueRefresh } from "./past.js";
 import { apply, onPrefChange, pref, setPref } from "./prefs.js";
-import { focusAfterRender, setRenderer, takeFocusRequest } from "./render.js";
+import { setRenderer, takeFocusRequest } from "./render.js";
 import { applyWatch, refreshRun, releaseRun } from "./run.js";
 import { bareFrame, frame, sidebarCollapsed } from "./shell.js";
 import { attached, changed, load, onChange, onProfileChange, onRevocation, setAttach, setupComplete, store } from "./state.js";
@@ -103,8 +103,8 @@ const actions = {
   },
   reload: () => load(),
   toggleSidebar() {
+    // The render keeps the focus where it is, on the toggle too.
     setPref("sidebarCollapsed", !sidebarCollapsed());
-    focusAfterRender("sidebar-toggle");
   },
   openPalette,
   leaveWelcome() {

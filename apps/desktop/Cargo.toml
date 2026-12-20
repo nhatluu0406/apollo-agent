@@ -68,6 +68,12 @@ name = "native_keyboard"
 harness = false
 required-features = ["interactive"]
 
+# D1.3b keyboard, focus, Vietnamese input and visual matrix. Sends real keys, like native_keyboard.
+[[test]]
+name = "native_a11y"
+harness = false
+required-features = ["interactive"]
+
 [dependencies]
 anyhow = { workspace = true }
 apollo-client = { path = "../../crates/client" }

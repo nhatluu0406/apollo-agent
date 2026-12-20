@@ -221,3 +221,14 @@ pub fn type_text(expected: HWND, text: &str) {
         .collect();
     send(expected, &inputs);
 }
+
+/// Press `vk` without releasing it, and its release, for work that happens in between.
+#[allow(dead_code)]
+pub fn hold(expected: HWND, vk: VIRTUAL_KEY) {
+    send(expected, &[key(vk, false)]);
+}
+
+#[allow(dead_code)]
+pub fn release(expected: HWND, vk: VIRTUAL_KEY) {
+    send(expected, &[key(vk, true)]);
+}

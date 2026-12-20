@@ -1,5 +1,6 @@
 /* Apollo semantic tokens, carried from the v0 design handoff (artifacts/apollo-v0/design/apollo-v0/assets/tokens.css).
-   Components use these roles and never raw colours. Without an explicit theme the system preference applies. */
+   Components use these roles and never raw colours. Without an explicit theme the system preference applies.
+   Light text-3 and off are darker than the handoff, to stay at WCAG AA on every surface. */
 @font-face { font-family: "Be Vietnam Pro"; src: url("fonts/BeVietnamPro-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Be Vietnam Pro"; src: url("fonts/BeVietnamPro-Medium.ttf") format("truetype"); font-weight: 500; font-display: swap; }
 @font-face { font-family: "Be Vietnam Pro"; src: url("fonts/BeVietnamPro-SemiBold.ttf") format("truetype"); font-weight: 600; font-display: swap; }
@@ -15,7 +16,7 @@
   --line-2: #D2D5DB;
   --text: #15171C;
   --text-2: #4B5160;
-  --text-3: #6B7180;
+  --text-3: #626877;
   --brand: #EF6A2E;
   --brand-ink: #B84A16;
   --brand-soft: #FDEEE6;
@@ -27,7 +28,7 @@
   --warn: #8A5A00; --warn-soft: #FBF0D9;
   --err: #B42318;  --err-soft: #FDE8E6;
   --run: #3D4ED8;  --run-soft: #EBEDFC;
-  --off: #6B7180;  --off-soft: #EEF0F3;
+  --off: #626877;  --off-soft: #EEF0F3;
   --scrim: rgba(12, 14, 20, .38);
   --shadow-1: 0 1px 2px rgba(16, 24, 40, .06);
   --shadow-2: 0 1px 2px rgba(16, 24, 40, .06), 0 8px 24px -12px rgba(16, 24, 40, .22);
