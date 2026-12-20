@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.3, O1.0–O1.2a, O1.3, O1.5 and the whole-product UX review are accepted. The published preview profile was restored. **Next: resolve the hosted V11 capture failure.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.3, O1.0–O1.2a, O1.3, O1.5 and the whole-product UX review are accepted. The published preview profile was restored. **Next: qualify the offline Antigravity and Claude Code adapters while hosted Windows verification runs.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -44,8 +44,8 @@ Baseline after candidate `dc81ef9`. Count accepted mandatory checkbox rows, excl
 
 | Scope | Accepted | State |
 | --- | --- | --- |
-| R1 checklist | 23 / 52 (44%) | Desktop Core native closeout is accepted. Hosted Windows, live providers, headless documents and schedules, and packaging remain open |
-| v1.0.0 checklist | 23 / 107 (21%) | Includes the later R2–R11 capabilities and stable gates |
+| R1 checklist | 25 / 52 (48%) | Desktop Core native closeout is accepted. Hosted Windows, live providers, headless documents and schedules, and packaging remain open |
+| v1.0.0 checklist | 25 / 107 (23%) | Includes the later R2–R11 capabilities and stable gates |
 | R1–R11 exit gates | 0 / 11 | R0.1 baseline accepted separately |
 | Local development preview | `dc81ef9` | Staged J0/J1 and CLI parity passed on WebView2 `159.0.4402.72`. Both published executable hashes match the preview README and the existing `data/` was preserved |
 
@@ -124,7 +124,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 ## Remaining delivery order
 
 1. Batch **O1.6 + O1.7** hosted remediation. Diagnose the missing V11 network log with the focused native scenario and close on a green full hosted gate.
-2. **X1.3a → X1.4a** establish both adapter boundaries in one contract batch. After acceptance, **X1.3b → X1.4b** qualify both offline implementations in order. Use one controlled live verification batch for eligible **X1.2 Live, X1.3c and X1.4c** after approval for each provider. An unavailable account holds its own gate. **X1.5a → X1.5b** follow the three CLI qualifications for readiness, usage and native direct selection.
+2. **X1.3b → X1.4b** qualify both offline implementations in order against the accepted provider contract. Use one controlled live verification batch for eligible **X1.2 Live, X1.3c and X1.4c** after approval for each provider. An unavailable account holds its own gate. **X1.5a → X1.5b** follow the three CLI qualifications for readiness, usage and native direct selection.
 3. **C5.3 → C5.6a → C5.6b** qualify live OpenAI, then service and CLI setup, then native setup and selection after D1. Slot C5.6a through the shared write order below. When both native provider prerequisites pass, give Agy Claude Sonnet **X1.5b + C5.6b** together. A blocked provider holds only its own surface.
 4. **FD1.1 → W1.1 → S1.1** define the shared revision, Knowledge scope and schedule contracts in sequence. After contract acceptance and the offline CLI store slots, **FD1.2 → W1.2a–b → S1.2a–b → S1.3** qualify the deterministic stores and headless journeys. Split the Composer implementation at FD1.2 acceptance. FD1.1 must be accepted before W1.2, F1.2 or K1.1 commits a storage assumption. This chain can proceed while live provider checks are blocked.
 5. **R1.0p → R1.0a → R1.0b + R1.1a–b → R1.2** unify the portable data root, qualify profile recovery, then batch packaging and rehearsal against one extracted candidate. R1.2 requires all R1 prerequisites. The ignored development preview can be refreshed before R1 passes under the [Tracking](#handoff-and-closeout) rules.
@@ -151,7 +151,6 @@ Use Cursor Composer for implementation against accepted contracts and reproducib
 | R1 batch | Lead | Handoff boundary |
 | --- | --- | --- |
 | O1.6 + O1.7 | Claude Code Opus | Diagnose hosted V11 capture and runner provenance with a focused run, then qualify one full hosted gate. Keep manifest cleanup separate |
-| X1.3a + X1.4a | Claude Code Opus | One accepted controls packet for both adapters, with fail-closed cases and provider-specific evidence |
 | X1.3b + X1.4b | Cursor Composer | One offline batch after the controls packet is accepted. Preserve store order and test Stop and recovery on each adapter |
 | X1.2 Live + X1.3c + X1.4c | Cursor Composer | Collect evidence for eligible CLI providers in one Windows session where possible. Keep approvals and verdicts per provider. Escalate an unresolved control or teardown issue to Opus |
 | X1.5a and eligible O1.4 | Agy Neon | Keep quota/readiness observations read-only. Prioritize X1.5a and add the optional developer helper in the same batch only if it can reuse the qualified probes without delaying R1 |
@@ -188,11 +187,11 @@ After C5.2 and Core cancellation qualification. High risk, sequential. Codex CLI
   - [x] **Offline.** Accepted at `08fcece` with executable binding, bounded Windows process teardown and exact evidence reopening.
   - [ ] **Live.** Prove required controls on the real Codex build, then run an approved synthetic comparison using the configured account and destination. Production readiness stays blocked while required controls are unverified.
 - **X1.3** Qualify Antigravity (`agy`) Researcher using the [execution contract](contracts/v1/execution.md).
-  - [ ] **X1.3a** Review protocol, sign-in/account identity, usage signals, supported versions and fail-closed controls. Requalify the current CLI and confirm its quota output for supported sign-in modes.
+  - [x] **X1.3a** Accepted the [Antigravity adapter boundary](contracts/v1/execution.md#433-antigravity-cliagy) at `93d0b16`. Live qualification requires exact-build evidence of home isolation, sign-in mode, tool prevention and process ownership.
   - [ ] **X1.3b** Verify offline Windows service/CLI comparison, zero dispatch on denial, exact citations, bounded Stop and recovery.
   - [ ] **X1.3c** Verify real CLI controls and complete one approved synthetic run with readiness, usage provenance and exact evidence.
-- **X1.4** Qualify Claude Code Reviewer. Review X1.4a after X1.3a. Qualify X1.4b after X1.3b in the shared store write order. X1.4c requires its own live approval and offline qualification.
-  - [ ] **X1.4a** Review protocol, sign-in/account identity, usage signals, supported versions and fail-closed controls. Requalify the current CLI and documented auth-status probe. Verify that print mode settles within the runner deadline at quota exhaustion, including native continuation settings.
+- **X1.4** Qualify Claude Code Reviewer. Qualify X1.4b after X1.3b in the shared store write order. X1.4c requires its own live approval and offline qualification.
+  - [x] **X1.4a** Accepted the [Claude Code adapter boundary](contracts/v1/execution.md#434-claude-code-cliclaude) at `93d0b16`. Live qualification requires exact-build evidence of account and policy binding, permitted host changes and quota-exhaustion behavior.
   - [ ] **X1.4b** Verify offline Windows service/CLI comparison, zero dispatch on denial, exact citations, bounded Stop and recovery.
   - [ ] **X1.4c** Verify real CLI controls and complete one approved synthetic run with readiness, usage provenance and exact evidence.
 - **X1.5** Connect Agents after D1 and X1.2–X1.4.
