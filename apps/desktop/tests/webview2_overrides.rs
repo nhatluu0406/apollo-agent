@@ -7,6 +7,7 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -102,7 +103,13 @@ impl PrivateRoot {
         assert_eq!(set, 0);
     }
 
-    fn with_policy(&self, policy: &str, app: &str, (kind, data): (u32, &[u8]), check: impl Fn()) {
+    fn with_policy(
+        &self,
+        policy: &str,
+        app: &str,
+        (kind, data): (u32, &[u8]),
+        mut check: impl FnMut(),
+    ) {
         let key = format!(r"{POLICIES}\{policy}");
         self.set(&key, app, kind, data);
         check();
@@ -304,6 +311,49 @@ impl std::fmt::Display for Browser {
             self.launch.switches.join(" ")
         )
     }
+}
+
+/// What this host's browser reported for one controlled launch. Apollo policy is checked before
+/// these observations are asserted at the end.
+struct RuntimeObservation {
+    label: String,
+    browser: Browser,
+    expected: DebugPort,
+}
+
+fn observe_browser(folder: &Path, label: &str, expected: DebugPort) -> RuntimeObservation {
+    RuntimeObservation {
+        label: label.to_string(),
+        browser: start_browser(folder),
+        expected,
+    }
+}
+
+fn assert_runtime_observations(observations: &[RuntimeObservation]) {
+    let mismatches: Vec<_> = observations
+        .iter()
+        .filter(|observation| observation.browser.launch.debug_port != observation.expected)
+        .collect();
+    if mismatches.is_empty() {
+        return;
+    }
+    let mut message =
+        String::from("runtime browser observations did not match this WebView2 host:\n");
+    for observation in mismatches {
+        message.push_str(&format!(
+            "  {} expected {:?}, got {:?} ({})\n",
+            observation.label,
+            observation.expected,
+            observation.browser.launch.debug_port,
+            observation.browser
+        ));
+    }
+    message.push_str(
+        "Apollo override refusal and folder checks already ran. \
+         Parser positive controls are in parses_a_quoted_debug_port_argument and \
+         ignores_a_lookalike_inside_a_quoted_value.",
+    );
+    panic!("{message}");
 }
 
 /// The 32,767-character Windows command line limit plus its terminator, after the header.
@@ -535,15 +585,16 @@ fn the_policy_agrees_with_webview2() {
         assert!(processes_under(dir.path()).is_empty());
     };
     let accepted = || reject_overrides(&expected).unwrap();
+    let env_additional_arguments_verified = Cell::new(false);
+    let mut runtime_observations = Vec::new();
 
     accepted();
     assert!(same_folder(&effective(&expected), &expected));
-    let browser = start_browser(&dir.path().join("no-arguments"));
-    assert_eq!(
-        browser.launch.debug_port,
+    runtime_observations.push(observe_browser(
+        &dir.path().join("no-arguments"),
+        "policy, no arguments",
         DebugPort::Absent,
-        "policy, no arguments: {browser}"
-    );
+    ));
 
     // Folder, environment. An empty value also moves the data, beside the executable.
     for value in [outside.as_os_str(), "".as_ref(), "relative".as_ref()] {
@@ -557,13 +608,13 @@ fn the_policy_agrees_with_webview2() {
     std::env::remove_var(FOLDER);
 
     std::env::set_var(ARGUMENTS, DEBUG_PORT);
-    let browser = start_browser(&dir.path().join("environment-arguments"));
-    assert_eq!(
-        browser.launch.debug_port,
-        DebugPort::Exact,
-        "policy, {ARGUMENTS}: {browser}"
-    );
     refused(REFUSED, ARGUMENTS);
+    env_additional_arguments_verified.set(true);
+    runtime_observations.push(observe_browser(
+        &dir.path().join("environment-arguments"),
+        &format!("policy, {ARGUMENTS}"),
+        DebugPort::Exact,
+    ));
     std::env::remove_var(ARGUMENTS);
 
     std::env::set_var("APOLLO_TEST_PARENT", bundle.join("data"));
@@ -631,16 +682,20 @@ fn the_policy_agrees_with_webview2() {
             "*",
             (REG_SZ, &text(DEBUG_PORT)),
             || {
-                let browser = start_browser(&dir.path().join(name));
-                assert_eq!(
-                    browser.launch.debug_port,
+                runtime_observations.push(observe_browser(
+                    &dir.path().join(name),
+                    &format!("policy, {name} AdditionalBrowserArguments"),
                     DebugPort::Exact,
-                    "policy, {name} AdditionalBrowserArguments: {browser}"
-                );
+                ));
             },
         );
     }
     accepted();
+    assert!(
+        env_additional_arguments_verified.get(),
+        "mandatory Apollo refusal check for WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS did not run",
+    );
+    assert_runtime_observations(&runtime_observations);
 }
 
 const SECRET: &str = r"C:\Users\Private Name\data";
