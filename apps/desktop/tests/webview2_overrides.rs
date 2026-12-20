@@ -178,14 +178,117 @@ impl Drop for Controller {
     }
 }
 
+/// The only switch names this test may print. Values never appear, and every other argument
+/// (paths, pipe names, versions) stays out of the logs.
+const KNOWN_SWITCHES: [&str; 5] = [
+    "--remote-debugging-port",
+    // Used by the documented mutation check of the positive control.
+    "--disable-gpu",
+    "--embedded-browser-webview",
+    "--user-data-dir",
+    "--noerrdialogs",
+];
+
+/// How the debug port appears among the browser's parsed arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DebugPort {
+    /// An argument equal to `--remote-debugging-port=0`.
+    Exact,
+    /// The switch with another value. The value is not kept.
+    OtherValue,
+    Absent,
+}
+
+/// The log-safe view of one browser command line: typed status and known switch names only.
+#[derive(Debug, PartialEq, Eq)]
+struct Launch {
+    debug_port: DebugPort,
+    switches: Vec<&'static str>,
+}
+
+impl Launch {
+    fn parse(line: &str) -> Result<Self, String> {
+        let arguments = windows_arguments(line)?;
+        // The first argument is the executable, never a switch.
+        let arguments = arguments.get(1..).unwrap_or_default();
+        let name = |argument: &str| {
+            argument
+                .split_once('=')
+                .map_or(argument, |(name, _)| name)
+                .to_owned()
+        };
+        let debug_port = if arguments.iter().any(|argument| argument == DEBUG_PORT) {
+            DebugPort::Exact
+        } else if arguments
+            .iter()
+            .any(|argument| name(argument) == "--remote-debugging-port")
+        {
+            DebugPort::OtherValue
+        } else {
+            DebugPort::Absent
+        };
+        let switches = KNOWN_SWITCHES
+            .into_iter()
+            .filter(|known| arguments.iter().any(|argument| name(argument) == *known))
+            .collect();
+        Ok(Self {
+            debug_port,
+            switches,
+        })
+    }
+}
+
+/// Split a command line with the Windows rules Chromium itself uses (`CommandLineToArgvW`).
+fn windows_arguments(line: &str) -> Result<Vec<String>, String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+
+    /// Frees the argument array on every path.
+    struct Argv(*mut windows_sys::core::PWSTR);
+    impl Drop for Argv {
+        fn drop(&mut self) {
+            unsafe { LocalFree(self.0.cast()) };
+        }
+    }
+
+    // An empty line would make Windows return this test's own executable instead.
+    if line.is_empty() {
+        return Ok(Vec::new());
+    }
+    let input = wide(line);
+    let mut count = 0i32;
+    // SAFETY: `input` is NUL-terminated and outlives the call.
+    let argv = unsafe { CommandLineToArgvW(input.as_ptr(), &mut count) };
+    if argv.is_null() {
+        return Err("parse browser command line: CommandLineToArgvW failed".into());
+    }
+    let argv = Argv(argv);
+    let count = usize::try_from(count).map_err(|_| "parse browser command line: negative count")?;
+    let mut arguments = Vec::with_capacity(count);
+    for index in 0..count {
+        // SAFETY: Windows returned `count` entries, each NUL-terminated. No argument can be
+        // longer than the input, which bounds the scan.
+        let units = unsafe {
+            let argument = *argv.0.add(index);
+            if argument.is_null() {
+                return Err("parse browser command line: missing argument".into());
+            }
+            let length = (0..input.len())
+                .find(|&at| *argument.add(at) == 0)
+                .ok_or("parse browser command line: unterminated argument")?;
+            std::slice::from_raw_parts(argument, length)
+        };
+        arguments.push(String::from_utf16_lossy(units));
+    }
+    Ok(arguments)
+}
+
 /// What the browser process for one user data folder was started with.
 ///
-/// The command line is final once the controller exists, so reading it needs no wait. Only
-/// switch names are kept, with no values or paths, so the report is safe to print in CI logs.
+/// The command line is final once the controller exists, so reading it needs no wait.
 struct Browser {
     runtime: String,
-    switches: Vec<String>,
-    debug_port: bool,
+    launch: Launch,
     /// Whether Chromium had already written its port file. Reported only: its timing varies.
     port_file: bool,
 }
@@ -194,56 +297,141 @@ impl std::fmt::Display for Browser {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "runtime {}, {DEBUG_PORT} on browser command line: {}, DevToolsActivePort present: {}, switches: {}",
+            "runtime {}, debug port argument: {:?}, DevToolsActivePort present: {}, known switches: [{}]",
             self.runtime,
-            self.debug_port,
+            self.launch.debug_port,
             self.port_file,
-            self.switches.join(" ")
+            self.launch.switches.join(" ")
         )
     }
 }
+
+/// The 32,767-character Windows command line limit plus its terminator, after the header.
+const COMMAND_LINE_CAP: usize =
+    std::mem::size_of::<windows_sys::Win32::Foundation::UNICODE_STRING>()
+        + 32_768 * std::mem::size_of::<u16>();
 
 /// The full command line of a running process, as Windows recorded it at creation.
 fn command_line(pid: u32) -> Result<String, String> {
     use windows_sys::Wdk::System::Threading::{
         NtQueryInformationProcess, ProcessCommandLineInformation,
     };
-    use windows_sys::Win32::Foundation::{CloseHandle, UNICODE_STRING};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, HANDLE, STATUS_BUFFER_OVERFLOW, STATUS_BUFFER_TOO_SMALL,
+        STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING,
+    };
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
-    unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if process.is_null() {
-            return Err(format!(
-                "open browser process: {}",
-                std::io::Error::last_os_error()
-            ));
+    /// Closes the process handle on every path.
+    struct Process(HANDLE);
+    impl Drop for Process {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
         }
-        let mut needed = 0u32;
+    }
+
+    // SAFETY: plain Win32 call; the handle is checked before use.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return Err(format!(
+            "open browser process: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let process = Process(process);
+    let mut needed = 0u32;
+    // SAFETY: a zero-length query writes only `needed`.
+    let status = unsafe {
         NtQueryInformationProcess(
-            process,
+            process.0,
             ProcessCommandLineInformation,
             std::ptr::null_mut(),
             0,
             &mut needed,
-        );
-        // u64 storage keeps the UNICODE_STRING header aligned.
-        let mut buffer = vec![0u64; (needed as usize).div_ceil(8).max(2)];
-        let status = NtQueryInformationProcess(
-            process,
+        )
+    };
+    if ![
+        STATUS_INFO_LENGTH_MISMATCH,
+        STATUS_BUFFER_TOO_SMALL,
+        STATUS_BUFFER_OVERFLOW,
+    ]
+    .contains(&status)
+    {
+        return Err(format!("command line size query: NTSTATUS {status:#x}"));
+    }
+    let needed = needed as usize;
+    let header = std::mem::size_of::<UNICODE_STRING>();
+    if !(header..=COMMAND_LINE_CAP).contains(&needed) {
+        return Err(format!(
+            "command line size query: {needed} bytes, outside {header}..={COMMAND_LINE_CAP}"
+        ));
+    }
+    // u64 storage keeps the UNICODE_STRING header aligned.
+    let mut buffer = vec![0u64; needed.div_ceil(8)];
+    let mut returned = 0u32;
+    // SAFETY: Windows writes at most the stated capacity of the owned buffer.
+    let status = unsafe {
+        NtQueryInformationProcess(
+            process.0,
             ProcessCommandLineInformation,
             buffer.as_mut_ptr().cast(),
             (buffer.len() * 8) as u32,
-            &mut needed,
-        );
-        CloseHandle(process);
-        if status < 0 {
-            return Err(format!("query browser command line: NTSTATUS {status:#x}"));
-        }
-        let header = &*(buffer.as_ptr() as *const UNICODE_STRING);
-        let units = std::slice::from_raw_parts(header.Buffer, header.Length as usize / 2);
-        Ok(String::from_utf16_lossy(units))
+            &mut returned,
+        )
+    };
+    drop(process);
+    if status < 0 {
+        return Err(format!("command line query: NTSTATUS {status:#x}"));
     }
+    command_line_text(&buffer, returned as usize)
+}
+
+/// Read the `UNICODE_STRING` that a command line query wrote into `buffer`.
+///
+/// This is the only place that follows the returned pointer. It accepts the result only when
+/// the header and the whole string lie inside the `returned` bytes of `buffer`, and the string
+/// is UTF-16 aligned with an even length. Errors report sizes, never content.
+fn command_line_text(buffer: &[u64], returned: usize) -> Result<String, String> {
+    use windows_sys::Win32::Foundation::UNICODE_STRING;
+
+    let capacity = std::mem::size_of_val(buffer);
+    let header_size = std::mem::size_of::<UNICODE_STRING>();
+    if !(header_size..=capacity).contains(&returned) {
+        return Err(format!(
+            "command line query returned {returned} bytes for a {capacity}-byte buffer"
+        ));
+    }
+    // SAFETY: at least `header_size` initialised bytes, and u64 storage aligns the header.
+    let header = unsafe { buffer.as_ptr().cast::<UNICODE_STRING>().read() };
+    let length = usize::from(header.Length);
+    if length == 0 {
+        return Ok(String::new());
+    }
+    let base = buffer.as_ptr() as usize;
+    let start = header.Buffer as usize;
+    let malformed = |reason: &str| Err(format!("malformed command line result: {reason}"));
+    if header.Buffer.is_null() {
+        return malformed("null string");
+    }
+    if !length.is_multiple_of(2) || header.MaximumLength < header.Length {
+        return malformed("inconsistent lengths");
+    }
+    if !start.is_multiple_of(std::mem::align_of::<u16>()) {
+        return malformed("unaligned string");
+    }
+    let Some(end) = start.checked_add(length) else {
+        return malformed("string overflows");
+    };
+    if start < base + header_size || end > base + returned {
+        return malformed("string outside the returned bytes");
+    }
+    // SAFETY: the range was checked against the initialised bytes of `buffer`. The pointer is
+    // derived from `buffer` itself, not from the returned address.
+    let units = unsafe {
+        let first = buffer.as_ptr().cast::<u8>().add(start - base).cast::<u16>();
+        std::slice::from_raw_parts(first, length / 2)
+    };
+    Ok(String::from_utf16_lossy(units))
 }
 
 /// Start the browser process for `folder` on a message-only window and record how it was launched.
@@ -253,7 +441,11 @@ fn start_browser(folder: &Path) -> Browser {
     let environment = environment(folder);
     let mut runtime = windows_core::PWSTR::null();
     unsafe { environment.BrowserVersionString(&mut runtime) }.expect("setup: runtime version");
-    let runtime = webview2_com::take_pwstr(runtime);
+    // Version characters only, so the label is safe to print.
+    let runtime: String = webview2_com::take_pwstr(runtime)
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     let (sender, receiver) = mpsc::channel();
     let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
         move |result, controller| {
@@ -285,18 +477,11 @@ fn start_browser(folder: &Path) -> Browser {
     .unwrap_or_else(|error| panic!("readiness on runtime {runtime}: browser process: {error}"));
     let line =
         command_line(pid).unwrap_or_else(|error| panic!("readiness on runtime {runtime}: {error}"));
-    let tokens: Vec<&str> = line.split_whitespace().collect();
-    let mut switches: Vec<String> = tokens
-        .iter()
-        .filter_map(|token| token.trim_matches('"').strip_prefix("--"))
-        .map(|switch| format!("--{}", switch.split('=').next().unwrap_or_default()))
-        .collect();
-    switches.sort();
-    switches.dedup();
+    let launch = Launch::parse(&line)
+        .unwrap_or_else(|error| panic!("readiness on runtime {runtime}: {error}"));
     let browser = Browser {
         runtime,
-        switches,
-        debug_port: tokens.contains(&DEBUG_PORT),
+        launch,
         port_file: folder.join("EBWebView").join("DevToolsActivePort").exists(),
     };
     let label = folder.file_name().unwrap_or_default().to_string_lossy();
@@ -333,10 +518,10 @@ fn the_policy_agrees_with_webview2() {
     let exe = std::env::current_exe().unwrap();
     let exe = exe.file_name().unwrap().to_str().unwrap();
     let expected = bundle.join("data").join("webview");
-    let outside = dir.path().join("bên ngoài");
+    let outside = dir.path().join("bÃªn ngoÃ i");
 
     let tokio = tokio::runtime::Runtime::new().unwrap();
-    // The real L1–L5 sequence: the typed failure arrives before the runner, the root or any folder.
+    // The real L1â€“L5 sequence: the typed failure arrives before the runner, the root or any folder.
     let refused = |code: &str, source: &str| {
         let launched = tokio.block_on(launch(LaunchOptions {
             launcher_exe: Some(bundle.join("apollo-desktop.exe")),
@@ -354,7 +539,11 @@ fn the_policy_agrees_with_webview2() {
     accepted();
     assert!(same_folder(&effective(&expected), &expected));
     let browser = start_browser(&dir.path().join("no-arguments"));
-    assert!(!browser.debug_port, "policy, no arguments: {browser}");
+    assert_eq!(
+        browser.launch.debug_port,
+        DebugPort::Absent,
+        "policy, no arguments: {browser}"
+    );
 
     // Folder, environment. An empty value also moves the data, beside the executable.
     for value in [outside.as_os_str(), "".as_ref(), "relative".as_ref()] {
@@ -369,7 +558,11 @@ fn the_policy_agrees_with_webview2() {
 
     std::env::set_var(ARGUMENTS, DEBUG_PORT);
     let browser = start_browser(&dir.path().join("environment-arguments"));
-    assert!(browser.debug_port, "policy, {ARGUMENTS}: {browser}");
+    assert_eq!(
+        browser.launch.debug_port,
+        DebugPort::Exact,
+        "policy, {ARGUMENTS}: {browser}"
+    );
     refused(REFUSED, ARGUMENTS);
     std::env::remove_var(ARGUMENTS);
 
@@ -439,12 +632,136 @@ fn the_policy_agrees_with_webview2() {
             (REG_SZ, &text(DEBUG_PORT)),
             || {
                 let browser = start_browser(&dir.path().join(name));
-                assert!(
-                    browser.debug_port,
+                assert_eq!(
+                    browser.launch.debug_port,
+                    DebugPort::Exact,
                     "policy, {name} AdditionalBrowserArguments: {browser}"
                 );
             },
         );
     }
     accepted();
+}
+
+const SECRET: &str = r"C:\Users\Private Name\data";
+
+#[test]
+fn parses_a_quoted_debug_port_argument() {
+    let line = format!(
+        r#""C:\Program Files\WebView2\msedgewebview2.exe" --embedded-browser-webview=1 "{DEBUG_PORT}" --noerrdialogs"#
+    );
+    let launch = Launch::parse(&line).unwrap();
+    assert_eq!(launch.debug_port, DebugPort::Exact);
+    assert_eq!(
+        launch.switches,
+        [
+            "--remote-debugging-port",
+            "--embedded-browser-webview",
+            "--noerrdialogs"
+        ]
+    );
+    let other = Launch::parse(r#"browser.exe "--remote-debugging-port=9222""#).unwrap();
+    assert_eq!(other.debug_port, DebugPort::OtherValue);
+}
+
+#[test]
+fn ignores_a_lookalike_inside_a_quoted_value() {
+    // Whitespace splitting would have found the debug port here and printed path fragments.
+    let line = format!(
+        r#""C:\WebView2\msedgewebview2.exe" --user-data-dir="{SECRET} {DEBUG_PORT} --secret-switch" --noerrdialogs"#
+    );
+    let launch = Launch::parse(&line).unwrap();
+    assert_eq!(launch.debug_port, DebugPort::Absent);
+    assert_eq!(launch.switches, ["--user-data-dir", "--noerrdialogs"]);
+    let logged = Browser {
+        runtime: "159.0.4402.72".into(),
+        launch,
+        port_file: false,
+    }
+    .to_string();
+    for leak in [
+        "remote-debugging-port",
+        "Private Name",
+        r"C:\",
+        "--secret-switch",
+    ] {
+        assert!(!logged.contains(leak), "{leak} must not be logged");
+    }
+}
+
+/// A command line query result as Windows lays it out: the header, then the string.
+fn query_result(text: &str) -> (Vec<u64>, usize) {
+    use windows_sys::Win32::Foundation::UNICODE_STRING;
+    let header = std::mem::size_of::<UNICODE_STRING>();
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let returned = header + units.len() * 2;
+    let mut buffer = vec![0u64; returned.div_ceil(8)];
+    let bytes = buffer.as_mut_ptr().cast::<u8>();
+    unsafe {
+        let string = bytes.add(header).cast::<u16>();
+        string.copy_from_nonoverlapping(units.as_ptr(), units.len());
+        bytes.cast::<UNICODE_STRING>().write(UNICODE_STRING {
+            Length: (units.len() * 2) as u16,
+            MaximumLength: (units.len() * 2) as u16,
+            Buffer: string,
+        });
+    }
+    (buffer, returned)
+}
+
+fn edit_header(
+    buffer: &mut [u64],
+    edit: impl FnOnce(&mut windows_sys::Win32::Foundation::UNICODE_STRING),
+) {
+    unsafe { edit(&mut *buffer.as_mut_ptr().cast()) };
+}
+
+#[test]
+fn command_line_text_validates_the_returned_buffer() {
+    let (buffer, returned) = query_result(SECRET);
+    assert_eq!(command_line_text(&buffer, returned).unwrap(), SECRET);
+
+    let (mut empty, returned) = query_result("");
+    edit_header(&mut empty, |header| header.Buffer = std::ptr::null_mut());
+    assert_eq!(command_line_text(&empty, returned).unwrap(), "");
+
+    type Edit = fn(&mut windows_sys::Win32::Foundation::UNICODE_STRING);
+    let malformed: [(&str, Edit, isize); 7] = [
+        (
+            "past the returned bytes",
+            |h| {
+                h.Length += 2;
+                h.MaximumLength += 2;
+            },
+            0,
+        ),
+        ("odd length", |h| h.Length -= 1, 0),
+        ("maximum below length", |h| h.MaximumLength -= 2, 0),
+        (
+            "unaligned",
+            |h| h.Buffer = h.Buffer.cast::<u8>().wrapping_add(1).cast(),
+            0,
+        ),
+        (
+            "inside the header",
+            |h| h.Buffer = h.Buffer.wrapping_sub(2),
+            0,
+        ),
+        ("null", |h| h.Buffer = std::ptr::null_mut(), 0),
+        ("short result", |_| {}, -1),
+    ];
+    for (case, edit, shrink) in malformed {
+        let (mut buffer, returned) = query_result(SECRET);
+        edit_header(&mut buffer, edit);
+        let returned = returned.wrapping_add_signed(shrink * 2);
+        let error = command_line_text(&buffer, returned).expect_err(case);
+        assert!(!error.contains("Private"), "{case}: {error}");
+    }
+    let (buffer, _) = query_result(SECRET);
+    for returned in [0, 8, buffer.len() * 8 + 1] {
+        assert!(
+            command_line_text(&buffer, returned).is_err(),
+            "{returned} bytes"
+        );
+    }
 }
