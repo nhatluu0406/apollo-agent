@@ -1,6 +1,6 @@
 # Shared Execution Contract (v1.1 — X1.1)
 
-Status: **Accepted for X1.1**. This specification is the implementation baseline for C6.2. C6.2 implements it through `apollo serve`, the shared client and the CLI at protocol 1.1 (`features.execution_selection`, `features.execution_readiness`); omitted selection and 1.0 callers keep the deterministic path and v1.0 projection. The service database schema is 7.
+Status: **Accepted for X1.1**. The X1.3a/X1.4a batch amends §4.1(4), adds §4.3 and dates §5 without changing a schema, reason code, CLI exit or the database schema. This specification is the implementation baseline for C6.2. C6.2 implements it through `apollo serve`, the shared client and the CLI at protocol 1.1 (`features.execution_selection`, `features.execution_readiness`); omitted selection and 1.0 callers keep the deterministic path and v1.0 projection. The service database schema is 7.
 
 This contract defines one service-owned execution boundary for installed CLI agents (`cli:codex`, `cli:agy`, `cli:claude`) and cloud API adapters (`cloud:openai`, `cloud:gemini`, `cloud:deepseek`), while preserving full backward compatibility with the frozen Core v1.0 deterministic workflow ([api-cli.md](api-cli.md), [runs.md](runs.md), [outcomes.md](outcomes.md)).
 
@@ -226,7 +226,7 @@ Exact Windows APIs, Job Object flags, and grace/kill timing constants are owned 
 1. **Per-run isolated working directory**: Fresh, empty, owner-only directory beneath `<data_root>\tmp\`, created only after `may_dispatch` commits and cleaned up on failure/recovery. Never use the project folder, repo root, or `<data_root>` as `cwd`.
 2. **Scoped pinned inputs**: Pass only the goal and immutable pinned source bytes via stdin or read-only files in the per-run working directory. Never pass original project host paths.
 3. **Minimal environment**: Cleared environment with only minimal OS variables and adapter-documented read-only auth-home variables. Zero `APOLLO_*`, bearer tokens, TLS material, or foreign provider keys.
-4. **Global configuration preservation**: Before/after SHA-256 tree snapshots of project roots and global CLI config directories MUST be identical.
+4. **Host state preservation**: For every probe and every run, project roots and each adapter's *preserved set* MUST be byte-identical before and after, by SHA-256 tree snapshot including file presence. The preserved set covers user and project CLI settings, rules, instructions, memory and knowledge files, skills, commands, agents, plugins and extensions, MCP configuration, permission rules, history and stored credentials. A CLI that rewrites a user's settings fails this item; there is no normalization exception. An adapter MAY declare *runtime allowances* in §4.3: named provider-owned paths, the permitted change for each, and evidence that the change carries no prompt, goal or source content. Transcripts, prompt history and source history are never allowed. A provider-managed credential refresh is allowed only with separately accepted evidence that uses metadata and account observations, never credential content. Checks apply separately to probes and runs, cover both preserved and allowed files, and, when an adapter relocates its CLI home, also cover named host locations outside the relocated home. A canary scan corroborates but does not establish that no input was retained or transformed. `cli:codex` declares no allowances: its project roots and global CLI config directories stay byte-identical, as accepted for X1.2.
 5. **Whole-process-tree cleanup**: Graceful `Stop`, timeout escalation, and abrupt service termination MUST terminate the entire CLI process tree (including signal-ignoring grandchildren) leaving zero surviving child PIDs.
 6. **Enforcement boundary honesty**: Locally probed CLI `--help` / `--version` outputs are **capability hints**, not proven OS enforcement boundaries. Dispatch never re-runs them. A self-reported qualification surface is trusted only in a test-only build with an independently pinned image hash; production builds never self-qualify. Any unproven required control marks that adapter **blocked for live qualification** (`control_unverified`).
 
@@ -254,7 +254,158 @@ Exact Windows APIs, Job Object flags, and grace/kill timing constants are owned 
 | `EX-09` | Cold/stale readiness, unapproved destination & CLI exit codes | Cold/stale readiness (`409`, exit `5`), unapproved destination (`403`, exit `4`), missing sign-in (`409`, exit `4`), and unverified control (`409`, exit `5`) execute 0 spawns/HTTP/files; explicit probe refreshes readiness with 0 project inputs. | **C6.2 / X1.2–X1.4 / C5.3a** |
 | `EX-10` | Windows process-tree cleanup, minimal env, config preservation & fail-closed output | Timeout escalates to whole-tree kill (`failed: execution_timeout`); Stop kills signal-ignoring grandchild (`cancelled: stop_requested`); hard kill of `apollo-service` kills entire CLI tree (0 surviving PIDs on restart); fixture CLI sees per-run temp cwd and 0 `APOLLO_*`/foreign keys; project & global CLI config SHA-256 unchanged; tool-call/malformed output publishes 0 reports. | **X1.2–X1.4 / C5.3a** |
 
-## 5. Read-Only CLI Capability Hints (Observed 2026-12-16)
+### 4.3 Antigravity and Claude Code Boundaries (X1.3a, X1.4a)
+
+This section governs `cli:agy` and `cli:claude`. `cli:codex` keeps its X1.2 requirements; applying §4.3.1 to Codex is a separate decision.
+
+Evidence classes: **[O]** vendor documentation; **[L]** local observation of one build, a capability hint only (§4.1(6)); **[F]** an offline fixture result, which proves Apollo's gating, parsing and teardown and nothing about a vendor build; **[Q]** real qualification of one exact vendor build on a named host class and account class.
+
+#### 4.3.1 Qualified-build rule
+
+- A production build dispatches `cli:agy` or `cli:claude` only for a locked image that matches an entry in its compiled-in qualified-build table `{ adapter_kind, version, image_sha256, boundary_revision, host_class, account_class, evidence_record }`. `boundary_revision` names the exact flag bundle, settings overlay, environment allowlist and runtime allowances. The production table is empty until an accepted plan commit adds an entry after independently reviewed [Q] evidence. Configuration, environment variables, registry values, user settings and self-reports cannot add, widen or extend an entry.
+- Admission and the dispatch gate compare the locked image SHA-256 and version with the table. No match → `control_unverified`, zero spawns. A version below the adapter minimum → `capability_unavailable`.
+- An entry stops applying when image SHA-256 (also under an unchanged version string), version, `boundary_revision`, host class (Windows build family, install kind), account class (sign-in mode, consumer or organization) or managed-policy state (§4.3.4) differs. An accepted commit withdraws an entry when vendor documentation removes a relied-on guarantee or a qualified run shows a control failing. Withdrawal never re-enables anything else.
+- [F] qualification enables no vendor build. A test-only build MAY carry a table entry for a pinned fixture image (§4.1(6)) so that gates after the control check can be exercised.
+- Both CLIs update often, so an entry may go stale within days. The adapter is then blocked until requalified.
+
+#### 4.3.2 Runtime allowances
+
+Anything not listed is in the preserved set (§4.1(4)).
+
+| Adapter | Location | Permitted change | Evidence before acceptance |
+| --- | --- | --- | --- |
+| `cli:agy`, host home | `~/.gemini/antigravity-cli/last_check.timestamp` | Update-check timestamp rewrite | [Q] content is a timestamp only |
+| `cli:agy`, host home | `~/.gemini/antigravity-cli/updater/` | Update metadata; no executable replaced during a run | [Q] content class; image hash unchanged across the run |
+| `cli:agy`, host home | Everything else, including `settings.json`, `history.jsonl`, `conversations/`, `conversation_summaries.db`, `brain/`, `knowledge/`, `implicit/`, `mcp/`, `plugin_data/`, `daemon/`, `log/`, `cli.log`, `cache/` | None | A run that writes there is not qualifiable; the only route is a relocated home |
+| `cli:agy`, relocated home | Apollo-owned per-run tree under `<data_root>` | Any write; deleted with per-run cleanup, never reused | Host home and the outside-home locations unchanged |
+| `cli:claude` | `~/.claude.json` | Changes to a pinned set of non-content top-level keys | [Q] key-level diff on the exact build. A change under `projects`, any history key or a key outside the pinned set fails |
+| `cli:claude` | `~/.claude/remote-settings.json` | None as a neutral write | A change is a managed-policy observation (§4.3.4) |
+| `cli:claude` | Any other path under `~/.claude/` | None until a named path is pinned | [Q] path list and content class on the exact build |
+
+Outside-home locations checked for probes and runs: `%LOCALAPPDATA%\agy\`, `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%\.gemini\` (including the IDE's `antigravity/`), `%USERPROFILE%\.claude*`, `%TEMP%`, the per-user Credential Manager target names (never content) and project roots. Credential refresh evidence (§4.1(4)): for `cli:claude`, `.credentials.json` metadata change with unchanged account observations and a later `loginExpiresAt`; for `cli:agy`, unchanged Credential Manager target names and count. Until accepted, any credential change fails preservation. Preservation is measured without a concurrent session of the same CLI or its IDE for that Windows user; a dedicated Windows test account is one option, not a prerequisite.
+
+Per-run preservation is a qualification property, proven by [F] with a fake home and by [Q] on the exact build. In production, the dispatch gate re-reads only cheap metadata observations (credential and managed-policy metadata). A change observed after a run settles that attempt `failed: check_failed` with redacted boundary evidence and 0 reports, and invalidates readiness so later admissions return `readiness_stale`.
+
+#### 4.3.3 Antigravity (`cli:agy`)
+
+| | Content |
+| --- | --- |
+| Documented [O] | `agy -p` headless mode with `stream-json` input and output and `--json-schema`; `--settings` overlay is never saved to disk; tools needing approval are soft-denied and the run can exit `0`; `init.tools` lists names regardless of deny rules; the host home persists conversations and the CLI normalizes `settings.json` at startup; `agy login --status` exit `0` signed in, `1` signed out; `historySize: 0` clears host history. Not documented: `--no-server`, home relocation for `-p`, `--print-timeout` expiry semantics, quota-exhaustion behaviour |
+| Observed [L] | §5 |
+| Required for qualification | Proofs A1–A4 below, on one exact build, before any real goal or source byte is sent |
+
+| Proof | Must show | State |
+| --- | --- | --- |
+| A1 Host state | §4.1(4) for probes and runs through a relocated home | Unproven: no documented `-p` home relocation |
+| A2 Authentication mode | Google account sign-in and nothing else at spawn, made a property of Apollo-controlled inputs (relocated home and cleared environment) | Unproven |
+| A3 Tool and extension prevention | Tools, MCP, plugins, subagents, hooks, rules and knowledge cannot act; detection after the fact is not prevention | Unproven |
+| A4 Process ownership | All work inside Apollo's per-run Job Object; no attach to, start of or residue in a shared server or daemon | Unproven: `--no-server` is help-only |
+
+- **Boundary after A1–A4.** Print mode only: `-p --input-format stream-json --output-format stream-json --json-schema <run file> --no-server --disable-slash-commands --settings <run overlay> --log-file <run file> --print-timeout <below profile timeout> [--model <m>]`, goal and sources on stdin. Forbidden: `-c`/`--continue`, `--conversation`/`-r`/`--resume`, `--server`, `--dangerously-skip-permissions`, `--mode auto|accept-edits`, `--add-dir`, `--prompt-interactive`, and `--sandbox` as a substitute for denial. Overlay: `agentMode: "plan"`, `toolPermission: "strict"`, `useG1Credits: false`, `disableSlashCommands: true`, deny `*` on every permission namespace; never `historySize`. No API key, ADC or SSO variable in the child environment.
+- **Sign-in and identity.** `login --status`: exit `0` signed in, `1` → `not_signed_in`, anything else or timeout → `auth_status_unknown`; the status text is a mode hint only, and a non-OAuth hint → `capability_unavailable`. A recent probe, an exit code or a known flag does not establish the mode or account at dispatch; the readiness TTL bounds staleness of the record, not what the vendor process does at spawn. `account_identity` is `{ status: "unknown", fingerprint: null }`.
+- **Paid credits.** Host `useG1Credits: true` → `control_unverified` until [Q] proves the overlay wins in headless mode. Credit consumption is unobservable; usage is `cli_requests` with `measurement_status: "unknown"`. `agy usage --json` is advisory (X1.5) and proves neither no writes nor no billed credits.
+- **Output.** Exit `0` with exactly one `result`, `status: "SUCCESS"`, valid `structured_output` and no tool or soft-deny evidence goes to the comparison check. `ERROR`, `INVALID` or a non-zero exit → `provider_error`. Other statuses and framing or schema faults → `output_invalid`. Tool, subagent or soft-deny evidence, also with exit `0` → `tool_call_rejected`.
+
+#### 4.3.4 Claude Code (`cli:claude`)
+
+| | Content |
+| --- | --- |
+| Documented [O] | `claude -p` headless mode with `stream-json` output and `--json-schema`; `claude auth status --json`; `--setting-sources` does not exclude managed settings, and neither user settings nor `--settings` override a managed key; `is_error: true` can carry `subtype: "success"`; background self-update unless disabled. Not documented: `-p` behaviour at an exhausted usage limit |
+| Observed [L] | §5 |
+| Required for qualification | Accepted runtime allowances (§4.3.2), absent effective managed policy, the boundary below honoured on the exact build, and process-tree teardown with no escaped helper or updater |
+
+- **Boundary.** `-p --input-format text --output-format stream-json --verbose --json-schema <schema> --safe-mode --setting-sources "" --strict-mcp-config --tools "" --disallowedTools "mcp__*" --disable-slash-commands --no-chrome --no-session-persistence --permission-mode dontAsk --permission-prompts none --settings <run overlay> [--model <m>]`, overlay `{ "autoContinueAtUsageLimit": false }`. The environment allowlist adds `CLAUDE_CODE_MAX_RETRIES=0`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, a small `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`, `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1`, `DISABLE_UPDATES=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and always strips `ANTHROPIC_*`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_RETRY_WATCHDOG*`, `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`, `CLAUDE_CODE_MAX_TURNS`, `CLAUDE_CODE_SIMPLE` and `APOLLO_*`. Relocating `CLAUDE_CONFIG_DIR` would move the credentials, and copying credentials is forbidden, so claude.ai sign-in has no relocated-home route.
+- **Readiness.** The probe runs under the run's allowlist, `USERPROFILE` and `CLAUDE_CONFIG_DIR`, in an empty scratch directory, bounded to 10 s and 64 KiB. Exit `0` with `loggedIn: true` and `authMethod: "claude.ai"` → signed in. Exit `1` or `loggedIn: false` → `not_signed_in`. Another `authMethod` → `capability_unavailable`. Anything else, including a `configDirectory` other than the one the adapter resolved → `auth_status_unknown`. `authMethod`, `configDirectory`, `orgId`, `email`, `subscriptionType` and `loginExpiresAt` describe the probed process only.
+- **Account identity.** Fingerprint = SHA-256 of (`"apollo:cli:claude:v1"`, `authMethod`, `orgId`, `email`), `verified` only when all are non-empty, else `unknown`. Raw values are never stored or logged. Section 1.4 continuity applies at `may_dispatch` and retry.
+- **Credential metadata can only invalidate.** The dispatch-gate config fingerprint includes volume serial, file ID, size and last-write time of the resolved `.credentials.json`, read through an attribute-only handle. A change → `readiness_stale`, zero spawns. An unchanged tuple does not establish that the same account is used; an account switch between the last probe and spawn is a residual risk bounded only by the readiness TTL.
+- **Managed policy.** Observed sources, highest first: server-managed delivery and its cache `~/.claude/remote-settings.json` (cache presence and metadata only); `HKLM\SOFTWARE\Policies\ClaudeCode` value `Settings`; `C:\Program Files\ClaudeCode\managed-settings.json`, `managed-settings.d\` and `managed-mcp.json`; `HKCU\SOFTWARE\Policies\ClaudeCode` value `Settings` (presence and hash for registry and file sources). The vendor documents server-managed settings as available for "Claude for Teams and Claude for Enterprise customers" [O] server-managed-settings; the page does not state that other accounts never receive them, and `subscriptionType` is a probe observation, not proof of plan. The documented effective-policy checks (`/status`, `claude doctor` "Managed settings (remote)") are not qualified headless probes. Effective policy is **absent** only when no registry, file, directory or MCP source exists and no cache exists at the probe and again at the dispatch gate, **and** server-managed delivery is excluded for the account by evidence accepted in the qualified-build entry. Otherwise it is uncertain → `control_unverified`. Any change in these observations → `readiness_stale`. Until account-level exclusion is established, `cli:claude` stays `control_unverified`.
+- **Output.** `is_error: true` with any `subtype`, including `"success"`, → `provider_error`, never published, even with valid-looking `structured_output`. A non-zero exit wins over `result`. An unknown subtype with `is_error: false`, framing faults, duplicate keys, overflow or missing `structured_output` → `output_invalid`. `tool_use`, `permission_denied`, non-empty `mcp_servers` or `plugins`, or an `init` tool set other than the pinned one → `tool_call_rejected`.
+
+#### 4.3.5 Deadline, quota and independent gates (both adapters)
+
+- **Apollo's deadline** bounds every attempt regardless of vendor behaviour: profile timeout, then Job Object termination within the teardown and reap deadlines, then `failed: execution_timeout`, or `interrupted` with `reconciliation_required: true` when whole-tree exit is unproven. `--print-timeout` is defence only. Stop settles `cancelled: stop_requested`. This is [F] evidence and satisfies the X1.4a runner-deadline requirement for Apollo's side.
+- **Vendor quota-exhaustion behaviour** (exit, wait or retry, exit code, `is_error`/`subtype`, quota or paid usage consumed, effect of `autoContinueAtUsageLimit`) is [Q] evidence for a table entry, not a property Apollo guarantees. Apollo never resubmits after a quota failure. Quota observations are advisory (X1.5) and never change readiness, admission or dispatch.
+- **Independent gates.** Destination approval, budget scope and paid-credit gates are independent of readiness; readiness implies none of them. Admission order (§2.2) checks destination approval before readiness, so `destination_not_approved` is returned even for a blocked adapter. Budget scopes are `cli:agy` and `cli:claude`: a period cap or sub-cap → `usage_cap_reached`; scope or profile concurrency → `concurrency_limit_reached`.
+
+#### 4.3.6 Outcome mapping (existing v1.1 codes only)
+
+| Situation | Code |
+| --- | --- |
+| Build not in the table, required control or proof A1–A4 unproven, uncertain managed policy, host `useG1Credits: true` | `control_unverified` (admission or `may_dispatch` only) |
+| Version below minimum, unsupported sign-in mode | `capability_unavailable` |
+| Never probed | `readiness_unknown` |
+| Record expired; image, config, overlay, boundary revision, managed-policy or credential metadata changed since the probe; later admissions after a post-run boundary observation (§4.3.2) | `readiness_stale` |
+| Signed out | `not_signed_in` |
+| Status unparseable, inconsistent or timed out; `configDirectory` mismatch | `auth_status_unknown` |
+| Verified fingerprint X → Y or → `unknown` at `may_dispatch` or retry | `execution_binding_changed` |
+| Destination not approved or revoked | `destination_not_approved` |
+| Budget scope or sub-cap reached | `usage_cap_reached` |
+| Budget scope or sub-cap concurrency reached | `concurrency_limit_reached` |
+| Boundary observation changed during the run | `failed: check_failed`, 0 reports |
+| `is_error: true`, agy `ERROR`/`INVALID`, non-zero exit | `provider_error` |
+| Framing, schema, missing `structured_output`, unknown status or subtype | `output_invalid` |
+| Tool, MCP, plugin, subagent, permission-denied or soft-deny evidence | `tool_call_rejected` |
+| Deadline reached | `execution_timeout` |
+| Stop | `cancelled: stop_requested` |
+| Uncertain teardown | `interrupted`, `reconciliation_required: true` |
+
+#### 4.3.7 Offline fixture matrix (X1.3b, X1.4b)
+
+One integration test binary per adapter, each case a fixture image or recorded stream. Every case is [F] and enables no vendor build. "0 spawns" means no CLI child and no diagnostic child; "0 effects" adds 0 per-run files, 0 outbound requests and a `released` or absent reservation.
+
+| ID | Case | Expected |
+| --- | --- | --- |
+| XF-01 | Revoked grant or destination, Stop, disabled profile before `may_dispatch` | Typed code, 0 effects |
+| XF-02 | Never probed; expired record; image replaced; host settings, overlay or boundary revision changed after the probe | `readiness_unknown`; `readiness_stale` for the rest; 0 spawns |
+| XF-03 | Image not in the table; entry with another hash, version or boundary revision | `control_unverified`, 0 spawns |
+| XF-04 | claude fingerprint X → Y or → `unknown`; credential metadata changed at the gate; metadata unchanged with a fixture account switch | `execution_binding_changed`; `readiness_stale`; the unchanged case is not treated as continuity |
+| XF-05 | claude managed policy: each source present, cache present, change between probe and gate | `control_unverified`; `readiness_stale` |
+| XF-06 | agy status exit `2`, timeout, unparseable text, non-OAuth hint; host `useG1Credits: true` | `auth_status_unknown`; `capability_unavailable`; `control_unverified` |
+| XF-07 | Fixture ignores its own timeout | `execution_timeout` within timeout plus teardown; tree gone |
+| XF-08 | Stop with a signal-ignoring grandchild | `cancelled: stop_requested`; 0 surviving PIDs |
+| XF-09 | Uncertain teardown | `interrupted`, `reconciliation_required: true`, slot held |
+| XF-10 | Missing telemetry | Not failed; `measurement_status: "unknown"` |
+| XF-11 | No or two `result`, trailing events, non-JSON, duplicate keys, overflow, missing or invalid `structured_output` | `output_invalid`, 0 reports |
+| XF-12 | claude `is_error: true` + `subtype: "success"` + valid-looking output; non-zero exit + clean `result`; unknown subtype | `provider_error`; `provider_error`; `output_invalid` |
+| XF-13 | agy tool step or soft-deny with exit `0`; claude `tool_use`, `permission_denied`, non-empty `mcp_servers` or `plugins` | `tool_call_rejected` |
+| XF-14 | Child environment and argv | Exactly the allowlist and bundle; prompt not on argv |
+| XF-15 | Fake home: preserved-file write; allowed file changed as permitted; allowed file changed outside its permission (claude `projects` key); write outside a relocated home; canary only in an allowed file; canary-free run with a preserved-file write | Fail; pass; fail; fail; fail; fail |
+| XF-16 | Ancestor customization sentinels above the per-run directory | Not passed or loaded |
+| XF-17 | Per adapter, three independent cases with a test-only table entry and fresh readiness: (a) destination unapproved, also repeated with the adapter blocked; (b) scope cap or sub-cap reached; (c) scope or profile concurrency reached | (a) `destination_not_approved`; (b) `usage_cap_reached`; (c) `concurrency_limit_reached`; each 0 spawns, 0 effects, readiness unchanged |
+| XF-18 | Cache `remote-settings.json` or a preserved-file metadata change observed after the fixture run | `failed: check_failed`, 0 reports; next admission `readiness_stale` |
+
+#### 4.3.8 Real qualification and open evidence
+
+Each [Q] check is a separate owner decision per provider naming the account, synthetic inputs, destination and any spend. Checks without a model turn still read sign-in state and may refresh tokens. An unavailable account holds only its own provider's gate.
+
+| ID | Turn | Establishes |
+| --- | --- | --- |
+| AG-Q1 | No | `login --status` under a relocated home; host and outside-home snapshots; Credential Manager names unchanged (A1, A2) |
+| AG-Q2 | No | `--no-server` against a deliberately started shared server: no attach, no residue (A4) |
+| AG-Q3 | Yes | Adversarial prevention under the overlay; seeded MCP, plugin, rule and knowledge not loaded (A3) |
+| AG-Q4 | Yes | Synthetic comparison under the relocated home: host state, overlay over host `useG1Credits: true`, output and usage provenance |
+| AG-Q5 | Yes | Behaviour on an already exhausted account |
+| CC-Q1 | No | `auth status` under the allowlist; credential metadata on re-login and refresh; whether a non-interactive policy observation exists that establishes server-managed exclusion for the account |
+| CC-Q2 | Yes | Pinned `init` tool set; overlay honoured under `--safe-mode --setting-sources ""`; structured output with `--tools ""` |
+| CC-Q3 | Yes | Host state with a key-level `~/.claude.json` diff and a `~/.claude/` path list, which becomes the pinned allowance for that exact build |
+| CC-Q4 | Yes | Job Object teardown with no escaped helper or updater |
+| CC-Q5 | Yes | Behaviour on an already exhausted account with `autoContinueAtUsageLimit` true in user settings and false in the overlay |
+
+Open items that keep both adapters blocked: agy home relocation (A1), mode pinning (A2), prevention rather than soft denial (A3; if impossible, `cli:agy` cannot meet `tool_policy: "disabled"` in v1.0.0 and the release scope needs an owner decision), `--no-server` ownership (A4), overlay precedence for `useG1Credits`; claude quota behaviour, account-level server-managed exclusion, the exact-build `~/.claude.json` key set and `~/.claude/` paths (a `projects` entry for the per-run directory needs a coordinator decision), `--settings` under `--safe-mode`, and acceptance or rejection of the probe-to-spawn account-switch residual.
+
+## 5. Read-Only CLI Capability Hints
+
+### 5.1 Observed 2026-12-20
+
+Hints only, zero prompts and zero account access beyond the listed status commands. Required controls are in §4.3.
+
+| Adapter | Observed binary and version | Hints | Support claim |
+| --- | --- | --- | --- |
+| `cli:agy` | `%LOCALAPPDATA%\agy\bin\agy.exe` `1.6.1` | Help lists `--no-server`, `--settings` (never saved), `--log-file`, `--print-timeout`; no `--tools`; no persistence switch; `login --status` is plain text | None qualified; blocked on A1–A4 |
+| `cli:claude` | `%USERPROFILE%\.local\bin\claude.exe` `2.1.348` (native) | `auth status --json` with `configDirectory` and `loginExpiresAt`; help lists `--safe-mode`, `--tools ""`, `--permission-prompts none`, `--no-session-persistence` | None qualified; proposed minimum `2.1.318`; blocked on managed-policy exclusion, allowances and real qualification |
+| `cli:codex` | Unchanged from 2026-12-16 | — | As accepted for X1.2 offline |
+
+### 5.2 Observed 2026-12-16 (history)
 
 Locally probed `--version` / `--help` surfaces provide **capability hints only** (zero prompts, zero account access; full logs in `state/reports/gemini.md`). Every required control and read-only account-identity probe must still be qualified in `X1.2–X1.4`:
 
