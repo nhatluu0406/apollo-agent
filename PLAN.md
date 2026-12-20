@@ -120,7 +120,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **O1.6 → D1.3a.2 → D1.3b → D1.3c** restore hosted Windows verification, then qualify release IPC, accessibility and the native icon.
+1. **O1.6 → O1.7 → D1.3a.2 → D1.3b → D1.3c** restore hosted Windows verification, shorten routine verification, then qualify release IPC, accessibility and the native icon.
 2. **X1.3a–X1.3b → X1.4a–X1.4b** qualify Antigravity and Claude Code offline. Run **X1.2 Live, X1.3c and X1.4c** as each becomes eligible. All three feed **X1.5a → X1.5b** for readiness, usage and native direct selection.
 3. **C5.3 → C5.6a → C5.6b** qualify live OpenAI, then service and CLI setup, then native setup and selection after D1. C5.3 can run when its live prerequisites are met. Sequence C5.6 contract or migration work through the shared slots below.
 4. **FD1.1 → FD1.2 → W1.1–W1.2 → S1.1–S1.3** accept the shared document contract, qualify its headless store, then qualify headless Wiki and schedules with deterministic fixtures after the offline CLI store slots. FD1.1 must be accepted before W1.2, F1.2 or K1.1 commits a storage assumption. This chain can proceed while live provider checks are blocked.
@@ -157,7 +157,7 @@ Use Cursor Composer with Cursor Grok 4.7 for bounded implementation against an a
 | FD1.2, FD1.4, CV1.1–CV1.2, K1.3, M1.3, AM1.2, TC1.1–TC1.2, SK1.1–SK1.2, MCP1.1, L1.1–L1.2, L1.4, N1.0–N1.1, S1.5, ST1.1–ST1.2 | Medium to high. Service and CLI behavior against accepted contracts | Cursor Composer with Grok 4.7. Opus reviews migrations and any new authority |
 | CV1.3, K1.2, K1.4, W1.4, AM1.3, TC1.3, SK1.3, MCP1.3, L1.5, N1.2, ST1.3 | Medium to high. Native UX over qualified contracts | Claude Code Sonnet leads with WebView2 evidence. Opus reviews new authority and the shared graph component |
 | O1.4, F1.1 | Bounded quota tooling and scoped read qualification | Cursor Composer with Grok 4.7 works against the accepted research and contracts |
-| O1.6 | Bounded Windows test harness compatibility | Cursor Composer invokes Grok 4.7 and verifies local and hosted behavior |
+| O1.6, O1.7 | Windows fixture determinism and CI coverage | Cursor Composer invokes Grok 4.7 and verifies focused and full hosted paths |
 | D1.3b–c | Accessibility and native visual verification | Claude Code Sonnet leads, with focused exact-SHA review. Opus reviews cross-journey visual consistency at D1.3b |
 | S1.3, R1.1a–R1.1b | Medium execution, high release impact. Reproducible native and portable verification | Cursor Composer with Grok 4.7 runs the Windows matrix |
 | D1.3a.2 | High. Release-binary IPC and WebView2 network isolation | Claude Code Opus leads bounded V11 verification and any required containment remediation |
@@ -227,7 +227,8 @@ Sequence with D1 as listed above. The [development and diagnostics proposal](doc
 - [x] **O1.3** Qualified Settings logging control and redacted support summaries at `69424cc`. Verified preference read-back, stale-read ordering, canaries and CLI output. Foreground clipboard was checked manually on `f020550`. R1.1a repeats portable release triage.
 - [ ] **O1.4** Optional, outside the release gate. Qualify a one-shot, read-only dev quota helper for Antigravity, then add Codex after its local integration is qualified. Use fixtures for unsupported versions, sign-in, missing data, quota windows and timeouts. Verify zero model calls and redacted output.
 - [x] **O1.5** Qualified [Windows test tooling](docs/windows-verification-latency.md) at `96768af`: about one second for the warm offline OpenAI harness, bounded x12 waits, owned process cleanup and fresh-profile recovery. Final serial workspace 376/376. D1.3a.1 tracks the intermittent History EOF. Whole-workspace speedup and the original x12 stall cause remain unestablished.
-- [ ] **O1.6** Restore hosted Windows smoke compatibility. The OpenAI harness failed on the pre-O1.5 baseline because Windows PowerShell could not resolve `Get-FileHash`. Verify the current offline harness under the hosted test shell, preserve digest and provenance checks, and obtain a green Windows gate on the candidate.
+- [ ] **O1.6** Restore hosted Windows verification. At `457c2c4`, the OpenAI harness passed under hosted Windows PowerShell, including restricted module lookup. The workspace gate stopped at `startup_deadline_when_runner_never_becomes_ready`. Verify the launcher deadline and fast-exit paths with deterministic fixtures, then obtain a green Windows workspace gate on the candidate.
+- [ ] **O1.7** Qualify focused Windows verification for routine changes and retain full coverage at integration and release. Measure both paths, move release-only assertions to a named gate with verified binary provenance, and demonstrate that focused failure and full-gate failure each report the responsible check. Keep native suites serial on each desktop and preserve the interactive keyboard gate.
 
 ### M1. Manager and delegation
 
