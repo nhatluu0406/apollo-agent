@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, D1.3a, O1.0–O1.2a, O1.3 and O1.5 are accepted. **Next: O1.6 hosted WebView2 test remediation, then D1.3b + D1.3c while the hosted gate reruns.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, D1.3a, O1.0–O1.2a, O1.3 and O1.5 are accepted. **Next: Sonnet D1.3b + D1.3c, then Composer O1.6 + O1.7.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -120,7 +120,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **O1.6 remediation → D1.3b + D1.3c** repair the hosted WebView2 test, then close accessibility and the remaining icon checks in one native session. Review and close **O1.6 + O1.7** on a green full hosted gate. Local qualification can proceed while CI runs.
+1. **D1.3b + D1.3c → O1.6 + O1.7** finish accessibility, the refusal dialog and the remaining icon checks in one native session. Then batch the hosted WebView2 test remediation, verification closeout and Cargo manifest audit. Review and close O1.6–O1.7 on a green full hosted gate. Eligible local work can proceed while CI runs.
 2. **X1.3a → X1.4a** establish both adapter boundaries in one contract batch. After acceptance, **X1.3b → X1.4b** qualify both offline implementations in order. Use one controlled live verification batch for eligible **X1.2 Live, X1.3c and X1.4c** after approval for each provider. An unavailable account holds its own gate. **X1.5a → X1.5b** follow the three CLI qualifications for readiness, usage and native direct selection.
 3. **C5.3 → C5.6a → C5.6b** qualify live OpenAI, then service and CLI setup, then native setup and selection after D1. Slot C5.6a through the shared write order below. When both native provider prerequisites pass, give Sonnet **X1.5b + C5.6b** together. A blocked provider holds only its own surface.
 4. **FD1.1 → W1.1 → S1.1** define the shared revision, Knowledge scope and schedule contracts in sequence. After contract acceptance and the offline CLI store slots, **FD1.2 → W1.2a–b → S1.2a–b → S1.3** qualify the deterministic stores and headless journeys. Split the Composer implementation at FD1.2 acceptance. FD1.1 must be accepted before W1.2, F1.2 or K1.1 commits a storage assumption. This chain can proceed while live provider checks are blocked.
@@ -147,8 +147,8 @@ Use Cursor Composer for implementation against accepted contracts and reproducib
 
 | R1 batch | Lead | Handoff boundary |
 | --- | --- | --- |
-| O1.6 + O1.7 | Codex checks hosted evidence. Composer handles any remediation | One hosted full gate for both items. Grok reviews any remediation diff |
 | D1.3b + D1.3c | Claude Code Sonnet | One native accessibility and visual matrix. Include the icon at 100% scale and arrange the owner copy review |
+| O1.6 + O1.7 and Cargo manifest audit | Cursor Composer | Fix the hosted test, audit warnings in a separate commit if changes are needed, and obtain one Grok review for the batch. Codex checks one full hosted gate for both items |
 | X1.3a + X1.4a | Claude Code Opus | One accepted controls packet for both adapters, with fail-closed cases and provider-specific evidence |
 | X1.3b + X1.4b | Cursor Composer | One offline batch after the controls packet is accepted. Preserve store order and test Stop and recovery on each adapter |
 | X1.2 Live + X1.3c + X1.4c + C5.3 | Cursor Composer | Collect evidence for eligible providers in one Windows session where possible. Keep approvals and verdicts per provider. Escalate an unresolved control or teardown issue to Opus |
@@ -239,7 +239,7 @@ Sequence with D1 as listed above. The [development and diagnostics proposal](doc
 - [ ] **O1.6** Restore hosted Windows verification. OpenAI and startup deadline fixes cleared their hosted failures. On `423b55e`, the WebView2 Runtime `158.0.4370.61` positive control in `the_policy_agrees_with_webview2` reported the debug-port argument absent and stopped before the corresponding Apollo refusal assertion. Separate product refusal from the upstream behavior observation, retain a checked fixture for both, and qualify the integrated candidate on hosted Windows.
 - [ ] **O1.7** Qualify focused local Windows verification and full hosted verification on pushes and PRs. The reviewed `bf3b057` stack provides the named release probe with binary provenance and the focused local slices. Record both timings and verify that failures identify the responsible check. Keep native suites serial and preserve the interactive keyboard gate.
 
-Follow-up maintenance: audit unused Cargo manifest declarations and agree the actual Rust minimum before inheriting a workspace `rust-version`. Track the V11 marker match and settle-window limits if Runtime requalification exposes ambiguity.
+In the O1.6–O1.7 batch, audit unused Cargo manifest declarations against actual consumers. Keep any substantiated cleanup separate from the test fix. Agree the actual Rust minimum before inheriting a workspace `rust-version`. Track the V11 marker match and settle-window limits if Runtime requalification exposes ambiguity.
 
 ### M1. Manager and delegation
 
