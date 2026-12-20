@@ -522,7 +522,7 @@ fn settings_welcome_start(dir: &Path) {
     });
 }
 
-fn status(fixture: &ApiFixture, major: u32) -> Reply {
+pub(crate) fn status(fixture: &ApiFixture, major: u32) -> Reply {
     let discovery = &fixture.discovery;
     let range = if major == 1 {
         serde_json::to_value(PROTOCOL_RANGE).unwrap()

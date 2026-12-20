@@ -14,12 +14,16 @@ use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics};
 use serde_json::{json, Value};
 use tauri::LogicalSize;
 use tokio::runtime::Runtime;
+use uuid::Uuid;
 
 use crate::cdp::{call, screenshot};
+use crate::common::api_fixture::ApiFixture;
+use crate::common::write_protected_discovery;
 use crate::decisions::{go, submit_one, wait_state};
-use crate::page::{attach, with_bridge, Page};
+use crate::page::{attach, attached_to_fixture, with_bridge, Page};
 use crate::scenarios::{attempt_shown, on_home, ready, stage, type_goal};
-use crate::ui::Ui;
+use crate::settings::status;
+use crate::ui::{english as to_english, Ui};
 
 const WIDTHS: [f64; 4] = [720.0, 1024.0, 1180.0, 1280.0];
 const HEIGHT: f64 = 800.0;
@@ -59,8 +63,27 @@ const AUDIT: &str = r#"(() => {
   }
   const overflow = [document.documentElement, ...document.querySelectorAll('.view, .topbar, .bare-head, .listpane, .detail')]
     .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName);
+  // The cues that identify a field and show the focus need 3:1 against what is around them
+  // (WCAG 1.4.11). Native check boxes and radios keep the engine's own colours.
+  const cues = [];
+  for (const e of document.querySelectorAll('textarea, select, input:not([type=checkbox]):not([type=radio])')) {
+    if (!shown(e) || e.disabled) continue;
+    const s = getComputedStyle(e);
+    const got = parseFloat(s.borderTopWidth) > 0 ? ratio(over(rgb(s.borderTopColor), backdrop(e.parentElement)), backdrop(e.parentElement)) : 0;
+    if (got < 3) cues.push(`border ${got.toFixed(2)} ${e.tagName.toLowerCase()}.${e.className}`);
+  }
+  const root = getComputedStyle(document.documentElement);
+  const probe = document.body.appendChild(document.createElement('span'));
+  for (const surface of ['--bg', '--panel', '--panel-2', '--panel-3']) {
+    probe.style.color = root.getPropertyValue('--focus');
+    probe.style.backgroundColor = root.getPropertyValue(surface);
+    const s = getComputedStyle(probe);
+    const got = ratio(rgb(s.color), rgb(s.backgroundColor));
+    if (got < 3) cues.push(`focus ${got.toFixed(2)} on ${surface}`);
+  }
+  probe.remove();
   const pill = document.querySelector('[data-runner] .pill-text');
-  return { low, overflow, pill: pill ? shown(pill) : null };
+  return { low, overflow, cues, pill: pill ? shown(pill) : null };
 })()"#;
 
 const CONTROLS: [&str; 10] = [
@@ -149,6 +172,9 @@ fn contrast(ui: &Ui, theme: &str, findings: &mut BTreeSet<String>) -> Value {
     for low in audit["low"].as_array().unwrap() {
         findings.insert(format!("contrast {theme}: {}", low.as_str().unwrap()));
     }
+    for cue in audit["cues"].as_array().unwrap() {
+        findings.insert(format!("cue {theme}: {}", cue.as_str().unwrap()));
+    }
     audit
 }
 
@@ -200,6 +226,77 @@ pub fn welcome(dir: &Path) {
         },
     );
     runtime.block_on(service.shutdown()).unwrap();
+}
+
+/// The panels that block the app, `incompatible` and `profile_error`, which no route reaches.
+pub fn blocking(dir: &Path) {
+    let (runtime, root, fixture, generation) = attached_to_fixture(dir);
+    let profile_id = fixture.discovery.profile_id;
+    let (newer, other) = runtime.block_on(async {
+        let newer = ApiFixture::start(profile_id).await;
+        (newer, ApiFixture::start(Uuid::new_v4()).await)
+    });
+    let out = std::env::var_os("APOLLO_A11Y_OUT").map(PathBuf::from);
+    if let Some(out) = &out {
+        std::fs::create_dir_all(out).unwrap();
+    }
+    let endpoint_root = root.clone();
+    with_bridge(
+        &root,
+        shell::context(),
+        Bridge::new(generation),
+        move |page| {
+            let ui = Ui(&page);
+            ui.wait("document.getElementById('app').dataset.state === 'empty'");
+            to_english(&ui);
+            let mut findings = BTreeSet::new();
+            let mut order = String::new();
+            for state in ["incompatible", "profile_error"] {
+                if state == "incompatible" {
+                    newer.reply("/v1/status", status(&newer, 2));
+                    write_protected_discovery(&endpoint_root, &newer.discovery);
+                } else {
+                    write_protected_discovery(&endpoint_root, &other.discovery);
+                }
+                page.ok("attach_retry", json!({}));
+                ui.wait(&format!(
+                    "document.getElementById('app').dataset.state === '{state}'"
+                ));
+                for lang in ["en", "vi"] {
+                    for theme in ["light", "dark"] {
+                        set_lang(&ui, lang);
+                        set_theme(&ui, theme);
+                        for width in WIDTHS {
+                            resize(&ui, width);
+                            let audit = contrast(&ui, theme, &mut findings);
+                            if audit["overflow"] != json!([]) {
+                                findings.insert(format!(
+                                    "overflow {state} {width} {lang}: {}",
+                                    audit["overflow"]
+                                ));
+                            }
+                            let (lines, unnamed) = reading_order(&page);
+                            for role in unnamed {
+                                findings.insert(format!("unnamed {role}: {state} {lang}"));
+                            }
+                            if width == 1280.0 && theme == "light" {
+                                writeln!(order, "== {state} {lang}\n{lines}").unwrap();
+                            }
+                            if let Some(out) = &out {
+                                let file = format!("{lang}-{theme}-{width}-{state}.png");
+                                std::fs::write(out.join(file), screenshot(&page.window)).unwrap();
+                            }
+                        }
+                    }
+                }
+                set_lang(&ui, "en");
+            }
+            if let Some(out) = &out {
+                std::fs::write(out.join("reading-order-blocking.txt"), order).unwrap();
+            }
+            assert!(findings.is_empty(), "{findings:#?}");
+        },
+    );
 }
 
 pub fn english(dir: &Path) {

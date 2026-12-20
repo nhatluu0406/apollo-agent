@@ -213,6 +213,17 @@ pub fn chord(expected: HWND, chord: &[VIRTUAL_KEY]) {
     send(expected, &inputs);
 }
 
+/// Bring `expected` back to the front and send `keys`, for cleanup that must not panic over a
+/// lost foreground. Returns whether the keys were sent.
+#[allow(dead_code)]
+pub fn chord_if_possible(expected: HWND, keys: &[VIRTUAL_KEY]) -> bool {
+    let front = bring_to_front(expected);
+    if front {
+        chord(expected, keys);
+    }
+    front
+}
+
 /// Type `text` as characters.
 pub fn type_text(expected: HWND, text: &str) {
     let inputs: Vec<INPUT> = text

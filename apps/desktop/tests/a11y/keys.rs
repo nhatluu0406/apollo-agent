@@ -205,6 +205,76 @@ pub fn journey(dir: &Path) {
     });
 }
 
+/// The input method's mode, switched with its Ctrl+Shift key and switched back when this drops,
+/// also while a failed assertion unwinds.
+struct ModeSwitch(isize);
+
+impl ModeSwitch {
+    fn of(k: &Keys<'_>) -> Self {
+        k.press(&[VK_CONTROL, VK_SHIFT]);
+        ModeSwitch(k.hwnd)
+    }
+}
+
+impl Drop for ModeSwitch {
+    fn drop(&mut self) {
+        if !input::chord_if_possible(self.0 as _, &[VK_CONTROL, VK_SHIFT]) {
+            eprintln!("INPUT MODE NOT RESTORED: press Ctrl+Shift once");
+        }
+    }
+}
+
+/// The Vietnamese method that answers real keys in the empty field `key`, or `None` while the
+/// input method types English. Leaves the field empty.
+fn input_method(k: &Keys<'_>, key: &str) -> Option<&'static str> {
+    let value = || {
+        k.ui.text(&format!(
+            "document.querySelector('[data-k=\"{key}\"]').value"
+        ))
+    };
+    let clear = || {
+        k.press(&[VK_CONTROL, 0x41]);
+        k.press(&[VK_DELETE]);
+        assert_eq!(value(), "");
+    };
+    k.strike("as");
+    let telex = value();
+    clear();
+    k.strike("a1");
+    let vni = value();
+    clear();
+    match (telex.as_str(), vni.as_str()) {
+        ("á", _) => Some("Telex"),
+        (_, "á") => Some("VNI"),
+        _ => None,
+    }
+}
+
+/// A failure after the mode was switched still leaves the mode as it was found.
+pub fn input_mode_restored(dir: &Path) {
+    on_home(stage(dir), |page, _client, _sent, _| {
+        let k = Keys::of(Ui(page));
+        k.tab_to("goal");
+        let found = input_method(&k, "goal");
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _switch = ModeSwitch::of(&k);
+            let switched = input_method(&k, "goal");
+            assert_ne!(
+                switched, found,
+                "INPUT METHOD UNAVAILABLE: Ctrl+Shift changes nothing"
+            );
+            panic!("injected failure with the mode switched");
+        }));
+        let message = failed.unwrap_err();
+        assert_eq!(
+            message.downcast_ref::<&str>(),
+            Some(&"injected failure with the mode switched")
+        );
+        assert_eq!(input_method(&k, "goal"), found);
+        println!("input mode found and restored: {found:?}");
+    });
+}
+
 /// Telex or VNI, whichever the running input method has on, in the goal, History search and the
 /// palette. An input method that inserts its own characters sends no composition events, so the
 /// keys themselves must not act early.
@@ -217,38 +287,14 @@ pub fn vietnamese(dir: &Path) {
             ))
         };
         k.tab_to("goal");
-        let clear = |key: &str| {
-            k.press(&[VK_CONTROL, 0x41]);
-            k.press(&[VK_DELETE]);
-            assert_eq!(value(key), "");
-        };
-        let probe = |key: &str| {
-            k.strike("as");
-            let telex = value(key);
-            clear(key);
-            k.strike("a1");
-            let vni = value(key);
-            clear(key);
-            match (telex.as_str(), vni.as_str()) {
-                ("á", _) => Some("Telex"),
-                (_, "á") => Some("VNI"),
-                _ => None,
-            }
-        };
-        let mut toggled = false;
-        let method = probe("goal").or_else(|| {
+        // Held to the end of the scenario, so the mode returns however it ends.
+        let mut switch = None;
+        let method = input_method(&k, "goal").or_else(|| {
             // The input method is in English mode. Ctrl+Shift is its switch key.
-            k.press(&[VK_CONTROL, VK_SHIFT]);
-            toggled = true;
-            probe("goal")
+            switch = Some(ModeSwitch::of(&k));
+            input_method(&k, "goal")
         });
-        let restore = |k: &Keys| {
-            if toggled {
-                k.press(&[VK_CONTROL, VK_SHIFT]);
-            }
-        };
         let Some(method) = method else {
-            restore(&k);
             panic!("INPUT METHOD UNAVAILABLE: no Vietnamese input method answers to real keys");
         };
         if let Some(out) = std::env::var_os("APOLLO_A11Y_OUT") {
@@ -295,6 +341,6 @@ pub fn vietnamese(dir: &Path) {
         k.press(&[VK_ESCAPE]);
         k.wait_focus("history-search");
         assert_eq!(sent.posts(), 1);
-        restore(&k);
+        drop(switch);
     });
 }

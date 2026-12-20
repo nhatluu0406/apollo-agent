@@ -31,6 +31,10 @@ mod page;
 #[path = "goal/scenarios.rs"]
 mod scenarios;
 #[cfg(windows)]
+#[allow(dead_code, unused_imports)]
+#[path = "settings/scenarios.rs"]
+mod settings;
+#[cfg(windows)]
 #[path = "production_ui/ui.rs"]
 mod ui;
 
@@ -42,6 +46,11 @@ fn main() -> std::process::ExitCode {
         ("a11y_matrix_vietnamese", matrix::vietnamese),
         ("a11y_keyboard_journey_and_focus_return", keys::journey),
         ("a11y_vietnamese_input", keys::vietnamese),
+        (
+            "a11y_input_mode_restored_on_failure",
+            keys::input_mode_restored,
+        ),
+        ("a11y_matrix_blocking_panels", matrix::blocking),
     ])
 }
 
