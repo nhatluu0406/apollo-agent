@@ -37,6 +37,7 @@ svg.i.s { width: 16px; height: 16px; } svg.i.xs { width: 14px; height: 14px; } s
 .mark rect { fill: var(--brand); }
 .mark .sun { fill: #fff; }
 .mark .horizon { fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; }
+.mark .ray { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; }
 
 /* ---------- Shell ---------- */
 .app { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); height: 100vh; }

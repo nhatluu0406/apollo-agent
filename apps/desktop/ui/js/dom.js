@@ -39,7 +39,7 @@ export function icon(name, size = "") {
   return svg;
 }
 
-/** The Apollo mark: the sun on the horizon. */
+/** The Apollo mark: the sun rising over the horizon. `icons/render_icon.py` draws the app icon from it. */
 export function mark(large = false) {
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("class", large ? "mark lg" : "mark");
@@ -47,8 +47,9 @@ export function mark(large = false) {
   svg.setAttribute("aria-hidden", "true");
   const parts = [
     ["rect", { width: "32", height: "32", rx: "9" }],
-    ["path", { class: "sun", d: "M10 21.5a6 6 0 0 1 12 0z" }],
     ["path", { class: "horizon", d: "M6.5 22h19" }],
+    ["path", { class: "sun", d: "M9.5 22a6.5 6.5 0 0 1 13 0z" }],
+    ["path", { class: "ray", d: "M16 10.2v2.3M9.6 13l1.5 1.5M22.4 13l-1.5 1.5" }],
   ];
   for (const [tag, attrs] of parts) {
     const part = document.createElementNS(SVG, tag);
