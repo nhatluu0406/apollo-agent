@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, D1.3a, D1.3d, O1.0–O1.2a, O1.3, O1.5 and the whole-product UX review are accepted. **Next: Composer O1.6 + O1.7.** D1.3b and D1.3c await an owner-assisted native session. The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, D1.3a, D1.3c–D1.3d, O1.0–O1.2a, O1.3, O1.5 and the whole-product UX review are accepted. **Next: finish D1.3b with Composer.** O1.6 and O1.7 await hosted evidence. The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -44,8 +44,8 @@ Baseline after candidate `dc81ef9`. Count accepted mandatory checkbox rows, excl
 
 | Scope | Accepted | State |
 | --- | --- | --- |
-| R1 checklist | 25 / 56 (45%) | Desktop Core runs. Native closeout, hosted Windows, live providers, headless documents and schedules, and packaging remain open |
-| v1.0.0 checklist | 25 / 111 (23%) | Includes the later R2–R11 capabilities and stable gates |
+| R1 checklist | 26 / 56 (46%) | Desktop Core runs. Native closeout, hosted Windows, live providers, headless documents and schedules, and packaging remain open |
+| v1.0.0 checklist | 26 / 111 (23%) | Includes the later R2–R11 capabilities and stable gates |
 | R1–R11 exit gates | 0 / 11 | R0.1 baseline accepted separately |
 | Local development preview | `dc81ef9` | Staged J0/J1 and CLI parity passed on WebView2 `159.0.4402.72`. Both published executable hashes match the preview README and the existing `data/` was preserved |
 
@@ -137,7 +137,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **O1.6 + O1.7** batch hosted WebView2 remediation with test-latency, staging and Cargo manifest work. Close on a green full hosted gate. Finish the remaining D1.3b and D1.3c owner-assisted checks in a reserved desktop session when no writer is active.
+1. **O1.6 + O1.7** batch hosted WebView2 remediation with test-latency, staging and Cargo manifest work. Close on a green full hosted gate. Finish the remaining D1.3b NVDA check in a reserved desktop session when no writer is active.
 2. **X1.3a → X1.4a** establish both adapter boundaries in one contract batch. After acceptance, **X1.3b → X1.4b** qualify both offline implementations in order. Use one controlled live verification batch for eligible **X1.2 Live, X1.3c and X1.4c** after approval for each provider. An unavailable account holds its own gate. **X1.5a → X1.5b** follow the three CLI qualifications for readiness, usage and native direct selection.
 3. **C5.3 → C5.6a → C5.6b** qualify live OpenAI, then service and CLI setup, then native setup and selection after D1. Slot C5.6a through the shared write order below. When both native provider prerequisites pass, give Agy Claude Sonnet **X1.5b + C5.6b** together. A blocked provider holds only its own surface.
 4. **FD1.1 → W1.1 → S1.1** define the shared revision, Knowledge scope and schedule contracts in sequence. After contract acceptance and the offline CLI store slots, **FD1.2 → W1.2a–b → S1.2a–b → S1.3** qualify the deterministic stores and headless journeys. Split the Composer implementation at FD1.2 acceptance. FD1.1 must be accepted before W1.2, F1.2 or K1.1 commits a storage assumption. This chain can proceed while live provider checks are blocked.
@@ -165,7 +165,7 @@ Use Cursor Composer for implementation against accepted contracts and reproducib
 | R1 batch | Lead | Handoff boundary |
 | --- | --- | --- |
 | O1.6 + O1.7 and Cargo manifest audit | Cursor Composer | Fix the hosted test, audit stale binaries, copied bundles, expected dialogs and repeated tests, and measure a focused run against a comparable baseline. Commit substantiated warning cleanup separately. Codex checks one full hosted gate |
-| D1.3b + D1.3c owner session | Claude Code Sonnet with owner | Record NVDA, native Telex, 100% display scale and Vietnamese permission-copy evidence using the published preview where applicable |
+| D1.3b owner session | Cursor Composer with owner | Record NVDA reading order and activation across an observed background refresh on the published preview |
 | X1.3a + X1.4a | Claude Code Opus | One accepted controls packet for both adapters, with fail-closed cases and provider-specific evidence |
 | X1.3b + X1.4b | Cursor Composer | One offline batch after the controls packet is accepted. Preserve store order and test Stop and recovery on each adapter |
 | X1.2 Live + X1.3c + X1.4c | Cursor Composer | Collect evidence for eligible CLI providers in one Windows session where possible. Keep approvals and verdicts per provider. Escalate an unresolved control or teardown issue to Opus |
@@ -239,8 +239,8 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
       - [Settings, Projects](docs/desktop-screen-contract.md#47-settings-settingssection) and CLI revocation cover stale-selection confirmation, cleared decision labels, metadata-only exact Stop, and retained History. The incompatible panel uses the existing redacted diagnostics command. Its checks and running J5 use native fixtures. Dark reference comparison completed; accessibility and theme coverage remain in D1.3b.
     - [x] **D1.3a.2** Qualified release IPC and V11 on WebView2 `159.0.4402.72` at `6381786`: staged release 14/14, native read 7/7 and mutation 9/9 across the qualification and focused recheck. The release exercised approved IPC and override refusal. Negative IPC, listener and resolver observations use the native harness with the production builder and capability. Release DNS evidence is indirect and endpoint sampling can miss short connections. The harness resolver control is local and its observations are bounded by the settle windows. Repeat both parts on Runtime changes per the [V11 contract](docs/desktop-bridge-contract.md#62-verifiers).
   - [ ] **D1.3b** Verify keyboard and focus return, including real Ctrl+K, NVDA reading order and decision activation during background refresh, reduced motion, contrast and Light/Dark at 720/1024/1180/1280 CSS px. Verify visible runner status text at 720 px, EN/VI copy, locale-aware dates and native Telex/VNI in goal entry, History search and the palette without premature actions. Make the WebView2 refusal dialog show the full refused setting name at 100% and 125% Windows scale while preserving the refusal and redacted diagnostics. Record owner review of the Vietnamese permission copy and rerun any impacted D1.3 checks after fixes.
-    - At `9468ec6`, matrix 4/4 covered required input cues and both blocking panels. At `dc81ef9`, keyboard 7/7, focus return, VNI and injected-failure input-mode restoration passed. Complete NVDA during refresh, native Telex, 100% display and owner review of Vietnamese permission copy. Track the intermittent Inbox expiry test with O1.7.
-  - [ ] **D1.3c** The Windows app icon and in-app mark match the [reference Apollo sunrise](artifacts/apollo-v0/design/apollo-v0/assets/ui.js) at `e8fa486`. The rebuilt Desktop contains all nine ICO frames. The native check covered Explorer and the taskbar at 125% display scale. Verify both at standard 100% display scale during D1.3b to close this item.
+    - At `9468ec6`, matrix 4/4 covered required input cues and both blocking panels. At `dc81ef9`, keyboard 7/7, focus return, VNI and injected-failure input-mode restoration passed. Owner attested native Telex and the full refusal diagnostic at 100%, and approved Vietnamese permission copy. The `m2` run passed UI Automation decision activation with NVDA running. Complete actual NVDA reading order and keyboard activation with an observed background refresh. Track the intermittent Inbox expiry test with O1.7.
+  - [x] **D1.3c** Accepted the [Apollo sunrise icon and in-app mark](artifacts/apollo-v0/design/apollo-v0/assets/ui.js) from `e8fa486`. The binary contains all nine ICO frames. Captured Explorer and taskbar at 125% and accepted the owner's 100% checks on preview `dc81ef9`.
   - [x] **D1.3d** Accepted the Core UX corrections at `dc81ef9`. Chat leads with the goal, verified outcome and bounded report preview. Details holds check codes and report identity. Native J1 and J6 cover exact links, late reads after loss of authority and old History remaining restricted after a new grant. Desktop suite 132/132. The staged preview matched CLI identifiers and digests and shut down cleanly.
 
 ### O1. Development workspace and local diagnostics
