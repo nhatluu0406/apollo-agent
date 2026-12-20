@@ -4,6 +4,8 @@
 
 Follow the imported repository instructions for the active subtask and architecture boundaries. Use the [Git workflow in AGENTS.md](AGENTS.md#git-workflow) for branch names, commit messages and release merges. Use project skills from `.claude/skills/`. Update the canonical definitions in `.agents/skills/`, then run `python scripts/sync_project_skills.py` to refresh the copies. The managed adapter below applies to LeanLoop.
 
+Work sequentially on the version branch, or use a detached worktree for isolation. Task branches require explicit owner approval. Follow the same approval rule before using the managed worktree commands below. The owner authorizes milestone tags after acceptance. Use commit SHAs for task handoffs.
+
 <!-- LEANLOOP:ADAPTER:START -->
 # LeanLoop — Claude Code adapter
 <!-- Keep this file tiny: it is loaded into every Claude Code session/subagent. -->

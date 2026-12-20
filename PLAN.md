@@ -213,7 +213,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
       - [Settings, Projects](docs/desktop-screen-contract.md#47-settings-settingssection) and CLI revocation cover stale-selection confirmation, cleared decision labels, metadata-only exact Stop, and retained History. The incompatible panel uses the existing redacted diagnostics command. Its checks and running J5 use native fixtures. Dark reference comparison completed; accessibility and theme coverage remain in D1.3b.
     - [ ] **D1.3a.2** Exercise IPC through the release Desktop executable and repeat V11 on its supported WebView2 Runtime, including observable TCP and DNS behavior with disposable fixtures. Record the Runtime version and repeat V11 when it changes. Qualify the network boundary before release because the Chromium flag has no supported compatibility guarantee.
   - [ ] **D1.3b** Verify keyboard and focus return, including real Ctrl+K, NVDA reading order and decision activation during background refresh, reduced motion, contrast and Light/Dark at 720/1024/1180/1280 CSS px. Verify visible runner status text at 720 px, EN/VI copy, locale-aware dates and native Telex/VNI in goal entry, History search and the palette without premature actions. Record owner review of the Vietnamese permission copy and rerun any impacted D1.3 checks after fixes.
-  - [ ] **D1.3c** Match the Windows app icon and in-app mark to the [reference Apollo sunrise](artifacts/apollo-v0/design/apollo-v0/assets/ui.js). Verify the rebuilt executable in Explorer and on the taskbar at standard and scaled sizes.
+  - [ ] **D1.3c** The Windows app icon and in-app mark match the [reference Apollo sunrise](artifacts/apollo-v0/design/apollo-v0/assets/ui.js) at `e8fa486`. The rebuilt Desktop contains all nine ICO frames. The native check covered Explorer and the taskbar at 125% display scale. Verify both at standard 100% display scale during D1.3b to close this item.
 
 ### O1. Development workspace and local diagnostics
 
@@ -369,7 +369,7 @@ R11 work. Extends R1.0a.
 
 ## Release milestones
 
-R1–R11 are delivery IDs for independently verifiable increments on `dev/v1.0.0`. Each has one user-facing exit gate. Refresh the single portable preview after the applicable gate passes. Keep one preview bundle and preserve its profile. Every native slice applies the [Desktop acceptance criteria](docs/v1-design-coverage.md#desktop-acceptance) to its routes, including EN/VI, keyboard, focus, contrast, reduced motion and Light/Dark at 720/1024/1180/1280 CSS px. The [v1.0.0 stable release gate](#v100-stable-release-gate) is the only v1.0.0 squash and tag.
+R1–R11 are delivery IDs for independently verifiable increments on `dev/v1.0.0`. Each has one user-facing exit gate. The owner may authorize a milestone tag such as `R1` after its gate passes. Refresh the single portable preview after the applicable gate passes. Keep one preview bundle and preserve its profile. Every native slice applies the [Desktop acceptance criteria](docs/v1-design-coverage.md#desktop-acceptance) to its routes, including EN/VI, keyboard, focus, contrast, reduced motion and Light/Dark at 720/1024/1180/1280 CSS px. The [v1.0.0 stable release gate](#v100-stable-release-gate) authorizes the squash and the `v1.0.0` tag.
 
 ### R1. Portable Core qualification
 

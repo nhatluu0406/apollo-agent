@@ -13,7 +13,8 @@ Start with [PLAN.md](PLAN.md) for the next unblocked subtask and its verifier, t
 
 ## Git workflow
 
-- `main` is the stable branch. Use one release branch per version, named `dev/v<major>.<minor>.<patch>` such as `dev/v1.0.0`. A patch release uses the same pattern and starts from the relevant stable `main` commit. Use the version branch for its implementation and release PR. Any authorized temporary worker branches are local to their isolated worktrees and integrate into that version branch.
+- `main` is the stable branch. Use one release branch per version, named `dev/v<major>.<minor>.<patch>` such as `dev/v1.0.0`. A patch release uses the same pattern and starts from the relevant stable `main` commit. Use the version branch for sequential implementation and the release PR. For isolation, use a detached worktree at the agreed SHA and record the candidate commit in the handoff. Creating a task or worker branch requires explicit owner approval. This rule takes precedence over the LeanLoop commands below that create branches.
+- Git tags mark accepted release milestones only. The owner authorizes each milestone tag after its exit gate passes. Use the milestone ID (`R1`, `R2`, and so on) for preview milestones and reserve `v<version>` for the approved stable release commit. Record ordinary task candidates by commit SHA.
 - Keep bootstrap and planning changes unstaged until the owner starts official implementation. Before committing, confirm the intended version branch, review the exact diff, run the plan verifier and `git diff --check`, and verify that the index contains only the intended changes. Use `python scripts/leanloop/safe_commit.py -m "type(scope): summary" <paths>` to stage the explicit file list and commit one coherent change.
 - Use a short English imperative summary. Use a lowercase scope for the affected area, such as `core`, `api`, `cli`, `desktop`, `wiki` or `schedule`.
 
