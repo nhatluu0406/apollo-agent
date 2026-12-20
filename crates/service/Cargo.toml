@@ -70,6 +70,7 @@ windows-sys = { workspace = true }
 apollo-service = { path = ".", features = ["qualification-fixture"] }
 apollo-client = { path = "../client" }
 apollo-core = { path = "../core" }
+base64 = { workspace = true }
 rcgen = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rustls = { workspace = true }

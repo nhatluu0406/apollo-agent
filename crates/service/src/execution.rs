@@ -302,6 +302,8 @@ pub enum DispatchPoint {
     AfterMaterialization,
     /// Adapter returned and its usage observation is durable; run is still `running`.
     AfterUsageObserved,
+    /// Run entered `verifying`; whole process tree exit is proven; nothing is published yet.
+    AfterVerifyingEntered,
 }
 
 pub trait ExecutionBarriers: Send + Sync {

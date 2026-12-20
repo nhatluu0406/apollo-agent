@@ -3479,6 +3479,49 @@ impl StateStore {
         Ok(expired_count)
     }
 
+    /// Post-run `verifying` cutoff: Stop and authority revocation take precedence over a boundary
+    /// `check_failed` in one writer transaction.
+    pub fn settle_verifying_outcome(
+        &self,
+        run_id: Uuid,
+        boundary_failed: bool,
+        boundary_checks: Vec<Check>,
+    ) -> Result<Snapshot, RunError> {
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let mut guard = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| RunError::Internal("state store mutex poisoned".into()))?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(RunError::ServiceDraining);
+        }
+        let conn = guard.as_mut().ok_or(RunError::ServiceDraining)?;
+        let profile_str = self.inner.profile_id.to_string();
+        let run_id_str = run_id.to_string();
+        let now_str = self
+            .inner
+            .clock
+            .now()
+            .to_rfc3339_opts(SecondsFormat::Secs, true);
+        let (snap, changed) = run_immediate_run_tx(conn, &self.inner.closed, |tx| {
+            crate::store::exec::settle_verifying_cutoff_in_tx(
+                tx,
+                &profile_str,
+                &run_id_str,
+                boundary_failed,
+                boundary_checks.clone(),
+                &now_str,
+            )
+        })?;
+        if changed {
+            self.inner.event_notify.notify_waiters();
+        }
+        Ok(snap)
+    }
+
     /// Settles a nonterminal run as `failed` or `cancelled`, automatically attaching any
     /// pinned evidence refs recorded for the run.
     pub fn settle_run_terminal(

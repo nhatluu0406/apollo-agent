@@ -694,6 +694,71 @@ impl Drop for ActiveRun<'_> {
     }
 }
 
+/// Test-only: pins a qualified fixture build when the pinned image SHA is set on the service.
+#[cfg(feature = "qualification-fixture")]
+pub const AGY_FIXTURE_PIN_ENV: &str = "APOLLO_AGY_QUALIFIED_FIXTURE_SHA256";
+#[cfg(feature = "qualification-fixture")]
+pub const CLAUDE_FIXTURE_PIN_ENV: &str = "APOLLO_CLAUDE_QUALIFIED_FIXTURE_SHA256";
+#[cfg(feature = "qualification-fixture")]
+pub const CLAUDE_FIXTURE_BINDING_ENV: &str = "APOLLO_CLAUDE_QUALIFIED_FIXTURE_BINDING_ACCEPTED";
+#[cfg(feature = "qualification-fixture")]
+pub const CLAUDE_FIXTURE_SERVER_MANAGED_ENV: &str =
+    "APOLLO_CLAUDE_QUALIFIED_FIXTURE_SERVER_MANAGED_EXCLUDED";
+
+/// Installs one fixture table entry from the service environment. Production const tables stay
+/// empty; this never reads configuration files or CLI self-reports.
+#[cfg(feature = "qualification-fixture")]
+pub fn apply_qualification_fixture_pin(table: &BuildTable, kind: AdapterKind) {
+    use crate::execution::agy::{self, ACCOUNT_CLASS as AGY_ACCOUNT, BOUNDARY_REVISION as AGY_REV};
+    use crate::execution::claude::{
+        self, ACCOUNT_CLASS as CLAUDE_ACCOUNT, BOUNDARY_REVISION as CLAUDE_REV,
+    };
+    use apollo_core::execution::AdapterKind::{CliAgy, CliClaude};
+
+    let (env_key, version, boundary_revision, account_class) = match kind {
+        CliAgy => (AGY_FIXTURE_PIN_ENV, "1.6.1", AGY_REV, AGY_ACCOUNT),
+        CliClaude => (
+            CLAUDE_FIXTURE_PIN_ENV,
+            "2.1.348",
+            CLAUDE_REV,
+            CLAUDE_ACCOUNT,
+        ),
+        _ => return,
+    };
+    let _ = (agy::EXECUTABLE_ENV, claude::EXECUTABLE_ENV);
+    let Ok(sha) = std::env::var(env_key) else {
+        return;
+    };
+    if sha.is_empty() {
+        return;
+    }
+    let binding = if kind == CliClaude {
+        std::env::var(CLAUDE_FIXTURE_BINDING_ENV)
+            .ok()
+            .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
+    } else {
+        None
+    };
+    let server_managed_excluded = if kind == CliClaude {
+        std::env::var(CLAUDE_FIXTURE_SERVER_MANAGED_ENV)
+            .ok()
+            .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
+    } else {
+        None
+    };
+    table.replace_fixture_entries(vec![QualifiedBuild {
+        adapter_kind: kind,
+        version: version.to_string(),
+        image_sha256: sha,
+        boundary_revision: boundary_revision.to_string(),
+        host_class: HOST_CLASS.to_string(),
+        account_class: account_class.to_string(),
+        evidence_record: "synthetic-fixture".to_string(),
+        probe_to_spawn_binding_accepted: binding,
+        server_managed_excluded,
+    }]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

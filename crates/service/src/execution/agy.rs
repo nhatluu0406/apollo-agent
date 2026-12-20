@@ -141,9 +141,12 @@ pub struct AgyCliAdapter {
 
 impl AgyCliAdapter {
     pub fn new(config: AgyCliConfig) -> Self {
+        let table = BuildTable::production(AdapterKind::CliAgy);
+        #[cfg(feature = "qualification-fixture")]
+        super::cli_boundary::apply_qualification_fixture_pin(&table, AdapterKind::CliAgy);
         Self {
             config,
-            table: BuildTable::production(AdapterKind::CliAgy),
+            table,
             boundary_revision: Mutex::new(BOUNDARY_REVISION.to_string()),
             runs: CliRuns::default(),
         }

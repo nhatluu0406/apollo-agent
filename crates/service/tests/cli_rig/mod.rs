@@ -539,10 +539,14 @@ impl<A: CliUnderTest> Rig<A> {
         self.client.wait_for_run(adm.run_id).await.expect("wait")
     }
 
-    pub async fn shutdown(mut self) {
+    pub async fn stop_service(&mut self) {
         if let Some(svc) = self.svc.take() {
             svc.shutdown().await.expect("shutdown");
         }
+    }
+
+    pub async fn shutdown(mut self) {
+        self.stop_service().await;
     }
 
     pub fn per_run_dirs(&self) -> Vec<String> {
@@ -653,4 +657,68 @@ pub fn reconciliation_required(snapshot: &Snapshot) -> bool {
         .outcome
         .as_ref()
         .is_some_and(|o| o.reconciliation_required)
+}
+
+/// Builds the shipped `apollo` CLI with the qualification-fixture service feature.
+pub fn build_apollo_cli() -> std::path::PathBuf {
+    use std::path::Path;
+    use std::process::Command;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target_dir = repo.join("target").join("cli-journey");
+    let exe = target_dir.join("debug").join("apollo.exe");
+    if exe.is_file() {
+        return exe;
+    }
+    let build = Command::new(env!("CARGO"))
+        .current_dir(&repo)
+        .args([
+            "build",
+            "--locked",
+            "-p",
+            "apollo-cli",
+            "--bin",
+            "apollo",
+            "--features",
+            "qualification-fixture",
+            "--target-dir",
+            target_dir.to_str().expect("target path"),
+            "--message-format=json",
+        ])
+        .output()
+        .expect("spawn cargo build apollo-cli");
+    assert!(
+        build.status.success(),
+        "build apollo-cli failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    build
+        .stdout
+        .split(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
+        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "apollo")
+        .find_map(|m| m["executable"].as_str().map(std::path::PathBuf::from))
+        .unwrap_or(exe)
+}
+
+pub async fn run_apollo_cli(
+    exe: &std::path::Path,
+    root: &std::path::Path,
+    args: &[&str],
+) -> (Option<i32>, serde_json::Value, String) {
+    use std::time::Duration;
+    use tokio::process::Command;
+    let mut cmd = Command::new(exe);
+    cmd.arg("--data-dir")
+        .arg(root)
+        .args(args)
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(90), cmd.output())
+        .await
+        .expect("apollo CLI timeout")
+        .expect("apollo CLI spawn");
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let json = serde_json::from_str(stdout.lines().next().unwrap_or("null"))
+        .unwrap_or(serde_json::Value::Null);
+    (out.status.code(), json, stderr)
 }

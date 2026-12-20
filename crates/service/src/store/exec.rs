@@ -2111,6 +2111,60 @@ fn authority_loss_in_tx(
     Ok(None)
 }
 
+/// Settles a `verifying` run atomically: Stop and grant/destination revocation beat a post-run
+/// boundary failure in a single writer transaction.
+pub(super) fn settle_verifying_cutoff_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    profile_str: &str,
+    run_id_str: &str,
+    boundary_failed: bool,
+    boundary_checks: Vec<apollo_core::wire::Check>,
+    now_str: &str,
+) -> Result<(Snapshot, bool), RunError> {
+    let current = read_snapshot_in_tx(tx, profile_str, run_id_str)?;
+    if current.state.is_terminal() {
+        return Ok((current, false));
+    }
+    if current.state != RunState::Verifying {
+        return Ok((current, false));
+    }
+    let evidence = super::read_run_evidence_refs_in_tx(tx, profile_str, run_id_str)?;
+    let settle = |target_state: RunState, reason: &str, checks: Vec<apollo_core::wire::Check>| {
+        let outcome = Outcome {
+            state: if target_state == RunState::Cancelled {
+                TerminalOutcomeState::Cancelled
+            } else {
+                TerminalOutcomeState::Failed
+            },
+            reason: Some(reason.to_string()),
+            checks,
+            report: None,
+            evidence: evidence.clone(),
+            reconciliation_required: false,
+            extra: Default::default(),
+        };
+        settle_outcome_in_tx(
+            tx,
+            profile_str,
+            run_id_str,
+            &current,
+            target_state,
+            &outcome,
+            now_str,
+        )?;
+        read_snapshot_in_tx(tx, profile_str, run_id_str).map(|snap| (snap, true))
+    };
+
+    if let Some(loss) = authority_loss_in_tx(tx, profile_str, run_id_str)? {
+        let (target_state, reason) = loss.terminal();
+        return settle(target_state, reason, Vec::new());
+    }
+    if boundary_failed {
+        return settle(RunState::Failed, "check_failed", boundary_checks);
+    }
+    Ok((current, false))
+}
+
 /// Settles a non-terminal run as `failed` or `cancelled` inside an open writer transaction.
 pub(super) fn settle_in_tx(
     tx: &rusqlite::Transaction<'_>,

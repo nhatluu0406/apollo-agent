@@ -968,3 +968,190 @@ async fn xf15_preservation_harness_judges_the_synthetic_home() {
     );
     rig.shutdown().await;
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn xf18_verifying_stop_beats_boundary_failure_atomically() {
+    let rig = qualified().await;
+    let settings = config_dir(&rig.base).join("settings.json");
+    rig.fixture.conf(&["scenario=ok"]);
+    let store = rig.store();
+    let caller = rig.caller();
+    let flip = settings.clone();
+    rig.barrier
+        .on(DispatchPoint::AfterVerifyingEntered, move |run_id| {
+            std::fs::write(&flip, br#"{"autoContinueAtUsageLimit":true}"#).unwrap();
+            let _ = store.stop_run(caller, run_id);
+        });
+    let snap = rig.run("claude.verify.stop", PROFILE).await;
+    rig.barrier.clear();
+    assert_eq!(snap.state, RunState::Cancelled);
+    assert_eq!(outcome_reason(&snap).as_deref(), Some("stop_requested"));
+    assert!(snap
+        .outcome
+        .as_ref()
+        .map(|o| o.checks.iter().all(|c| c.code != "cli_boundary_unchanged"))
+        .unwrap_or(true));
+    assert_eq!(rig.artifact_count(), 0);
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn xf18_verifying_revocation_beats_boundary_failure_atomically() {
+    let rig = qualified().await;
+    rig.fixture.conf(&["scenario=ok"]);
+    let store = rig.store();
+    let cred = credential(&rig.base);
+    rig.barrier
+        .on(DispatchPoint::AfterVerifyingEntered, move |_| {
+            std::fs::write(&cred, b"SYNTHETIC-FIXTURE-REVOKED").unwrap();
+            store
+                .exec_set_destination_approval(PROJECT, CLAUDE.canonical_destination(), false, None)
+                .unwrap();
+        });
+    let snap = rig.run("claude.verify.revoked", PROFILE).await;
+    rig.barrier.clear();
+    assert_eq!(snap.state, RunState::Failed);
+    assert_eq!(
+        outcome_reason(&snap).as_deref(),
+        Some("destination_not_approved")
+    );
+    assert!(snap
+        .outcome
+        .as_ref()
+        .map(|o| o.checks.iter().all(|c| c.code != "cli_boundary_unchanged"))
+        .unwrap_or(true));
+    assert_eq!(rig.artifact_count(), 0);
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn xf_cli_subprocess_verified_comparison_and_reopen() {
+    use apollo_core::sources::sha256_hex;
+    use apollo_service::execution::cli_boundary::{
+        CLAUDE_FIXTURE_BINDING_ENV, CLAUDE_FIXTURE_PIN_ENV, CLAUDE_FIXTURE_SERVER_MANAGED_ENV,
+    };
+    use base64::Engine;
+    use cli_rig::{build_apollo_cli, run_apollo_cli};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut rig = qualified().await;
+    rig.fixture.conf(&["scenario=ok"]);
+    let root = rig.root.clone();
+    let base = rig.base.clone();
+    let exe_fixture = rig.fixture.exe.clone();
+    let pin = rig.fixture.image_sha256();
+    let dest = CLAUDE.canonical_destination();
+    rig.stop_service().await;
+
+    let serve_exe = build_apollo_cli();
+    let endpoint = root.join("runtime").join("endpoint.json");
+    if endpoint.exists() {
+        std::fs::remove_file(&endpoint).unwrap();
+    }
+    let profile_home = user_profile(&base);
+    let policy = policy_dir(&base);
+    let mut serve = Command::new(&serve_exe);
+    serve
+        .args(["serve", "--data-dir"])
+        .arg(&root)
+        .env("APOLLO_CLAUDE_CLI_EXECUTABLE", &exe_fixture)
+        .env(CLAUDE_FIXTURE_PIN_ENV, &pin)
+        .env(CLAUDE_FIXTURE_BINDING_ENV, "1")
+        .env(CLAUDE_FIXTURE_SERVER_MANAGED_ENV, "1")
+        .env("USERPROFILE", &profile_home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for key in ALLOWED_ENV_KEYS {
+        if let Some(value) = std::env::var_os(key) {
+            serve.env(key, value);
+        }
+    }
+    let _policy = policy;
+    let mut child = serve.spawn().expect("apollo serve");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !(endpoint.exists() && apollo_client::profile::read_discovery(&root).is_ok()) {
+        assert!(Instant::now() < deadline, "serve discovery");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let put = [
+        "execution",
+        "profile",
+        "put",
+        PROFILE,
+        "--adapter",
+        "cli:claude",
+        "--display-name",
+        "Claude Code fixture",
+    ];
+    let (code, _, err) = run_apollo_cli(&serve_exe, &root, &put).await;
+    assert_eq!(code, Some(0), "{err}");
+    let set = [
+        "execution",
+        "destination",
+        "set",
+        "--project",
+        PROJECT,
+        "--destination",
+        dest,
+        "--approve",
+        "--note",
+        "fixture",
+    ];
+    let (code, _, err) = run_apollo_cli(&serve_exe, &root, &set).await;
+    assert_eq!(code, Some(0), "{err}");
+    let (code, probe, err) =
+        run_apollo_cli(&serve_exe, &root, &["execution", "probe", PROFILE]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(probe["data"]["readiness_state"], "fresh");
+
+    let submit = [
+        "submit",
+        "--project",
+        PROJECT,
+        "--goal",
+        "Compare policy revisions",
+        "--source",
+        exec_support::OLD,
+        "--source",
+        exec_support::NEW,
+        "--key",
+        "claude.cli.ok",
+        "--profile",
+        PROFILE,
+    ];
+    let (code, adm, err) = run_apollo_cli(&serve_exe, &root, &submit).await;
+    assert_eq!(code, Some(0), "{err}");
+    let run_id = adm["data"]["run_id"].as_str().unwrap();
+    let (code, done, err) = run_apollo_cli(&serve_exe, &root, &["wait", run_id]).await;
+    assert_eq!(code, Some(0), "{done} {err}");
+    assert_eq!(done["data"]["state"], "succeeded");
+    let report_ref = done["data"]["outcome"]["report"]["ref_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let report_sha = done["data"]["outcome"]["report"]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (code, shown, _) = run_apollo_cli(&serve_exe, &root, &["show", run_id]).await;
+    assert_eq!(code, Some(0));
+    let execution = shown["data"]["execution"].clone();
+    assert_eq!(execution["profile_id"], PROFILE);
+    assert!(execution["resolved"]["adapter_version"]
+        .as_str()
+        .unwrap()
+        .contains("2.1.348"));
+    let (code, art, _) =
+        run_apollo_cli(&serve_exe, &root, &["artifact", run_id, &report_ref]).await;
+    assert_eq!(code, Some(0));
+    assert_eq!(art["data"]["sha256"].as_str().unwrap(), report_sha);
+    let body = base64::engine::general_purpose::STANDARD
+        .decode(art["data"]["bytes"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(sha256_hex(&body), report_sha);
+
+    let _ = child.kill();
+    let _ = child.wait();
+}

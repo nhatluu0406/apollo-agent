@@ -457,16 +457,15 @@ fn execute_one_run(
         }
     }
 
+    config
+        .execution
+        .reach(run_id, DispatchPoint::AfterVerifyingEntered);
+
     // Post-run boundary check: the attempt's whole process tree has exited, the run is
     // `verifying` and nothing is published yet.
     if let Some(adapter) = &selected_adapter {
         if post_run_boundary_changed(store, adapter.as_ref(), run_id) {
-            let _ = store.settle_run_terminal(
-                run_id,
-                RunState::Failed,
-                "check_failed",
-                vec![boundary_check_failed()],
-            );
+            let _ = store.settle_verifying_outcome(run_id, true, vec![boundary_check_failed()]);
             return;
         }
     }
