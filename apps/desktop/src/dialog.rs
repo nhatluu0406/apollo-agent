@@ -16,13 +16,16 @@ use windows::Win32::UI::Controls::{
 use windows::Win32::UI::WindowsAndMessaging::IDCLOSE;
 
 const COPY_DIAGNOSTICS: i32 = 100;
+/// Dialog units, so the width follows the display scale. The default width cuts off
+/// `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`: a single word is never wrapped.
+const WIDTH: u32 = 260;
 
 /// Show the typed failure until the owner closes it. "Copy diagnostics" copies the support summary
 /// and leaves the dialog open.
 pub fn show(error: &LaunchError, root: RootClass) {
     let build = apollo_desktop::webview2::windows_build();
     let summary = launch_summary(error, root, build.as_deref());
-    let message = HSTRING::from(error.message());
+    let message = HSTRING::from(wrappable(error.message()));
     let content = HSTRING::from(format!(
         "{}\n\nCode: {}",
         next_step(error.code()),
@@ -41,6 +44,7 @@ pub fn show(error: &LaunchError, root: RootClass) {
         dwCommonButtons: TDCBF_CLOSE_BUTTON,
         nDefaultButton: IDCLOSE.0,
         cButtons: buttons.len() as u32,
+        cxWidth: WIDTH,
         pButtons: buttons.as_ptr(),
         pfCallback: Some(on_notification),
         lpCallbackData: &summary as *const String as isize,
@@ -48,6 +52,12 @@ pub fn show(error: &LaunchError, root: RootClass) {
     };
     config.Anonymous1.pszMainIcon = TD_ERROR_ICON;
     let _ = unsafe { TaskDialogIndirect(&config, None, None, None) };
+}
+
+/// The task dialog shortens a long registry path with `...`, which can hide the setting name. A
+/// space after each separator lets the whole path wrap instead. Only the dialog shows this form.
+fn wrappable(text: &str) -> String {
+    text.replace('\\', "\\ ")
 }
 
 /// `data` is the summary, which outlives the dialog.
