@@ -11,7 +11,6 @@ use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
 use apollo_desktop::webview2::{
     effective_user_data_folder, ensure_webview2_runtime, reject_overrides, same_folder,
@@ -20,7 +19,7 @@ use apollo_desktop::{launch, LaunchError, LaunchOptions};
 use common::native::processes_under;
 use common::{stage_portable_bundle, TestDir};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2Environment,
+    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2Controller, ICoreWebView2Environment,
     ICoreWebView2EnvironmentOptions,
 };
 use webview2_com::{
@@ -157,20 +156,104 @@ fn environment(folder: &Path) -> ICoreWebView2Environment {
             &options,
             &handler,
         )
-        .unwrap();
+        .expect("setup: environment request");
     }
-    webview2_com::wait_with_pump(receiver).unwrap().unwrap()
+    webview2_com::wait_with_pump(receiver)
+        .expect("setup: environment callback")
+        .expect("setup: environment")
 }
 
 fn effective(folder: &Path) -> PathBuf {
     effective_user_data_folder(&environment(folder)).unwrap()
 }
 
-/// Start the browser process on a message-only window and report whether it opened a debug port.
+/// Closes the controller however the check ends, so a failed assertion leaves no browser behind.
+struct Controller(ICoreWebView2Controller);
+
+impl Drop for Controller {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.0.Close();
+        }
+    }
+}
+
+/// What the browser process for one user data folder was started with.
+///
+/// The command line is final once the controller exists, so reading it needs no wait. Only
+/// switch names are kept, with no values or paths, so the report is safe to print in CI logs.
+struct Browser {
+    runtime: String,
+    switches: Vec<String>,
+    debug_port: bool,
+    /// Whether Chromium had already written its port file. Reported only: its timing varies.
+    port_file: bool,
+}
+
+impl std::fmt::Display for Browser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "runtime {}, {DEBUG_PORT} on browser command line: {}, DevToolsActivePort present: {}, switches: {}",
+            self.runtime,
+            self.debug_port,
+            self.port_file,
+            self.switches.join(" ")
+        )
+    }
+}
+
+/// The full command line of a running process, as Windows recorded it at creation.
+fn command_line(pid: u32) -> Result<String, String> {
+    use windows_sys::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessCommandLineInformation,
+    };
+    use windows_sys::Win32::Foundation::{CloseHandle, UNICODE_STRING};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return Err(format!(
+                "open browser process: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let mut needed = 0u32;
+        NtQueryInformationProcess(
+            process,
+            ProcessCommandLineInformation,
+            std::ptr::null_mut(),
+            0,
+            &mut needed,
+        );
+        // u64 storage keeps the UNICODE_STRING header aligned.
+        let mut buffer = vec![0u64; (needed as usize).div_ceil(8).max(2)];
+        let status = NtQueryInformationProcess(
+            process,
+            ProcessCommandLineInformation,
+            buffer.as_mut_ptr().cast(),
+            (buffer.len() * 8) as u32,
+            &mut needed,
+        );
+        CloseHandle(process);
+        if status < 0 {
+            return Err(format!("query browser command line: NTSTATUS {status:#x}"));
+        }
+        let header = &*(buffer.as_ptr() as *const UNICODE_STRING);
+        let units = std::slice::from_raw_parts(header.Buffer, header.Length as usize / 2);
+        Ok(String::from_utf16_lossy(units))
+    }
+}
+
+/// Start the browser process for `folder` on a message-only window and record how it was launched.
 // The bindings use a `windows` version whose `HWND` this package cannot name.
 #[allow(clippy::missing_transmute_annotations)]
-fn opens_debug_port(folder: &Path) -> bool {
+fn start_browser(folder: &Path) -> Browser {
     let environment = environment(folder);
+    let mut runtime = windows_core::PWSTR::null();
+    unsafe { environment.BrowserVersionString(&mut runtime) }.expect("setup: runtime version");
+    let runtime = webview2_com::take_pwstr(runtime);
     let (sender, receiver) = mpsc::channel();
     let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
         move |result, controller| {
@@ -182,16 +265,43 @@ fn opens_debug_port(folder: &Path) -> bool {
     unsafe {
         environment
             .CreateCoreWebView2Controller(std::mem::transmute(HWND_MESSAGE), &handler)
-            .unwrap();
+            .unwrap_or_else(|error| {
+                panic!("setup on runtime {runtime}: controller request: {error}")
+            });
     }
-    let controller = webview2_com::wait_with_pump(receiver).unwrap().unwrap();
-    let port = folder.join("EBWebView").join("DevToolsActivePort");
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !port.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
+    let controller = webview2_com::wait_with_pump(receiver)
+        .unwrap_or_else(|error| {
+            panic!("readiness on runtime {runtime}: controller callback: {error}")
+        })
+        .map(Controller)
+        .unwrap_or_else(|error| panic!("readiness on runtime {runtime}: controller: {error}"));
+    let mut pid = 0;
+    unsafe {
+        controller
+            .0
+            .CoreWebView2()
+            .and_then(|view| view.BrowserProcessId(&mut pid))
     }
-    unsafe { controller.Close().unwrap() };
-    port.exists()
+    .unwrap_or_else(|error| panic!("readiness on runtime {runtime}: browser process: {error}"));
+    let line =
+        command_line(pid).unwrap_or_else(|error| panic!("readiness on runtime {runtime}: {error}"));
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    let mut switches: Vec<String> = tokens
+        .iter()
+        .filter_map(|token| token.trim_matches('"').strip_prefix("--"))
+        .map(|switch| format!("--{}", switch.split('=').next().unwrap_or_default()))
+        .collect();
+    switches.sort();
+    switches.dedup();
+    let browser = Browser {
+        runtime,
+        switches,
+        debug_port: tokens.contains(&DEBUG_PORT),
+        port_file: folder.join("EBWebView").join("DevToolsActivePort").exists(),
+    };
+    let label = folder.file_name().unwrap_or_default().to_string_lossy();
+    eprintln!("webview2 browser [{label}]: {browser}");
+    browser
 }
 
 #[test]
@@ -243,7 +353,8 @@ fn the_policy_agrees_with_webview2() {
 
     accepted();
     assert!(same_folder(&effective(&expected), &expected));
-    assert!(!opens_debug_port(&dir.path().join("no-arguments")));
+    let browser = start_browser(&dir.path().join("no-arguments"));
+    assert!(!browser.debug_port, "policy, no arguments: {browser}");
 
     // Folder, environment. An empty value also moves the data, beside the executable.
     for value in [outside.as_os_str(), "".as_ref(), "relative".as_ref()] {
@@ -257,7 +368,8 @@ fn the_policy_agrees_with_webview2() {
     std::env::remove_var(FOLDER);
 
     std::env::set_var(ARGUMENTS, DEBUG_PORT);
-    assert!(opens_debug_port(&dir.path().join("environment-arguments")));
+    let browser = start_browser(&dir.path().join("environment-arguments"));
+    assert!(browser.debug_port, "policy, {ARGUMENTS}: {browser}");
     refused(REFUSED, ARGUMENTS);
     std::env::remove_var(ARGUMENTS);
 
@@ -325,7 +437,13 @@ fn the_policy_agrees_with_webview2() {
             "AdditionalBrowserArguments",
             "*",
             (REG_SZ, &text(DEBUG_PORT)),
-            || assert!(opens_debug_port(&dir.path().join(name))),
+            || {
+                let browser = start_browser(&dir.path().join(name));
+                assert!(
+                    browser.debug_port,
+                    "policy, {name} AdditionalBrowserArguments: {browser}"
+                );
+            },
         );
     }
     accepted();
