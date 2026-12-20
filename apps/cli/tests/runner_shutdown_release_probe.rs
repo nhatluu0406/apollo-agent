@@ -122,6 +122,9 @@ fn release_serve_ignores_shutdown_test_fixture_env() {
         "release serve must not write shutdown test counter file"
     );
     let stderr = serve.child.stderr.take().expect("stderr");
+    let _ = serve.child.kill();
+    let _ = serve.child.wait();
+    std::mem::drop(serve);
     let err_text = std::io::read_to_string(stderr).unwrap_or_default();
     assert!(
         !err_text.contains("apollo test fixture"),
