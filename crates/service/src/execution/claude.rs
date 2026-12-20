@@ -168,12 +168,10 @@ struct AuthStatus {
 impl ClaudeCliAdapter {
     pub fn new(config: ClaudeCliConfig) -> Self {
         let table = BuildTable::production(AdapterKind::CliClaude);
-        #[cfg(feature = "qualification-fixture")]
-        super::cli_boundary::apply_qualification_fixture_pin(&table, AdapterKind::CliClaude);
         Self {
             config,
             table,
-            synthetic_pin: Mutex::new(FixturePin::from_env(AdapterKind::CliClaude)),
+            synthetic_pin: Mutex::new(FixturePin::default()),
             boundary_revision: Mutex::new(BOUNDARY_REVISION.to_string()),
             runs: CliRuns::default(),
         }

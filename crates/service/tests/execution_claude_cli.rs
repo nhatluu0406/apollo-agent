@@ -178,7 +178,7 @@ async fn xf_production_table_starts_no_claude_child_without_provenance() {
         status.required_controls.non_interactive,
         ControlVerification::Unverified
     );
-    rig.assert_rejected("claude.prod", PROFILE, "capability_unavailable")
+    rig.assert_rejected("claude.prod", PROFILE, "control_unverified")
         .await;
     assert_eq!(rig.adapter.dispatch_count(), 0);
     assert_eq!(
@@ -1063,7 +1063,7 @@ async fn xf_untrusted_stand_in_with_approved_pin_spawns_nothing() {
         .unknown_fields
         .iter()
         .any(|f| f == "fixture_provenance"));
-    rig.assert_rejected("claude.stand_in", PROFILE, "capability_unavailable")
+    rig.assert_rejected("claude.stand_in", PROFILE, "control_unverified")
         .await;
 
     // Swapped in after a trusted probe: refused at the gate before any child starts.
@@ -1112,7 +1112,7 @@ async fn xf_unapproved_synthetic_image_zero_diagnostic_and_work_children() {
         .unknown_fields
         .iter()
         .any(|f| f == "fixture_provenance"));
-    rig.assert_rejected("claude.unapproved", PROFILE, "capability_unavailable")
+    rig.assert_rejected("claude.unapproved", PROFILE, "control_unverified")
         .await;
     assert_eq!(rig.fixture.invocation_count(), 0, "no diagnostic child");
 
@@ -1172,23 +1172,15 @@ async fn xf_inconsistent_attestation_after_provenance_spawns_no_run() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn xf_cli_subprocess_verified_comparison_and_reopen() {
-    use apollo_service::execution::claude::{EXECUTABLE_ENV, FIXTURE_IDENTITY};
-    use apollo_service::execution::cli_boundary::{
-        CLAUDE_FIXTURE_BINDING_ENV, CLAUDE_FIXTURE_IDENTITY_ENV, CLAUDE_FIXTURE_PIN_ENV,
-        CLAUDE_FIXTURE_SERVER_MANAGED_ENV,
-    };
-    use cli_rig::{build_apollo_cli, CliJourney, ForegroundServe};
-    use std::ffi::OsStr;
+    use cli_rig::{build_apollo_cli, CliJourney};
 
-    let mut rig = qualified().await;
+    let mut rig = start().await;
     rig.fixture.conf(&["scenario=ok"]);
-    rig.stop_service().await;
-    let pin = rig.fixture.image_sha256();
-    let profile_home = user_profile(&rig.base);
-    let serve_exe = build_apollo_cli();
+    let root = rig.root.clone();
+    let cli_exe = build_apollo_cli();
     let journey = CliJourney {
-        exe: &serve_exe,
-        root: &rig.root,
+        exe: &cli_exe,
+        root: &root,
         profile: PROFILE,
         adapter: "cli:claude",
         display_name: "Claude Code fixture",
@@ -1196,34 +1188,20 @@ async fn xf_cli_subprocess_verified_comparison_and_reopen() {
         version: VERSION,
         goal: "Compare policy revisions",
     };
-    let pinned = [
-        (EXECUTABLE_ENV, rig.fixture.exe.as_os_str()),
-        ("USERPROFILE", profile_home.as_os_str()),
-        (CLAUDE_FIXTURE_PIN_ENV, OsStr::new(&pin)),
-        (CLAUDE_FIXTURE_BINDING_ENV, OsStr::new("1")),
-        (CLAUDE_FIXTURE_SERVER_MANAGED_ENV, OsStr::new("1")),
-    ];
-    let serve = |env: &[(&str, &OsStr)]| {
-        ForegroundServe::start(&serve_exe, &rig.root, env, &ALLOWED_ENV_KEYS)
-    };
 
-    // A digest pin without the synthetic identity is no provenance: no child at all.
-    let children = rig.fixture.invocation_count();
-    {
-        let _serve = serve(&pinned);
-        journey.assert_unqualified("claude.cli.unattested").await;
-    }
-    assert_eq!(rig.fixture.invocation_count(), children, "zero spawns");
+    // Without fixture-harness provenance the image is unqualified (XF-03): zero diagnostic or
+    // work children start.
+    journey.assert_unqualified("claude.cli.unqualified").await;
+    assert_eq!(rig.fixture.invocation_count(), 0, "zero spawns");
 
-    let mut attested = pinned.to_vec();
-    attested.push((CLAUDE_FIXTURE_IDENTITY_ENV, OsStr::new(FIXTURE_IDENTITY)));
-    let published = {
-        let _serve = serve(&attested);
-        journey.run_verified("claude.cli.ok").await
-    };
+    // Register only the repo-built synthetic fixture through the test-owned harness.
+    qualify(&rig);
+    let published = journey.run_verified("claude.cli.ok").await;
     assert_eq!(rig.fixture.runs().len(), 1);
 
-    let _serve = serve(&attested);
+    // Restart the fixture service on the same persisted profile and reopen via the real CLI.
+    rig.restart_service().await;
     journey.reopen(&published).await;
     assert_eq!(rig.fixture.runs().len(), 1, "reopen spawns nothing");
+    rig.shutdown().await;
 }

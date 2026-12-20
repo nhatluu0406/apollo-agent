@@ -466,6 +466,23 @@ fn load_readiness_in_tx(
     .transpose()
 }
 
+/// Contract §4.3.1 / §4.3.6 / XF-03: an unqualified `cli:agy` or `cli:claude` image skips
+/// diagnostic child launches so its version cannot be observed (`CapabilityUnknown`), yet
+/// admission and pre-dispatch rechecks must still return `control_unverified` while reserving
+/// `capability_unavailable` for below-minimum versions and other capability failures.
+fn unqualified_cli_image_without_diagnostics(
+    kind: AdapterKind,
+    observation: &ProbeObservation,
+) -> bool {
+    matches!(kind, AdapterKind::CliAgy | AdapterKind::CliClaude)
+        && observation.capability_state == CapabilityState::CapabilityUnknown
+        && observation
+            .unknown_fields
+            .iter()
+            .any(|f| f == "qualified_build")
+        && observation.required_controls.first_unproven(kind).is_some()
+}
+
 fn readiness_is_fresh(row: &ReadinessRow, now: DateTime<Utc>) -> bool {
     DateTime::parse_from_rfc3339(&row.expires_at)
         .map(|exp| exp.with_timezone(&Utc) > now)
@@ -675,6 +692,13 @@ pub(super) fn admit_selected_in_tx(
         return Err(ExecutionError::ReadinessStale("readiness expired or drifted".into()).into());
     }
     let observation = &readiness.observation;
+    if unqualified_cli_image_without_diagnostics(profile.adapter_kind, observation) {
+        let control = observation
+            .required_controls
+            .first_unproven(profile.adapter_kind)
+            .unwrap_or("qualified_build");
+        return Err(ExecutionError::ControlUnverified(format!("{control} is not proven")).into());
+    }
     if observation.capability_state != CapabilityState::Ready {
         return Err(ExecutionError::CapabilityUnavailable(format!(
             "adapter {} is {:?}",
@@ -1809,6 +1833,12 @@ impl StateStore {
                     || readiness.fingerprint != readiness_fp
                 {
                     return Ok(Some((RunState::Failed, "readiness_stale")));
+                }
+                if unqualified_cli_image_without_diagnostics(
+                    pinned.adapter_kind,
+                    &readiness.observation,
+                ) {
+                    return Ok(Some((RunState::Failed, "control_unverified")));
                 }
                 if readiness.observation.capability_state != CapabilityState::Ready {
                     return Ok(Some((RunState::Failed, "capability_unavailable")));

@@ -4,7 +4,6 @@
 #![allow(dead_code)]
 
 use std::collections::HashSet;
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -385,6 +384,7 @@ pub struct Rig<A: CliUnderTest> {
     pub fixture: Fixture,
     pub adapter: Arc<A>,
     pub barrier: Arc<Barrier>,
+    clock: Option<Arc<dyn Clock>>,
     svc: Option<RunningService>,
     pub client: ApiClient,
 }
@@ -408,12 +408,13 @@ impl<A: CliUnderTest> Rig<A> {
         let fixture = Fixture::install(&base, source, name);
         let adapter = Arc::new(make(&base, &fixture));
         let barrier = Barrier::new();
+        let clock = clock.map(|c| Arc::new(c) as Arc<dyn Clock>);
         let mut registry = AdapterRegistry::default();
         registry.register(adapter.clone());
         let svc = start_service_with_metrics(
             &root,
             ListenerMetrics {
-                clock: clock.map(|c| Arc::new(c) as Arc<dyn Clock>),
+                clock: clock.clone(),
                 executor_config: ExecutorConfig {
                     execution: ExecutionRuntime {
                         adapters: registry,
@@ -445,6 +446,7 @@ impl<A: CliUnderTest> Rig<A> {
             fixture,
             adapter,
             barrier,
+            clock,
             svc: Some(svc),
             client,
         }
@@ -544,6 +546,31 @@ impl<A: CliUnderTest> Rig<A> {
         if let Some(svc) = self.svc.take() {
             svc.shutdown().await.expect("shutdown");
         }
+    }
+
+    /// Restarts the in-process fixture service on the same persisted profile root.
+    pub async fn restart_service(&mut self) {
+        self.stop_service().await;
+        let mut registry = AdapterRegistry::default();
+        registry.register(self.adapter.clone());
+        let svc = start_service_with_metrics(
+            &self.root,
+            ListenerMetrics {
+                clock: self.clock.clone(),
+                executor_config: ExecutorConfig {
+                    execution: ExecutionRuntime {
+                        adapters: registry,
+                        barriers: Some(self.barrier.clone() as Arc<dyn ExecutionBarriers>),
+                    },
+                    ..ExecutorConfig::default()
+                },
+                ..ListenerMetrics::default()
+            },
+        )
+        .await
+        .expect("restart service");
+        self.client = ApiClient::connect(&self.root).await.expect("reconnect");
+        self.svc = Some(svc);
     }
 
     pub async fn shutdown(mut self) {
@@ -660,9 +687,9 @@ pub fn reconciliation_required(snapshot: &Snapshot) -> bool {
         .is_some_and(|o| o.reconciliation_required)
 }
 
-/// Builds the shipped `apollo` CLI with the qualification-fixture service feature once per test
-/// process and returns the executable cargo reports for that build. The separate warm target
-/// directory keeps the nested build off the running test's build lock.
+/// Builds the real `apollo` CLI binary once per test process and returns the executable cargo
+/// reports for that build. The separate warm target directory keeps the nested build off the
+/// running test's build lock.
 pub fn build_apollo_cli() -> PathBuf {
     static APOLLO_CLI: OnceLock<PathBuf> = OnceLock::new();
     APOLLO_CLI
@@ -678,8 +705,6 @@ pub fn build_apollo_cli() -> PathBuf {
                     "apollo-cli",
                     "--bin",
                     "apollo",
-                    "--features",
-                    "qualification-fixture",
                     "--message-format=json",
                     "--target-dir",
                 ])
@@ -708,58 +733,6 @@ pub fn build_apollo_cli() -> PathBuf {
             exe
         })
         .clone()
-}
-
-/// A foreground `apollo serve` child. Dropping the guard kills and reaps it, so a failed or
-/// timed-out test never leaves the service running.
-pub struct ForegroundServe {
-    child: Child,
-}
-
-impl ForegroundServe {
-    /// Starts `apollo serve --data-dir <root>` with only `env` and the named host variables,
-    /// and waits for its discovery record.
-    pub fn start(exe: &Path, root: &Path, env: &[(&str, &OsStr)], host_env: &[&str]) -> Self {
-        let endpoint = root.join("runtime").join("endpoint.json");
-        if endpoint.exists() {
-            std::fs::remove_file(&endpoint).unwrap();
-        }
-        let mut cmd = Command::new(exe);
-        cmd.args(["serve", "--data-dir"])
-            .arg(root)
-            .env_clear()
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        for key in host_env {
-            if let Some(value) = std::env::var_os(key) {
-                cmd.env(key, value);
-            }
-        }
-        cmd.envs(env.iter().copied());
-        let mut serve = Self {
-            child: cmd.spawn().expect("apollo serve"),
-        };
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
-        while !(endpoint.exists() && apollo_client::profile::read_discovery(root).is_ok()) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "serve discovery timed out"
-            );
-            if let Ok(Some(status)) = serve.child.try_wait() {
-                panic!("apollo serve exited before discovery: {status}");
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        serve
-    }
-}
-
-impl Drop for ForegroundServe {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 /// One shipped-CLI comparison journey against a fixture-backed `cli:*` profile.
@@ -843,7 +816,7 @@ impl CliJourney<'_> {
     }
 
     /// Without synthetic-fixture provenance the probe starts no diagnostic child, leaves the
-    /// build unqualified and admission refuses the submission.
+    /// build unqualified and admission refuses the submission with `control_unverified` (XF-03).
     pub async fn assert_unqualified(&self, key: &str) {
         let probe = self.prepare().await;
         let unknown = probe["unknown_fields"].as_array().expect("unknown_fields");
@@ -852,7 +825,7 @@ impl CliJourney<'_> {
         let (code, adm, err) = self.submit(key).await;
         assert_ne!(code, Some(0), "{adm} {err}");
         assert!(
-            format!("{adm}{err}").contains("capability_unavailable"),
+            format!("{adm}{err}").contains("control_unverified"),
             "{adm} {err}"
         );
     }

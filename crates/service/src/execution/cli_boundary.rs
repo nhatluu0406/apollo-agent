@@ -732,38 +732,6 @@ impl Drop for ActiveRun<'_> {
     }
 }
 
-/// Test-only: pins a qualified fixture build when the pinned image SHA is set on the service.
-#[cfg(feature = "qualification-fixture")]
-pub const AGY_FIXTURE_PIN_ENV: &str = "APOLLO_AGY_QUALIFIED_FIXTURE_SHA256";
-#[cfg(feature = "qualification-fixture")]
-pub const CLAUDE_FIXTURE_PIN_ENV: &str = "APOLLO_CLAUDE_QUALIFIED_FIXTURE_SHA256";
-/// Test-only: the fixture identity the pinned image must attest; must equal the adapter's
-/// compiled-in `FIXTURE_IDENTITY` or no entry is installed.
-#[cfg(feature = "qualification-fixture")]
-pub const AGY_FIXTURE_IDENTITY_ENV: &str = "APOLLO_AGY_FIXTURE_IDENTITY";
-#[cfg(feature = "qualification-fixture")]
-pub const CLAUDE_FIXTURE_IDENTITY_ENV: &str = "APOLLO_CLAUDE_FIXTURE_IDENTITY";
-#[cfg(feature = "qualification-fixture")]
-pub const CLAUDE_FIXTURE_BINDING_ENV: &str = "APOLLO_CLAUDE_QUALIFIED_FIXTURE_BINDING_ACCEPTED";
-#[cfg(feature = "qualification-fixture")]
-pub const CLAUDE_FIXTURE_SERVER_MANAGED_ENV: &str =
-    "APOLLO_CLAUDE_QUALIFIED_FIXTURE_SERVER_MANAGED_EXCLUDED";
-
-/// Reads a 64-hex fixture pin (image digest or identity) from the service environment,
-/// lowercased. Only a qualification-fixture build reads it.
-#[cfg(feature = "qualification-fixture")]
-pub fn fixture_pin_from_env(key: &str) -> Option<String> {
-    std::env::var(key)
-        .ok()
-        .filter(|pin| pin.len() == 64 && pin.bytes().all(|b| b.is_ascii_hexdigit()))
-        .map(|pin| pin.to_ascii_lowercase())
-}
-
-#[cfg(not(feature = "qualification-fixture"))]
-pub fn fixture_pin_from_env(_key: &str) -> Option<String> {
-    None
-}
-
 /// Whether trusted build inputs name `image` as the synthetic fixture: a pinned digest equal to
 /// the locked image and a pinned identity equal to the adapter's compiled-in identity. Nothing
 /// the executable prints contributes; its attestation is only a consistency check afterwards.
@@ -778,7 +746,8 @@ pub(super) fn synthetic_fixture_provenance(
             .is_some_and(|pin| pin.len() == 64 && pin.eq_ignore_ascii_case(&image.image_sha256))
 }
 
-/// The synthetic-fixture pin an adapter approved at construction (or a test set later).
+/// The synthetic-fixture pin an adapter approved via test-only wiring. Production and
+/// environment-configured adapters start empty and never read synthetic pins from the environment.
 #[derive(Debug, Clone, Default)]
 pub struct FixturePin {
     pub image_sha256: Option<String>,
@@ -786,27 +755,6 @@ pub struct FixturePin {
 }
 
 impl FixturePin {
-    /// The pin wired for `kind` in the service environment; empty outside qualification builds.
-    pub fn from_env(kind: AdapterKind) -> Self {
-        #[cfg(feature = "qualification-fixture")]
-        {
-            let (sha, identity) = match kind {
-                AdapterKind::CliAgy => (AGY_FIXTURE_PIN_ENV, AGY_FIXTURE_IDENTITY_ENV),
-                AdapterKind::CliClaude => (CLAUDE_FIXTURE_PIN_ENV, CLAUDE_FIXTURE_IDENTITY_ENV),
-                _ => return Self::default(),
-            };
-            Self {
-                image_sha256: fixture_pin_from_env(sha),
-                identity: fixture_pin_from_env(identity),
-            }
-        }
-        #[cfg(not(feature = "qualification-fixture"))]
-        {
-            let _ = kind;
-            Self::default()
-        }
-    }
-
     pub(super) fn provenance(&self, expected_identity: &str, image: &LockedImage) -> bool {
         synthetic_fixture_provenance(
             self.image_sha256.as_deref(),
@@ -822,69 +770,6 @@ pub(super) fn production_image_listed(kind: AdapterKind, image: &LockedImage) ->
     production_builds(kind)
         .iter()
         .any(|e| e.image_sha256.eq_ignore_ascii_case(&image.image_sha256))
-}
-
-/// Installs one fixture table entry from the service environment. Production const tables stay
-/// empty; this never reads configuration files or CLI self-reports.
-#[cfg(feature = "qualification-fixture")]
-pub fn apply_qualification_fixture_pin(table: &BuildTable, kind: AdapterKind) {
-    use crate::execution::agy::{self, ACCOUNT_CLASS as AGY_ACCOUNT, BOUNDARY_REVISION as AGY_REV};
-    use crate::execution::claude::{
-        self, ACCOUNT_CLASS as CLAUDE_ACCOUNT, BOUNDARY_REVISION as CLAUDE_REV,
-    };
-    use apollo_core::execution::AdapterKind::{CliAgy, CliClaude};
-
-    let (env_key, identity_key, identity, version, boundary_revision, account_class) = match kind {
-        CliAgy => (
-            AGY_FIXTURE_PIN_ENV,
-            AGY_FIXTURE_IDENTITY_ENV,
-            agy::FIXTURE_IDENTITY,
-            "1.6.1",
-            AGY_REV,
-            AGY_ACCOUNT,
-        ),
-        CliClaude => (
-            CLAUDE_FIXTURE_PIN_ENV,
-            CLAUDE_FIXTURE_IDENTITY_ENV,
-            claude::FIXTURE_IDENTITY,
-            "2.1.348",
-            CLAUDE_REV,
-            CLAUDE_ACCOUNT,
-        ),
-        _ => return,
-    };
-    let Some(sha) = fixture_pin_from_env(env_key) else {
-        return;
-    };
-    // An image digest alone never qualifies: the wiring must also name the synthetic identity.
-    if fixture_pin_from_env(identity_key).as_deref() != Some(identity) {
-        return;
-    }
-    let binding = if kind == CliClaude {
-        std::env::var(CLAUDE_FIXTURE_BINDING_ENV)
-            .ok()
-            .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
-    } else {
-        None
-    };
-    let server_managed_excluded = if kind == CliClaude {
-        std::env::var(CLAUDE_FIXTURE_SERVER_MANAGED_ENV)
-            .ok()
-            .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
-    } else {
-        None
-    };
-    table.replace_fixture_entries(vec![QualifiedBuild {
-        adapter_kind: kind,
-        version: version.to_string(),
-        image_sha256: sha,
-        boundary_revision: boundary_revision.to_string(),
-        host_class: HOST_CLASS.to_string(),
-        account_class: account_class.to_string(),
-        evidence_record: SYNTHETIC_FIXTURE_EVIDENCE.to_string(),
-        probe_to_spawn_binding_accepted: binding,
-        server_managed_excluded,
-    }]);
 }
 
 #[cfg(test)]
