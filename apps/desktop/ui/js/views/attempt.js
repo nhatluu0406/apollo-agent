@@ -7,7 +7,7 @@ import { retrySection, stopButton, stopNotice } from "../controls.js";
 import { decisionCard, decisionNotice } from "../decision.js";
 import { announce, h, icon } from "../dom.js";
 import { dateTime, t } from "../i18n.js";
-import { renderMarkdown } from "../markdown.js";
+import { previewParts, renderMarkdown } from "../markdown.js";
 import { focusAfterRender } from "../render.js";
 import { refreshRun, terminal, useRun } from "../run.js";
 import { attached } from "../state.js";
@@ -86,22 +86,6 @@ function checkSummary(run, passed) {
 const PREVIEW_LINES = 40;
 const PREVIEW_CHARS = 4000;
 
-/** The start of `text`, cut at a line end where there is one. */
-export function previewOf(text) {
-  let end = 0;
-  for (let line = 0; line < PREVIEW_LINES && end < text.length; line += 1) {
-    const newline = text.indexOf("\n", end);
-    end = newline < 0 ? text.length : newline + 1;
-  }
-  if (end > PREVIEW_CHARS) {
-    const newline = text.lastIndexOf("\n", PREVIEW_CHARS - 1);
-    end = newline > 0 ? newline + 1 : PREVIEW_CHARS;
-    // Half of a surrogate pair is not a character.
-    if (/[\uD800-\uDBFF]/.test(text[end - 1])) end -= 1;
-  }
-  return { text: text.slice(0, end), truncated: end < text.length };
-}
-
 /**
  * The first part of the exact report. The bytes are those of the report route, read and checked
  * again for this view. While authority is withheld nothing of them is shown, and `content.js`
@@ -116,10 +100,10 @@ function preview(run, hidden) {
   if (hidden) return null;
   let truncated = false;
   const body = contentBody(shown, () => {
-    const part = previewOf(shown.text);
+    const part = previewParts(shown.text, PREVIEW_LINES, PREVIEW_CHARS);
     truncated = part.truncated;
     const scope = { ...reportScope(run, run.report), headingShift: 2 };
-    return h("div", { class: "md", "data-preview-body": "" }, renderMarkdown(part.text, scope));
+    return h("div", { class: "md", "data-preview-body": "" }, renderMarkdown(part.markdown, scope), part.tail ? h("p", { class: "md-p", "data-preview-tail": "" }, part.tail) : null);
   });
   return h(
     "section",

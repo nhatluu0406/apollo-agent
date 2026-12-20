@@ -11,6 +11,12 @@ const CITATION = new RegExp(`^\\[(${UUID}):L([1-9][0-9]{0,8})\\]`);
 const RUN_LINK = new RegExp(`^#/runs/(${UUID})(?:/(report|evidence)/(${UUID})(?:\\?line=([1-9][0-9]{0,8}))?)?$`);
 const EXTERNAL = /https?:\/\/[^\s<>"'`]+/g;
 const PUNCT = /[!-/:-@[-`{-~]/;
+/* The line forms that make a block of their own. Every other non-blank line is paragraph text. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+const RULE = /^ {0,3}([-*_])( *\1){2,} *$/;
+const ITEM = /^ {0,3}([-+*]|[0-9]{1,9}[.)])[ \t]+(.*)$/;
+const QUOTE = /^ {0,3}>[ ]?(.*)$/;
 
 /**
  * Render `text` for one attempt. `scope` is `{runId, reportRef, evidenceRefs: Set, copy(url, k)}`.
@@ -38,7 +44,7 @@ export function renderMarkdown(text, scope) {
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    const fence = FENCE.exec(line);
     if (fence) {
       flushParagraph();
       flushList();
@@ -54,7 +60,7 @@ export function renderMarkdown(text, scope) {
       flushList();
       continue;
     }
-    const heading = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+    const heading = HEADING.exec(line);
     if (heading) {
       flushParagraph();
       flushList();
@@ -63,13 +69,13 @@ export function renderMarkdown(text, scope) {
       blocks.push(h(`h${level}`, { class: "md-h" }, inline(heading[2], ctx)));
       continue;
     }
-    if (/^ {0,3}([-*_])( *\1){2,} *$/.test(line)) {
+    if (RULE.test(line)) {
       flushParagraph();
       flushList();
       blocks.push(h("hr", { class: "md-hr" }));
       continue;
     }
-    const item = /^ {0,3}([-+*]|[0-9]{1,9}[.)])[ \t]+(.*)$/.exec(line);
+    const item = ITEM.exec(line);
     if (item) {
       flushParagraph();
       const ordered = /[0-9]/.test(item[1]);
@@ -81,7 +87,7 @@ export function renderMarkdown(text, scope) {
       list.node.append(h("li", {}, h("span", { class: "md-mark mono" }, item[1]), " ", inline(item[2], ctx)));
       continue;
     }
-    const quote = /^ {0,3}>[ ]?(.*)$/.exec(line);
+    const quote = QUOTE.exec(line);
     if (quote) {
       flushParagraph();
       flushList();
@@ -94,6 +100,45 @@ export function renderMarkdown(text, scope) {
   flushParagraph();
   flushList();
   return blocks;
+}
+
+const paragraphText = (line) => line.trim() !== "" && ![FENCE, HEADING, RULE, ITEM, QUOTE].some((form) => form.test(line));
+
+/**
+ * The start of `text` within `maxLines` and `maxChars`. `markdown` holds whole blocks only, so it
+ * renders as it does in the full text. A block that the limit cuts is returned as `tail`, to be
+ * shown as plain text: half of a code span, an image or a refused link would otherwise let what
+ * is inside it become a link.
+ */
+export function previewParts(text, maxLines, maxChars) {
+  const source = text.replace(/\r\n?/g, "\n");
+  const rows = source.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  let end = 0;
+  let safe = 0;
+  let fence = null;
+  let limit = null;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (i >= maxLines) {
+      limit = end;
+      break;
+    }
+    if (end + rows[i].length > maxChars) {
+      limit = maxChars;
+      break;
+    }
+    end += rows[i].length;
+    const line = rows[i].replace(/\n$/, "");
+    const inside = fence !== null;
+    if (inside) {
+      if (line.trimStart().startsWith(fence)) fence = null;
+    } else fence = FENCE.exec(line)?.[1] ?? null;
+    const continues = !inside && paragraphText(line) && i + 1 < rows.length && paragraphText(rows[i + 1].replace(/\n$/, ""));
+    if (!continues) safe = end;
+  }
+  if (limit === null) return { markdown: source, tail: "", truncated: false };
+  // Half of a surrogate pair is not a character.
+  if (/[\uD800-\uDBFF]/.test(source[limit - 1] ?? "")) limit -= 1;
+  return { markdown: source.slice(0, safe), tail: source.slice(safe, limit), truncated: true };
 }
 
 /** The next `token` at or after `from`, or -1. `misses` remembers tokens absent past a point. */

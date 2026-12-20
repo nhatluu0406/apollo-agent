@@ -367,8 +367,8 @@ fn exact(dir: &Path) {
 
         // The preview is bounded, and a note's folder is told from its granted folder.
         let helpers = page.settle(
-            "Promise.all([import('./js/views/attempt.js'), import('./js/views/composer.js')]).then(([a, c]) => {
-               const size = (t) => { const p = a.previewOf(t); return [p.text.length, p.truncated]; };
+            "Promise.all([import('./js/markdown.js'), import('./js/views/composer.js')]).then(([m, c]) => {
+               const size = (t) => { const p = m.previewParts(t, 40, 4000); return [p.markdown.length + p.tail.length, p.truncated]; };
                return [size('x\\n'.repeat(40)), size('x\\n'.repeat(41)), size('y'.repeat(9000)),
                  size('a'.repeat(3999) + '\\u{1F600}'.repeat(9)),
                  c.folderLabel('C:\\\\Work\\\\Notes', 'c:/work/notes/2026/a.md'),
@@ -392,6 +392,38 @@ fn exact(dir: &Path) {
             ]),
             "{helpers}"
         );
+
+        // A cut never makes a link that the whole report does not have, wherever it falls.
+        let cite = format!("[{cited_ref}:L1]");
+        let route = format!("#/runs/{run}");
+        let hostile = [
+            format!("Intro {cite}\n\nOpen `span\n{cite}\n[go]({route}) end`\n"),
+            format!("``two\n{cite}\n``\n"),
+            format!("![alt\n{cite}](x.png)\n"),
+            format!("[see\n{cite}](https://example.com)\n"),
+            format!("- item `{cite}`\n> quote `{cite}`\n# head `{cite}`\n"),
+            format!("~~~\n{cite}\n~~~\n{cite}\n"),
+            format!("text\r\n`code\r\n{cite} [go]({route})`\r\n"),
+        ];
+        let cuts = page.settle(&format!(
+            "import('./js/markdown.js').then(({{ renderMarkdown, previewParts }}) => {{
+               const scope = {{ runId: '{run}', reportRef: '{report_ref}', evidenceRefs: new Set(['{cited_ref}']), copy: () => document.createElement('button') }};
+               const links = (t) => {{ const box = document.createElement('div'); box.append(...renderMarkdown(t, scope)); return [...box.querySelectorAll('a')].map((a) => a.getAttribute('href')); }};
+               const bad = [];
+               let cut = 0;
+               for (const text of {}) {{
+                 const full = links(text);
+                 for (let chars = 1; chars <= text.length; chars += 1) for (const lines of [1, 2, 3, 40]) {{
+                   const part = previewParts(text, lines, chars);
+                   const got = links(part.markdown);
+                   cut += part.truncated ? 1 : 0;
+                   if (got.some((href, i) => href !== full[i])) bad.push([text, lines, chars, got]);
+                 }}
+               }}
+               return [bad.slice(0, 3), cut > 100]; }})",
+            json!(hostile)
+        ));
+        assert_eq!(cuts["ok"], json!([[], true]), "{cuts}");
 
         // The renderer by itself: only routes of this attempt navigate, rebuilt from their IDs.
         let other = Uuid::new_v4();
