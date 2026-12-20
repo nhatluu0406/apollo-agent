@@ -4,7 +4,7 @@ Open `index.html` in Edge or Chrome. It runs offline with a local font and no ne
 
 - **Language:** EN/VI button in the top bar (English default). **Theme:** sun/moon menu. **Search and commands:** Ctrl+K.
 - **Design states:** `#/states` (also in the palette). Each card sets fixture data and opens a route.
-- **Architecture and contracts:** [docs/apollo-v0](../../docs/apollo-v0/README.md).
+- **Architecture and contracts:** [docs/apollo-v0](../docs/apollo-v0/README.md).
 
 ## Journeys (about 5 minutes)
 

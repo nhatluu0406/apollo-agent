@@ -1,6 +1,6 @@
 # Prototype → React component map
 
-| Prototype (design/apollo-v0) | React component | Notes |
+| Prototype (design) | React component | Notes |
 | --- | --- | --- |
 | `side()` in ui.js | `<Sidebar>` | Labeled nav, Recent tasks, Configure group, mini mode (Ctrl+B) |
 | `topbar()` | `<TopBar>` | Breadcrumbs, palette trigger, lab pill, usage pill, runner status, EN/VI, theme, notifications (F8) |

@@ -11,7 +11,7 @@ Agent Skills (`SKILL.md` + optional `references/`) for building Apollo with codi
 | [apollo-wiki-memory](apollo-wiki-memory/SKILL.md) | Memory layers, Wiki single writer, retrieval at scale, audit, graph edges |
 | [apollo-scheduler](apollo-scheduler/SKILL.md) | Cron, dated tasks, catch-up after downtime, overdue, DST |
 | [apollo-labs-docker](apollo-labs-docker/SKILL.md) | Docker labs, worktrees, `lab.exec`, isolation qualification |
-| [apollo-frontend](apollo-frontend/SKILL.md) | React/Tauri app ported from `design/apollo-v0` |
+| [apollo-frontend](apollo-frontend/SKILL.md) | React/Tauri app ported from `design` |
 | [apollo-testing-release](apollo-testing-release/SKILL.md) | Fixtures, chaos tests, Playwright, Windows CI, signing |
 
 ## Using them with each agent

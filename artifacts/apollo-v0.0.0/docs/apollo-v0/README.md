@@ -14,4 +14,4 @@ Apollo is a local-first, multi-agent work system for Windows. It combines the Cl
 | [DEV-STACK.md](DEV-STACK.md) | GitHub repositories to reuse, CI and repo tooling |
 | [DECISIONS.md](DECISIONS.md) | Owner decisions, ADRs, open questions |
 
-**Clickable design:** [design/apollo-v0](../../design/apollo-v0/README.md). It is offline HTML with fixtures, in English and Vietnamese, Light and Dark.
+**Clickable design:** [design](../../design/README.md). It is offline HTML with fixtures, in English and Vietnamese, Light and Dark.

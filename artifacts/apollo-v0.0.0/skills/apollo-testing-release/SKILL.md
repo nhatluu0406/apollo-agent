@@ -11,7 +11,7 @@ description: Test and ship Apollo — deterministic fixture adapters and fake cl
 2. **Contract**: every module API against golden examples; `cargo xtask contracts --check`.
 3. **Scenario**: fixture adapters + fake clock, one test per rule in ORCHESTRATION and SCENARIOS (reassign, handoff, T3 asks, guards, catch-up policies, DST).
 4. **Chaos**: kill `agent-host` mid-stream, kill the core during an effect, drop the client WebSocket, exhaust a quota window, stop Docker. Assert no duplicate effects (effect journal) and correct resume.
-5. **UI**: Playwright against `design/apollo-v0/verify.html` patterns: four widths × two themes, no horizontal overflow, accessible names, journeys, focus return. Run the same suite against the production app.
+5. **UI**: Playwright against `design/verify.html` patterns: four widths × two themes, no horizontal overflow, accessible names, journeys, focus return. Run the same suite against the production app.
 6. **Manual gates per release**: real WebView2, Telex/VNI IME in the composer and editors, NVDA screen-reader pass, a clean Windows profile install.
 
 No test may call a real model, CLI or vendor. Use recorded fixtures. Real-adapter smoke tests are opt-in (`APOLLO_LIVE=1`) and run on a developer machine.

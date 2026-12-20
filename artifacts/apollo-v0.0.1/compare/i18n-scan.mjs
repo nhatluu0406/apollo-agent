@@ -4,7 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { serve, launch, sleep } from "./edge.mjs";
 
-const URLS = { "v0.0.0": "/apollo-v0.0.0/design/apollo-v0/index.html", "v0.0.1": "/apollo-v0.0.1/design/index.html" };
+const URLS = { "v0.0.0": "/apollo-v0.0.0/design/index.html", "v0.0.1": "/apollo-v0.0.1/design/index.html" };
 const ROUTES = ["#/home", "#/files", "#/files/wiki", "#/files/digest", "#/files/lame", "#/files/lame/reports%2Fso-sanh-gia-q4.md", "#/files/wiki/wikipedia%2Fca-phe-u-lanh.md",
   "#/files?tab=graph", "#/knowledge", "#/knowledge/lame", "#/knowledge/lame/menu", "#/knowledge/lame?tab=audit", "#/knowledge/lame?tab=graph", "#/knowledge/thesis/framework",
   "#/welcome", "#/welcome/recover", "#/agents/manager/memory", "#/settings/storage", "#/states"];

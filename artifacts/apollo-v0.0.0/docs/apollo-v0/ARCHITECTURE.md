@@ -1,6 +1,6 @@
 # Apollo v0 — system architecture
 
-Status: **design baseline for a new project.** Nothing here is implemented yet. The clickable design lives in [design/apollo-v0](../../design/apollo-v0/index.html). Decisions and open questions are in [DECISIONS.md](DECISIONS.md).
+Status: **design baseline for a new project.** Nothing here is implemented yet. The clickable design lives in [design](../../design/index.html). Decisions and open questions are in [DECISIONS.md](DECISIONS.md).
 
 ## 1. What Apollo is
 

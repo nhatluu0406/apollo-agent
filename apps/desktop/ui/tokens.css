@@ -1,4 +1,4 @@
-/* Apollo semantic tokens, carried from the v0 design handoff (artifacts/apollo-v0.0.0/design/apollo-v0/assets/tokens.css).
+/* Apollo semantic tokens, carried from the v0 design handoff (artifacts/apollo-v0.0.0/design/assets/tokens.css).
    Components use these roles and never raw colours. Without an explicit theme the system preference applies.
    Light text-3 and off are darker than the handoff, to stay at WCAG AA on every surface, and
    line-control was added so that the border of a field reaches 3:1. */

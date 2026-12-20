@@ -1,6 +1,6 @@
 # Apollo v0 — screens and routes
 
-Clickable design: [design/apollo-v0/index.html](../../design/apollo-v0/index.html). Every route opens directly and works with reload and browser Back.
+Clickable design: [design/index.html](../../design/index.html). Every route opens directly and works with reload and browser Back.
 
 | Route | Screen | Purpose | API modules |
 | --- | --- | --- | --- |

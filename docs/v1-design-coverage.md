@@ -1,6 +1,6 @@
 # Apollo v1 design coverage
 
-The [delivery plan](../PLAN.md) tracks implementation and release gates. This map traces the full [Claude handoff](../artifacts/apollo-v0.0.0/README.md), including its [screen map](../artifacts/apollo-v0.0.0/docs/apollo-v0/SCREENS.md), [nine frontend journeys](../artifacts/apollo-v0.0.0/design/apollo-v0/README.md#journeys-about-5-minutes), [scenarios](../artifacts/apollo-v0.0.0/docs/apollo-v0/SCENARIOS.md), [component map](../artifacts/apollo-v0.0.0/skills/apollo-frontend/references/components.md) and [implementation skills](../artifacts/apollo-v0.0.0/skills/README.md). The [architecture review](v0-architecture-review.md) and [UX review](v0-design-review.md) retain the detailed findings. The [v1 contracts](../contracts/v1/) govern implemented behavior.
+The [delivery plan](../PLAN.md) tracks implementation and release gates. This map traces the full [Claude handoff](../artifacts/apollo-v0.0.0/README.md), including its [screen map](../artifacts/apollo-v0.0.0/docs/apollo-v0/SCREENS.md), [nine frontend journeys](../artifacts/apollo-v0.0.0/design/README.md#journeys-about-5-minutes), [scenarios](../artifacts/apollo-v0.0.0/docs/apollo-v0/SCENARIOS.md), [component map](../artifacts/apollo-v0.0.0/skills/apollo-frontend/references/components.md) and [implementation skills](../artifacts/apollo-v0.0.0/skills/README.md). The [architecture review](v0-architecture-review.md) and [UX review](v0-design-review.md) retain the detailed findings. The [v1 contracts](../contracts/v1/) govern implemented behavior.
 
 ## Release scope and sequence
 

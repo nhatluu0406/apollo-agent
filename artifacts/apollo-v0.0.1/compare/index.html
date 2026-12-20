@@ -41,7 +41,7 @@
 <script>
 "use strict";
 const qp = new URLSearchParams(location.search);
-const A0 = "../../apollo-v0.0.0/design/apollo-v0/index.html", A1 = "../design/index.html";
+const A0 = "../../apollo-v0.0.0/design/index.html", A1 = "../design/index.html";
 const $ = (id) => document.getElementById(id);
 SCENES.forEach((s) => $("scene").insertAdjacentHTML("beforeend", `<option value="${s.id}">${s.title}${s.a ? "" : " (new)"}</option>`));
 ["scene", "w", "theme", "lang"].forEach((k) => { if (qp.get(k)) $(k).value = qp.get(k); $(k).addEventListener("change", load); });

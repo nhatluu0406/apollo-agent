@@ -1,6 +1,6 @@
 # Independent review of Claude's Apollo v0 design
 
-Reviewed on 2026-12-14 in `dev/v1.0.0`, whose Git HEAD was `afd0522`. The HTML is now at `artifacts/apollo-v0.0.0/design/apollo-v0/` in the complete delivery. Its 33 files match the previously inspected HTML subset byte for byte. The acceptance reference for production behavior is the Apollo v1 handoff, including the screen map, API/CLI brief and vertical slice gates.
+Reviewed on 2026-12-14 in `dev/v1.0.0`, whose Git HEAD was `afd0522`. The HTML is now at `artifacts/apollo-v0.0.0/design/` in the complete delivery. Its 33 files match the previously inspected HTML subset byte for byte. The acceptance reference for production behavior is the Apollo v1 handoff, including the screen map, API/CLI brief and vertical slice gates.
 
 The owner subsequently clarified that Claude's HTML is a UX reference. The findings below identify what the production interactions and contracts still need. See the [architecture and skills review](v0-architecture-review.md) for the proposed implementation boundary.
 
@@ -43,7 +43,7 @@ The owner subsequently clarified that Claude's HTML is a UX reference. The findi
 | Agent-maintained Wiki | Landing fixture writes a mock Wiki receipt. Restore creates a new revision and the audit marks stale/conflict items. | Reopen both recorded revisions, keep citations attached to the correct revision, recover a source conflict and enforce scope/edit ownership. |
 | Failure and recovery | Disconnect blocked fixture progress. Reconnect resumed the same task. Stop kept a partial output on the selected task. Claude's quota fallback fixture also passes. | Durable events and cursor, retained cancelled attempt in History, provider unavailable before Send, retryable tool error, interrupted and budget-exhausted states, explicit retry. |
 
-- Re-ran Claude's Node verifier as `node artifacts/apollo-v0.0.0/design/apollo-v0/verify-node.js`. It passed **477/477**.
+- Re-ran Claude's Node verifier as `node artifacts/apollo-v0.0.0/design/verify-node.js`. It passed **477/477**.
 - Served the byte-identical HTML subset on loopback in an isolated Edge profile and re-ran `verify.html`. It passed **648/648**, 72 assertions per cell across the eight Light/Dark and width combinations and one additional 1024 px Vietnamese cell. These are Claude's assertions executed independently before the full package arrived.
 - Ran additional probes on the actual `file://` entry in a disposable Edge profile with HTTP/HTTPS blocked. Checked key routes, viewport and document overflow in all eight cells, used native Tab and Escape for targeted focus checks, and compared direct entry, reload and Back. The targeted route set showed no document-level horizontal overflow. Calendar and other intentionally scrollable surfaces still need component-specific accessibility checks. Some long fixture journeys were advanced with the simulation clock to reach second-stage states.
 - Inspected Claude's compact Vietnamese Home, wide Dark result and wide Light calendar captures. The seed had stronger exact citation navigation and documented compact focus return. Claude's shared decision card and capture of outcomes are useful additions. The seed's approval-heavy manual save/publish sequence remains outside the routine v1 path.

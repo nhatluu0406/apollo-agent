@@ -5,7 +5,7 @@ import { serve, launch, sleep } from "./edge.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i > 0 ? process.argv[i + 1] : d; };
 const widths = arg("widths", "720,1024,1280").split(",").map(Number);
-const URLS = { "v0.0.0": "/apollo-v0.0.0/design/apollo-v0/index.html", "v0.0.1": "/apollo-v0.0.1/design/index.html" };
+const URLS = { "v0.0.0": "/apollo-v0.0.0/design/index.html", "v0.0.1": "/apollo-v0.0.1/design/index.html" };
 const { srv, base } = await serve(); const edge = await launch(); const out = { widths, results: {} };
 
 async function open(p, d, route, lang = "en") { await p.goto(`${base}${URLS[d]}?clock=manual&fresh=1&theme=light&lang=${lang}${route}`); for (let i = 0; i < 80; i++) { if (await p.evaluate("!!(window.__a0 && document.querySelector('.view [data-title]'))")) break; await sleep(50); } }

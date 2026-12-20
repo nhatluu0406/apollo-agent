@@ -85,7 +85,7 @@ From this directory:
 
 ```text
 node design/verify-node.js
-node ../apollo-v0.0.0/design/apollo-v0/verify-node.js
+node ../apollo-v0.0.0/design/verify-node.js
 node compare/run-verify.mjs both [--json out.json]
 node compare/journeys.mjs [--json out.json]
 node compare/capture.mjs --out <dir> [--scenes a,b] [--widths 720,1024] [--themes light] [--langs vi]

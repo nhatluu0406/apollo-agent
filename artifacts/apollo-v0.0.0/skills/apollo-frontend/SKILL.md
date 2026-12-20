@@ -1,11 +1,11 @@
 ---
 name: apollo-frontend
-description: Build Apollo's production frontend (Tauri 2 + React + TypeScript) from the clickable reference in design/apollo-v0 — design tokens, shell (sidebar, top bar, palette), Chat with Cowork-style side panel, composer with ! @ / # triggers and voice, viewers/editors for Markdown and Office files, calendar, knowledge graph, i18n (English default, Vietnamese), Light/Dark, accessibility and performance. Use this whenever the request touches UI, screens, components, styling, i18n, the desktop app, or porting a screen from the HTML design, even if it only says "make the page look like the design".
+description: Build Apollo's production frontend (Tauri 2 + React + TypeScript) from the clickable reference in design — design tokens, shell (sidebar, top bar, palette), Chat with Cowork-style side panel, composer with ! @ / # triggers and voice, viewers/editors for Markdown and Office files, calendar, knowledge graph, i18n (English default, Vietnamese), Light/Dark, accessibility and performance. Use this whenever the request touches UI, screens, components, styling, i18n, the desktop app, or porting a screen from the HTML design, even if it only says "make the page look like the design".
 ---
 
 # Apollo frontend
 
-The HTML prototype in `design/apollo-v0/` is the **visual and behavioural spec**. Open `index.html` and `#/states` to see every screen and state. Port it screen by screen. Don't redesign while porting: changes go through `design/apollo-v0/DESIGN-REVIEW.md` first.
+The HTML prototype in `design/` is the **visual and behavioural spec**. Open `index.html` and `#/states` to see every screen and state. Port it screen by screen. Don't redesign while porting: changes go through `design/DESIGN-REVIEW.md` first.
 
 ## Stack
 
@@ -13,7 +13,7 @@ React 18 + TypeScript + Vite, TanStack Query/Router/Virtual, Radix primitives, c
 
 ## Rules (and why)
 
-- **Tokens, not colours.** Copy `design/apollo-v0/assets/tokens.css` verbatim as the single theme source. Components use semantic variables only, so Light/Dark and future themes stay free.
+- **Tokens, not colours.** Copy `design/assets/tokens.css` verbatim as the single theme source. Components use semantic variables only, so Light/Dark and future themes stay free.
 - **Server state lives in TanStack Query**, fed by the event WebSocket (`?after=<seq>`); events patch the cache. No business logic in the renderer: policy, routing and quotas are decided by the core. The UI just shows them.
 - **One component per pattern** (see `references/components.md` for the prototype → React map). Reuse the decision card, result block, plan block, meter, status pill and agent chip everywhere, which is what keeps Chat, Inbox and phone channels consistent.
 - **Composer:** Enter sends, Shift+Enter adds a new line, and nothing sends while `isComposing` or `keyCode 229` (Vietnamese Telex/VNI). Keep the draft per conversation. Triggers: `!` agent, `@` file (adds an attachment chip), `/` skill, `#` workflow, as an ARIA listbox with arrow keys.
@@ -25,10 +25,10 @@ React 18 + TypeScript + Vite, TanStack Query/Router/Virtual, Radix primitives, c
 
 ## Porting a screen
 
-1. Find the route in `docs/apollo-v0/SCREENS.md` and its view function in `design/apollo-v0/assets/views-*.js`.
+1. Find the route in `docs/apollo-v0/SCREENS.md` and its view function in `design/assets/views-*.js`.
 2. Build components from `references/components.md`, wired to generated API types.
 3. Recreate the screen's states from `#/states` (loading, empty, offline, error, not found).
-4. Port the matching checks from `design/apollo-v0/verify.html` to Playwright: no horizontal overflow at four widths × two themes, accessible names, keyboard paths.
+4. Port the matching checks from `design/verify.html` to Playwright: no horizontal overflow at four widths × two themes, accessible names, keyboard paths.
 
 ## Done when
 

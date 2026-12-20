@@ -5,7 +5,7 @@ Instructions for coding agents (Codex, Gemini CLI, Antigravity, Claude Code) wor
 ## Read first
 
 - Architecture: `docs/apollo-v0/README.md` (start with ARCHITECTURE, ORCHESTRATION, MEMORY-WIKI, SCENARIOS).
-- Visual and behavioural spec: `design/apollo-v0/index.html` (open `#/states`).
+- Visual and behavioural spec: `design/index.html` (open `#/states`).
 - Plan: `docs/apollo-v0/ROADMAP.md` (slices S0–S9). Work one slice at a time.
 
 ## Pick the matching skill before you start
@@ -37,5 +37,5 @@ Instructions for coding agents (Codex, Gemini CLI, Antigravity, Claude Code) wor
 cargo nextest run          # Rust tests
 bun test                   # worker tests
 cargo xtask contracts --check
-node design/apollo-v0/verify-node.js
+node design/verify-node.js
 ```

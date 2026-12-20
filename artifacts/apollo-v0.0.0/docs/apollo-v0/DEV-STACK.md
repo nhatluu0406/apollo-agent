@@ -41,7 +41,7 @@ Reuse proven open-source projects instead of writing them. Pin exact versions in
 
 | Need | Repository | Notes |
 | --- | --- | --- |
-| UI framework and build | `facebook/react`, `vitejs/vite`, `microsoft/TypeScript` | Port views from `design/apollo-v0` one screen at a time |
+| UI framework and build | `facebook/react`, `vitejs/vite`, `microsoft/TypeScript` | Port views from `design` one screen at a time |
 | Data fetching / routing / virtual lists | `TanStack/query`, `TanStack/router`, `TanStack/virtual` | Events from WebSocket update the query cache |
 | Accessible primitives | `radix-ui/primitives` (optionally `shadcn-ui/ui` as copy-in components) | Style with the existing design tokens (`tokens.css`) |
 | Command palette | `pacocoursey/cmdk` | Replaces the prototype palette |

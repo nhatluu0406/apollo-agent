@@ -1,6 +1,6 @@
 # Apollo v0.0.1 — clickable design
 
-Open `index.html` in Edge or Chrome. It runs offline with a local font and no network calls. Everything is a deterministic fixture: no model, CLI, Docker or file system is touched. The orange **Preview** tag next to the logo marks this. This revision forks [v0.0.0](../../apollo-v0.0.0/design/apollo-v0/README.md); see the [package README](../README.md) for status, the change-to-gate map and evidence.
+Open `index.html` in Edge or Chrome. It runs offline with a local font and no network calls. Everything is a deterministic fixture: no model, CLI, Docker or file system is touched. The orange **Preview** tag next to the logo marks this. This revision forks [v0.0.0](../../apollo-v0.0.0/design/README.md); see the [package README](../README.md) for status, the change-to-gate map and evidence.
 
 - **Language:** EN/VI button in the top bar (English default). **Theme:** sun/moon menu. **Search and commands:** Ctrl+K.
 - **Design states:** `#/states` (also in the palette). Each card sets fixture data and opens a route. The *Workspace and documents (v0.0.1)* group covers the new states.

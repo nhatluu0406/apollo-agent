@@ -336,7 +336,7 @@ Heading focus uses `tabindex="-1"`. Row links, not click handlers, carry the des
 
 ### Light and Dark, widths, language
 
-- Use semantic tokens from the [handoff tokens](../artifacts/apollo-v0.0.0/design/apollo-v0/assets/tokens.css). Status text always accompanies icon and colour. Contrast meets WCAG AA in both themes.
+- Use semantic tokens from the [handoff tokens](../artifacts/apollo-v0.0.0/design/assets/tokens.css). Status text always accompanies icon and colour. Contrast meets WCAG AA in both themes.
 - Layout at 1280 and 1180: sidebar, main column, optional right pane. At 1024: collapsible sidebar. At 720: icon rail or overlay sidebar, right pane as overlay with trap and return focus. No document-level horizontal overflow at any width.
 - EN and VI cover every operational string, error copy, reason copy, check sentence, state chip and empty state. Dates and times use the selected locale and local time zone. Quoted user content (goals, file names, report text) is never translated. IDs and digests stay verbatim.
 - Telex and VNI composition must not submit, lose characters or move focus. Enter during composition inserts nothing.

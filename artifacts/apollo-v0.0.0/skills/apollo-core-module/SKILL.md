@@ -49,4 +49,4 @@ crates/apollo-<feature>/
 
 - `cargo clippy -D warnings`, `cargo nextest run` and the contract compatibility check pass.
 - The CLI and the API return the same IDs and statuses for the same action.
-- The matching screen in `design/apollo-v0` can be driven by the new endpoint without UI changes, other than swapping the mock client call.
+- The matching screen in `design` can be driven by the new endpoint without UI changes, other than swapping the mock client call.

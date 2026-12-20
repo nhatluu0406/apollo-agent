@@ -3,7 +3,7 @@
 import { writeFileSync } from "node:fs";
 import { serve, launch, sleep } from "./edge.mjs";
 
-const DESIGNS = { "v0.0.0": "/apollo-v0.0.0/design/apollo-v0/verify.html", "v0.0.1": "/apollo-v0.0.1/design/verify.html" };
+const DESIGNS = { "v0.0.0": "/apollo-v0.0.0/design/verify.html", "v0.0.1": "/apollo-v0.0.1/design/verify.html" };
 const which = process.argv[2] && process.argv[2] !== "both" ? [process.argv[2]] : Object.keys(DESIGNS);
 const jsonAt = process.argv.indexOf("--json");
 const { srv, base } = await serve(); const edge = await launch(); const out = {};
