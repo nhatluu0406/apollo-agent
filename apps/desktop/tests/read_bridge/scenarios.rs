@@ -525,6 +525,9 @@ fn network_observed(dir: &Path) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
+    // Held only to reserve a port that names the end marker.
+    let end = TcpListener::bind("127.0.0.1:0").unwrap();
+    let end_port = end.local_addr().unwrap().port();
     let app_log = dir.join("netlog-app.json");
     let control_log = dir.join("netlog-control.json");
     let control_folder = dir.join("control-webview");
@@ -537,11 +540,14 @@ fn network_observed(dir: &Path) {
             assert_eq!(drain(&listener), 0, "fixture contacted before the probe");
             probe(&page, port);
             let app = accepts_within(&listener, Duration::from_millis(1500));
+            mark_end(&page, end_port);
 
             std::env::set_var(NETLOG_ARGUMENTS, netlog_switch(&control_log));
             let control = control_window(&page, control_folder);
             probe(&control, port);
             let reached = accepts_within(&listener, Duration::from_secs(5));
+            mark_end(&control, end_port);
+            std::thread::sleep(Duration::from_millis(500));
             control.window.destroy().unwrap();
             sender.send((app, reached)).unwrap();
         });
@@ -549,9 +555,10 @@ fn network_observed(dir: &Path) {
     };
     std::env::remove_var(NETLOG_ARGUMENTS);
     assert_eq!(api.take_connections(), 0);
+    drop(end);
 
-    let app = NetLog::read(&app_log);
-    let control = NetLog::read(&control_log);
+    let app = NetLog::read(&app_log, end_port);
+    let control = NetLog::read(&control_log, end_port);
     // The production window kept its own arguments and gained only the log switch.
     assert!(
         app.command_line
@@ -669,6 +676,19 @@ fn probe(page: &crate::page::Page, port: u16) {
     page.eval(&format!("void (location.href = {name:?})"));
 }
 
+/// A resolver request for the reserved end port, made after the probe has settled.
+///
+/// The browser keeps its log open until the test process exits, and writes events in order. Once
+/// this request is in the file, every probe event before it is too. The rule keeps the port in the
+/// mapped host (`http://~notfound:<port>`), so the marker is visible under it.
+fn mark_end(page: &crate::page::Page, end_port: u16) {
+    let end = format!("http://{PROBE_HOST}:{end_port}/");
+    page.eval(&format!(
+        "(() => {{ const l = document.createElement('link'); l.rel = 'preconnect'; l.href = {end:?};
+           document.head.append(l); }})()"
+    ));
+}
+
 fn drain(listener: &TcpListener) -> usize {
     std::iter::from_fn(|| listener.accept().ok()).count()
 }
@@ -694,46 +714,64 @@ struct NetLog {
 }
 
 impl NetLog {
-    /// The browser writes the log as it runs and closes it when it exits, shortly after the window.
-    fn read(path: &Path) -> Self {
+    /// The log as far as the end marker for `end_port` (see `mark_end`).
+    ///
+    /// The browser keeps the file open while the test process runs, so the log is never closed when
+    /// it is read. Reading waits until the marker request is written, which proves that every earlier
+    /// event is in the file, and fails if it is not written within 15 s.
+    fn read(path: &Path, end_port: u16) -> Self {
         let deadline = Instant::now() + Duration::from_secs(15);
-        let text = loop {
+        let marker = format!(":{end_port}");
+        loop {
             let text = std::fs::read_to_string(path).unwrap_or_default();
-            if text.trim_end().ends_with('}') || Instant::now() >= deadline {
-                break text;
+            let log = Self::parse(&text);
+            let marked = log
+                .as_ref()
+                .is_some_and(|log| log.requested_hosts().iter().any(|h| h.ends_with(&marker)));
+            if let (true, Some(log)) = (marked, log) {
+                return log;
             }
+            assert!(
+                Instant::now() < deadline,
+                "network log at {} has no end marker {marker} after 15 s ({} bytes)",
+                path.display(),
+                text.len()
+            );
             std::thread::sleep(Duration::from_millis(100));
-        };
-        assert!(!text.is_empty(), "no network log at {}", path.display());
-        let mut constants = Value::Null;
+        }
+    }
+
+    /// One JSON value per line: the constants first, then one event per line.
+    fn parse(text: &str) -> Option<Self> {
+        let mut constants = None;
         let mut lines = Vec::new();
         for line in text.lines() {
             let line = line.trim().trim_end_matches(',');
             if let Some(rest) = line.strip_prefix("{\"constants\":") {
-                constants = serde_json::from_str(rest).expect("network log constants");
+                constants = serde_json::from_str::<Value>(rest).ok();
             } else if let Ok(event @ Value::Object(_)) = serde_json::from_str::<Value>(line) {
                 if event.get("type").is_some() {
                     lines.push(event);
                 }
             }
         }
+        let constants = constants?;
         let types = constants["logEventTypes"]
-            .as_object()
-            .expect("event types in the network log")
+            .as_object()?
             .iter()
-            .map(|(name, id)| (id.as_u64().unwrap(), name.clone()))
+            .filter_map(|(name, id)| Some((id.as_u64()?, name.clone())))
             .collect();
         let command_line = constants["clientInfo"]["command_line"]
             .as_str()
             .unwrap_or_default()
             .to_string();
         let events = lines.len();
-        Self {
+        Some(Self {
             command_line,
             types,
             lines,
             events,
-        }
+        })
     }
 
     fn name(&self, event: &Value) -> &str {
