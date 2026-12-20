@@ -12,7 +12,7 @@ The first workflow runs on Windows without a GUI. A person submits one goal, Apo
 - **Files** is the native document workspace for both personal collections and project files. The personal collection holds the documents Apollo produces or the user adds, including project reports, specifications, research notes, Hacker News digests, GitHub analyses and arXiv articles. Apollo manages the folder structure, Markdown, related assets, revisions and the personal document graph. Apollo is the complete authoring and viewing experience. `C:/Workspace/knowledge-base` is a workflow and template reference.
 - **Memory** is the shared LLM Wiki for all Apollo agents, subject to the effective read scope of each run. Users can inspect, edit and restore its sourced knowledge. Memory has its own graph. Files and Memory may share revision, citation, search and graph components. Their collections and graph queries remain separately scoped. Using a Files revision as Wiki evidence records the exact revision and the applicable grant.
 - Apollo assigns agents to maintain both collections. New or supplemental evidence from an authorized request or workflow triggers a targeted update of relevant entries. Preserve user edits, past revisions and source provenance. Ask when evidence conflicts or a material change exceeds the standing authority. Personal Files has no default periodic sweep of external sources. Scheduled Wiki audit remains in S1 and checks recorded knowledge and evidence.
-- **R0.1 remains the binding v1.0.0 scope.** Every accepted design feature keeps an explicit workstream, release placement and observable gate in the [release coverage](#release-coverage-after-r1). Research and open design options stay labelled as such. Proposed changes to an accepted scope require an owner decision recorded here.
+- **v1.0.0 stable covers the full accepted product design.** R0.1 remains the accepted Core and navigation baseline for the first portable milestone. The [release milestones](#release-milestones) stage delivery through R1–R6 before the R7 stable gate. Every committed capability needs an owner, milestone and observable verifier. Research and open design options stay labelled as such. Proposed changes to an accepted scope require an owner decision recorded here.
 
 ## Tracking
 
@@ -75,7 +75,7 @@ Core stages are high risk and sequential. `apollo-service` and `apollo-cli` are 
 
 After C4. High risk, sequential by provider. The service owns cloud calls and credentials, and the runtime verifies and publishes the result. An explicit selection determines the adapter, model and destination for the run. Provider availability and credentials are scoped to their respective connections.
 
-C5.4 and C5.5 are follow-on work under R0.1. C5.6 in v1.0.0 exposes the qualified OpenAI connection.
+C5.6 exposes the qualified OpenAI connection at R1. C5.4 and C5.5 follow in R4 for the broader provider milestone, subject to their per-provider qualification.
 
 Reuse one cloud execution path for scoped input, credentials, timeouts, cancellation, diagnostics, usage and verified outcomes. When the second provider lands, extract proven shared behavior from the OpenAI path. Reuse protocol code where the actual API contract is compatible. Add a focused adapter only for demonstrated request, response, authentication or capability differences. Provider-specific gates apply the same contract verifier with the provider's fixtures and live evidence.
 
@@ -102,7 +102,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 2. **X1.3a–X1.3b → X1.4a–X1.4b** qualify Antigravity and Claude Code offline. Run **X1.2 Live, X1.3c and X1.4c** as each becomes eligible. All three feed **X1.5a → X1.5b** for readiness, usage and native direct selection.
 3. **C5.3 → C5.6a → C5.6b** qualify live OpenAI, then service and CLI setup, then native setup and selection after D1. C5.3 can run when its live prerequisites are met. Sequence C5.6 contract or migration work through the shared slots below.
 4. **W1.1–W1.2 → S1.1–S1.3** qualify headless Wiki and schedules with deterministic fixtures after the offline CLI store slots. This chain can proceed while live provider checks are blocked.
-5. **R1.0 → R1.1 → R1.2** qualify profile recovery and portable packaging, rehearse a fresh standard-user ZIP launch, then verify and sign off the exact release candidate after the required gates above. The [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions) identifies follow-on features.
+5. **R1.0 → R1.1 → R1.2** qualify profile recovery and a portable Core preview after the required gates above. Deliver the remaining accepted capabilities in R2–R6. **R7** qualifies and releases v1.0.0 stable after those milestones pass.
 
 Run the deferred C5.3 smoke when the owner approves the destination, synthetic inputs and spend and the credential is available. Finish X1.2 live qualification when its independent prerequisites are met. These checks gate their provider surfaces and release eligibility.
 Codex grants one writer slot per shared surface. Each brief records the accepted base SHA and exact files. Rebase and verify on the preceding accepted change before editing the same boundary. Assign a schema version only when a migration is needed.
@@ -113,7 +113,7 @@ Codex grants one writer slot per shared surface. Each brief records the accepted
 | Runtime store and migrations | X1.3b → X1.4b → W1.2 → S1.2 for slices that change the store. Reserve a slot after X1.4b for C5.6a if it needs a store change. R1.0a verifies the release store layout |
 | Profile layout and diagnostics preference | Start from the accepted O1.2a/O1.3 layout and preference behavior. R1.0a verifies preference preservation in backup and restore |
 
-- [x] **R0.1** Accepted [release scope and navigation](docs/v1-design-coverage.md#remaining-product-decisions) at `157cc44`: 215 Windows tests, contract verification, offline OpenAI replay and portable CLI smoke.
+- [x] **R0.1** Accepted [Core scope and navigation](docs/v1-design-coverage.md#remaining-product-decisions) at `157cc44`: 215 Windows tests, contract verification, offline OpenAI replay and portable CLI smoke.
 
 ### Agent assignments
 
@@ -136,7 +136,7 @@ Use Cursor Composer with Cursor Grok 4.7 for bounded implementation against an a
 | D1.3a.2 | High. Release-binary IPC and WebView2 network isolation | Claude Code Opus leads bounded V11 verification and any required containment remediation |
 | R1.0a | High. Backup, restore and rollback | Claude Code Opus owns backup and recovery |
 | R1.0b | Medium. Portable packaging | Cursor Composer with Grok 4.7 handles packaging |
-| R1.2 | High release impact. Final candidate verification and sign-off | Codex verifies the exact hosted gate and records owner approval |
+| R1.2, R7.1–R7.2 | High release impact. Exact-candidate qualification and stable sign-off | Codex verifies the preview and stable gates and records owner release approval at R7.2 |
 
 For a Claude Code Sonnet candidate, the brief may assign Agy Gemini one focused independent verification pass on the exact final SHA. Use the review script and preserve enough Agy quota for X1.3 live qualification. If Agy or its verification environment is unavailable, Codex assigns Grok 4.7 or reviews the relevant evidence directly. Use Claude Code in short scoped sessions. Keep credential values out of briefs and reports. Assess Windows, WebView2 and live-provider evidence in an environment with the relevant access.
 
@@ -204,7 +204,7 @@ Sequence with D1 as listed above. The [development and diagnostics proposal](doc
 
 ### M1. Manager and delegation
 
-Follow-on after v1.0.0 and X1. High risk. Claude's default proposal is DeepSeek for Manager and Writer. Qualify a bounded delegation path before considering concurrency or fallback.
+R4 work after X1. High risk. Claude's default proposal is DeepSeek for Manager and Writer. Qualify a bounded delegation path before considering concurrency or fallback.
 
 - [ ] **M1.0** Review the bounded Manager scope with the owner. Draft an executable fixture for one goal with two ordered agent steps, inherited grants, bounded spend, cancellation and one checked outcome with linked receipts. Verify that the proposed plan cannot widen scope or change destination. Record the selected adapter and destination.
 - [ ] **M1.1** After M1.0 approval, qualify the two-step Manager fixture through service and CLI. Verify direct selection, one durable exception decision and Stop/restart without duplicate effects.
@@ -212,7 +212,7 @@ Follow-on after v1.0.0 and X1. High risk. Claude's default proposal is DeepSeek 
 
 ### F1. Files and follow-ups
 
-Follow-on after v1.0.0 and D1.0a. Sequential ownership of scoped file reads and writes. D1 already opens exact run artifacts.
+R2 and R5 work after D1.0a. Sequential ownership of scoped file reads and writes. D1 already opens exact run artifacts.
 
 - [ ] **F1.1** Qualify authorized project tree/read through service and CLI with exact revision references.
 - [ ] **F1.2** Qualify Markdown edits, optimistic conflicts, preservation of originals and explicit export. Verify a follow-up uses the selected revision and creates a new checked output version.
@@ -250,7 +250,11 @@ Design after W1.1. S1.2 takes its store slot after W1.2. High risk, sequential w
 - [ ] **S1.3** Prove two exact occurrence reports with GUI closed and runner active before enabling native schedules.
 - [ ] **S1.4** Follow-on. Integrate Agenda and Home catch-up after S1.3 and D1. Verify runner status, Pause/Resume versus Stop of an occurrence, missed-run behavior and exact occurrence links in WebView2.
 
-### R1. Release
+## Release milestones
+
+R1–R6 are delivery IDs for independently verifiable increments on `dev/v1.0.0`. Refresh the single portable preview after the applicable gate passes. Keep one preview bundle and preserve its profile. R7 is the stable release gate and the only v1.0.0 squash and tag. Before scheduling work beyond R1, reconcile every accepted screen, journey and design decision with these milestones. Split missing capabilities into tracked tasks with an owner, dependencies and a verifier. Record open options separately.
+
+### R1. Portable Core qualification
 
 After D1, X1, live OpenAI acceptance (C5.3), C5.6, headless Wiki and schedules, and the [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions). High risk. Deliver one portable ZIP for the selected Windows target with runnable binaries and an explicit launch entry point. First launch initializes the profile in the sibling `data/` directory. Document supported external CLI versions, sign-in prerequisites and cloud connection setup.
 
@@ -260,21 +264,32 @@ After D1, X1, live OpenAI acceptance (C5.3), C5.6, headless Wiki and schedules, 
 - **R1.1** Rehearse the extracted release candidate as a standard Windows user.
   - [ ] **R1.1a** Verify clean launch from another cwd, the shared sibling `data/` root, a first verified result, missing WebView2 and absence of Installed Apps registration, startup entries, Windows service or separate profile. Verify local diagnostics and redaction in the portable bundle (O1.3). On a disposable Windows host, exercise actual HKCU/HKLM WebView2 policy against the packaged executable and verify typed refusal with no runner start or writes outside the profile.
   - [ ] **R1.1b** Verify binary replacement, backup/restore and rollback across schema versions. Compare exact evidence and diagnostics and confirm restored schedules stay paused.
-- [ ] **R1.2** Record green hosted Windows checks including both contract verifiers and compile-only keyboard lint, plus a passing [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate) for the exact candidate, and review licenses for redistributed dependencies, fonts and assets. Confirm the stable scope with the owner. Follow the [Git workflow](AGENTS.md#git-workflow) to verify the one-commit squash and tag the release commit.
+- [ ] **R1.2** Qualify the exact portable Core preview with green hosted Windows checks, both contract verifiers, compile-only keyboard lint, the [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate), and license review for its redistributed dependencies, fonts and assets.
 
-### Release coverage after R1
+### R2. Files and personal documents
 
-These groups propose reviewable portable increments. R1 retains v1.0.0 scope. R2 onward are planning IDs. Assign public version numbers when scope and dependencies are reviewed. Qualify each increment through its normal entry points, native journeys where applicable, and an upgrade and recovery rehearsal on the preceding bundle.
+F1.1–F1.3 and K1.1–K1.2. From a local document or approved URL, produce a browsable Markdown revision in native Files. Verify preservation of user edits and reopening from a project result.
 
-| Release group | Workstreams and delivery gate |
-| --- | --- |
-| R2. Files and personal documents | F1.1–F1.3, K1.1–K1.2. From a local document or approved URL, produce an exact, browsable Markdown revision in the native Files collection. Verify preservation of user edits and reopening from a project result. |
-| R3. Personal Knowledge and shared Memory | K1.3–K1.4, W1.3–W1.4 and S1.4. Demonstrate targeted updates driven by new evidence, separate graphs with exact links, native schedule controls and catch-up. Apply the agreed source and grant gates first. |
-| R4. Delegation and agent tooling | M1, C5.4–C5.5, remaining team configuration, Skills and MCP. Qualify reviewable routing and provider fallback, profile configuration, usage visibility, skill policy and recorded scoped tool calls. Decide the placement of the proposed Q1 requirements comparison and evaluation during roadmap review. |
-| R5. Document formats and Labs | F1.4 and Labs. Qualify Office/PDF previews and outputs and optional OnlyOffice. On a supported Docker host, qualify isolated work, logs/test results, reviewed diff and promotion. |
-| R6. Additional product surfaces | Plan and gate the remaining accepted scenarios, including richer schedule views, notifications, local voice, channels and portable updates. Track unresolved lifecycle and provider choices explicitly against the [design coverage map](docs/v1-design-coverage.md). |
+### R3. Personal Knowledge, shared Memory and schedules
 
-Before scheduling implementation beyond R1, reconcile the original screen, journey, roadmap and decision inventories with these groups. Split each remaining committed capability into a tracked slice with an owner, dependencies, verifier and release group. Surface any open design decision and its evidence separately from implementation completion.
+K1.3–K1.4, W1.3–W1.4 and S1.4. Verify targeted updates from new evidence, separate graphs with exact links, native schedule controls and catch-up. Apply the source and grant gates before native integration.
+
+### R4. Delegation and agent tooling
+
+M1, C5.4–C5.5, remaining team configuration, Skills and MCP. Verify routing, approved fallback, profile configuration, usage visibility, skill policy and recorded scoped tool calls. Review the proposed Q1 workflow and evaluation before assigning an implementation slot.
+
+### R5. Document formats and Labs
+
+F1.4 and Labs. Verify Office/PDF previews and outputs and the separate OnlyOffice add-on. On supported Docker hosts, verify isolation, logs, test results, reviewed diffs and promotion.
+
+### R6. Remaining product journeys
+
+Map remaining committed schedule, notification, settings and lifecycle journeys to verifiable work. Record placement and decisions for voice, channels, updates and other explicitly later or open options in the [design coverage map](docs/v1-design-coverage.md).
+
+### R7. v1.0.0 stable release gate
+
+- [ ] **R7.1** Reconcile the approved feature inventory against qualified R1–R6 evidence. Verify the exact integrated portable candidate on hosted Windows and in native user journeys, including the interactive keyboard gate, a fresh profile, upgrade/recovery from the previous preview and license review.
+- [ ] **R7.2** Record the owner's release approval. Follow the [Git workflow](AGENTS.md#git-workflow) to squash the verified release into one commit on `main` and tag it `v1.0.0`.
 
 ### E1. Product research
 
