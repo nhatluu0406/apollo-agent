@@ -10,6 +10,29 @@ The [delivery plan](../PLAN.md) tracks implementation and release gates. This ma
 - Headless Knowledge and schedules are R1 gates. R2 delivers editable project Files and follow-ups, R3 delivers native Knowledge, R4 delivers personal Files, and R5 delivers native Schedules and notifications.
 - The [binding product decisions](../PLAN.md#binding-product-decisions) define Files, shared Knowledge and private Agent Memory. The [release milestones](../PLAN.md#release-milestones) assign delivery increments before the [v1.0.0 stable gate](../PLAN.md#v100-stable-release-gate).
 
+## Whole-product UX baseline
+
+Accepted against `03fee94`. The reference verifier passed 477 checks and the reviewed synthetic layouts passed 208 cells across four widths, both themes and both languages. These checks establish layout and fixture evidence. Native Windows interaction, permissions and actual effects are qualified in the owning slices.
+
+- Group qualified navigation under Work, Content and Team, with Settings in the footer. Use stable IDs in routes. Expose each route and its palette command when the corresponding capability passes. Use “Lịch chạy” for Schedules and review Vietnamese permission copy in D1.3b.
+- Lead with the goal, verified outcome and next action. Place identifiers, digests and raw check codes in Details. Show one decision when judgment or authority is needed. Identify access scope, destination, material cost and effect separately. Name the requesting source when content triggers a decision. No permission option is preselected.
+- Keep draft text on disconnect or an ambiguous reply. Mutations resume only through an explicit action under the applicable custody rules. A denied read clears protected content. Registering a new grant does not reopen content tied to a revoked grant.
+- Keep Files and Knowledge in distinct search groups, with separate graphs using the same renderer and equivalent list views. Agent Memory is reachable under its own agent profile and excluded from global search and the palette.
+- Reuse the responsive tokens and focus-return rules. At 720 CSS px, the sidebar is an icon rail, panels overlay and schedule events remain accessible through Agenda. Use a status label with its indicator. Confirm native focus, contrast and assistive technology behavior in each owning slice.
+
+| Delivery boundary | Acceptance focus |
+| --- | --- |
+| D1.3, X1.5, C5.6, R1.0a | Exact results and revoked History, observed versus unknown readiness and usage, native credential entry, transfer approval, and restored schedules paused |
+| F1, CV1 and FD1 | Conflict preserves both versions. Follow-up cites the user's exact revision. Read and write permissions are distinct. Draft remains available after runner loss |
+| W1 and K1 | Keep a disputed revision unpublished. Hide topics with revoked evidence from new runs. Keep personal and project paths separate. Require fetch approval and skip unchanged input without a new revision or model call |
+| S1, N1 and M1 | Keep Pause and Stop occurrence distinct. Return focus from the F8 drawer. Record expiry defaults without external effects. Present quota wait and handoff state only under qualified policy, with no duplicate effect |
+| TC1, AM1, SK1 and MCP1 | Preserve private memory isolation. Require citations on promotion. Preserve recorded actual usage. Explain denied tool access and preserve global CLI configuration |
+| L1, F1.4 and ST1 | Explain missing prerequisites and per-file promotion conflicts. Distinguish preview failures and preserve originals. Name restore effects and verify third-party notices |
+
+The milestone owners resolve any missing service behavior before their native integration. The synthetic preview size is illustrative. Measure real format limits in F1.4. ST1.3 owns the density preference. Separate Simple mode and text-size controls remain open product options.
+
+X1.5 and C5.6 qualify the redacted reads used by Agents and Cloud Settings. The first slice that needs a new decision kind must qualify the shared decision envelope and its older-client projection before the UI depends on it. N1.3 verifies that an answer or default is visible in the authorized receipt with its recorded time. M1.3 and L1 coordinate any durable waiting state with the run contract before introducing new user-visible states.
+
 ## Screen and workflow map
 
 Routes are names from the HTML reference. The [desktop screen contract](desktop-screen-contract.md) assigns the v1.0.0 Desktop Core routes, fields, error states and exact IDs. Later screen contracts do the same for follow-on routes. Add or extend shared reads in the service and CLI before wiring a native consumer.
@@ -49,7 +72,7 @@ R0.1 accepted the following Core and navigation baseline after the pre-Desktop W
 | --- | --- |
 | Desktop Core | Welcome and runner attachment, Home, Chat, Inbox, History, report and evidence views, and Settings. D1 qualifies these on the deterministic workflow. |
 | Agents and usage | Codex CLI, Antigravity and Claude Code qualify individually on the scoped comparison. Agents, direct selection and usage follow X1.5. Dedicated role workflows are follow-on work. |
-| Cloud | OpenAI is the selected R1 cloud provider. Cloud connection settings depend on C5.3 and C5.6. Gemini and DeepSeek have separate qualification in R4. |
+| Cloud | OpenAI is the selected R1 cloud provider. Cloud connection settings depend on C5.3 and C5.6. Gemini and DeepSeek have separate qualification in R6. |
 | Wiki and schedules | W1.1–W1.2 and S1.1–S1.3 remain headless release requirements. Native Knowledge, Schedules and Home catch-up are follow-on work. |
 | Manager and Files | Manager, editable Files and revision-aware follow-ups are follow-on work. Keep the Core source picker and exact verified result views. |
 | Other surfaces | Advanced team configuration, Labs, Skills/MCP, voice and channels are follow-on work. Release navigation and the command palette expose qualified capabilities. |

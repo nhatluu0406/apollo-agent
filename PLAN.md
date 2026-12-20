@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, D1.3a, O1.0–O1.2a, O1.3 and O1.5 are accepted. **Next: full UX review, then Sonnet D1.3b + D1.3c and Composer O1.6 + O1.7.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, D1.0–D1.2, D1.3a, O1.0–O1.2a, O1.3, O1.5 and the whole-product UX review are accepted. **Next: Sonnet D1.3b–D1.3d, then Composer O1.6 + O1.7.** The stable scope requires the live CLI and OpenAI gates. The [design coverage map](docs/v1-design-coverage.md) traces Claude's product design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -44,8 +44,8 @@ Baseline after candidate `9a34690`. Count accepted mandatory checkbox rows, excl
 
 | Scope | Accepted | State |
 | --- | --- | --- |
-| R1 checklist | 24 / 55 (44%) | Desktop Core runs. Native closeout, hosted Windows, live providers, headless documents and schedules, and packaging remain open |
-| v1.0.0 checklist | 24 / 110 (22%) | Includes the later R2–R11 capabilities and stable gates |
+| R1 checklist | 24 / 56 (43%) | Desktop Core runs. Native closeout, hosted Windows, live providers, headless documents and schedules, and packaging remain open |
+| v1.0.0 checklist | 24 / 111 (22%) | Includes the later R2–R11 capabilities and stable gates |
 | R1–R11 exit gates | 0 / 11 | R0.1 baseline accepted separately |
 | Local development preview | `43f2ad7` | Both executable hashes match its README. Refresh after the next preview smoke |
 
@@ -60,7 +60,7 @@ Baseline after candidate `9a34690`. Count accepted mandatory checkbox rows, excl
 
 ### UX delivery
 
-Start with a whole-product UX pass over the accepted R1–R11 scope, using the existing v0 reference and synthetic fixtures. Review complete journeys, navigation, shared components, permission decisions, empty and failure states, recovery, EN/VI and keyboard interaction. Record a navigable fixture or a walkthrough of the existing reference, a screen-to-capability map and concrete design gaps. Review that package before starting new backend feature batches. Keep the reference immutable and use existing frontend tooling where it fits. Fixture state stays outside production entry points. After approval, prioritize backend implementation and integration by milestone, with targeted UI corrections as real behavior exposes gaps. Enable production routes after the underlying operation and permissions are qualified.
+Accepted the whole-product UX pass against `03fee94`. The [UX baseline](docs/v1-design-coverage.md#whole-product-ux-baseline) records shared behavior and delivery ownership. The reviewed synthetic fixtures passed 208 browser cells. Native interaction and service behavior retain their own gates. Finish the R1 corrections under D1.3, then prioritize backend implementation and integration by milestone. Enable production routes and controls after their underlying operations and permissions qualify.
 
 ## Preparation and contract review
 
@@ -125,8 +125,8 @@ Reuse one cloud execution path for scoped input, credentials, timeouts, cancella
   - [ ] **C5.5a** Review its own endpoint, model, output capability and usage semantics and verify service/CLI replay. Verify provider failure, prepaid balance and budget handling, Stop and result checks before an approved synthetic smoke. Provide the service capability required by M1 if DeepSeek is selected for Manager or Writer.
   - [ ] **C5.5b** After C5.5a is accepted and the approved synthetic smoke passes, and after C5.6b, verify native connection setup, selection, prepaid balance display, missing credentials and CLI/Desktop parity for DeepSeek.
 - **C5.6** Expose the qualified OpenAI connection after D1 and C5.3.
-  - [ ] **C5.6a** Qualify service and CLI connection setup, credential custody, model selection and destination/readiness state. Resolve desktop screen gap G11 through a qualified read or readiness projection before enabling controls that display existing destination approval. Verify approval and revocation, including restart, without exposing credentials.
-  - [ ] **C5.6b** Verify native setup and selection, missing credentials, usage and CLI/Desktop parity for the exact attempt and result.
+  - [ ] **C5.6a** Qualify service and CLI connection setup, credential installation and removal, model selection, and redacted destination/readiness reads. Verify approval and revocation across restart. Use controlled provisioning for C5.3 qualification and qualify operator provisioning here. Budget editing belongs to TC1.2.
+  - [ ] **C5.6b** Qualify a native Rust prompt for key entry and native-only custody up to the service. Verify cancellation, replacement, removal, missing credentials, usage and CLI/Desktop parity. A synthetic key must stay out of the WebView, renderer IPC payloads and results, diagnostics and captures. Verify an unapproved transfer preserves the draft and makes zero provider requests.
 
 ### C6. Provisioning and execution selection
 
@@ -137,7 +137,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-1. **Whole-product UX review → D1.3b + D1.3c → O1.6 + O1.7** review the complete UX before further feature implementation. Finish the existing Desktop closeout and qualify the preview smoke. Owner-assisted checks can finish separately once the Desktop candidate is fixed and there is no active writer. Then batch hosted WebView2 remediation with test-latency, staging and Cargo manifest work. Review and close O1.6–O1.7 on a green full hosted gate.
+1. **D1.3d + D1.3b + D1.3c → O1.6 + O1.7** apply the accepted Core UX corrections before the native checks and preview smoke so the batch can reuse one build. Owner-assisted checks can finish separately once the Desktop candidate is fixed and there is no active writer. Then batch hosted WebView2 remediation with test-latency, staging and Cargo manifest work. Review and close O1.6–O1.7 on a green full hosted gate.
 2. **X1.3a → X1.4a** establish both adapter boundaries in one contract batch. After acceptance, **X1.3b → X1.4b** qualify both offline implementations in order. Use one controlled live verification batch for eligible **X1.2 Live, X1.3c and X1.4c** after approval for each provider. An unavailable account holds its own gate. **X1.5a → X1.5b** follow the three CLI qualifications for readiness, usage and native direct selection.
 3. **C5.3 → C5.6a → C5.6b** qualify live OpenAI, then service and CLI setup, then native setup and selection after D1. Slot C5.6a through the shared write order below. When both native provider prerequisites pass, give Agy Claude Sonnet **X1.5b + C5.6b** together. A blocked provider holds only its own surface.
 4. **FD1.1 → W1.1 → S1.1** define the shared revision, Knowledge scope and schedule contracts in sequence. After contract acceptance and the offline CLI store slots, **FD1.2 → W1.2a–b → S1.2a–b → S1.3** qualify the deterministic stores and headless journeys. Split the Composer implementation at FD1.2 acceptance. FD1.1 must be accepted before W1.2, F1.2 or K1.1 commits a storage assumption. This chain can proceed while live provider checks are blocked.
@@ -164,8 +164,7 @@ Use Cursor Composer for implementation against accepted contracts and reproducib
 
 | R1 batch | Lead | Handoff boundary |
 | --- | --- | --- |
-| Whole-product UX review for R1–R11 | Agy Claude Sonnet | One reviewable design packet covering working and planned journeys. Codex reconciles scope and accepts the design before backend batches |
-| D1.3b + D1.3c and development preview | Claude Code Sonnet | Close the remaining native checks and isolate IME state changes. Produce one staged preview pair with focused smoke evidence for Codex to publish |
+| D1.3d + D1.3b + D1.3c and development preview | Claude Code Sonnet | Apply the Core UX corrections, then close the remaining native checks and isolate IME state changes. Produce one staged preview pair with focused smoke evidence for Codex to publish |
 | O1.6 + O1.7 and Cargo manifest audit | Cursor Composer | Fix the hosted test, audit stale binaries, copied bundles, expected dialogs and repeated tests, and measure a focused run against a comparable baseline. Commit substantiated warning cleanup separately. Codex checks one full hosted gate |
 | X1.3a + X1.4a | Claude Code Opus | One accepted controls packet for both adapters, with fail-closed cases and provider-specific evidence |
 | X1.3b + X1.4b | Cursor Composer | One offline batch after the controls packet is accepted. Preserve store order and test Stop and recovery on each adapter |
@@ -242,6 +241,7 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
   - [ ] **D1.3b** Verify keyboard and focus return, including real Ctrl+K, NVDA reading order and decision activation during background refresh, reduced motion, contrast and Light/Dark at 720/1024/1180/1280 CSS px. Verify visible runner status text at 720 px, EN/VI copy, locale-aware dates and native Telex/VNI in goal entry, History search and the palette without premature actions. Make the WebView2 refusal dialog show the full refused setting name at 100% and 125% Windows scale while preserving the refusal and redacted diagnostics. Record owner review of the Vietnamese permission copy and rerun any impacted D1.3 checks after fixes.
     - Reviewed `9a34690`. Native matrix, real-key journeys and VNI passed across the candidate commits. Complete NVDA, Telex, 100% display and owner copy review. Ensure the IME test restores any input mode it changes on failure. Check the contrast of cues needed to identify inputs and focus, including the blocking panels omitted from the first matrix. Track the intermittent Inbox expiry test with the O1.7 timing audit.
   - [ ] **D1.3c** The Windows app icon and in-app mark match the [reference Apollo sunrise](artifacts/apollo-v0/design/apollo-v0/assets/ui.js) at `e8fa486`. The rebuilt Desktop contains all nine ICO frames. The native check covered Explorer and the taskbar at 125% display scale. Verify both at standard 100% display scale during D1.3b to close this item.
+  - [ ] **D1.3d** Bring the existing Core views into line with the [screen contract](docs/desktop-screen-contract.md). Lead Chat with the goal, verified outcome and bounded report preview. Move raw check codes and report identity to Details. Clarify source labels, remove duplicate copy, and distinguish a new grant from access to past results. Verify J1, exact content links and J6 with native fixtures, including removal of an in-flight preview after revocation or profile change. Use the existing service and IPC.
 
 ### O1. Development workspace and local diagnostics
 
@@ -344,7 +344,7 @@ R2 work after F1.2. Chat continues one task across turns. Voice input remains an
 
 - [ ] **CV1.1** Define the conversation thread: ordered turns bound to one task, each follow-up an explicit new attempt that names its input revisions, and Markdown or text attachments pinned as evidence.
 - [ ] **CV1.2** Qualify follow-ups through service and CLI. "Make section 2 shorter" produces revision r2 of the same artifact with a diff. When the user has edited the artifact, the next run reads the user's revision, never its own older copy. Verify restart, Stop and replay without duplicate revisions.
-- [ ] **CV1.3** Integrate multi-turn Chat, attachments with drag and drop, and the `#` workflow picker in WebView2. `#` lists only qualified workflows for the current scope. Verify exact links from each turn to its attempt and revision.
+- [ ] **CV1.3** Integrate multi-turn Chat, attachments with drag and drop, and the `#` workflow and `@` source pickers in WebView2. Show only qualified workflows and currently readable sources. Keep the explicit source list available and verify keyboard focus, IME composition and exact links from each turn to its attempt and revision.
 
 ### N1. Notifications and decision timing
 
@@ -353,7 +353,7 @@ R5 work after S1.3. Notifications derive from durable state and never carry auth
 - [ ] **N1.0** Record evidence on a disposable profile for Windows toasts from the unpackaged portable executable: with and without an HKCU AppUserModelID, the registry writes made, and click activation. Toasts ship only in a form consistent with the portable distribution decision, otherwise the in-app drawer is the delivery [OD-1].
 - [ ] **N1.1** Qualify notification events and levels through service and CLI: decisions always, results only for tasks the user started, routine scheduled results batched into a daily digest, quiet hours and per-project mute. Verify that no event is lost across restart and that muted items stay in History.
 - [ ] **N1.2** Integrate the notifications drawer (F8) and the selected toast form in WebView2, with exact links to the attempt or decision, EN/VI, keyboard and screen-reader access.
-- [ ] **N1.3** Extend decisions with grouped questions, expiry and a default answer chosen in advance. With a fake clock, verify the default applies with a receipt, never widens authority, and a decision whose default would cause an external effect expires to the no-effect option.
+- [ ] **N1.3** Extend decisions with grouped questions, expiry and a default answer chosen in advance. Verify that an authorized receipt identifies the answer and its recorded time. With a fake clock, verify the default never widens authority, and a default that would cause an external effect expires to the no-effect option.
 
 ### TC1. Team configuration and usage
 

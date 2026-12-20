@@ -150,7 +150,7 @@ Composer rules:
 - The scoped picker lists only active sources of the selected project. Zero selected is blocked. Two selected submit with zero expected decisions. Exactly one selected submits with the note "Apollo may ask for the second note." The order shown is the order sent.
 - Send builds `Submit` with `project_id`, `goal` and ordered `source_ids`. On Send the bridge binds the idempotency key to that exact payload and retains the pair until a definite answer. An explicit replay uses the same pair. Execution selection is omitted, so the deterministic workflow runs, until X1.5 enables agent choice.
 - After `Admission`, navigate to `#/chat/:runId`. A `replayed: true` receipt opens the existing attempt and says "Already submitted."
-- `!`, `/` and `#` triggers and attachments are absent. `@` opens the scoped source picker and nothing else.
+- Desktop Core uses the explicit source checklist. CV1.3 adds `@` as a shortcut to the scoped source picker while keeping the checklist available. Provider selection, workflows, skills and attachments appear in their qualified slices.
 - Enter submits only when not composing (`isComposing` false and no pending Telex/VNI composition). Shift+Enter inserts a newline.
 - The selection that the picker showed, default or chosen, is kept. When one of its notes or its project loses its grant, however that becomes known, the composer says so and disables Send until the owner accepts the reduced selection. No other note takes the lost one's place.
 
@@ -164,13 +164,13 @@ One attempt in one reading column: goal, outcome or current step, one decision w
 
 | Block | Fields | Operation | Contract |
 | --- | --- | --- | --- |
-| Header | Goal, attempt N (retry of attempt M link), admitted and settled times, state chip | G3 and Snapshot | [Snapshot](../contracts/v1/core.schema.json) |
+| Header | Goal as the visible heading, attempt N (retry of attempt M link), admitted and settled times, state chip | G3 and Snapshot | [Snapshot](../contracts/v1/core.schema.json) |
 | Progress | Durable events as short sentences, current state | `GET /v1/runs/{id}` then SSE watch from `cursor_seq` | [Run contract](../contracts/v1/runs.md#snapshot-watch-and-reconnect) |
 | Decision | Prompt, source options, expiry countdown, Answer and Deny | Snapshot decision, `POST .../decisions/{decision_id}` | [Decision](../contracts/v1/outcomes.md#decision-and-checks) |
-| Outcome | Headline, reason copy, checks with pass/fail, report and evidence links | Snapshot outcome | [Outcome](../contracts/v1/outcomes.md) |
-| Report preview | Sanitized Markdown, first screen | `GET .../artifacts/{ref_id}` | Content |
+| Outcome | Headline, reason copy, check summary, report and evidence links | Snapshot outcome | [Outcome](../contracts/v1/outcomes.md) |
+| Report preview | Bounded sanitized Markdown from the exact report. Clear it on observed denial or profile change and ignore late results from the previous authority context | `GET .../artifacts/{ref_id}` | Content |
 | Actions | Stop, Retry, Copy link, Open details | Stop, retry | [Run contract](../contracts/v1/runs.md#lifecycle-and-stop) |
-| Details (collapsed) | Run and task IDs, attempt chain, event list, sources with revision digests, execution receipt when 1.1 | Snapshot, G1 | |
+| Details (collapsed) | Run and task IDs, attempt chain, event list, source revisions, checks with pass/fail and raw codes, execution receipt when 1.1 | Snapshot, G1 | |
 
 Behavior:
 - Open fetches the snapshot, then watches after `cursor_seq`. The bridge applies events by sequence, ignores duplicates and refetches on `cursor_expired`. A terminal event closes the stream.
@@ -249,11 +249,11 @@ Desktop observes revocation on a new read, including route entry, window focus, 
 
 Desktop Core uses the shared responsive layout and control sizing. A user-selectable density preference is follow-on work.
 
-Revoke names the effect: "Apollo will stop reading this note. New work is blocked and past reports and evidence from it can no longer be opened. Running attempts are not changed except for the final check, and Stop still works." The service operation is idempotent and returns `already_revoked`. Reports remain stored but unreadable until authority is restored by a new registration under a new key.
+Revoke names the effect: "Apollo will stop reading this note. Reports and evidence that used this grant will be hidden. Adding the note again allows new work only. You can still stop an active attempt." Revocation is idempotent. History retains the metadata of affected attempts. The original grant stays revoked. Registering a new ID for the same path grants access only through the new registration, and neither registration replay nor a new grant reopens the prior attempt's content.
 
 The `projects` list holds active grants only, so a revoked note leaves it. Revoke asks for confirmation that names the note and starts on Cancel. Revoke is never repeated by Desktop: after an uncertain result the grants are read again, and a repeat needs the owner's Revoke and confirmation after a successful read. A composer selection that held the revoked note shows the denied copy and disables Send until the owner reviews the selection.
 
-Destination approvals and cloud credentials do not appear here in v1.0.0. They arrive with X1.5, C5.3 and C5.6 and never share copy with provider connection. Connecting a provider is not consent for a particular transfer.
+Destination approvals and cloud connections appear in their qualified Agents and Cloud settings. They are separate owner actions. Connecting a provider does not approve any transfer. C5.6 qualifies native Rust key entry. The renderer receives only the result and redacted readiness status. Key material stays out of the WebView, renderer IPC, diagnostics and screenshots.
 
 ## 5. Acceptance journeys
 
@@ -271,7 +271,7 @@ Check: `project list` and `source list` in the CLI return the same IDs.
 ### J1. Zero-decision success
 
 1. Home: enter the goal, confirm two sources, Send. Navigation lands on `#/chat/:runId`.
-2. Progress reaches `succeeded`. Headline "Verified report, 5 of 5 checks passed" appears with the five check codes.
+2. Progress reaches `succeeded`. The goal leads the page and "Verified report, 5 of 5 checks passed" appears above the exact report preview. Details shows the five check codes.
 3. Open the report. Its link is `#/runs/:runId/report/:refId`. Open a citation. It lands on evidence with the highlighted line.
 4. Reload, direct entry and Back each show the same attempt, report digest and citation target.
 
@@ -308,6 +308,7 @@ Check: `apollo show RUN`, `apollo artifact RUN REF` and the Desktop show the sam
 
 1. Revoke one note in Settings. Submit with it is rejected `403 grant_revoked` with the denied copy.
 2. A prior attempt that used it still lists in History. Its report shows the metadata card and Stop on an active attempt still works.
+3. Register the same eligible note under a new ID. A new attempt can use the new grant. The old exact links still show metadata only.
 
 ## 6. Navigation, focus and presentation
 
