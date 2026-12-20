@@ -23,6 +23,7 @@ pub const ALL: &[Scenario] = &[
     ("v3_failures_stay_typed_without_secrets", typed_failures),
     ("v11_shipped_window_is_contained", contained),
     ("v11_rust_rejects_a_second_window", second_window_rejected),
+    ("v11_tcp_and_dns_observed_with_controls", network_observed),
     ("v3_direct_read_instance_drift", direct_read_instance_drift),
 ];
 
@@ -511,6 +512,289 @@ fn second_window_rejected(dir: &Path) {
         page.data("projects_list", json!({}));
         assert_eq!(api.take_requests(), ["GET /v1/projects"]);
     });
+}
+
+/// TCP and host resolution, observed separately, each with a positive control (D1.3a.2).
+///
+/// TCP is observed by a local listener that counts accepted connections, and host resolution in the
+/// Chromium network log of each browser process. The probe name is under `.localhost`, which Chromium
+/// resolves on the machine. The control window has its own WebView2 environment whose rule spares
+/// only that name, and must resolve it and reach the listener.
+fn network_observed(dir: &Path) {
+    let (_runtime, root, api, generation) = attached_to_fixture(dir);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app_log = dir.join("netlog-app.json");
+    let control_log = dir.join("netlog-control.json");
+    let control_folder = dir.join("control-webview");
+    // Logging only. Read when each environment is created; the scenario process is our own.
+    std::env::set_var(NETLOG_ARGUMENTS, netlog_switch(&app_log));
+    let (app_accepts, control_accepts) = {
+        let control_log = control_log.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        with_window(&root, bridge_context(), generation, move |page| {
+            assert_eq!(drain(&listener), 0, "fixture contacted before the probe");
+            probe(&page, port);
+            let app = accepts_within(&listener, Duration::from_millis(1500));
+
+            std::env::set_var(NETLOG_ARGUMENTS, netlog_switch(&control_log));
+            let control = control_window(&page, control_folder);
+            probe(&control, port);
+            let reached = accepts_within(&listener, Duration::from_secs(5));
+            control.window.destroy().unwrap();
+            sender.send((app, reached)).unwrap();
+        });
+        receiver.recv().unwrap()
+    };
+    std::env::remove_var(NETLOG_ARGUMENTS);
+    assert_eq!(api.take_connections(), 0);
+
+    let app = NetLog::read(&app_log);
+    let control = NetLog::read(&control_log);
+    // The production window kept its own arguments and gained only the log switch.
+    assert!(
+        app.command_line
+            .contains("--host-resolver-rules=\"MAP * ~NOTFOUND\""),
+        "{}",
+        app.command_line
+    );
+    assert!(
+        app.command_line.contains("--log-net-log"),
+        "{}",
+        app.command_line
+    );
+    assert!(
+        control
+            .command_line
+            .contains(&format!("EXCLUDE {PROBE_HOST}")),
+        "{}",
+        control.command_line
+    );
+
+    // Positive controls: with only the probe name spared, the same probe asks the resolver for the
+    // name and the browser connects to the listener. Every other name stays unresolved.
+    let control_hosts = control.requested_hosts();
+    assert!(
+        control_hosts.iter().any(|host| host.contains(PROBE_HOST)),
+        "control resolver requests: {control_hosts:?}"
+    );
+    let outside: Vec<_> = control_hosts
+        .iter()
+        .filter(|h| !h.contains(PROBE_HOST) && !h.contains("~notfound"))
+        .filter(|h| !h.contains("tauri.localhost"))
+        .collect();
+    assert!(outside.is_empty(), "control resolver asked for {outside:?}");
+    assert!(
+        control_accepts > 0,
+        "control window did not reach the listener"
+    );
+    assert!(
+        control.connects_to(port),
+        "control log shows no TCP connect to {port}"
+    );
+
+    // The production window. Host resolution: every request the resolver received, from the page
+    // and from WebView2's own services, names `~NOTFOUND`, and no resolution work started.
+    let app_hosts = app.requested_hosts();
+    assert!(
+        !app_hosts.is_empty(),
+        "the probe reached no resolver request"
+    );
+    let named: Vec<_> = app_hosts
+        .iter()
+        .filter(|h| !h.contains("~notfound"))
+        .collect();
+    assert!(named.is_empty(), "resolver asked for {named:?}");
+    assert_eq!(app.resolution_work(), Vec::<String>::new());
+    // TCP: the listener accepted nothing, and the browser attempted no connection at all.
+    assert_eq!(app_accepts, 0, "the app window reached the listener");
+    assert_eq!(app.connect_attempts(), Vec::<String>::new());
+    let observed = format!(
+        "observed: app {} log events, resolver hosts {app_hosts:?}, resolution work none, \
+         connect attempts none, listener accepts 0; control {} log events, resolver hosts \
+         {control_hosts:?}, resolution work {:?}, connect attempts {}, listener accepts \
+         {control_accepts}",
+        app.events,
+        control.events,
+        control.resolution_work(),
+        control.connect_attempts().len(),
+    );
+    // A passing scenario's output is discarded, so a qualification run can ask for it.
+    if let Some(path) = std::env::var_os("APOLLO_V11_EVIDENCE") {
+        std::fs::write(path, observed).unwrap();
+    }
+}
+
+const NETLOG_ARGUMENTS: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
+const PROBE_HOST: &str = "apollo-v11-probe.localhost";
+
+/// A window in its own WebView2 environment whose rule spares only the probe name, so the control
+/// can resolve and reach the local listener while WebView2's own services stay offline.
+fn control_window(page: &crate::page::Page, folder: PathBuf) -> crate::page::Page {
+    let rule = format!("--host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE {PROBE_HOST}\"");
+    let url = tauri::WebviewUrl::App("index.html".into());
+    let window = tauri::WebviewWindowBuilder::new(page.app(), "control", url)
+        .data_directory(folder)
+        .additional_browser_args(&rule)
+        .general_autofill_enabled(false)
+        .visible(false)
+        .build()
+        .unwrap();
+    let control = crate::page::Page::of(window);
+    control.loaded();
+    control
+}
+
+fn netlog_switch(path: &Path) -> String {
+    format!("--log-net-log=\"{}\"", path.display())
+}
+
+/// Every route out of a page that needs a host name or an address: navigation, a new window, a form,
+/// a resolution-only hint and a connection hint, by name and by address.
+fn probe(page: &crate::page::Page, port: u16) {
+    let name = format!("http://{PROBE_HOST}:{port}/");
+    let address = format!("http://127.0.0.1:{port}/");
+    page.eval(&format!(
+        "(() => {{
+           for (const [rel, href] of [['dns-prefetch', '//{PROBE_HOST}'], ['preconnect', {name:?}]]) {{
+             const l = document.createElement('link'); l.rel = rel; l.href = href; document.head.append(l);
+           }}
+           const f = document.createElement('form'); f.action = {name:?}; f.method = 'post';
+           document.body.append(f); f.submit();
+           void window.open({address:?});
+         }})()"
+    ));
+    std::thread::sleep(Duration::from_millis(300));
+    page.eval(&format!("void (location.href = {name:?})"));
+}
+
+fn drain(listener: &TcpListener) -> usize {
+    std::iter::from_fn(|| listener.accept().ok()).count()
+}
+
+/// Accepted connections until `window` has passed.
+fn accepts_within(listener: &TcpListener, window: Duration) -> usize {
+    let deadline = Instant::now() + window;
+    let mut count = 0;
+    while Instant::now() < deadline {
+        count += drain(listener);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    count
+}
+
+/// The parts of a Chromium network log (`--log-net-log`) that this scenario reads.
+struct NetLog {
+    command_line: String,
+    /// Event type ID to name.
+    types: std::collections::HashMap<u64, String>,
+    lines: Vec<Value>,
+    events: usize,
+}
+
+impl NetLog {
+    /// The browser writes the log as it runs and closes it when it exits, shortly after the window.
+    fn read(path: &Path) -> Self {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let text = loop {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            if text.trim_end().ends_with('}') || Instant::now() >= deadline {
+                break text;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert!(!text.is_empty(), "no network log at {}", path.display());
+        let mut constants = Value::Null;
+        let mut lines = Vec::new();
+        for line in text.lines() {
+            let line = line.trim().trim_end_matches(',');
+            if let Some(rest) = line.strip_prefix("{\"constants\":") {
+                constants = serde_json::from_str(rest).expect("network log constants");
+            } else if let Ok(event @ Value::Object(_)) = serde_json::from_str::<Value>(line) {
+                if event.get("type").is_some() {
+                    lines.push(event);
+                }
+            }
+        }
+        let types = constants["logEventTypes"]
+            .as_object()
+            .expect("event types in the network log")
+            .iter()
+            .map(|(name, id)| (id.as_u64().unwrap(), name.clone()))
+            .collect();
+        let command_line = constants["clientInfo"]["command_line"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let events = lines.len();
+        Self {
+            command_line,
+            types,
+            lines,
+            events,
+        }
+    }
+
+    fn name(&self, event: &Value) -> &str {
+        let id = event["type"].as_u64().unwrap_or(u64::MAX);
+        self.types.get(&id).map_or("", String::as_str)
+    }
+
+    fn named(&self, prefix: &'static str) -> impl Iterator<Item = &Value> + '_ {
+        self.lines
+            .iter()
+            .filter(move |event| self.name(event).starts_with(prefix))
+    }
+
+    /// The `host` of every request made to the host resolver, sorted and without repeats.
+    ///
+    /// Under the production rule the resolver receives `~NOTFOUND` in place of every name. The page
+    /// origin can still appear in other parameters, such as the network anonymization key.
+    fn requested_hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = self
+            .named("HOST_RESOLVER_MANAGER_REQUEST")
+            .filter_map(|event| event["params"]["host"].as_str())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        hosts.sort();
+        hosts.dedup();
+        hosts
+    }
+
+    /// Resolution work beyond the request itself: jobs, DNS or system tasks and DNS transactions.
+    fn resolution_work(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .lines
+            .iter()
+            .map(|event| self.name(event))
+            .filter(|name| {
+                name.starts_with("DNS_TRANSACTION")
+                    || (name.starts_with("HOST_RESOLVER")
+                        && (name.contains("JOB") || name.contains("_TASK"))
+                        && !name.contains("TASK_SEQUENCE"))
+            })
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// Socket connect attempts to any address, as their parameters.
+    fn connect_attempts(&self) -> Vec<String> {
+        self.named("TCP_CONNECT_ATTEMPT")
+            .map(|event| event["params"].to_string())
+            .filter(|params| params != "null")
+            .collect()
+    }
+
+    fn connects_to(&self, port: u16) -> bool {
+        let suffix = format!(":{port}\"");
+        self.connect_attempts()
+            .iter()
+            .any(|params| params.contains(&suffix))
+    }
 }
 
 /// A shared client can answer from runner B while the bridge generation still names runner A.

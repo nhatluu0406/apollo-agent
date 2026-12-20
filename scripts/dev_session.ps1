@@ -3,15 +3,18 @@
 .SYNOPSIS
   O1.1 — stage one new disposable dev session under state/dev/ (stage only).
 
-  Copies debug binaries beside a new session folder. Does not reset, enumerate
-  processes, parse discovery, or modify an existing session.
+  Copies debug binaries, or release binaries with -Release, beside a new session
+  folder. Does not reset, enumerate processes, parse discovery, or modify an
+  existing session.
 #>
 param(
     [Parameter(Mandatory = $true)]
     [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,62}$')]
     [string] $Session,
 
-    [string] $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+    [string] $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path,
+
+    [switch] $Release
 )
 
 Set-StrictMode -Version Latest
@@ -81,12 +84,13 @@ Assert-RepoRoot -Root $RepoRoot
 $devRoot = Get-DevRoot -Root $RepoRoot
 $sessionDir = Resolve-SessionDir -DevRoot $devRoot -Name $Session
 $dataRoot = Join-Path $sessionDir 'data'
-$cli = Join-Path $RepoRoot 'target/debug/apollo.exe'
-$desktop = Join-Path $RepoRoot 'target/debug/apollo-desktop.exe'
+$build = if ($Release) { 'release' } else { 'debug' }
+$cli = Join-Path $RepoRoot "target/$build/apollo.exe"
+$desktop = Join-Path $RepoRoot "target/$build/apollo-desktop.exe"
 
 foreach ($src in @($cli, $desktop)) {
     if (-not (Test-Path -LiteralPath $src)) {
-        throw "Missing build output: $src (run cargo build -p apollo-cli -p apollo-desktop --locked)"
+        throw "Missing build output: $src (run cargo build -p apollo-cli -p apollo-desktop --locked, with --release for -Release)"
     }
 }
 
@@ -114,4 +118,5 @@ Copy-Item -LiteralPath $desktop -Destination (Join-Path $sessionDir 'apollo-desk
     data    = $dataRoot
     apollo  = Join-Path $sessionDir 'apollo.exe'
     desktop = Join-Path $sessionDir 'apollo-desktop.exe'
+    build   = $build
 } | ConvertTo-Json -Compress
