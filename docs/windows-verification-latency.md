@@ -46,8 +46,8 @@ Diffs touching any of the following route to **full** (unknown or unavailable di
 - `rust-toolchain*` files
 - Any path under `migrations/`
 - `scripts/sync_project_skills.py`, `scripts/leanloop/`
-- Paths with no CLI/desktop focused slice mapping (conservative **full**)
-- Unavailable or empty `git diff` in **auto** mode
+- Any path outside `apps/cli/`, `apps/desktop/`, or `scripts/openai*` (even when mixed with mapped paths)
+- Unavailable or empty `git diff` in **auto** / PR **route** mode
 
 ### Named release serve probe
 

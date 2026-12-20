@@ -111,6 +111,19 @@ def requires_full_gate(paths: Iterable[str]) -> str | None:
     return None
 
 
+def path_eligible_for_focused_gate(path: str) -> bool:
+    normalized = path.replace("\\", "/")
+    if requires_full_gate([path]):
+        return False
+    if normalized.startswith("apps/cli/"):
+        return True
+    if normalized.startswith("apps/desktop/"):
+        return True
+    if normalized.startswith("scripts/openai"):
+        return True
+    return False
+
+
 def route_focused_slices(paths: list[str]) -> set[str]:
     chosen: set[str] = set()
     for path in paths:
@@ -130,6 +143,15 @@ def decide_route(paths: list[str] | None) -> RouteDecision:
     full_reason = requires_full_gate(paths)
     if full_reason:
         return RouteDecision("full", full_reason, ())
+    outside = [p for p in paths if not path_eligible_for_focused_gate(p)]
+    if outside:
+        sample = ", ".join(outside[:5])
+        suffix = "…" if len(outside) > 5 else ""
+        return RouteDecision(
+            "full",
+            f"diff includes paths outside focused CLI/desktop domains ({sample}{suffix})",
+            (),
+        )
     slices = route_focused_slices(paths)
     if not slices:
         sample = ", ".join(paths[:5])

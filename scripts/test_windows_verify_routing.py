@@ -4,12 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from windows_verify import (
-    FOCUSED_SLICES,
-    decide_route,
-    requires_full_gate,
-    route_focused_slices,
-)
+from windows_verify import decide_route, requires_full_gate, route_focused_slices
 
 
 class WindowsVerifyRoutingTests(unittest.TestCase):
