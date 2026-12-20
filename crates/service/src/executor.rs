@@ -320,6 +320,7 @@ fn execute_one_run(
 
     // 5. Run comparison adapter (outside SQLite write lock).
     //    Deterministic Core comparison remains the default when `config.provider` is `None`.
+    let mut selected_adapter = None;
     let selected_staged = match store.exec_dispatch_info(run_id) {
         Err(_) => return,
         Ok(None) => None,
@@ -334,7 +335,10 @@ fn execute_one_run(
                 config,
                 shutdown_rx,
             ) {
-                Some(staged) => Some(staged),
+                Some((staged, adapter)) => {
+                    selected_adapter = Some(adapter);
+                    Some(staged)
+                }
                 None => return,
             }
         }
@@ -440,11 +444,28 @@ fn execute_one_run(
     ) {
         Ok(_) => {}
         Err(_) => {
+            if let Some(adapter) = &selected_adapter {
+                post_run_boundary_changed(store, adapter.as_ref(), run_id);
+            }
             let _ = store.settle_run_terminal(
                 run_id,
                 RunState::Cancelled,
                 "stop_requested",
                 Vec::new(),
+            );
+            return;
+        }
+    }
+
+    // Post-run boundary check: the attempt's whole process tree has exited, the run is
+    // `verifying` and nothing is published yet.
+    if let Some(adapter) = &selected_adapter {
+        if post_run_boundary_changed(store, adapter.as_ref(), run_id) {
+            let _ = store.settle_run_terminal(
+                run_id,
+                RunState::Failed,
+                "check_failed",
+                vec![boundary_check_failed()],
             );
             return;
         }
@@ -554,6 +575,31 @@ fn settle_authority_loss(store: &StateStore, run_id: Uuid, loss: AuthorityLoss) 
     let _ = store.settle_run_terminal(run_id, state, reason, Vec::new());
 }
 
+/// Runs the adapter's post-run boundary comparison. A change expires the adapter's readiness
+/// whatever the outcome, so later admissions return `readiness_stale`.
+fn post_run_boundary_changed(
+    store: &StateStore,
+    adapter: &dyn crate::execution::ExecutionAdapter,
+    run_id: Uuid,
+) -> bool {
+    let changed =
+        adapter.post_run_boundary_check(run_id) == crate::execution::BoundaryCheck::Changed;
+    if changed {
+        let _ = store.exec_invalidate_readiness(adapter.adapter_kind());
+    }
+    changed
+}
+
+/// Redacted evidence for a failed post-run boundary check: no observed values.
+fn boundary_check_failed() -> apollo_core::wire::Check {
+    apollo_core::wire::Check {
+        code: "cli_boundary_unchanged".to_string(),
+        status: "failed".to_string(),
+        evidence: Vec::new(),
+        extra: Default::default(),
+    }
+}
+
 /// Drives one profile-selected attempt through the durable dispatch protocol. Returns the staged
 /// comparison to verify, or `None` when the run was settled (or the service is shutting down).
 #[allow(clippy::too_many_arguments)]
@@ -566,7 +612,10 @@ fn dispatch_selected(
     info: ExecDispatchInfo,
     config: &ExecutorConfig,
     shutdown_rx: &watch::Receiver<bool>,
-) -> Option<StagedComparison> {
+) -> Option<(
+    StagedComparison,
+    Arc<dyn crate::execution::ExecutionAdapter>,
+)> {
     // A durable marker already exists: automatic redispatch is forbidden. Recovery owns it.
     if info.dispatched {
         return None;
@@ -681,6 +730,9 @@ fn dispatch_selected(
     drop(credential);
     drop(gate);
     let _ = std::fs::remove_dir_all(&work_dir);
+    if result.is_err() {
+        post_run_boundary_changed(store, adapter.as_ref(), run_id);
+    }
 
     let record_failure_side_effects =
         |usage: Option<&apollo_core::execution::UsageObservation>,
@@ -714,10 +766,11 @@ fn dispatch_selected(
                 return None;
             }
             if let Some(loss) = store.authority_loss(run_id) {
+                post_run_boundary_changed(store, adapter.as_ref(), run_id);
                 settle_authority_loss(store, run_id, loss);
                 return None;
             }
-            Some(output.staged)
+            Some((output.staged, adapter))
         }
         Err(DispatchError::Cancelled { usage }) => {
             record_failure_side_effects(usage.as_ref(), None);

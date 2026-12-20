@@ -16,6 +16,16 @@ path = "src/bin/serve.rs"
 name = "apollo-codex-fixture"
 path = "tests/bin/codex_fixture.rs"
 
+# Synthetic offline Antigravity CLI used by the X1.3b fixture tests.
+[[bin]]
+name = "apollo-agy-fixture"
+path = "tests/bin/agy_fixture.rs"
+
+# Synthetic offline Claude Code CLI used by the X1.4b fixture tests.
+[[bin]]
+name = "apollo-claude-fixture"
+path = "tests/bin/claude_fixture.rs"
+
 [features]
 # Test-only: lets the service read a pinned fixture image digest and the OpenAI replay
 # address and trust roots from its environment.

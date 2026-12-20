@@ -1,0 +1,771 @@
+//! Shared boundary for the Antigravity (`cli:agy`) and Claude Code (`cli:claude`) adapters
+//! (contract §4.3): compiled-in qualified-build tables, boundary observations and per-run
+//! supervision bookkeeping.
+//!
+//! Both production tables are empty, so a production build blocks both adapters with
+//! `control_unverified` and never spawns their CLIs for a run. Only a build with the
+//! `qualification-fixture` feature can hold a table entry, and only one that test wiring
+//! supplies for a pinned fixture image.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use apollo_core::execution::AdapterKind;
+use apollo_core::sources::sha256_hex;
+use uuid::Uuid;
+
+use super::cli_supervision::{
+    named_job_state, run_in_job, run_job_name, Captured, JobTree, NamedJob, RunSpec,
+};
+use super::codex::{is_exe, parse_semver, TeardownObserver};
+
+/// Bound on every readiness probe child.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bound on every readiness probe's captured stdout.
+pub const MAX_PROBE_OUTPUT: usize = 64 * 1024;
+/// Host class of this service build: Windows with a standalone executable install.
+pub const HOST_CLASS: &str = "windows/standalone-exe";
+
+/// One entry of a compiled-in qualified-build table (§4.3.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QualifiedBuild {
+    pub adapter_kind: AdapterKind,
+    pub version: String,
+    pub image_sha256: String,
+    pub boundary_revision: String,
+    pub host_class: String,
+    pub account_class: String,
+    pub evidence_record: String,
+    /// Test-only: an accepted probe-to-spawn account and policy binding (`cli:claude`).
+    /// Production builds have no such field, so no production entry can carry one.
+    #[cfg(feature = "qualification-fixture")]
+    pub probe_to_spawn_binding_accepted: Option<bool>,
+    /// Test-only: accepted evidence that server-managed settings are excluded for the
+    /// account class (`cli:claude`).
+    #[cfg(feature = "qualification-fixture")]
+    pub server_managed_excluded: Option<bool>,
+}
+
+impl QualifiedBuild {
+    /// Whether the entry records an accepted probe-to-spawn binding. Always `false` in
+    /// production builds.
+    pub fn binding_accepted(&self) -> bool {
+        #[cfg(feature = "qualification-fixture")]
+        {
+            self.probe_to_spawn_binding_accepted == Some(true)
+        }
+        #[cfg(not(feature = "qualification-fixture"))]
+        {
+            false
+        }
+    }
+
+    /// Whether the entry records accepted server-managed settings exclusion. Always `false`
+    /// in production builds.
+    pub fn server_managed_excluded(&self) -> bool {
+        #[cfg(feature = "qualification-fixture")]
+        {
+            self.server_managed_excluded == Some(true)
+        }
+        #[cfg(not(feature = "qualification-fixture"))]
+        {
+            false
+        }
+    }
+}
+
+/// Production `cli:agy` entries: none until an accepted plan commit adds one after reviewed
+/// [Q] evidence.
+const AGY_PRODUCTION_BUILDS: &[QualifiedBuild] = &[];
+/// Production `cli:claude` entries: none until an accepted plan commit adds one after reviewed
+/// [Q] evidence.
+const CLAUDE_PRODUCTION_BUILDS: &[QualifiedBuild] = &[];
+
+/// The compiled-in production table for `kind`.
+pub fn production_builds(kind: AdapterKind) -> &'static [QualifiedBuild] {
+    match kind {
+        AdapterKind::CliAgy => AGY_PRODUCTION_BUILDS,
+        AdapterKind::CliClaude => CLAUDE_PRODUCTION_BUILDS,
+        _ => &[],
+    }
+}
+
+/// What a locked image and the adapter's current bundle present to a table lookup.
+pub struct BuildKey<'a> {
+    pub version: &'a str,
+    pub image_sha256: &'a str,
+    pub boundary_revision: &'a str,
+    pub account_class: &'a str,
+}
+
+/// The adapter's qualified-build table: the compiled-in production entries plus, only in a
+/// test build, fixture entries set by test wiring. Nothing read from configuration, the
+/// environment, the registry or a CLI self-report can add an entry.
+pub struct BuildTable {
+    kind: AdapterKind,
+    #[cfg(feature = "qualification-fixture")]
+    fixture: Mutex<Vec<QualifiedBuild>>,
+}
+
+impl BuildTable {
+    pub fn production(kind: AdapterKind) -> Self {
+        Self {
+            kind,
+            #[cfg(feature = "qualification-fixture")]
+            fixture: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Test-only: replaces the fixture entries.
+    #[cfg(feature = "qualification-fixture")]
+    pub fn replace_fixture_entries(&self, entries: Vec<QualifiedBuild>) {
+        *self.fixture.lock().unwrap() = entries;
+    }
+
+    pub fn lookup(&self, key: &BuildKey<'_>) -> Option<QualifiedBuild> {
+        let kind = self.kind;
+        let matches = move |entry: &QualifiedBuild| {
+            entry.adapter_kind == kind
+                && entry.version == key.version
+                && entry.image_sha256.eq_ignore_ascii_case(key.image_sha256)
+                && entry.boundary_revision == key.boundary_revision
+                && entry.host_class == HOST_CLASS
+                && entry.account_class == key.account_class
+        };
+        if let Some(entry) = production_builds(kind).iter().find(|e| matches(e)) {
+            return Some(entry.clone());
+        }
+        #[cfg(feature = "qualification-fixture")]
+        {
+            self.fixture
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|e| matches(e))
+                .cloned()
+        }
+        #[cfg(not(feature = "qualification-fixture"))]
+        {
+            None
+        }
+    }
+}
+
+/// The fixed set of live boundary observations (§4.3.2). Values are presence markers,
+/// metadata tuples and content digests; never credential contents.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoundaryObservation(BTreeMap<String, String>);
+
+impl BoundaryObservation {
+    pub fn record(&mut self, name: &str, value: String) {
+        self.0.insert(name.to_string(), value);
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(String::as_str)
+    }
+
+    pub fn digest(&self) -> String {
+        let mut text = String::new();
+        for (name, value) in &self.0 {
+            text.push_str(name);
+            text.push('=');
+            text.push_str(value);
+            text.push('\n');
+        }
+        sha256_hex(text.as_bytes())
+    }
+}
+
+/// Presence and metadata (volume serial, file ID, size, last-write time) through an
+/// attribute-only handle. The contents are never opened, read, copied or hashed.
+pub fn attribute_metadata(path: &Path) -> String {
+    match attributes(path) {
+        Ok(Some((volume, high, low, size, written))) => {
+            format!("present:{volume:08x}:{high:08x}{low:08x}:{size}:{written}")
+        }
+        Ok(None) => "absent".to_string(),
+        Err(()) => "unreadable".to_string(),
+    }
+}
+
+/// Volume serial, file index (high, low), size and last-write time.
+type Attributes = (u32, u32, u32, u64, u64);
+
+#[cfg(windows)]
+fn attributes(path: &Path) -> Result<Option<Attributes>, ()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    const FILE_SHARE_ALL: u32 = 0x7;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let handle = match std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_ALL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+    {
+        Ok(handle) => handle,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    // SAFETY: plain-old-data out-buffer; zero is a valid initial value.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is open for the call and `info` outlives it.
+    let ok = unsafe { GetFileInformationByHandle(handle.as_raw_handle(), &mut info) };
+    if ok == 0 {
+        return Err(());
+    }
+    let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+    let written = (u64::from(info.ftLastWriteTime.dwHighDateTime) << 32)
+        | u64::from(info.ftLastWriteTime.dwLowDateTime);
+    Ok(Some((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+        size,
+        written,
+    )))
+}
+
+#[cfg(not(windows))]
+fn attributes(path: &Path) -> Result<Option<Attributes>, ()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some((0, 0, 0, meta.len(), 0))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+/// Presence and SHA-256 of a non-credential file, or of every file under a directory.
+pub fn content_state(path: &Path) -> String {
+    match std::fs::symlink_metadata(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => "absent".to_string(),
+        Err(_) => "unreadable".to_string(),
+        Ok(meta) if meta.is_dir() => match tree_entries(path) {
+            Some(entries) => format!("dir:{}", sha256_hex(entries.join("\n").as_bytes())),
+            None => "unreadable".to_string(),
+        },
+        Ok(_) => match std::fs::read(path) {
+            Ok(bytes) => format!("sha256:{}", sha256_hex(&bytes)),
+            Err(_) => "unreadable".to_string(),
+        },
+    }
+}
+
+fn tree_entries(root: &Path) -> Option<Vec<String>> {
+    let mut entries = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).ok()? {
+            let path = entry.ok()?.path();
+            let rel = path.strip_prefix(root).ok()?.to_string_lossy().to_string();
+            if path.is_dir() {
+                entries.push(format!("{rel}/"));
+                stack.push(path);
+            } else {
+                entries.push(format!("{rel}:{}", sha256_hex(&std::fs::read(&path).ok()?)));
+            }
+        }
+    }
+    entries.sort();
+    Some(entries)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegistryHive {
+    LocalMachine,
+    CurrentUser,
+}
+
+/// A registry value observed by presence and content hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistryValue {
+    pub hive: RegistryHive,
+    pub subkey: String,
+    pub value: String,
+}
+
+/// Presence and SHA-256 of a registry value's data. Read-only.
+#[cfg(windows)]
+pub fn registry_state(source: &RegistryValue) -> String {
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
+    };
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_ANY,
+    };
+    let hive = match source.hive {
+        RegistryHive::LocalMachine => HKEY_LOCAL_MACHINE,
+        RegistryHive::CurrentUser => HKEY_CURRENT_USER,
+    };
+    let wide = |s: &str| {
+        s.encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    let subkey = wide(&source.subkey);
+    let value = wide(&source.value);
+    let mut size = 0u32;
+    // SAFETY: NUL-terminated UTF-16 names; a null data buffer only queries the size.
+    let status = unsafe {
+        RegGetValueW(
+            hive,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_ANY,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND {
+        return "absent".to_string();
+    }
+    if status != ERROR_SUCCESS {
+        return "unreadable".to_string();
+    }
+    let mut data = vec![0u8; size as usize];
+    // SAFETY: `data` is writable for `size` bytes and outlives the call.
+    let status = unsafe {
+        RegGetValueW(
+            hive,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_ANY,
+            std::ptr::null_mut(),
+            data.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return "unreadable".to_string();
+    }
+    data.truncate(size as usize);
+    format!("sha256:{}", sha256_hex(&data))
+}
+
+#[cfg(not(windows))]
+pub fn registry_state(_source: &RegistryValue) -> String {
+    "absent".to_string()
+}
+
+/// Class of a file found in a relocated CLI home (§4.3.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeClass {
+    /// A named scratch class of the boundary revision.
+    Scratch,
+    /// A transcript, conversation record, summary, prompt-history or source-history file.
+    Forbidden,
+    /// Any other file.
+    Unnamed,
+}
+
+/// Path markers of the forbidden relocated-home classes; never allowed, also when a later
+/// cleanup deletes them.
+pub const FORBIDDEN_HOME_MARKERS: [&str; 9] = [
+    "transcript",
+    "conversation",
+    "history",
+    "summar",
+    "prompt",
+    "brain/",
+    "knowledge/",
+    "implicit/",
+    "memory",
+];
+
+/// Classifies a `/`-separated path relative to a relocated home. A scratch pattern ending in
+/// `/` names a directory prefix; any other pattern names one exact relative path.
+pub fn classify_home_path(rel: &str, scratch: &[&str]) -> HomeClass {
+    let rel = rel.replace('\\', "/").to_ascii_lowercase();
+    if FORBIDDEN_HOME_MARKERS
+        .iter()
+        .any(|marker| rel.contains(marker))
+    {
+        return HomeClass::Forbidden;
+    }
+    let named = scratch.iter().any(|pattern| {
+        let pattern = pattern.to_ascii_lowercase();
+        if pattern.ends_with('/') {
+            rel.starts_with(&pattern)
+        } else {
+            rel == pattern
+        }
+    });
+    if named {
+        HomeClass::Scratch
+    } else {
+        HomeClass::Unnamed
+    }
+}
+
+/// Every file under a relocated home with its class. An unreadable tree is reported as one
+/// unnamed entry so it never passes.
+pub fn classify_home(root: &Path, scratch: &[&str]) -> Vec<(String, HomeClass)> {
+    let mut found = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            if dir.exists() {
+                found.push((dir.display().to_string(), HomeClass::Unnamed));
+            }
+            continue;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                found.push((dir.display().to_string(), HomeClass::Unnamed));
+                continue;
+            };
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let rel = path
+                .strip_prefix(root)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            let class = classify_home_path(&rel, scratch);
+            found.push((rel, class));
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// Where an executable lookup ended without a launchable image.
+pub enum Unresolved {
+    Missing,
+    Unsupported,
+}
+
+/// The explicit absolute `.exe`, or `<name>.exe` on the service `PATH`. A script launcher
+/// alone is unsupported.
+pub fn resolve_executable(explicit: Option<&Path>, name: &str) -> Result<PathBuf, Unresolved> {
+    if let Some(path) = explicit {
+        if !path.is_absolute() || !path.is_file() {
+            return Err(Unresolved::Missing);
+        }
+        return if is_exe(path) {
+            Ok(path.to_path_buf())
+        } else {
+            Err(Unresolved::Unsupported)
+        };
+    }
+    let search = std::env::var_os("PATH").unwrap_or_default();
+    let mut launcher_only = false;
+    for dir in std::env::split_paths(&search) {
+        let exe = dir.join(format!("{name}.exe"));
+        if exe.is_absolute() && exe.is_file() {
+            return Ok(exe);
+        }
+        launcher_only |= [
+            format!("{name}.cmd"),
+            format!("{name}.ps1"),
+            name.to_string(),
+        ]
+        .iter()
+        .any(|launcher| dir.join(launcher).is_file());
+    }
+    Err(if launcher_only {
+        Unresolved::Unsupported
+    } else {
+        Unresolved::Missing
+    })
+}
+
+/// Minimal OS variables every adapter child receives: the system root, a `PATH` of the system
+/// directories and the executable's own directory, `.EXE` only, and `TEMP`/`TMP` at `temp`.
+pub fn base_env(exe: &Path, temp: &Path) -> Vec<(OsString, OsString)> {
+    let mut env = Vec::new();
+    let system_root = std::env::var_os("SystemRoot");
+    for key in ["SystemRoot", "SystemDrive", "windir"] {
+        if let Some(value) = std::env::var_os(key) {
+            env.push((OsString::from(key), value));
+        }
+    }
+    let mut path_dirs = Vec::new();
+    if let Some(root) = &system_root {
+        path_dirs.push(Path::new(root).join("System32"));
+        path_dirs.push(PathBuf::from(root));
+    }
+    if let Some(dir) = exe.parent() {
+        path_dirs.push(dir.to_path_buf());
+    }
+    if let Ok(path) = std::env::join_paths(path_dirs) {
+        env.push((OsString::from("PATH"), path));
+    }
+    env.push((OsString::from("PATHEXT"), OsString::from(".EXE")));
+    env.push((OsString::from("TEMP"), temp.as_os_str().to_owned()));
+    env.push((OsString::from("TMP"), temp.as_os_str().to_owned()));
+    env
+}
+
+/// First semantic version on the first `--version` line, as `major.minor.patch`.
+pub fn parse_version(stdout: &[u8]) -> Option<(String, (u64, u64, u64))> {
+    let text = std::str::from_utf8(stdout).ok()?;
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    if line.len() > 128 || !line.chars().all(|c| c.is_ascii_graphic() || c == ' ') {
+        return None;
+    }
+    line.split_whitespace().find_map(|token| {
+        let raw = token.strip_prefix('v').unwrap_or(token);
+        let semver = parse_semver(raw)?;
+        Some((format!("{}.{}.{}", semver.0, semver.1, semver.2), semver))
+    })
+}
+
+/// Case-insensitive comparison of two Windows paths, ignoring `\\?\`, separators style and a
+/// trailing separator.
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let text = p.to_string_lossy().replace('/', "\\");
+        let text = text.strip_prefix(r"\\?\").unwrap_or(&text).to_string();
+        text.trim_end_matches('\\').to_ascii_lowercase()
+    };
+    norm(a) == norm(b)
+}
+
+/// Input-free probe in its own unnamed job: no stdin, no per-run paths.
+pub fn run_probe(cmd: Command) -> Option<Captured> {
+    let job = JobTree::create(None).ok()?;
+    run_in_job(
+        &job,
+        cmd,
+        RunSpec {
+            stdin: None,
+            timeout: PROBE_TIMEOUT,
+            max_stdout: MAX_PROBE_OUTPUT,
+            after_terminate: None,
+        },
+        &|| false,
+        &mut |_| {},
+    )
+    .ok()
+}
+
+/// What the post-run check compares for one dispatched attempt.
+pub struct PostRun {
+    /// Observations the dispatch gate matched.
+    pub gate: BoundaryObservation,
+    /// A relocated-home class violation seen after confirmed tree exit.
+    pub home_violation: bool,
+}
+
+/// Per-run supervision state shared by the `cli:agy` and `cli:claude` adapters: live PIDs,
+/// retained jobs whose teardown was not proven, and gate observations awaiting the post-run
+/// check.
+#[derive(Default)]
+pub struct CliRuns {
+    active: Mutex<HashMap<Uuid, Vec<u32>>>,
+    /// Jobs whose teardown was not proven stay open: closing the last handle would remove the
+    /// job's name and hide any surviving member.
+    unresolved: Mutex<HashMap<Uuid, JobTree>>,
+    proven_absent: Mutex<HashSet<Uuid>>,
+    post_run: Mutex<HashMap<Uuid, PostRun>>,
+    dispatches: AtomicUsize,
+    teardown_observer: Mutex<Option<TeardownObserver>>,
+}
+
+impl CliRuns {
+    pub fn count_dispatch(&self) {
+        self.dispatches.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn dispatch_count(&self) -> usize {
+        self.dispatches.load(Ordering::SeqCst)
+    }
+
+    pub fn set_teardown_observer(&self, observer: Option<TeardownObserver>) {
+        *self.teardown_observer.lock().unwrap() = observer;
+    }
+
+    pub fn active_pids(&self, run_id: Uuid) -> Vec<u32> {
+        self.active
+            .lock()
+            .unwrap()
+            .get(&run_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Runs `cmd` in the run's named Job Object with `stdin`, tracking its PID. A job whose
+    /// teardown is unproven is retained for later absence proof.
+    pub fn supervise(
+        &self,
+        run_id: Uuid,
+        cmd: Command,
+        stdin: &[u8],
+        timeout: Duration,
+        max_stdout: usize,
+        cancel: &dyn Fn() -> bool,
+    ) -> std::io::Result<Captured> {
+        let job = JobTree::create(Some(&run_job_name(run_id)))?;
+        self.active.lock().unwrap().insert(run_id, Vec::new());
+        let _active = ActiveRun { runs: self, run_id };
+        let observer = self.teardown_observer.lock().unwrap().clone();
+        let after_terminate = observer.map(|observe| move || observe(run_id));
+        let run = run_in_job(
+            &job,
+            cmd,
+            RunSpec {
+                stdin: Some(stdin),
+                timeout,
+                max_stdout,
+                after_terminate: after_terminate.as_ref().map(|f| f as &dyn Fn()),
+            },
+            cancel,
+            &mut |pid| {
+                self.active
+                    .lock()
+                    .unwrap()
+                    .entry(run_id)
+                    .or_default()
+                    .push(pid)
+            },
+        )?;
+        if !run.tree_cleared {
+            self.unresolved.lock().unwrap().insert(run_id, job);
+        }
+        Ok(run)
+    }
+
+    pub fn record_post_run(&self, run_id: Uuid, post: PostRun) {
+        self.post_run.lock().unwrap().insert(run_id, post);
+    }
+
+    pub fn take_post_run(&self, run_id: Uuid) -> Option<PostRun> {
+        self.post_run.lock().unwrap().remove(&run_id)
+    }
+
+    fn retained_absence(&self, run_id: Uuid) -> Option<bool> {
+        if self.proven_absent.lock().unwrap().contains(&run_id) {
+            return Some(true);
+        }
+        let mut jobs = self.unresolved.lock().unwrap();
+        let job = jobs.get(&run_id)?;
+        if job.active_processes().ok() != Some(0) {
+            return Some(false);
+        }
+        jobs.remove(&run_id);
+        self.proven_absent.lock().unwrap().insert(run_id);
+        Some(true)
+    }
+
+    pub fn confirm_absent(&self, run_id: Uuid) -> bool {
+        if self.active.lock().unwrap().contains_key(&run_id) {
+            return false;
+        }
+        if let Some(proven) = self.retained_absence(run_id) {
+            return proven;
+        }
+        matches!(
+            named_job_state(&run_job_name(run_id)),
+            NamedJob::Absent
+                | NamedJob::Present {
+                    active_processes: 0
+                }
+        )
+    }
+
+    pub fn confirm_unresolved_absent(&self, run_id: Uuid) -> bool {
+        !self.active.lock().unwrap().contains_key(&run_id)
+            && self.retained_absence(run_id).unwrap_or(false)
+    }
+}
+
+struct ActiveRun<'a> {
+    runs: &'a CliRuns,
+    run_id: Uuid,
+}
+
+impl Drop for ActiveRun<'_> {
+    fn drop(&mut self) {
+        self.runs.active.lock().unwrap().remove(&self.run_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn production_tables_are_empty() {
+        assert!(production_builds(AdapterKind::CliAgy).is_empty());
+        assert!(production_builds(AdapterKind::CliClaude).is_empty());
+        let table = BuildTable::production(AdapterKind::CliClaude);
+        let key = BuildKey {
+            version: "2.1.348",
+            image_sha256: &"0".repeat(64),
+            boundary_revision: "any",
+            account_class: "claude.ai",
+        };
+        assert!(table.lookup(&key).is_none());
+    }
+
+    #[test]
+    fn relocated_home_classes() {
+        let scratch = ["runtime/", "last_check.timestamp"];
+        assert_eq!(
+            classify_home_path("runtime/lock", &scratch),
+            HomeClass::Scratch
+        );
+        assert_eq!(
+            classify_home_path("last_check.timestamp", &scratch),
+            HomeClass::Scratch
+        );
+        for forbidden in [
+            "history.jsonl",
+            "conversations/a.pb",
+            "conversation_summaries.db",
+            "runtime/transcript.json",
+            "brain/x",
+        ] {
+            assert_eq!(
+                classify_home_path(forbidden, &scratch),
+                HomeClass::Forbidden,
+                "{forbidden}"
+            );
+        }
+        assert_eq!(
+            classify_home_path("other.bin", &scratch),
+            HomeClass::Unnamed
+        );
+    }
+
+    #[test]
+    fn versions_parse_from_vendor_lines() {
+        assert_eq!(
+            parse_version(b"2.1.348 (Claude Code)\n").map(|v| v.1),
+            Some((2, 1, 348))
+        );
+        assert_eq!(
+            parse_version(b"agy v1.6.1\n").map(|v| v.0),
+            Some("1.6.1".into())
+        );
+        assert!(parse_version(b"no version here").is_none());
+    }
+
+    #[test]
+    fn attribute_metadata_tracks_presence_and_writes() {
+        let dir = std::env::temp_dir().join(format!("apollo-attr-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join(".credentials.json");
+        assert_eq!(attribute_metadata(&file), "absent");
+        std::fs::write(&file, b"synthetic").unwrap();
+        let first = attribute_metadata(&file);
+        assert!(first.starts_with("present:"), "{first}");
+        std::fs::write(&file, b"synthetic-longer").unwrap();
+        assert_ne!(attribute_metadata(&file), first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

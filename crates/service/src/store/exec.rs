@@ -1620,6 +1620,19 @@ impl StateStore {
         })
     }
 
+    /// Expires every readiness record of `adapter_kind` after a post-run boundary observation
+    /// changed (contract §4.3.2): later admissions return `readiness_stale` until an explicit
+    /// probe.
+    pub fn exec_invalidate_readiness(&self, adapter_kind: AdapterKind) -> Result<usize, RunError> {
+        self.exec_write(|tx| {
+            tx.execute(
+                "UPDATE exec_readiness SET expires_at = checked_at WHERE adapter_kind = ?1",
+                params![adapter_kind.as_str()],
+            )
+            .map_err(|e| internal("invalidate readiness", e))
+        })
+    }
+
     /// Reports readiness freshness for the profile's current revision (no probing).
     pub fn exec_profile_status(&self, profile_id: &str) -> Result<ProfileStatus, RunError> {
         let now = self.inner.clock.now();

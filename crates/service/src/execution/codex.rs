@@ -695,16 +695,20 @@ impl Drop for ActiveRun<'_> {
 }
 
 /// Empty probe working directory outside any project; removed on drop.
-struct ScratchDir(PathBuf);
+pub(super) struct ScratchDir(PathBuf);
 
 impl ScratchDir {
     fn create() -> Option<Self> {
-        let dir = std::env::temp_dir().join(format!("apollo-codex-probe-{}", Uuid::new_v4()));
+        Self::create_with("apollo-codex-probe")
+    }
+
+    pub(super) fn create_with(prefix: &str) -> Option<Self> {
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}", Uuid::new_v4()));
         std::fs::create_dir(&dir).ok()?;
         Some(Self(dir))
     }
 
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -715,7 +719,10 @@ impl Drop for ScratchDir {
     }
 }
 
-fn controls(reported: ControlVerification, tree_kill: ControlVerification) -> RequiredControls {
+pub(super) fn controls(
+    reported: ControlVerification,
+    tree_kill: ControlVerification,
+) -> RequiredControls {
     RequiredControls {
         non_interactive: reported,
         structured_output: reported,
@@ -726,7 +733,7 @@ fn controls(reported: ControlVerification, tree_kill: ControlVerification) -> Re
     }
 }
 
-fn is_exe(path: &Path) -> bool {
+pub(super) fn is_exe(path: &Path) -> bool {
     path.extension()
         .and_then(OsStr::to_str)
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
@@ -744,16 +751,16 @@ fn qualified(build: Build) -> bool {
 /// The selected executable, opened once with writers and rename/delete denied. Its bytes are
 /// hashed through this handle and it launches from the handle's final path, which must still
 /// name the same file, so neither a replaced file nor a retargeted link changes the image.
-struct LockedImage {
+pub(super) struct LockedImage {
     file: File,
-    launch_path: PathBuf,
-    image_sha256: String,
+    pub(super) launch_path: PathBuf,
+    pub(super) image_sha256: String,
     /// Readiness binding of the launch path and the exact image bytes.
-    fingerprint: String,
+    pub(super) fingerprint: String,
 }
 
 impl LockedImage {
-    fn open(exe: &Path) -> Option<Self> {
+    pub(super) fn open(exe: &Path) -> Option<Self> {
         let file = open_locked(exe)?;
         let launch_path = final_path(&file)?;
         if !same_file(&file, &launch_path) {
@@ -780,7 +787,7 @@ impl LockedImage {
     }
 
     /// The launch path still resolves to the locked file.
-    fn launch_path_intact(&self) -> bool {
+    pub(super) fn launch_path_intact(&self) -> bool {
         same_file(&self.file, &self.launch_path)
     }
 }
@@ -887,7 +894,7 @@ fn same_file(_locked: &File, _path: &Path) -> bool {
 /// Maps how `exec` stopped. Without proof that the whole tree exited, the effect is unresolved
 /// regardless of why supervision ended.
 #[allow(clippy::result_large_err)]
-fn dispatch_ended(
+pub(super) fn dispatch_ended(
     ended: Ended,
     tree_cleared: bool,
     usage: Option<UsageObservation>,
@@ -915,7 +922,7 @@ fn dispatch_ended(
     })
 }
 
-fn work_dir_is_isolated(work_dir: &Path, run_id: Uuid) -> bool {
+pub(super) fn work_dir_is_isolated(work_dir: &Path, run_id: Uuid) -> bool {
     let expected = format!("exec-{run_id}");
     work_dir.is_absolute()
         && work_dir.is_dir()
@@ -923,7 +930,7 @@ fn work_dir_is_isolated(work_dir: &Path, run_id: Uuid) -> bool {
         && work_dir.parent().and_then(Path::file_name) == Some(OsStr::new("tmp"))
 }
 
-fn build_prompt(
+pub(super) fn build_prompt(
     goal: &str,
     left: &apollo_core::sources::PinnedSource,
     right: &apollo_core::sources::PinnedSource,
@@ -958,7 +965,7 @@ fn classify(version: &str) -> Build {
     }
 }
 
-fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+pub(super) fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
     let core = raw.split(['-', '+']).next()?;
     let mut parts = core.split('.');
     let parsed = (

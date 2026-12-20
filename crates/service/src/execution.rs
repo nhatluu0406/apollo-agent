@@ -23,9 +23,14 @@ use uuid::Uuid;
 
 pub use apollo_core::execution::{ProfileBounds, ProfileSubCaps};
 
+pub mod agy;
+pub mod claude;
+pub mod cli_boundary;
 pub mod cli_supervision;
 pub mod codex;
 pub mod openai;
+#[cfg(feature = "qualification-fixture")]
+pub mod preservation;
 
 /// Readiness records are valid for this long after an explicit probe.
 pub const READINESS_TTL_SECS: i64 = 900;
@@ -171,6 +176,16 @@ pub enum DispatchError {
     },
 }
 
+/// Result of an adapter's post-run boundary comparison (contract §4.3.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundaryCheck {
+    /// The adapter observes no post-run boundary, or holds no record for the run.
+    NotApplicable,
+    Unchanged,
+    /// A boundary observation differs from the dispatch gate's.
+    Changed,
+}
+
 pub trait ExecutionAdapter: Send + Sync {
     fn adapter_kind(&self) -> AdapterKind;
     /// Whether dispatch needs the pinned connection's private credential. When true, the probe
@@ -204,6 +219,12 @@ pub trait ExecutionAdapter: Send + Sync {
     /// adapter still holds counts; a missing name or record does not.
     fn confirm_unresolved_absent(&self, _run_id: Uuid) -> bool {
         false
+    }
+    /// Compares the boundary observations recorded at the dispatch gate with the current ones,
+    /// once per dispatched attempt after `execute` returned. The service calls it in
+    /// `verifying` for an attempt with output and otherwise only to invalidate readiness.
+    fn post_run_boundary_check(&self, _run_id: Uuid) -> BoundaryCheck {
+        BoundaryCheck::NotApplicable
     }
 }
 
@@ -244,6 +265,14 @@ pub fn register_production_adapters(registry: &mut AdapterRegistry) {
     let openai: Arc<dyn ExecutionAdapter> = Arc::new(openai::OpenAiHttpsAdapter::from_env());
     if registry.get(openai.adapter_kind()).is_none() {
         registry.register(openai);
+    }
+    let agy: Arc<dyn ExecutionAdapter> = Arc::new(agy::AgyCliAdapter::from_env());
+    if registry.get(agy.adapter_kind()).is_none() {
+        registry.register(agy);
+    }
+    let claude: Arc<dyn ExecutionAdapter> = Arc::new(claude::ClaudeCliAdapter::from_env());
+    if registry.get(claude.adapter_kind()).is_none() {
+        registry.register(claude);
     }
 }
 

@@ -944,6 +944,8 @@ pub fn settle_usage(
     }
     let reserved_requests = reserved.requests.unwrap_or(1);
     let reserved_cost = reserved.cost_micros_usd.unwrap_or(0);
+    // An adapter that cannot observe consumption settles exactly as one with no observation.
+    let observation = observation.filter(|obs| obs.measurement != MeasurementStatus::Unknown);
     match observation {
         Some(obs)
             if obs.measurement == MeasurementStatus::Reported && obs.is_complete_for(meter) =>
@@ -1249,6 +1251,20 @@ mod tests {
             DispatchEvidence::Dispatched,
         );
         assert_eq!(s.status, UsageStatus::ReconciledUnknown);
+        let unobservable = UsageObservation {
+            measurement: MeasurementStatus::Unknown,
+            amounts: UsageAmounts::default(),
+        };
+        assert_eq!(
+            settle_usage(
+                MeterUnit::CliRequests,
+                &cli_reserved,
+                Some(&unobservable),
+                DispatchEvidence::Dispatched,
+            ),
+            s,
+            "an unknown observation settles as no observation"
+        );
         assert_eq!(s.actual.unwrap().requests, Some(1));
         assert_eq!(s.charge.requests, Some(1));
     }
