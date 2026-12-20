@@ -95,7 +95,7 @@ export function homeView(actions) {
   return h(
     "div",
     { class: "page narrow", "data-state": "ready" },
-    h("div", { class: "page-head" }, h("div", { class: "grow" }, title(t("home.title")), h("p", { class: "sub" }, t("home.sub")))),
+    h("div", { class: "page-head" }, h("div", { class: "grow" }, title(t("home.title")))),
     store.loadError
       ? errorNotice(store.loadError, { k: "load-error", actions: [h("button", { class: "btn sm", type: "button", "data-k": "load-retry", onclick: actions.reload }, t("action.retry"))] })
       : null,
@@ -117,7 +117,7 @@ export function newGoalView() {
   return h(
     "div",
     { class: "page narrow", "data-state": "ready" },
-    h("div", { class: "page-head" }, h("div", { class: "grow" }, title(t("chat.new")), h("p", { class: "sub" }, t("home.sub")))),
+    h("div", { class: "page-head" }, h("div", { class: "grow" }, title(t("chat.new")))),
     composer(),
   );
 }

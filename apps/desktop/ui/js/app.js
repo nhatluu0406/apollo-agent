@@ -188,7 +188,8 @@ function render() {
   const showsRun = (route.name === "chat" && route.parts[1]) || (route.name === "inbox" && route.parts[2]) || (route.name === "runs" && route.parts[1]);
   if (navigated) {
     pendingReturn = history.state?.opener ?? null;
-    if (!(route.name === "runs" && route.parts[2])) forgetContent();
+    // Each entry reads the bytes again, under the authority of that moment.
+    forgetContent();
   }
   if (navigated && !showsRun) releaseRun();
   // Entering an attempt reads it again, also when the last route showed the same one.

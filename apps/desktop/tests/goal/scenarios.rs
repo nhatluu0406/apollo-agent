@@ -322,9 +322,7 @@ fn send_once(dir: &Path) {
 
         ui.click("pref-lang");
         ui.wait("document.documentElement.lang === 'vi'");
-        ui.wait(
-            "document.querySelector('[data-title]').textContent === 'L\u{1b0}\u{1ee3}t ch\u{1ea1}y'",
-        );
+        ui.wait("document.querySelector('[data-attempt-meta]')?.textContent.includes('Ti\u{1ebf}p nh\u{1ead}n')");
         ui.eval("location.hash = '#/home'");
         ui.wait("document.querySelector('[data-k=\"send\"]')?.textContent === 'G\u{1eed}i'");
         ui.wait(

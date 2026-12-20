@@ -15,7 +15,7 @@ use crate::page::{Page, Scenario};
 use crate::scenarios::{
     attempt_shown, on_home, ready, stage, stage_with, type_goal, wrap_bridge, Sent,
 };
-use crate::ui::Ui;
+use crate::ui::{english, Ui};
 
 pub const ALL: &[Scenario] = &[
     ("inbox_success_shows_the_verified_outcome", success),
@@ -148,8 +148,26 @@ fn success(dir: &Path) {
         ui.click("send");
         let (run, _) = attempt_shown(&ui);
         wait_state(&ui, "succeeded");
-        ui.wait("document.querySelector('[data-section=\"outcome\"] [data-check]')");
+        ui.wait("document.querySelector('[data-section=\"details\"] [data-check]')");
         assert_eq!(headline(&ui), "Verified report, 5 of 5 checks passed");
+        // The goal leads, the preview follows the outcome and the codes stay in Details.
+        ui.wait("document.querySelector('[data-section=\"preview\"] [data-preview-body]')");
+        assert!(
+            ui.eval(
+                "document.querySelector('h1[data-title]').textContent === 'Compare retention'
+                   && !document.querySelector('[data-section=\"outcome\"] [data-check]')
+                   && !document.querySelector('[data-section=\"outcome\"]').textContent.includes('_')
+                   && !document.querySelector('[data-section=\"details\"]').open
+                   && document.querySelector('[data-section=\"outcome\"]').nextElementSibling.dataset.section === 'preview'"
+            ) == true
+        );
+        // An opened Details stays open over a render.
+        ui.click("attempt-details");
+        ui.wait("document.querySelector('[data-section=\"details\"]').open");
+        ui.click("pref-lang");
+        ui.wait("document.documentElement.lang === 'vi'");
+        assert!(ui.eval("document.querySelector('[data-section=\"details\"]').open") == true);
+        english(&ui);
         assert_eq!(ui.values("[data-check]", "check"), CHECKS);
         assert_eq!(ui.values("[data-check]", "checkStatus"), ["passed"; 5]);
         assert!(ui.eval("!document.querySelector('[data-decision]')") == true);

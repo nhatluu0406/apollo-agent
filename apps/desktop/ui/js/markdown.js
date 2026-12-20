@@ -14,7 +14,8 @@ const PUNCT = /[!-/:-@[-`{-~]/;
 
 /**
  * Render `text` for one attempt. `scope` is `{runId, reportRef, evidenceRefs: Set, copy(url, k)}`.
- * `copy` makes the button for an external URL. Returns the block nodes.
+ * `copy` makes the button for an external URL. `headingShift` is how many levels the report's
+ * headings move down, one by default. Returns the block nodes.
  */
 export function renderMarkdown(text, scope) {
   const counters = { cite: 0, link: 0, url: 0 };
@@ -57,8 +58,8 @@ export function renderMarkdown(text, scope) {
     if (heading) {
       flushParagraph();
       flushList();
-      // The page title is the h1, so the report's own levels move down one.
-      const level = Math.min(heading[1].length + 1, 6);
+      // The page title is the h1, so the report's own levels move down at least one.
+      const level = Math.min(heading[1].length + (ctx.headingShift ?? 1), 6);
       blocks.push(h(`h${level}`, { class: "md-h" }, inline(heading[2], ctx)));
       continue;
     }

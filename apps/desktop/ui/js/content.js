@@ -87,6 +87,7 @@ async function read(target) {
   }
   const checked = await verify(answer.data, target);
   if (!current()) return;
+  const before = seen(target);
   target.error = null;
   if (checked.text === null) {
     evict(target, "integrity");
@@ -96,7 +97,13 @@ async function read(target) {
     target.text = checked.text;
     target.actual = checked.actual;
   }
-  rerender();
+  // A render replaces the controls, so a read that changes nothing on screen leaves them.
+  if (seen(target) !== before) rerender();
+}
+
+/** What of the content is on screen. */
+function seen(target) {
+  return JSON.stringify([target.state, target.text, target.actual, target.error?.code ?? null]);
 }
 
 /**

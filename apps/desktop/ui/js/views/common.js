@@ -42,8 +42,26 @@ export function errorNotice(error, { vars, actions = [], k } = {}) {
 }
 
 /** The page title. Route changes move focus here. */
-export function title(text, k = "page-title") {
-  return h("h1", { class: "title", tabindex: "-1", "data-title": "", "data-k": k }, text);
+export function title(text, k = "page-title", props = {}) {
+  return h("h1", { class: "title", tabindex: "-1", "data-title": "", "data-k": k, ...props }, text);
+}
+
+/** The disclosures the owner opened. A render replaces the view, so the choice is kept here. */
+const opened = new Set();
+
+/** A collapsed card for identifiers, digests and codes. */
+export function disclosure(id, k, label, ...children) {
+  return h(
+    "details",
+    {
+      class: "card pad",
+      "data-section": "details",
+      open: opened.has(id),
+      ontoggle: (event) => (event.currentTarget.open ? opened.add(id) : opened.delete(id)),
+    },
+    h("summary", { "data-k": k }, label),
+    ...children,
+  );
 }
 
 export function loadingView(text) {

@@ -29,9 +29,8 @@ pub const ALL: &[crate::page::Scenario] = &[
 const QUIET: Duration = Duration::from_millis(1200);
 const NOTES: &str = "[data-note]";
 const EFFECT: &str =
-    "Apollo will stop reading this note. New work is blocked and past reports and \
-     evidence from it can no longer be opened. Running attempts are not changed except for the \
-     final check, and Stop still works.";
+    "Apollo will stop reading this note. Reports and evidence that used this grant will be \
+     hidden. Adding the note again allows new work only. You can still stop an active attempt.";
 
 fn notes(ui: &Ui) -> Vec<String> {
     ui.values(NOTES, "note")
@@ -91,6 +90,11 @@ fn revoke_one(dir: &Path) {
         ready(&ui);
         type_goal(&ui, "Next goal");
         ui.wait("document.querySelector('[data-k=\"source-old\"]').checked");
+        // A note is placed by its folder, not by its ID.
+        assert_eq!(
+            text(&ui, "[data-source=\"old\"] [data-where]"),
+            "T\u{e0}i li\u{1ec7}u"
+        );
         // The report was read before the revocation.
         go(&ui, &report_route);
         content_state(&ui, "ready");
@@ -99,6 +103,7 @@ fn revoke_one(dir: &Path) {
         assert_eq!(notes(&ui), ["policies/new", "policies/old"]);
         let row = text(&ui, "[data-note=\"policies/old\"]");
         assert!(row.contains("old.md") && row.contains("ID old"), "{row}");
+        assert_eq!(row.matches("old.md").count(), 1, "{row}");
         assert!(text(&ui, "[data-project=\"policies\"]").contains("Read only"));
         for width in [720.0, 1280.0] {
             ui.fits(width);
@@ -201,6 +206,34 @@ fn revoke_one(dir: &Path) {
         assert_eq!(show(sent, client, &waiting)["state"], json!("cancelled"));
         assert_eq!(sent.stops(), 1);
         assert_eq!(revokes(&ui), 1);
+
+        // The same file under a new ID serves new work and reopens nothing.
+        let again = RegisterSource {
+            source_id: "old-2".into(),
+            path: sent
+                .handle
+                .block_on(client.get_source("policies", "new"))
+                .unwrap()
+                .data
+                .path
+                .unwrap()
+                .replace("new.md", "old.md"),
+            grant_read: true,
+        };
+        sent.handle
+            .block_on(client.register_source("policies", "test:old-2", &again))
+            .unwrap();
+        let next = submit(sent, client, "After the new grant", &["new", "old-2"]);
+        settle(sent, client);
+        go(&ui, &format!("#/chat/{next}"));
+        ui.wait("document.querySelector('[data-preview-body]')");
+        go(&ui, &report_route);
+        content_state(&ui, "denied");
+        assert!(!has_body(&ui));
+        go(&ui, &format!("#/chat/{settled}"));
+        ui.wait("document.querySelector('[data-denied]')");
+        std::thread::sleep(QUIET);
+        assert!(ui.eval("!document.querySelector('[data-preview-body]')") == true);
     });
 }
 

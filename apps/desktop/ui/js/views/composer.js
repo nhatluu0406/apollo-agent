@@ -30,6 +30,34 @@ export function lastPart(path) {
   return parts[parts.length - 1] ?? path ?? "";
 }
 
+/**
+ * The folder of a note as seen from its granted folder, such as `Policies\\2026`, or `null` when
+ * the two do not tell. The runner names a note by its path below that folder; an absolute path
+ * counts only when it is below it.
+ */
+export function folderLabel(root, path) {
+  const parts = (value) => (value ?? "").split(/[\\/]/).filter(Boolean);
+  const base = parts(root);
+  let file = parts(path);
+  if (!base.length || !file.length) return null;
+  if (/^([A-Za-z]:|[\\/])/.test(path)) {
+    if (file.length <= base.length || !base.every((part, i) => part.toLowerCase() === file[i].toLowerCase())) return null;
+    file = file.slice(base.length);
+  }
+  return [base.at(-1), ...file.slice(0, -1)].join("\\");
+}
+
+/** Each note's name and folder. The ID stands in without a folder, and tells apart equal labels. */
+function sourceLabels(project, sources) {
+  const labels = sources.map((source) => ({ source, name: lastPart(source.path) || source.source_id, folder: folderLabel(project.scope_root, source.path) }));
+  const count = (label) => labels.filter((other) => other.name === label.name && other.folder === label.folder).length;
+  return labels.map((label) => {
+    const id = t("welcome.id", { id: label.source.source_id });
+    if (!label.folder) return { ...label, where: id };
+    return { ...label, where: count(label) > 1 ? `${label.folder} · ${id}` : label.folder };
+  });
+}
+
 // The textarea outlives renders, so an IME composition, the caret and undo history survive.
 let goal = null;
 let composing = false;
@@ -130,7 +158,7 @@ function picker(project) {
     h(
       "ul",
       { class: "clean pick-list" },
-      sources.map((source) => {
+      sourceLabels(project, sources).map(({ source, name, where }) => {
         const position = chosen.indexOf(source.source_id);
         const full = position < 0 && chosen.length >= MAX_SOURCES;
         return h(
@@ -150,7 +178,7 @@ function picker(project) {
               },
             }),
             icon("file", "s"),
-            h("span", { class: "stack grow" }, h("span", { class: "t ell" }, lastPart(source.path)), h("span", { class: "xs faint" }, t("welcome.id", { id: source.source_id }))),
+            h("span", { class: "stack grow" }, h("span", { class: "t ell" }, name), h("span", { class: "xs faint wrap-any", "data-where": "" }, where)),
             position < 0 ? null : h("span", { class: "tag" }, t("composer.position", { n: position + 1 })),
           ),
         );

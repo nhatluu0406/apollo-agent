@@ -11,7 +11,7 @@ import { focusAfterRender, rerender } from "../render.js";
 import { attached, dropSource, load, onProfileChange, sourcesOf, store } from "../state.js";
 import { holdSelection } from "../submit.js";
 import { errorNotice } from "./common.js";
-import { lastPart } from "./composer.js";
+import { folderLabel, lastPart } from "./composer.js";
 
 /**
  * `busy` is the note whose revocation is in flight. `result` is the last revocation: `revoked`,
@@ -120,6 +120,9 @@ function statusNotice(result) {
 function noteRow(project, source, result) {
   const key = keyOf(project.project_id, source.source_id);
   const name = lastPart(source.path);
+  // The place is shown only when it says more than the folder of this card and the name.
+  const folder = folderLabel(project.scope_root, source.path);
+  const where = folder === null ? (source.path === name ? null : source.path) : folder === lastPart(project.scope_root) ? null : folder;
   // An uncertain send is not repeated against grants that were not read since.
   const unchecked = result?.kind === "unknown" && result.key === key && !result.checked;
   return h(
@@ -130,7 +133,7 @@ function noteRow(project, source, result) {
       "span",
       { class: "stack grow" },
       h("span", { class: "t wrap-any" }, name),
-      h("span", { class: "xs faint wrap-any" }, source.path),
+      where ? h("span", { class: "xs faint wrap-any", "data-where": "" }, where) : null,
       h("span", { class: "xs faint" }, t("welcome.id", { id: source.source_id })),
     ),
     h("span", { class: "tag ok" }, t("projects.granted")),

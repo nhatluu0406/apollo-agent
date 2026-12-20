@@ -25,6 +25,7 @@ pub const ALL: &[Scenario] = &[
         "results_revocation_evicts_bytes_and_reads_in_flight",
         revoked,
     ),
+    ("results_chat_preview_is_fenced", preview_fenced),
     ("results_unavailable_and_integrity_stay_explicit", refused),
     ("results_reopen_after_runner_restart", restart),
 ];
@@ -139,6 +140,20 @@ fn exact(dir: &Path) {
         let evidence = snapshot["outcome"]["evidence"].as_array().unwrap().clone();
         let report_ref = report["ref_id"].as_str().unwrap().to_string();
 
+        // Chat previews the report as inert text, and a citation there returns to itself.
+        ui.wait("document.querySelector('[data-preview-body] [data-citation]')");
+        assert_eq!(
+            ui.eval(
+                "document.querySelectorAll('[data-preview-body] :is(script, img, iframe)').length"
+            ),
+            0
+        );
+        ui.click("cite-1");
+        content_state(&ui, "ready");
+        back(&ui);
+        ui.wait(&format!("location.hash === '#/chat/{run}'"));
+        ui.wait_focus("cite-1");
+
         // Chat links to the report. Its bytes are those of `apollo artifact`.
         ui.click("open-report");
         let report_route = format!("#/runs/{run}/report/{report_ref}");
@@ -153,6 +168,16 @@ fn exact(dir: &Path) {
         );
         let markdown = String::from_utf8(bytes).unwrap();
         assert!(markdown.contains("<script>"), "{markdown}");
+
+        // The content leads; the digest and the link wait in Details.
+        assert!(
+            ui.eval(
+                "(() => { const d = document.querySelector('[data-section=\"details\"]');
+                   const body = document.querySelector('article[data-content-body]');
+                   return !d.open && d.querySelector('[data-k=\"copy-link\"]') !== null
+                     && (body.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0; })()"
+            ) == true
+        );
 
         // Nothing in the report is markup, nothing loads and only this attempt's routes navigate.
         let article = "document.querySelector('article[data-content-body]')";
@@ -340,6 +365,34 @@ fn exact(dir: &Path) {
         ui.fits(720.0);
         english(&ui);
 
+        // The preview is bounded, and a note's folder is told from its granted folder.
+        let helpers = page.settle(
+            "Promise.all([import('./js/views/attempt.js'), import('./js/views/composer.js')]).then(([a, c]) => {
+               const size = (t) => { const p = a.previewOf(t); return [p.text.length, p.truncated]; };
+               return [size('x\\n'.repeat(40)), size('x\\n'.repeat(41)), size('y'.repeat(9000)),
+                 size('a'.repeat(3999) + '\\u{1F600}'.repeat(9)),
+                 c.folderLabel('C:\\\\Work\\\\Notes', 'c:/work/notes/2026/a.md'),
+                 c.folderLabel('C:\\\\Work\\\\Notes', 'C:\\\\Work\\\\Notes\\\\a.md'),
+                 c.folderLabel('C:\\\\Work\\\\Notes', 'D:\\\\a.md'), c.folderLabel(null, 'a.md'),
+                 c.folderLabel('C:\\\\Work\\\\Notes', '2026\\\\a.md'), c.folderLabel('C:\\\\Work\\\\Notes', 'a.md')]; })",
+        );
+        assert_eq!(
+            helpers["ok"],
+            json!([
+                [80, false],
+                [80, true],
+                [4000, true],
+                [3999, true],
+                "Notes\\2026",
+                "Notes",
+                null,
+                null,
+                "Notes\\2026",
+                "Notes"
+            ]),
+            "{helpers}"
+        );
+
         // The renderer by itself: only routes of this attempt navigate, rebuilt from their IDs.
         let other = Uuid::new_v4();
         let probe = format!(
@@ -468,6 +521,61 @@ fn revoked(dir: &Path) {
         assert!(ui.text("document.body.textContent").contains("Quy\u{1ec1}n truy c\u{1ead}p c\u{e1}c ghi ch\u{fa} n\u{e0}y \u{111}\u{e3} b\u{1ecb} thu h\u{1ed3}i."));
         ui.fits(720.0);
         english(&ui);
+    });
+}
+
+const PREVIEW: &str = "document.querySelector('[data-preview-body]')";
+
+/// The first artifact read waits for `window.__release()`; later ones never answer.
+fn hold_artifact_reads(page: &Page) {
+    wrap_bridge(
+        page,
+        "artifactGet",
+        "window.__held ? new Promise(() => {}) : real(...args).then((read) => new Promise((resolve) => {
+           window.__held = 1; window.__release = () => resolve(read); }))",
+    );
+}
+
+/// A preview read in flight when the profile or the authority changes never reaches the page.
+fn preview_fenced(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        succeed(&ui, "Compare then change authority");
+        ui.wait(PREVIEW);
+
+        hold_artifact_reads(page);
+        ui.click("attempt-refresh");
+        ui.wait("window.__release");
+        page.settle(
+            "import('./js/state.js').then((m) => {
+               m.setAttach({ ...m.store.attach, profile_id: '00000000-0000-4000-8000-000000000000' });
+               m.changed(); })",
+        );
+        ui.wait(&format!("!{PREVIEW}"));
+        ui.eval("window.__release()");
+        std::thread::sleep(QUIET);
+        assert!(ui.eval(&format!("!{PREVIEW}")) == true, "old profile bytes");
+
+        page.reload();
+        ui.wait(PREVIEW);
+        hold_artifact_reads(page);
+        ui.click("attempt-refresh");
+        ui.wait("window.__release");
+        sent.handle
+            .block_on(client.revoke_source("policies", "old"))
+            .unwrap();
+        ui.eval("window.dispatchEvent(new Event('focus'))");
+        ui.wait("document.querySelector('[data-denied]')");
+        assert!(ui.eval(&format!("!{PREVIEW}")) == true);
+        ui.eval("window.__release()");
+        std::thread::sleep(QUIET);
+        assert!(ui.eval(&format!("!{PREVIEW}")) == true, "revoked bytes");
+        let text = ui.text("document.body.textContent");
+        assert!(!text.contains("Retention"), "{text}");
+        assert!(
+            text.contains("Access to these notes was revoked."),
+            "{text}"
+        );
     });
 }
 

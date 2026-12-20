@@ -11,13 +11,11 @@ import { focusAfterRender } from "../render.js";
 import { refreshRun, useRun } from "../run.js";
 import { attached } from "../state.js";
 import { checkList, eventLog } from "./attempt.js";
-import { errorNotice, loadingView, notFoundView, title } from "./common.js";
+import { disclosure, errorNotice, loadingView, notFoundView, title } from "./common.js";
 import { stateChip } from "./runs.js";
 
 const short = (sha) => sha.slice(0, 12);
 const runHref = (runId) => `#/runs/${runId}`;
-/** The evidence line that took focus, so that a later render leaves focus where the owner put it. */
-let focusedLine = null;
 
 async function copy(text, button) {
   try {
@@ -209,7 +207,7 @@ function contentState(shown, run, heading, routeRunId) {
   }
 }
 
-function contentBody(shown, ready) {
+export function contentBody(shown, ready) {
   if (shown.state === "loading" && shown.text === null) return h("div", { class: "skel mt-16", "aria-busy": "true" }, h("i"), h("i"), h("i"));
   if (shown.state === "unavailable") {
     return h("div", { class: "notice off", "data-unavailable": "" }, icon("info", "s"), h("div", { class: "grow" }, h("span", {}, t("content.unavailable")), h("span", { class: "xs faint" }, t("error.code", { code: "evidence_unavailable" }))));
@@ -230,6 +228,11 @@ function contentBody(shown, ready) {
   }
   if (shown.text === null) return shown.error ? errorNotice(shown.error, { k: "content-error" }) : null;
   return ready();
+}
+
+/** What a report's Markdown may link to: this attempt's own report and evidence. */
+export function reportScope(run, ref) {
+  return { runId: run.run_id, reportRef: ref.ref_id, evidenceRefs: new Set(run.evidence.map((e) => e.ref_id)), copy: (url, k) => copyButton(url, k, t("copy.url")) };
 }
 
 function contentPage({ heading, kind, run, shown, link, extra, body }) {
@@ -254,18 +257,27 @@ function contentPage({ heading, kind, run, shown, link, extra, body }) {
       ),
       refresh("content-refresh"),
     ),
-    h(
-      "dl",
-      { class: "kv card pad" },
-      extra,
-      h("dt", {}, t("content.digest")),
-      h("dd", { "data-content-sha256": shown.ref.sha256 }, digest(shown.ref.sha256, "copy-digest")),
-      h("dt", {}, t("content.link")),
-      h("dd", { class: "row wrap" }, h("span", { class: "mono wrap-any", "data-link": link }, link), copyButton(link, "copy-link", t("copy.link"))),
-    ),
     lastSeen(shown.text),
     shown.text !== null && shown.error ? errorNotice(shown.error, { k: "content-error" }) : null,
     h("div", { class: "mt-16" }, body),
+    h(
+      "div",
+      { class: "mt-16" },
+      disclosure(
+        `${kind}:${shown.ref.ref_id}`,
+        "content-details",
+        t("attempt.details"),
+        h(
+          "dl",
+          { class: "kv mt-12" },
+          extra,
+          h("dt", {}, t("content.digest")),
+          h("dd", { "data-content-sha256": shown.ref.sha256 }, digest(shown.ref.sha256, "copy-digest")),
+          h("dt", {}, t("content.link")),
+          h("dd", { class: "row wrap" }, h("span", { class: "mono wrap-any", "data-link": link }, link), copyButton(link, "copy-link", t("copy.link"))),
+        ),
+      ),
+    ),
   );
 }
 
@@ -282,7 +294,7 @@ export function reportView(_actions, route) {
   const other = contentState(shown, run, heading, runId);
   if (other) return other;
   const link = `#/runs/${run.run_id}/report/${ref.ref_id}`;
-  const scope = { runId: run.run_id, reportRef: ref.ref_id, evidenceRefs: new Set(run.evidence.map((e) => e.ref_id)), copy: (url, k) => copyButton(url, k, t("copy.url")) };
+  const scope = reportScope(run, ref);
   const body = contentBody(shown, () => h("article", { class: "card pad md", "aria-labelledby": "report-body-label", "data-content-body": "" }, h("h2", { class: "sr-only", id: "report-body-label" }, t("report.body")), renderMarkdown(shown.text, scope)));
   return contentPage({ heading, kind: "report", run, shown, link, extra: null, body });
 }
@@ -313,10 +325,11 @@ function lines(shown, line, raw) {
   const rows = text.split("\n");
   const found = line !== null && line <= rows.length;
   const key = `${shown.resource}?${line}`;
-  if (found && focusedLine !== key && !history.state?.opener) {
+  // Once per entry, so that a later render leaves focus where the owner put it.
+  if (found && shown.focused !== key && !history.state?.opener) {
     const at = document.activeElement;
     if (!at || at === document.body || at.hasAttribute("data-title")) {
-      focusedLine = key;
+      shown.focused = key;
       focusAfterRender("evidence-line");
     }
   }

@@ -74,6 +74,9 @@ svg.i.s { width: 16px; height: 16px; } svg.i.xs { width: 14px; height: 14px; } s
 .page-head > .grow { flex: 1 1 320px; }
 h1.title { font-size: var(--fs-xl); font-weight: 650; letter-spacing: -.015em; line-height: 1.25; }
 .sub { color: var(--text-2); margin-top: 4px; }
+/* The goal leads an attempt. A long one scrolls, so the outcome stays on the first screen. */
+.goal-head { max-height: 7.6em; overflow: auto; font-size: var(--fs-lg); }
+.goal-head h1.title { font-size: var(--fs-lg); white-space: pre-wrap; overflow-wrap: anywhere; }
 h2.h2 { font-size: var(--fs-md); font-weight: 600; line-height: 1.35; }
 h3.h3 { font-size: var(--fs); font-weight: 600; }
 section + section { margin-top: 24px; }
@@ -156,9 +159,9 @@ li.stoppable > .notice { flex-basis: 100%; }
 
 /* ---------- Composer and runs ---------- */
 .composer { display: grid; gap: 10px; }
-.goal { width: 100%; min-height: 76px; resize: vertical; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--panel); }
+.goal { width: 100%; min-height: 76px; resize: vertical; padding: 10px 12px; border: 1px solid var(--line-control); border-radius: var(--r); background: var(--panel); }
 .field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.field select { height: var(--ctl); max-width: 100%; min-width: 0; padding: 0 8px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--panel); color: var(--text); }
+.field select { height: var(--ctl); max-width: 100%; min-width: 0; padding: 0 8px; border: 1px solid var(--line-control); border-radius: var(--r); background: var(--panel); color: var(--text); }
 .picker { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 6px; }
 .picker legend { padding: 0 0 6px; }
 .pick { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
@@ -210,14 +213,14 @@ summary { cursor: pointer; font-weight: 600; }
 .runner-card .kv { grid-template-columns: 140px minmax(0, 1fr); }
 
 /* ---------- History and command palette ---------- */
-.search { flex: 1 1 200px; min-width: 0; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--panel); color: var(--text); }
+.search { flex: 1 1 200px; min-width: 0; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-control); border-radius: var(--r); background: var(--panel); color: var(--text); }
 .seg.wrap { flex-wrap: wrap; max-width: 100%; }
 .history-row { display: flex; align-items: center; min-width: 0; }
 .history-row > .li { flex: 1; }
 .history-row > .btn { margin-right: 16px; }
 .history-row .stack > .xs { overflow-wrap: anywhere; }
 .palette { display: flex; flex-direction: column; max-height: 70vh; overflow: hidden; }
-.pal-field { margin: 10px; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--panel); color: var(--text); }
+.pal-field { margin: 10px; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-control); border-radius: var(--r); background: var(--panel); color: var(--text); }
 .pal-list { overflow: auto; min-height: 0; padding: 0 6px 6px; }
 .pal-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--r); min-width: 0; cursor: pointer; }
 .pal-item[aria-selected="true"] { background: var(--panel-3); box-shadow: inset 3px 0 0 var(--accent); }
