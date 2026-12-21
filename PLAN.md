@@ -42,14 +42,14 @@ Track regressions and added scope as new items in the owning workstream, with a 
 
 ### Delivery snapshot
 
-Updated after D2.2 acceptance at `b6998b4`. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. R1 counts the preparation, Core and delivery items required through R1.2. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. The ratios show verified checklist coverage. Milestone exits are the release-readiness measure.
+Updated after D2.3–D2.5 acceptance at `e5985aa`. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. R1 counts the preparation, Core and delivery items required through R1.2. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. The ratios show verified checklist coverage. Milestone exits are the release-readiness measure.
 
 | Scope | Accepted | State |
 | --- | --- | --- |
-| R1 checklist | 31 / 62 (50%) | Includes whole-product frontend parity before feature integration. Hosted Windows, live providers, headless documents and schedules, and packaging remain open |
-| v1.0.0 checklist | 31 / 117 (26%) | Includes the later R2–R11 capabilities and stable gates |
+| R1 checklist | 34 / 62 (55%) | Includes whole-product frontend parity before feature integration. Hosted Windows, live providers, headless documents and schedules, and packaging remain open |
+| v1.0.0 checklist | 34 / 117 (29%) | Includes the later R2–R11 capabilities and stable gates |
 | R1–R11 exit gates | 0 / 11 | R0.1 baseline accepted separately |
-| Local development preview | `dc81ef9` | Staged J0/J1 and CLI parity passed on WebView2 `159.0.4402.72`. Both published executable hashes match the preview README and the existing `data/` was preserved |
+| Local development preview | `e5985aa` | Clean frontend gate and exact-pair portable smoke passed on WebView2 `159.0.4402.72`. Open `apollo.exe`. The existing `data/` was preserved |
 
 ### Handoff and closeout
 
@@ -127,7 +127,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 ## Remaining delivery order
 
 1. Keep **O1.6 + O1.7** open for hosted qualification. Run `desktop_v11` and `desktop_webview2` together on the hosted diagnostic workflow to distinguish V11 capture from WebView2 override observations. Require a green full hosted gate for R1.2. Start the local frontend batch below while hosted qualification is open and schedule remediation separately from writes to shared Windows tests and verifiers.
-2. **D2.3 → D2.4a → D2.5** deliver Core parity and a usable early preview over the qualified service. An early preview follows the [preview rules](#handoff-and-closeout) and covers only the qualified surfaces.
+2. **D2.3 → D2.4a → D2.5** delivered Core parity and the early portable preview over the qualified service at `e5985aa`.
 3. **FD1.1 → D2.4b → D2.6 → D2.7 → D2.8** settle the workspace contract, deliver whole-product frontend parity and run the official frontend gate. Existing qualified operations use the real bridge. Fixture coverage can proceed from documented UI states while feature contracts are pending.
 4. After the D2 frontend gate, **W1.1 → S1.1 → FD1.2 → W1.2a–b → S1.2a–b → S1.3** qualify Knowledge, schedules and their shared store in dependency order. Accept FD1.2 before assigning the following implementation batch.
 5. Qualify **X1.2 Live, X1.3c and X1.4c** on their own approvals, then **X1.5a → X1.5b**. Propose the lowest-cost supported model per provider, verify checked output and latency, and obtain approval for the model, call count and expected spend or quota before a live check or a more costly retry. Qualify **C5.3 → C5.6a → C5.6b** as a separate sequence. Once both native prerequisites pass, give Agy Claude Sonnet **X1.5b + C5.6b** together. A delayed account holds its own gate.
@@ -154,7 +154,6 @@ Use Cursor Composer for implementation against accepted contracts and reproducib
 | R1 batch | Lead | Handoff boundary |
 | --- | --- | --- |
 | O1.6 + O1.7 | Agy Neon, with Opus for unresolved native behavior | On hosted `67efce8`, the run reached `webview2_overrides` after `native_read_bridge` passed. Investigate elevated Runtime override observations without weakening Apollo refusal coverage. Coordinate verifier changes with the frontend batch |
-| D2.3 + D2.4a + D2.5 | Claude Code Sonnet | One Core and workspace-panel renderer batch. Grok reviews the batch and Codex qualifies the early preview |
 | D2.4b + D2.6 + D2.7 | Claude Code Sonnet | After FD1.1, work through the D2.7 screen groups in order. Use one Grok review of the combined batch and reserve Opus for final visual review and unresolved behavior |
 | D2.8 | Codex | Exact-candidate frontend acceptance and preview evidence |
 | X1.2 Live + X1.3c + X1.4c | Cursor Composer | Collect evidence for eligible CLI providers in one Windows session where possible. Keep approvals and verdicts per provider. Escalate an unresolved control or teardown issue to Opus |
@@ -227,9 +226,11 @@ After C4 and R0.1. The deterministic Core flow can qualify independently of C5. 
 Build each approved v0.0.1 screen in the shipping renderer. Start with visual and interaction parity, then record and review any correction with its user impact and verifier. Exercise future feature states with test-only fixtures. Enable real operations only after their contract, service and native integration gates. D2 covers the approved design scope at every milestone, including screens delivered after R2.
 
 - [x] **D2.2** Accepted the [frontend verifier](docs/frontend-verification.md) with separate fixture and native verdicts, a dual-binary provenance manifest and bundle exclusion checks. `b6998b4` clears the cached Inbox entry when the run summary loses its pending decision. Clean local gate: fixture 4/4, Welcome 2/2, goal 39/39 and staged debug smoke.
-- [ ] **D2.3** Match the approved shell, navigation, palette, Home, Chat, result and evidence presentation, Inbox, Activity and Settings. Use Activity / Hoạt động, the design pulse icon and `#/activity` as the only route for the attempt list. Update its internal links, search, tests and screen contract together. Retain run-keyed links, Projects revocation, readable contrast, CSP and state parity. Verify focus and rendering in EN/VI, Light/Dark and at 720/1024/1180/1280 CSS px. Keep supported Alt+digit shortcuts scoped to visible destinations and cover them in the keyboard gate.
-- [ ] **D2.4a** Qualify Home on an empty project list against the current service. Revise J0 in the screen contract and move source registration into the task flow. Verify zero setup prompts for returning profiles, native picker cancellation, scoped read grants and the first verified comparison. Keep future provider and lab setup out of Welcome.
-- [ ] **D2.5** Deliver the workspace panel beside Chat with an always-visible `+`, exact report and evidence tabs, citation highlight, reload and narrow-screen return. Use the qualified run artifact reads first. Verify keyboard and pointer behavior with crowded tabs, focus return, stable citations after restart and removal of revoked bytes. Open general Files documents through F1.3 once its reads qualify.
+- [x] **D2.3** Delivered the Core renderer and localized Activity with the design pulse icon at `#/activity`. Retained exact attempt links, Projects revocation and visible-destination shortcuts. The EN/VI, Light/Dark and four-width fixtures passed.
+- [x] **D2.4a** Delivered projectless Home and moved scoped source registration into the first goal. The native journey verifies a first comparison with two notes. The single-note grant return was verified by code review.
+- [x] **D2.5** Delivered report and evidence tabs beside Chat with a reachable `+`, exact citations, narrow return and revoked-byte removal. F1.3 owns general Files tabs.
+
+Accepted D2.3–D2.5 at `e5985aa`: Grok recheck passed, clean frontend gate passed 53 scenes, and the exact-pair portable preview passed. D2.8 and release gates retain real-key, accessibility and exact-candidate qualification.
 - [ ] **D2.4b** After FD1.1, deliver workspace selection, recovery and Settings Storage in the renderer. A fresh profile offers the portable default and one confirmation before Home. An existing profile without a selection receives a dismissible Home action and confirms at first workspace-dependent use. Verify empty, cancelled, existing, foreign, unwritable and missing cases with fixtures. FD1.2 qualifies the native service-backed flow.
 - [ ] **D2.6** After D2.5 and FD1.1, deliver Files Overview, Explorer, project reports, Personal Wiki and digest lists, document preview, revision history, restore and Trash. Verify scoped search, stable exact links, denied writes and a windowed list with at least 1,000 synthetic files. F1 and K1 qualify the real reads, writes and publication.
 - [ ] **D2.7** Cover the remaining accepted routes and states using the same renderer and fixture gate. Verify each group before moving on: Knowledge, both graphs, Agents and private Memory, Usage and notifications; then Schedules, Skills, MCP, Labs and remaining Settings, including document formats. Verify each route against the coverage map with loading, empty, denied, offline and error cases where applicable. Map each feature to its existing integration gate and retain accessibility alternatives for the graphs.
