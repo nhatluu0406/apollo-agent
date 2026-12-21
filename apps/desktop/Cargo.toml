@@ -66,6 +66,11 @@ harness = false
 name = "native_goal"
 harness = false
 
+# D2.2 Core fixture scenes through the production UI and the fixture runner. No foreground input.
+[[test]]
+name = "native_fixture"
+harness = false
+
 # Sends real keys to the foreground window, so it needs an unlocked desktop reserved for the run.
 # Run it as its own gate: `cargo test -p apollo-desktop --features interactive --test native_keyboard`.
 [[test]]
