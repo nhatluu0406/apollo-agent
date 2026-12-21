@@ -16,7 +16,7 @@ pub const ALL: &[Scenario] = &[
     ("fixture_shell_nav", fixture_shell_nav),
     ("fixture_shell_recent", fixture_shell_recent),
     ("fixture_attempt_result", fixture_attempt_result),
-    ("fixture_inbox_history", fixture_inbox_history),
+    ("fixture_inbox_activity", fixture_inbox_activity),
     ("fixture_settings_palette", fixture_settings_palette),
     ("fixture_panel_tabs", fixture_panel_tabs),
     ("fixture_panel_revoked", fixture_panel_revoked),
@@ -148,6 +148,7 @@ fn matrix(ui: &Ui, name: &str) {
             show(ui, lang, theme);
             for width in WIDTHS {
                 ui.fits(width);
+                activity_entry(ui, lang);
                 if let Some(folder) = &folder {
                     ui.0.window.set_size(tauri::LogicalSize::new(width, 760.0)).unwrap();
                     std::thread::sleep(std::time::Duration::from_millis(250));
@@ -158,6 +159,23 @@ fn matrix(ui: &Ui, name: &str) {
         }
     }
     show(ui, "en", &was);
+}
+
+/// The Activity entry in every cell: the pulse icon, the localized name, and a visible label only in
+/// the wide sidebar (the rail keeps the name for assistive technology and the tooltip).
+fn activity_entry(ui: &Ui, lang: &str) {
+    let name = if lang == "vi" { "Hoạt động" } else { "Activity" };
+    let entry = "document.querySelector('.side-scroll [data-k=\"nav-activity\"]')";
+    assert_eq!(ui.text(&format!("{entry}.getAttribute('href')")), "#/activity");
+    assert_eq!(ui.text(&format!("{entry}.querySelector('use').getAttribute('href')")), "#i-pulse");
+    assert_eq!(ui.text(&format!("{entry}.getAttribute('title')")), name);
+    assert_eq!(ui.eval(&format!("{entry}.querySelector('svg').getBoundingClientRect().width > 0")), true);
+    let mini = ui.eval("document.querySelector('.app').classList.contains('mini')") == true;
+    let shown = ui.eval(&format!("{entry}.querySelector('.label').getBoundingClientRect().width > 0")) == true;
+    assert_eq!(shown, !mini, "label {lang}");
+    if !mini {
+        assert_eq!(ui.text(&format!("{entry}.querySelector('.label').textContent")), name);
+    }
 }
 
 /// Open the shipping renderer on the prepared fixture and run `scene` against it.
@@ -302,7 +320,7 @@ fn fixture_shell_nav(dir: &Path) {
             }
             matrix(ui, "home-running");
             let ids = "[...document.querySelectorAll('.side-scroll .nav:not(.recent) a')].map((a) => a.dataset.k).join()";
-            assert_eq!(ui.text(ids), "nav-home,nav-chat,nav-inbox,nav-history");
+            assert_eq!(ui.text(ids), "nav-home,nav-chat,nav-inbox,nav-activity");
             assert_eq!(ui.text("document.querySelector('.side-scroll .nav-h').textContent"), "Work");
             assert_eq!(ui.text("document.querySelector('[data-k=\"nav-new\"]').getAttribute('href')"), "#/chat");
             // Recent: newest first, exact run routes, apart from the numbered destinations.
@@ -333,11 +351,11 @@ fn fixture_shell_nav(dir: &Path) {
             key("3", "altKey: true");
             ui.wait("location.hash === '#/inbox'");
             key("4", "altKey: true");
-            ui.wait("location.hash === '#/history'");
+            ui.wait("location.hash === '#/activity'");
             // No fifth destination: the key does nothing.
             key("5", "altKey: true");
             key("9", "altKey: true");
-            assert_eq!(ui.text("location.hash"), "#/history");
+            assert_eq!(ui.text("location.hash"), "#/activity");
             key("2", "altKey: true");
             ui.wait(&format!("location.hash === '#/chat/{running_id}'"));
             // Ctrl+N: the composer, focused, with its draft intact.
@@ -465,8 +483,8 @@ fn fixture_attempt_result(dir: &Path) {
     );
 }
 
-/// Inbox and History lists, matched at each width.
-fn fixture_inbox_history(dir: &Path) {
+/// Inbox and Activity lists, matched at each width.
+fn fixture_inbox_activity(dir: &Path) {
     let waiting = run_in("waiting_for_input", "Which retention note is current?", "2026-01-02T03:04:07Z");
     let failed = {
         let mut run = run_in("failed", "Compare the access policies", "2026-01-02T03:04:06Z");
@@ -488,9 +506,9 @@ fn fixture_inbox_history(dir: &Path) {
             go("#/inbox");
             ui.wait("document.querySelector('[data-decision-row]')");
             matrix(ui, "inbox");
-            go("#/history");
+            go("#/activity");
             ui.wait("document.querySelectorAll('.view .run-row, .view tbody tr').length >= 3");
-            matrix(ui, "history");
+            matrix(ui, "activity");
         },
     );
 }

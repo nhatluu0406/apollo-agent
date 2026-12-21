@@ -1,4 +1,4 @@
-// The attempts that History has loaded (screen contract 4.5, bridge contract 4.5). Entry, focus and
+// The attempts that Activity has loaded (screen contract 4.5, bridge contract 4.5). Entry, focus and
 // Refresh read the first page again and later pages load only on Load more. The rows stay in memory
 // for the command palette, so a lost grant takes their labels at once and the loaded pages are then
 // read again under the current authority.
@@ -26,13 +26,13 @@ let walkAll = false;
 let queued = false;
 
 /** Nothing of one profile is kept for another. */
-export function forgetHistory() {
+export function forgetActivity() {
   token += 1;
   walkAll = false;
   list = empty("all");
 }
 
-export function historyRows() {
+export function activityRows() {
   return list.items;
 }
 
@@ -60,7 +60,7 @@ export function search(rows, query) {
 }
 
 /** The list for `group`, read on a new filter and on each runner generation. */
-export function useHistory(group) {
+export function useActivity(group) {
   if (group !== list.group) {
     token += 1;
     walkAll = false;
@@ -75,12 +75,12 @@ export function queueRefresh() {
   queued = true;
   queueMicrotask(() => {
     queued = false;
-    refreshHistory();
+    refreshActivity();
   });
 }
 
 /** Read the grants and the first page again. `asked` shows that the read is in flight. */
-export async function refreshHistory(asked = false) {
+export async function refreshActivity(asked = false) {
   if (!attached()) return;
   const target = list;
   target.g = store.attach.g;
@@ -184,7 +184,7 @@ export async function loadMore() {
     target.cursor = answer.data.next_cursor ?? null;
     target.hasMore = answer.data.has_more;
     // The button goes with the last page: focus moves to the first row it added.
-    if (!target.hasMore && added.length && document.activeElement?.dataset?.k === "history-more") focusAfterRender(`history-${added[0].run_id}`);
+    if (!target.hasMore && added.length && document.activeElement?.dataset?.k === "activity-more") focusAfterRender(`activity-${added[0].run_id}`);
   } catch (error) {
     if (!current(mine, target)) return;
     target.error = error instanceof BridgeError ? error : new BridgeError(null);

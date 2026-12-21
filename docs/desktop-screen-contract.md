@@ -1,6 +1,6 @@
 # Desktop screen contract (D1.0)
 
-Status: accepted for the deterministic Desktop Core slice defined by [R0.1](v1-design-coverage.md#remaining-product-decisions). This contract covers runner attachment and the first grant on Home, Home, Chat, Inbox, History, report and evidence views, and Settings. It maps each route to fields, operations, ownership, states and journeys. The [gap register](#gap-register) assigns the remaining service and bridge contracts.
+Status: accepted for the deterministic Desktop Core slice defined by [R0.1](v1-design-coverage.md#remaining-product-decisions). This contract covers runner attachment and the first grant on Home, Chat, Inbox, Activity, report and evidence views, and Settings. It maps each route to fields, operations, ownership, states and journeys. The [gap register](#gap-register) assigns the remaining service and bridge contracts.
 
 Sources: [PLAN D1](../PLAN.md#d1-desktop-core), [STACK](../STACK.md), the [design coverage map](v1-design-coverage.md#screen-and-workflow-map), the [API/CLI](../contracts/v1/api-cli.md), [run](../contracts/v1/runs.md), [outcome](../contracts/v1/outcomes.md) and [bootstrap](../contracts/v1/runtime-bootstrap.md) contracts, the [execution contract](../contracts/v1/execution.md) where it affects visibility, the [Claude handoff](../artifacts/apollo-v0.0.0/docs/apollo-v0/SCREENS.md) and the [UX review](v0-design-review.md).
 
@@ -44,10 +44,10 @@ Hash routes keep reload, direct entry and Back independent of the WebView2 file 
 | `#/runs/:runId/evidence/:refId?line=N` | One evidence snapshot or check input | `line` highlights a citation line. |
 | `#/inbox` | Pending decisions | |
 | `#/inbox/:runId/:decisionId` | One decision | Replaces the prototype `#/inbox/:id` because the answer operation is run-scoped. |
-| `#/history` | All attempts | Replaces the prototype `#/activity`. Search is the `q` query parameter. |
+| `#/activity` | Activity: all attempts | Uses the v0.0.1 name, pulse icon and route. `state` filters by group and `q` searches the loaded rows. The surface id on the bridge stays `history`. Schedule and decision activity join at their integration gates |
 | `#/settings/:section` | `general`, `runner`, `projects`, `about` | `agents` and `cloud` sections are hidden until their gates open. |
 
-An unknown route or ID shows a typed "Not found" with Home and History links. A malformed ID is `invalid_request` from the service, shown the same way. A valid-looking ID the service does not know is `not_found`. Neither reveals whether the object exists in another profile.
+An unknown route or ID shows a typed "Not found" with Home and Activity links. A malformed ID is `invalid_request` from the service, shown the same way. A valid-looking ID the service does not know is `not_found`. Neither reveals whether the object exists in another profile.
 
 ## 2. Navigation
 
@@ -58,7 +58,7 @@ Visible navigation and the command palette expose only entries whose gate has pa
 | Home | `#/home` | Yes | D1.2 |
 | Chat | `#/chat` (opens the latest active attempt when one exists) | Yes | D1.2 |
 | Inbox, with pending count badge | `#/inbox` | Yes | D1.0a, D1.2 |
-| History | `#/history` | Yes | D1.0a, D1.2 |
+| Activity | `#/activity` | Yes | D1.0a, D1.2 |
 | Settings | `#/settings/general` | Yes | D1.2 |
 | Welcome | `#/welcome` (retired in D2.4a: opens Home) | No | D1.1, D2.4a |
 | Agents, direct `!` selection, usage badges and Usage | `#/agents`, `#/usage` | No | X1.5 |
@@ -71,9 +71,9 @@ Visible navigation and the command palette expose only entries whose gate has pa
 
 Sidebar layout (D2.3): the New goal button, the **Work** group with the visible entries above except Settings, the **Recent** group, and Settings in the footer. Recent lists up to six attempts from the authorized Home summaries (Needs you, Running, Recent results), newest admitted first, each linking to `#/chat/:runId`. It has no query of its own, shows the hidden-goal sentence for a revoked label, is absent when empty and is hidden in the icon rail. A running attempt count marks Chat. The top bar carries the sidebar toggle, the runner state, a search field that opens the palette (an icon button named "Search or run a command" below 1180 CSS px), language and theme.
 
-Keys: Alt+1…9 open the visible numbered destinations in sidebar order (Home, Chat, Inbox, History today). A key beyond the last visible entry does nothing, and Settings has no number. Ctrl+N focuses the composer on `#/chat` and keeps the draft. Ctrl+B toggles the sidebar and Ctrl+K the palette. None of them act while the palette or a dialog is open, while IME composition is active, or on Welcome. Ctrl+N does not act inside a text field.
+Keys: Alt+1…9 open the visible numbered destinations in sidebar order (Home, Chat, Inbox, Activity today). A key beyond the last visible entry does nothing, and Settings has no number. Ctrl+N focuses the composer on `#/chat` and keeps the draft. Ctrl+B toggles the sidebar and Ctrl+K the palette. None of them act while the palette or a dialog is open, while IME composition is active, or on Welcome. Ctrl+N does not act inside a text field.
 
-Command palette (Ctrl+K) lists navigation entries above, "New goal", "Stop current run" and "Retry last attempt" when eligible, language, theme, and "Copy link to this run". Each action is present only when the service state permits it. The palette also searches History rows loaded in memory. Notification drawer (F8) is not built. Inbox badge and the Home needs-you section carry the count.
+Command palette (Ctrl+K) lists navigation entries above, "New goal", "Stop current run" and "Retry last attempt" when eligible, language, theme, and "Copy link to this run". Each action is present only when the service state permits it. The palette also searches Activity rows loaded in memory. Notification drawer (F8) is not built. Inbox badge and the Home needs-you section carry the count.
 
 ## 3. Shared states
 
@@ -216,14 +216,14 @@ Rules:
 - Selecting an option resumes the same run. Deny shows "This will end the attempt as failed with no report."
 - Disable options the source metadata read identifies as revoked or unavailable. If every option is disabled the card says so and offers Deny and Stop. The answer operation and execution remain authoritative for changes after that read.
 - A successful answer returns `DecisionReceipt` with the decision and run IDs, action and replay marker. Refetch to show the current run state. On `decision_conflict` or `decision_closed`, show that the decision was already answered or closed and refetch. A closed-decision link can still navigate to the exact run. The current snapshot and decision receipt do not expose the previously selected option and resolution time together.
-- Expired decisions leave the Inbox and appear in History as failed with `decision_expired`.
+- Expired decisions leave the Inbox and appear in Activity as failed with `decision_expired`.
 - After an answer, focus moves to the next decision heading, or to the Inbox heading when none remain. Back after answering in Inbox from Chat returns to the same attempt and shows it resumed.
 
 Empty: "Nothing needs you." with a link to Home.
 
-### 4.5 History (`#/history`)
+### 4.5 Activity (`#/activity`)
 
-A durable list of every attempt, including stopped and interrupted ones, newest first.
+Activity is the v0.0.1 screen, backed today by the authorized attempt list: a durable list of every attempt, active, needing you or settled, including stopped and interrupted ones, newest first. Recent in the sidebar links to Chat, not to Activity.
 
 | Column | Source |
 | --- | --- |
@@ -266,7 +266,7 @@ Desktop observes revocation on a new read, including route entry, window focus, 
 
 Desktop Core uses the shared responsive layout and control sizing. A user-selectable density preference is follow-on work.
 
-Revoke names the effect: "Apollo will stop reading this note. Reports and evidence that used this grant will be hidden. Adding the note again allows new work only. You can still stop an active attempt." Revocation is idempotent. History retains the metadata of affected attempts. The original grant stays revoked. Registering a new ID for the same path grants access only through the new registration, and neither registration replay nor a new grant reopens the prior attempt's content.
+Revoke names the effect: "Apollo will stop reading this note. Reports and evidence that used this grant will be hidden. Adding the note again allows new work only. You can still stop an active attempt." Revocation is idempotent. Activity retains the metadata of affected attempts. The original grant stays revoked. Registering a new ID for the same path grants access only through the new registration, and neither registration replay nor a new grant reopens the prior attempt's content.
 
 The `projects` list holds active grants only, so a revoked note leaves it. Revoke asks for confirmation that names the note and starts on Cancel. Revoke is never repeated by Desktop: after an uncertain result the grants are read again, and a repeat needs the owner's Revoke and confirmation after a successful read. A composer selection that held the revoked note shows the denied copy and disables Send until the owner reviews the selection.
 
@@ -301,12 +301,12 @@ Check: `apollo-runner show RUN`, `apollo-runner artifact RUN REF` and the Deskto
 2. Open `#/inbox/:runId/:decisionId` from the Inbox. It shows the same `decision_id`, options and expiry.
 3. Answer in the Inbox. Focus moves per section 6. Back returns to Chat, which shows the same run's current state without reopening the decision.
 4. The same run reaches `succeeded` with the same `run_id`, no second attempt.
-5. Variants: Deny ends as failed with `decision_denied` and no report. A second window answering first shows `stale` copy for `decision_conflict` and, after expiry or Stop, `decision_closed`. A revoked option is disabled. The same journey re-run for an expired decision shows `decision_expired` in History.
+5. Variants: Deny ends as failed with `decision_denied` and no report. A second window answering first shows `stale` copy for `decision_conflict` and, after expiry or Stop, `decision_closed`. A revoked option is disabled. The same journey re-run for an expired decision shows `decision_expired` in Activity.
 
 ### J3. Stop and eligible retry
 
 1. Start work and press Stop while active. The chip says Stopping, then Stopped with `stop_requested`. No verified headline and no report appear.
-2. History keeps the attempt with partial evidence if any.
+2. Activity keeps the attempt with partial evidence if any.
 3. Retry shows its effect statement. Confirm. A new attempt N+1 opens at `#/chat/:newRunId` with `parent_run_id` equal to the stopped attempt. The old attempt still opens by its exact link.
 4. Retry on an attempt that is not the latest returns `stale_attempt`, and Retry on a succeeded attempt is not offered. An interrupted attempt with `reconciliation_required` shows Retry blocked.
 
@@ -314,7 +314,7 @@ Check: `apollo-runner show RUN`, `apollo-runner artifact RUN REF` and the Deskto
 
 1. Record `run_id`, `ref_id` and the report digest. Stop the runner explicitly and start it again.
 2. The Desktop shows `disconnected` then `recovering`, attaches to the same `profile_id` and a new `instance_id`, and reopens the stored link.
-3. History lists the same attempts, report digest and check results as the CLI. A run that was active at stop appears under its recovery outcome (`interrupted` with `service_restarted`, or the settled result).
+3. Activity lists the same attempts, report digest and check results as the CLI. A run that was active at stop appears under its recovery outcome (`interrupted` with `service_restarted`, or the settled result).
 4. A mutation in flight at the restart reports unknown, and only an explicit replay with the same key and payload runs again.
 
 ### J5. Disconnect during a run
@@ -325,7 +325,7 @@ Check: `apollo-runner show RUN`, `apollo-runner artifact RUN REF` and the Deskto
 ### J6. Revoked authority
 
 1. Revoke one note in Settings. Submit with it is rejected `403 grant_revoked` with the denied copy.
-2. A prior attempt that used it still lists in History. Its report shows the metadata card and Stop on an active attempt still works.
+2. A prior attempt that used it still lists in Activity. Its report shows the metadata card and Stop on an active attempt still works.
 3. Register the same eligible note under a new ID. A new attempt can use the new grant. The old exact links still show metadata only.
 
 ## 6. Navigation, focus and presentation
@@ -340,7 +340,7 @@ Check: `apollo-runner show RUN`, `apollo-runner artifact RUN REF` and the Deskto
 
 | Opener | Closes with | Focus returns to |
 | --- | --- | --- |
-| Run row in History | Back or close | The same row's link |
+| Run row in Activity | Back or close | The same row's link |
 | Report or evidence link in Chat | Back, Escape in the compact panel | That link |
 | Citation in a report | Back | That citation |
 | Decision answered in Chat | Resolution | Outcome heading, then Retry or Open report |
@@ -390,19 +390,19 @@ D1.2 adds renderer tests for the scoped picker, command palette, sanitized Markd
 
 | ID | Route | Data required | Existing contract | Owner |
 | --- | --- | --- | --- | --- |
-| G1 | Home, Inbox, History | Paged run summaries with stable identity and attempt lineage, state, cancellation, reconciliation, admitted time, recorded settled time when available, outcome reason, report reference, check summary and pending decision when authorized. Include bounded goal text, project and submitted source IDs in order while authorized. Filter by state and `task_id`; also support the latest terminal results. Use stable cursor pagination and profile scope. | [Snapshot](../contracts/v1/core.schema.json) is run-keyed. [Run lifecycle](../contracts/v1/runs.md) defines exact lookup but no list. | D1.0a, additive under protocol 1.0 with a `features` flag |
+| G1 | Home, Inbox, Activity | Paged run summaries with stable identity and attempt lineage, state, cancellation, reconciliation, admitted time, recorded settled time when available, outcome reason, report reference, check summary and pending decision when authorized. Include bounded goal text, project and submitted source IDs in order while authorized. Filter by state and `task_id`; also support the latest terminal results. Use stable cursor pagination and profile scope. | [Snapshot](../contracts/v1/core.schema.json) is run-keyed. [Run lifecycle](../contracts/v1/runs.md) defines exact lookup but no list. | D1.0a, additive under protocol 1.0 with a `features` flag |
 | G2 | Inbox | Option labels for `select_source` options | Derivable with `GET /v1/projects/{id}/sources/{source_id}` once G1 supplies `project_id` | No new read. Verified by D1.0a |
 | G3 | Chat and run details opened by link | Read the G1 summary by exact run ID. Render timestamp labels that match stored facts. | Same as G1 | D1.0a |
 | G4 | Retry eligibility | Latest attempt and `reconciliation_required` for a task | Derivable from G1 with `task_id` filter and Snapshot. The service remains authoritative through its typed errors | D1.0a, covered by G1 |
 | G5 | Home, Inbox | Bridge polls fixed first pages while the relevant surface is visible, refreshes on focus, reconnect and acknowledged local changes, and coalesces overlapping reads. Keep per-run watch for an open attempt. Label counts as partial when more pages exist. | [Watch](../contracts/v1/runs.md#snapshot-watch-and-reconnect) is per run. | D1.1 sets cadence and backoff; D1.2 presents updates |
-| G6 | Chat, History | EN/VI catalog for the codes emitted by the deterministic workflow and a neutral fallback for unknown codes | [Outcome](../contracts/v1/outcomes.md) | D1.2 |
+| G6 | Chat, Activity | EN/VI catalog for the codes emitted by the deterministic workflow and a neutral fallback for unknown codes | [Outcome](../contracts/v1/outcomes.md) | D1.2 |
 | G7 | First grant | Enumerating Markdown candidates under a granted folder | None, and not needed: native file dialog selection plus source registration works | F1 owns browsing. No v1.0.0 gap |
 | G8 | Settings, runner | Explicit authenticated graceful shutdown for the attached runner instance, followed by separate launcher start after shutdown releases the profile lock. Keep lifecycle commands in Rust with no implicit restart or automatic mutation replay. | [PLAN D1.1](../PLAN.md#d1-desktop-core) requires authenticated stop. [Bootstrap](../contracts/v1/runtime-bootstrap.md) defines the drain order. | D1.1 reviews the service/bridge contract and verifies it through the service and CLI before enabling the action |
 | G9 | Settings, general | Persisted theme and language | No service contract. Stored in WebView2 storage beneath the profile root | D1.1 confirms storage location |
 | G10 | Home | Pending submit intent surviving reload | Bridge holds key and payload per [run identity](../contracts/v1/runs.md#identity-and-admission) | D1.1 |
 | G11 | Settings, projects | Read of destination approvals | Only the 1.1 `PUT` exists. No `GET` | Hidden in Desktop Core. X1.5 and C5.6 own the gated provider surfaces |
 | G12 | First grant | Folder and file pickers returning authorized absolute paths | Not a service operation | D1.1, bridge-owned, capability-allowlisted |
-| G13 | History | Search | No server search | Client-side over loaded pages in v1.0.0. A server filter is optional in G1 |
+| G13 | Activity | Search | No server search | Client-side over loaded pages in v1.0.0. A server filter is optional in G1 |
 
 Every service operation in sections 4 and 5 resolves to a row of the [operation table](../contracts/v1/api-cli.md#operations) or to G1, G3, G8 or G11. No endpoint name is proposed here. The [Desktop bridge contract](desktop-bridge-contract.md) proposes the resolution of G5, G8, G9, G10 and G12.
 
@@ -412,11 +412,11 @@ For G1 and G3, retain the attempt record after a required grant is revoked. Supp
 
 Only changes that affect normal use:
 
-1. Routes are keyed by `run_id`, not `task_id`, and History is `#/history` with real links on rows. The prototype used click-only rows and generic Not found for direct report and run links.
+1. Routes are keyed by `run_id`, not `task_id`, and Activity is `#/activity` with real links on rows. The prototype used click-only rows and generic Not found for direct report and run links.
 2. The composer is the first thing on Home. Catch-up, Plan, cost, receipts and Team status are absent.
 3. The scoped two-note picker replaces the free file `@` mention, and the one-note path defers the second to a single decision.
 4. Outcome headline derives from `outcome.state`, report and checks. The prototype's green "Verified result" on a partial answer is not carried over.
-5. Stop and Retry are separate. Retry states its effect and creates a new attempt. The cancelled attempt appears in History with its evidence.
+5. Stop and Retry are separate. Retry states its effect and creates a new attempt. The cancelled attempt appears in Activity with its evidence.
 6. Chat and Inbox share one decision record. There is no drawer or toast. Revoked options are disabled.
 7. Reports and evidence open by run and ref ID and resolve citations to a line. The side panel is a convenience view.
 8. Only qualified capabilities appear in navigation and the palette. Agents and Usage follow X1.5. The deterministic slice excludes Skills, MCP, Labs, Knowledge, Schedules, Files and the states harness.
@@ -432,9 +432,9 @@ The accepted v0.0.1 prototype is the visual baseline. These departures are delib
 | "New task" | "New goal" | The Goal term is kept across the product |
 | Sidebar toggle inside the sidebar, hidden in the icon rail | Toggle in the top bar, hidden below 800 CSS px, Ctrl+B | It stays reachable after the sidebar collapses. The rail is forced below 800 px |
 | Alt+1…9 follow all nine entries | Alt+1…9 follow the visible entries only | A hidden destination has no key |
-| Activity table with agent and result columns | History list with state filter, search, exact links and outcome reasons | Rows are links. Agents and results by workflow come later |
+| Activity table with agent and result columns | Activity list with state filter, search, exact links and outcome reasons | Rows are links. Agents and results by workflow come later |
 | Settings: simple mode, density, text size, reduce motion, Agents, Documents, Channels, Voice, Storage | General, Runner, Projects, About | The unbuilt sections stay absent |
-| Palette placeholder "Search tasks, files, agents, commands…" and a "Go" hint per row | "Type a command or search history", no hint | Only commands and loaded History exist |
+| Palette placeholder "Search tasks, files, agents, commands…" and a "Go" hint per row | "Type a command or search activity", no hint | Only commands and loaded Activity exist |
 | Light `--text-3` `#6B7180` | `#626877` | `#6B7180` is 4.40 and 4.06 against the panel colours. The production value reaches AA on every surface |
 | Inline styles | None | The CSP forbids them |
 | Panel beside Chat for documents, Files tabs and revisions | Panel for this attempt's report and evidence only | Files and revisions need F1.3. Report and evidence reads are qualified |
@@ -443,7 +443,7 @@ The accepted v0.0.1 prototype is the visual baseline. These departures are delib
 
 The prototype's Welcome checklist (providers, Docker, repositories) and its project-first setup are not carried over. The first grant is asked for inside the first goal, and only for the folder and notes it needs.
 
-Views with no prototype counterpart are production extensions and follow the same conventions: the Runner and Projects settings sections, the history filter, the held-attempt section and the blocking panels.
+Views with no prototype counterpart are production extensions and follow the same conventions: the Runner and Projects settings sections, the Activity filter, the held-attempt section and the blocking panels.
 
 ## Verification status
 

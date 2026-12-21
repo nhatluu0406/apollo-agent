@@ -2,7 +2,7 @@
 //! attempt route, draft reload, the explicit replay of a lost response, the verified outcome and
 //! the one decision that Chat and the Inbox share. Settings, Projects revokes a note (J6). J3 and J5 cover Stop, explicit Retry and a
 //! runner that goes away and returns. The results suite opens exact reports and evidence (J1, J4 and
-//! J6). The history suite covers History and the command palette.
+//! J6). The history suite covers Activity and the command palette.
 
 #[cfg(windows)]
 mod common;

@@ -226,13 +226,13 @@ summary { cursor: pointer; font-weight: 600; }
 .runner-card { display: grid; gap: 14px; }
 .runner-card .kv { grid-template-columns: 140px minmax(0, 1fr); }
 
-/* ---------- History and command palette ---------- */
+/* ---------- Activity and command palette ---------- */
 .search { flex: 1 1 200px; min-width: 0; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-control); border-radius: var(--r); background: var(--panel); color: var(--text); }
 .seg.wrap { flex-wrap: wrap; max-width: 100%; }
-.history-row { display: flex; align-items: center; min-width: 0; }
-.history-row > .li { flex: 1; }
-.history-row > .btn { margin-right: 16px; }
-.history-row .stack > .xs { overflow-wrap: anywhere; }
+.activity-row { display: flex; align-items: center; min-width: 0; }
+.activity-row > .li { flex: 1; }
+.activity-row > .btn { margin-right: 16px; }
+.activity-row .stack > .xs { overflow-wrap: anywhere; }
 .palette { display: flex; flex-direction: column; max-height: 70vh; overflow: hidden; }
 .pal-field { margin: 10px; height: var(--ctl); padding: 0 10px; border: 1px solid var(--line-control); border-radius: var(--r); background: var(--panel); color: var(--text); }
 .pal-list { overflow: auto; min-height: 0; padding: 0 6px 6px; }

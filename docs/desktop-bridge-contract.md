@@ -223,12 +223,12 @@ Names are bridge command names owned here. Each command validates arguments into
 | `intent_list`, `intent_discard` | —, `intent_id` | — | `Intent[]`, none | Reload restore |
 | `run_get` | `run_id` | `get_run` | Snapshot | Chat, details |
 | `run_summary_get` | `run_id` | `get_run_summary` | RunSummary | Chat header, details |
-| `run_summaries_list` | Filters and cursor as [api-cli](../contracts/v1/api-cli.md#operations) | `list_run_summaries` | RunSummaryPage | History, Load more |
+| `run_summaries_list` | Filters and cursor as [api-cli](../contracts/v1/api-cli.md#operations) | `list_run_summaries` | RunSummaryPage | Activity, Load more |
 | `run_stop` | `run_id` | `stop_run` | Snapshot, or the error `already_terminal` with the snapshot in `details` | Chat, Inbox |
 | `decision_answer` | `run_id`, `decision_id`, `response` (`DecisionResponse`) | `decide` | DecisionReceipt | Chat, Inbox |
 | `artifact_get`, `evidence_get` | `run_id`, `ref_id` | `get_artifact`, `get_evidence` | Content | Report, evidence |
 | `watch_open`, `watch_close` | `run_id` | `watch_from_snapshot` / `open_watch` (4.6) | Subscription ID | Chat |
-| `surfaces_set` | Visible surfaces and window visibility (4.5) | — | — | Home, Inbox badge, History |
+| `surfaces_set` | Visible surfaces and window visibility (4.5) | — | — | Home, Inbox badge, Activity (surface id `history`) |
 | `diagnostics_get` | — | (`diagnostics.pref`, `logs/` metadata) | DiagnosticsView (4.7) | Settings, About |
 | `diagnostics_set` | `enabled` | (`diagnostics.pref`) | DiagnosticsView after the confirmed change, or `diagnostics_pref_busy`, `diagnostics_pref_unavailable`, `diagnostics_pref_unconfirmed` | Settings, About |
 | `diagnostics_copy` | — | (bridge state) | Redacted text (4.7) | About, error panels |
@@ -282,7 +282,7 @@ Submit, retry, project registration and source registration need an `Idempotency
    - On the replay of an `unknown` intent, an attach failure such as `invalid_credential` keeps it `unknown`. The refusal says nothing about the earlier send.
    - While a request is in flight the state is `sending`. Other calls for the same intent wait for that request and get its result, including an uncertain one. `intent_discard` is refused. The bridge holds no lock during the request.
 3. For an `unknown` intent the renderer offers "Send again" and "Discard". "Send again" calls `intent_send` on the same intent, which sends the same key and payload: the explicit replay the run contract allows. The bridge never sends again by itself, including after rediscovery or a new attach generation.
-4. Intents live in Rust memory. They survive renderer reload and route changes, and `intent_list` restores them. After Desktop exit, History may locate a previously admitted attempt. An absent or similar History row cannot establish whether the original submit committed. Explain this limitation before quitting with unknown intents. A fresh submission uses a new key and may create another attempt.
+4. Intents live in Rust memory. They survive renderer reload and route changes, and `intent_list` restores them. After Desktop exit, Activity may locate a previously admitted attempt. An absent or similar Activity row cannot establish whether the original submit committed. Explain this limitation before quitting with unknown intents. A fresh submission uses a new key and may create another attempt.
 5. At most 32 intents that are not settled. Intents and picks never cross profiles: a different `profile_id` on attach clears them. A request in flight at that moment finishes on the runner that received it, and its result carries that `g`.
 
 ### 4.5 Coalesced, visibility-aware polling (G5)
@@ -294,14 +294,14 @@ Watch is per run, so the bridge polls the [run summaries](../contracts/v1/api-cl
 | Inbox badge and Home Needs you | `pending_decisions=true&limit=20` | Count, with `partial` when `next_cursor` exists |
 | Home Running | `state=queued,running,verifying&limit=20` | Rows |
 | Home Recent results | `terminal_only=true&limit=5` | Rows |
-| History | Default list, first page | Rows. Later pages load only on Load more and are not refreshed automatically |
+| Activity | Default list, first page | Rows. Later pages load only on Load more and are not refreshed automatically |
 
 Cadence:
 
 - The renderer reports visible surfaces and `document.visibilityState` through `surfaces_set`. The bridge also listens to native window focus and minimize events and applies the more restrictive of the two.
 - The Inbox badge polls every 5 s while the window is visible and focused, and every 15 s while visible and unfocused. Other visible surfaces follow the same cadence. Hidden or minimized windows do not poll.
 - Refresh immediately on becoming visible or focused, on a new attach generation, and after any acknowledged local mutation (settled intent, Stop, decision, revoke).
-- History polls nothing on a timer. It refreshes its first page on entry, on focus, and on explicit Refresh.
+- Activity polls nothing on a timer. It refreshes its first page on entry, on focus, and on explicit Refresh.
 - Single-flight per query: overlapping triggers share one request, and a trigger that arrives during a request sets one follow-up. At most two summary requests are in flight in total.
 - Emit only when the page differs from the last emitted page.
 - A non-attach error on one query backs off that query from 5 s to 60 s. An attach failure pauses all polling until a new generation.
@@ -407,7 +407,7 @@ Later slices, in order:
 | ID | Decision | Baseline |
 | --- | --- | --- |
 | U1 | Names `POST /v1/service/shutdown` and `apollo-runner shutdown` | Accept as proposed. They differ from Stop run in both verb and scope |
-| U2 | Intents do not survive Desktop exit | Keep intents in memory. History helps locate an admitted run; it does not prove whether an ambiguous request committed |
+| U2 | Intents do not survive Desktop exit | Keep intents in memory. Activity helps locate an admitted run; it does not prove whether an ambiguous request committed |
 | U3 | Second Desktop on the same root exits with a message instead of focusing the first window | Accept for v1.0.0. A per-root focus handoff needs a profile-scoped channel. The single-instance plugin is keyed by app identifier |
 | U4 | Tauri isolation pattern | Enable explicitly in slice 2. Bring any required deviation to contract review |
 | U5 | Executable names `apollo.exe` (Desktop) and `apollo-runner.exe` (runner and CLI) | Accepted at R1.0n. The CLI was renamed so the Desktop entry point can take the product name |

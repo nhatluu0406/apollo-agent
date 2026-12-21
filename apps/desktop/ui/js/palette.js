@@ -1,12 +1,12 @@
 // The command palette (Ctrl+K, screen contract section 2): the enabled routes, the commands that
-// the current state permits and the History rows loaded in memory. An action that cannot run now is
+// the current state permits and the Activity rows loaded in memory. An action that cannot run now is
 // absent. Focus stays in the field and returns to the opener.
 
 import { retry, retryOffered, stop, stopOffered } from "./controls.js";
 import { dialogOpen } from "./dialog.js";
 import { announce, h, icon } from "./dom.js";
 import { t } from "./i18n.js";
-import { fold, historyRows, projectName, search } from "./past.js";
+import { fold, activityRows, projectName, search } from "./past.js";
 import { pref, setPref, THEMES } from "./prefs.js";
 import { focusAfterRender, rerender } from "./render.js";
 import { shownRun } from "./run.js";
@@ -85,11 +85,11 @@ function items(query) {
   const needle = fold(query.trim());
   const found = commands().filter((command) => fold(command.label).includes(needle));
   if (!needle) return found;
-  const rows = search(historyRows(), query).slice(0, ROW_LIMIT);
+  const rows = search(activityRows(), query).slice(0, ROW_LIMIT);
   return found.concat(
     rows.map((run) => ({
       id: `run-${run.run_id}`,
-      icon: "clock",
+      icon: "pulse",
       label: run.goal,
       detail: `${projectName(run)} · ${t("run.attempt", { n: run.attempt_number })} · ${t(`run.${run.state}`)}`,
       group: true,
@@ -109,7 +109,7 @@ function list() {
   for (const item of shown) {
     if (item.group && !grouped) {
       grouped = true;
-      rows.push(h("li", { class: "pal-group", role: "presentation" }, t("palette.history")));
+      rows.push(h("li", { class: "pal-group", role: "presentation" }, t("palette.activity")));
     }
     rows.push(
       h(

@@ -18,7 +18,7 @@ export const NAV = [
   { id: "home", href: "#/home", label: "nav.home", icon: "home", ready: true },
   { id: "chat", href: "#/chat", label: "nav.chat", icon: "chat", ready: true },
   { id: "inbox", href: "#/inbox", label: "nav.inbox", icon: "inbox", ready: true },
-  { id: "history", href: "#/history", label: "nav.history", icon: "clock", ready: true },
+  { id: "activity", href: "#/activity", label: "nav.activity", icon: "pulse", ready: true },
 ];
 /** Visible destinations in sidebar order. Alt+1…9 follow this list, so a hidden entry has no key. */
 export function destinations() {

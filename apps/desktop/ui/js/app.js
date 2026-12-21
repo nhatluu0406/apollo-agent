@@ -11,7 +11,7 @@ import { dialogOpen } from "./dialog.js";
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { closePalette, openPalette, paletteOpen, refreshPalette } from "./palette.js";
-import { forgetHistory, queueRefresh } from "./past.js";
+import { forgetActivity, queueRefresh } from "./past.js";
 import { apply, onPrefChange, pref, setPref } from "./prefs.js";
 import { focusAfterRender, setRenderer, takeFocusRequest } from "./render.js";
 import { applyWatch, refreshRun, releaseRun } from "./run.js";
@@ -23,7 +23,7 @@ import { attemptView } from "./views/attempt.js";
 import { forgetPanel, panelEscape } from "./views/panel.js";
 import { blockingPanel, loadingView, notFoundView } from "./views/common.js";
 import { holdRender } from "./views/composer.js";
-import { holdSearch, historyView } from "./views/history.js";
+import { holdSearch, activityView } from "./views/activity.js";
 import { homeView, newGoalView } from "./views/home.js";
 import { inboxView, noteNavigation } from "./views/inbox.js";
 import { evidenceView, reportView, runDetailsView } from "./views/report.js";
@@ -37,7 +37,7 @@ const ROUTES = {
     view: (actions, route) => (route.parts[1] ? attemptView(actions, route) : newGoalView()),
   },
   inbox: { bare: false, title: () => t("nav.inbox"), view: inboxView },
-  history: { bare: false, title: () => t("nav.history"), view: historyView },
+  activity: { bare: false, title: () => t("nav.activity"), view: activityView },
   runs: { bare: false, title: (route) => t(RUN_PAGES[route.parts[2] ?? ""]?.title ?? "notfound.title"), view: (actions, route) => (RUN_PAGES[route.parts[2] ?? ""]?.view ?? notFoundView)(actions, route) },
   settings: { bare: false, title: (route) => settingsTitle(route.parts[1]), view: settingsView },
 };
@@ -153,8 +153,8 @@ function render() {
     return;
   }
   const route = resolve();
-  // The History filter and search change the hash without leaving the page.
-  const at = route.name === "history" ? "#/history" : route.name === "chat" ? route.hash.split("?")[0] : route.hash;
+  // The Activity filter and search change the hash without leaving the page.
+  const at = route.name === "activity" ? "#/activity" : route.name === "chat" ? route.hash.split("?")[0] : route.hash;
   const navigated = lastRoute !== at;
   if (navigated) noteNavigation(lastRoute, at);
   lastRoute = at;
@@ -163,7 +163,7 @@ function render() {
     forgetContent("preview");
     forgetContent("panel");
   }
-  if (navigated && route.name === "history") queueRefresh();
+  if (navigated && route.name === "activity") queueRefresh();
 
   const activeKey = document.activeElement?.dataset?.k;
   const state = store.attach?.state;
@@ -244,7 +244,7 @@ async function boot() {
     forgetDecisions();
     forgetControls();
     forgetContent();
-    forgetHistory();
+    forgetActivity();
     forgetPanel();
     closePalette({ restore: false });
     releaseRun();
@@ -271,7 +271,7 @@ async function boot() {
     refreshSources();
     refreshRun();
     refreshContent();
-    if (parse().name === "history") queueRefresh();
+    if (parse().name === "activity") queueRefresh();
     if (attached()) load({ quiet: true });
   });
   // A link records itself in the entry it leaves, so Back can return focus to it (section 6).

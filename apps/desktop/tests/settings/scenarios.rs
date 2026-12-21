@@ -190,7 +190,7 @@ fn settings_preferences(dir: &Path) {
                     "nav-home",
                     "nav-chat",
                     "nav-inbox",
-                    "nav-history",
+                    "nav-activity",
                     "nav-settings"
                 ]
             );

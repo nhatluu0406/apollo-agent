@@ -184,7 +184,7 @@ fn welcome_first_project(dir: &Path) {
                     "nav-home",
                     "nav-chat",
                     "nav-inbox",
-                    "nav-history",
+                    "nav-activity",
                     "nav-settings"
                 ]
             );

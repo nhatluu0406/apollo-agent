@@ -341,7 +341,7 @@ fn all_routes(dir: &Path, lang: &'static str) {
             ("chat-decision", format!("#/chat/{waiting}")),
             ("inbox", "#/inbox".to_string()),
             ("inbox-decision", format!("#/inbox/{waiting}/{decision}")),
-            ("history", "#/history".to_string()),
+            ("activity", "#/activity".to_string()),
             ("details", format!("#/runs/{done}")),
             ("report", format!("#/runs/{done}/report/{report}")),
             ("evidence", evidence),

@@ -1,4 +1,4 @@
-//! History and the command palette (J4, J6): paged rows with the identity, checks and report digest
+//! Activity (`#/activity`) and the command palette (J4, J6): paged rows with the identity, checks and report digest
 //! that `apollo run list` reads, state filters, accent-insensitive search over the loaded pages,
 //! keyboard links, revocation with reads in flight, profile replacement and a runner restart.
 
@@ -47,7 +47,7 @@ pub const ALL: &[Scenario] = &[
 const QUIET: Duration = Duration::from_millis(1200);
 const PAGE: usize = 20;
 const VIETNAMESE: &str = "So s\u{e1}nh th\u{1edd}i h\u{1ea1}n l\u{1b0}u tr\u{1eef}";
-const ROWS: &str = "[data-history-row]";
+const ROWS: &str = "[data-activity-row]";
 
 pub(crate) fn submit(sent: &Sent, client: &ApiClient, goal: &str, sources: &[&str]) -> String {
     let body = Submit {
@@ -98,9 +98,9 @@ fn wait_rows(ui: &Ui, count: usize) {
     ));
 }
 
-/// Open History from the sidebar and wait for the first page.
+/// Open Activity from the sidebar and wait for the first page.
 fn open_history(ui: &Ui, count: usize) {
-    ui.click("nav-history");
+    ui.click("nav-activity");
     wait_rows(ui, count);
 }
 
@@ -127,7 +127,7 @@ fn body_text(ui: &Ui) -> String {
 
 fn row_text(ui: &Ui, run: &str) -> String {
     ui.text(&format!(
-        "document.querySelector('[data-history-row=\"{run}\"]').textContent"
+        "document.querySelector('[data-activity-row=\"{run}\"]').textContent"
     ))
 }
 
@@ -168,35 +168,35 @@ fn pages(dir: &Path) {
         assert_eq!(rows(&ui), ids(&first));
         assert_eq!(
             ui.text(
-                "document.querySelector('[data-k=\"nav-history\"]').getAttribute('aria-current')"
+                "document.querySelector('[data-k=\"nav-activity\"]').getAttribute('aria-current')"
             ),
             "page"
         );
 
         // The scope is named while older attempts are not loaded, and the search stays within it.
         ui.wait("document.querySelector('[data-search-scope]')");
-        type_into(&ui, "history-search", "luu tru");
+        type_into(&ui, "activity-search", "luu tru");
         ui.wait("document.querySelector('[data-empty=\"search\"]')");
-        assert_eq!(ui.text("location.hash"), "#/history?q=luu+tru");
-        ui.wait_focus("history-search");
-        type_into(&ui, "history-search", "");
+        assert_eq!(ui.text("location.hash"), "#/activity?q=luu+tru");
+        ui.wait_focus("activity-search");
+        type_into(&ui, "activity-search", "");
         wait_rows(&ui, PAGE);
 
-        ui.click("history-more");
+        ui.click("activity-more");
         wait_rows(&ui, 25);
         let all = [ids(&first), ids(&second)].concat();
         assert_eq!(rows(&ui), all);
-        ui.wait("!document.querySelector('[data-search-scope], [data-k=\"history-more\"]')");
+        ui.wait("!document.querySelector('[data-search-scope], [data-k=\"activity-more\"]')");
         // The button left with the last page: focus is on the first row that it added.
-        ui.wait_focus(&format!("history-{}", ids(&second)[0]));
+        ui.wait_focus(&format!("activity-{}", ids(&second)[0]));
         for query in ["luu tru", "L\u{1af}U TR\u{1eee}", "thoi han"] {
-            type_into(&ui, "history-search", query);
+            type_into(&ui, "activity-search", query);
             wait_rows(&ui, 1);
             assert_eq!(rows(&ui), std::slice::from_ref(&old));
         }
-        type_into(&ui, "history-search", "tai lieu");
+        type_into(&ui, "activity-search", "tai lieu");
         wait_rows(&ui, 25);
-        type_into(&ui, "history-search", "");
+        type_into(&ui, "activity-search", "");
 
         // Checks, reasons and report digests are those of the CLI.
         for item in [&first, &second]
@@ -205,7 +205,7 @@ fn pages(dir: &Path) {
         {
             let run = item["run_id"].as_str().unwrap();
             let shown = ui.eval(&format!(
-                "(() => {{ const r = document.querySelector('[data-history-row=\"{run}\"]');
+                "(() => {{ const r = document.querySelector('[data-activity-row=\"{run}\"]');
                    return [r.querySelector('[data-run-state]').dataset.runState,
                      r.querySelector('[data-checks]')?.dataset.checks ?? null,
                      r.querySelector('[data-reason]')?.dataset.reason ?? null,
@@ -235,13 +235,13 @@ fn pages(dir: &Path) {
             ("not_completed", "failed,cancelled,interrupted", 1),
             ("succeeded", "succeeded", PAGE),
         ] {
-            ui.click(&format!("history-filter-{group}"));
-            ui.wait(&format!("location.hash === '#/history?state={group}'"));
+            ui.click(&format!("activity-filter-{group}"));
+            ui.wait(&format!("location.hash === '#/activity?state={group}'"));
             if count == 0 {
                 ui.wait("document.querySelector('[data-empty=\"filter\"]')");
             }
             wait_rows(&ui, count);
-            ui.wait_focus(&format!("history-filter-{group}"));
+            ui.wait_focus(&format!("activity-filter-{group}"));
             let query = format!("state={states}&limit=20");
             assert_eq!(rows(&ui), ids(&listed(sent, client, &query)), "{group}");
         }
@@ -251,21 +251,21 @@ fn pages(dir: &Path) {
         let done = done.iter().find(|run| run["state"] == "succeeded").unwrap();
         let done = done["run_id"].as_str().unwrap();
         assert!(row_text(&ui, done).contains("5 of 5 checks passed"));
-        ui.click("history-filter-needs_you");
+        ui.click("activity-filter-needs_you");
         wait_rows(&ui, 1);
         assert_eq!(rows(&ui), std::slice::from_ref(&waiting));
-        ui.click("history-filter-all");
+        ui.click("activity-filter-all");
         wait_rows(&ui, PAGE);
-        ui.click("history-more");
+        ui.click("activity-more");
         wait_rows(&ui, 25);
 
         // Keyboard: the row is a link to the exact attempt, and Back returns focus to it.
-        for key in [format!("history-{old}"), format!("history-report-{old}")] {
+        for key in [format!("activity-{old}"), format!("activity-report-{old}")] {
             ui.click(&key);
             ui.wait("location.hash.startsWith('#/runs/') && document.querySelector('[data-run-id], [data-content-state=\"ready\"]')");
             assert!(ui.text("location.hash").contains(&old));
             ui.eval("history.back()");
-            ui.wait("location.hash === '#/history'");
+            ui.wait("location.hash === '#/activity'");
             ui.wait_focus(&key);
             // The focused row is scrolled into view, and every loaded page is still there.
             assert_eq!(
@@ -278,16 +278,16 @@ fn pages(dir: &Path) {
             wait_rows(&ui, 25);
         }
         // A reload reads the filter and the search from the address.
-        go(&ui, "#/history?state=needs_you&q=note");
+        go(&ui, "#/activity?state=needs_you&q=note");
         wait_rows(&ui, 1);
         page.reload();
         wait_rows(&ui, 1);
         assert_eq!(
-            ui.text("document.querySelector('[data-k=\"history-search\"]').value"),
+            ui.text("document.querySelector('[data-k=\"activity-search\"]').value"),
             "note"
         );
 
-        go(&ui, "#/history");
+        go(&ui, "#/activity");
         for theme in ["dark", "light"] {
             while ui.text("document.documentElement.dataset.theme") != theme {
                 ui.click("pref-theme");
@@ -410,13 +410,13 @@ fn revoked(dir: &Path) {
         }
         settle(sent, client);
         open_history(&ui, PAGE);
-        ui.click("history-more");
+        ui.click("activity-more");
         wait_rows(&ui, PAGE + 1);
         assert!(row_text(&ui, &both).contains("Secret comparison"));
 
         // The runner answered a read before the revocation, and the answer arrives after it.
         hold_next_read(page);
-        ui.click("history-refresh");
+        ui.click("activity-refresh");
         ui.wait("window.__release");
         sent.handle
             .block_on(client.revoke_source("policies", "old"))
@@ -424,7 +424,7 @@ fn revoked(dir: &Path) {
         // The first page shows nothing of it: the grants do.
         ui.eval("window.dispatchEvent(new Event('focus'))");
         ui.wait(&format!(
-            "document.querySelector('[data-history-row=\"{both}\"]').textContent.includes('Goal hidden')"
+            "document.querySelector('[data-activity-row=\"{both}\"]').textContent.includes('Goal hidden')"
         ));
         ui.eval("window.__release()");
         std::thread::sleep(QUIET);
@@ -450,17 +450,17 @@ fn revoked(dir: &Path) {
             assert!(row.contains(kept), "{row}");
         }
         assert!(!row.contains("T\u{e0}i li\u{1ec7}u"), "{row}");
-        // Neither History nor the palette finds it by its old label.
-        type_into(&ui, "history-search", "Secret");
+        // Neither Activity nor the palette finds it by its old label.
+        type_into(&ui, "activity-search", "Secret");
         ui.wait("document.querySelector('[data-empty=\"search\"]')");
-        type_into(&ui, "history-search", "");
+        type_into(&ui, "activity-search", "");
         open_palette(&ui);
         type_into(&ui, "palette-field", "Secret");
         ui.wait("!document.querySelector('[data-command]')");
         press(&ui, "Escape", false);
 
         // Its report shows the metadata card.
-        ui.click(&format!("history-report-{both}"));
+        ui.click(&format!("activity-report-{both}"));
         ui.wait("document.querySelector('[data-content-state=\"denied\"]')");
         assert!(!body_text(&ui).contains("Secret comparison"));
 
@@ -470,7 +470,7 @@ fn revoked(dir: &Path) {
         assert!(!body_text(&ui).contains("Secret comparison"));
 
         // With the palette open on a loaded label, the next read takes it away.
-        go(&ui, "#/history");
+        go(&ui, "#/activity");
         wait_rows(&ui, PAGE + 1);
         open_palette(&ui);
         type_into(&ui, "palette-field", "Kept goal");
@@ -596,9 +596,9 @@ fn reorder(dir: &Path) {
         let middle = batch("Middle", PAGE, &["new"]);
         batch("Newest", PAGE, &["new", "old"]);
         open_history(&ui, PAGE);
-        ui.click("history-more");
+        ui.click("activity-more");
         wait_rows(&ui, 2 * PAGE);
-        ui.click("history-more");
+        ui.click("activity-more");
         wait_rows(&ui, 2 * PAGE + 5);
 
         // A whole page of older attempts changes and moves above the loaded ones.
@@ -608,20 +608,20 @@ fn reorder(dir: &Path) {
         }
         settle(sent, client);
         let first = listed(sent, client, "limit=20");
-        ui.click("history-refresh");
+        ui.click("activity-refresh");
         ui.wait(&format!(
             "document.querySelector('{ROWS}').dataset.historyRow === '{}'",
             ids(&first)[0]
         ));
         wait_rows(&ui, PAGE);
-        ui.click("history-more");
+        ui.click("activity-more");
         wait_rows(&ui, 2 * PAGE);
-        ui.click("history-more");
+        ui.click("activity-more");
         wait_rows(&ui, 2 * PAGE + 5);
         assert_eq!(rows(&ui), ids(&listed(sent, client, "limit=100")));
 
         // A first page that did not move keeps the later pages.
-        ui.click("history-refresh");
+        ui.click("activity-refresh");
         std::thread::sleep(QUIET);
         assert_eq!(rows(&ui).len(), 2 * PAGE + 5);
     });
@@ -637,7 +637,7 @@ fn profile(dir: &Path) {
         open_history(&ui, PAGE);
         // A later page is in flight when another profile takes over.
         hold_next_read(page);
-        ui.click("history-more");
+        ui.click("activity-more");
         ui.wait("window.__release");
         open_palette(&ui);
         type_into(&ui, "palette-field", "Goal");
@@ -687,7 +687,7 @@ fn restart(dir: &Path) {
             let waiting = submit(&sent, &client, "Waits through the restart", &["old"]);
             let before = listed(&sent, &client, "limit=100");
             open_history(&ui, PAGE);
-            ui.click("history-more");
+            ui.click("activity-more");
             wait_rows(&ui, PAGE + 2);
             assert_eq!(rows(&ui), ids(&before));
 
@@ -696,7 +696,7 @@ fn restart(dir: &Path) {
             ui.wait("document.querySelector('[data-connection=\"disconnected\"]')");
             assert_eq!(rows(&ui), ids(&before));
             assert_eq!(
-                ui.eval("document.querySelector('[data-k=\"history-refresh\"]').getAttribute('aria-disabled')"),
+                ui.eval("document.querySelector('[data-k=\"activity-refresh\"]').getAttribute('aria-disabled')"),
                 "true"
             );
 
@@ -710,7 +710,7 @@ fn restart(dir: &Path) {
             let after = listed(&sent, &fresh, "limit=100");
             wait_rows(&ui, PAGE + 2);
             ui.wait(&format!(
-                "document.querySelector('[data-history-row=\"{waiting}\"] [data-run-state=\"waiting_for_input\"]')"
+                "document.querySelector('[data-activity-row=\"{waiting}\"] [data-run-state=\"waiting_for_input\"]')"
             ));
             let mut shown = rows(&ui);
             let mut known = ids(&after);
@@ -795,9 +795,9 @@ fn palette(dir: &Path) {
         type_into(&ui, "palette-field", "no such command");
         ui.wait("!document.querySelector('[data-command]')");
         assert!(body_text(&ui).contains("No matching command."));
-        type_into(&ui, "palette-field", "history");
+        type_into(&ui, "palette-field", "activity");
         press(&ui, "Enter", false);
-        ui.wait("location.hash === '#/history'");
+        ui.wait("location.hash === '#/activity'");
         ui.wait_focus("page-title");
 
         open_palette(&ui);

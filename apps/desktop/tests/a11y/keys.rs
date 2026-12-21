@@ -173,14 +173,14 @@ pub fn journey(dir: &Path) {
         k.press(&[VK_MENU, VK_LEFT]);
         k.wait_focus(&cite);
 
-        // History row and back.
+        // Activity row and back.
         k.press(&[VK_CONTROL, 0x4B]);
         k.wait_focus("palette-field");
-        input::type_text(k.hwnd as _, "History");
+        input::type_text(k.hwnd as _, "Activity");
         k.press(&[VK_RETURN]);
-        k.ui.wait("location.hash === '#/history'");
+        k.ui.wait("location.hash === '#/activity'");
         k.wait_focus("page-title");
-        let row = format!("history-{run}");
+        let row = format!("activity-{run}");
         k.ui.wait(&format!("document.querySelector('[data-k=\"{row}\"]')"));
         k.tab_to(&row);
         k.press(&[VK_RETURN]);
@@ -323,23 +323,23 @@ pub fn vietnamese(dir: &Path) {
         let goal = format!("{TYPED}\n{TYPED}");
         assert_eq!(sent.runs(client)[0]["goal"], json!(goal));
 
-        go(&k.ui, "#/history");
+        go(&k.ui, "#/activity");
         k.ui.wait(&format!(
-            "document.querySelector('[data-history-row=\"{run}\"]')"
+            "document.querySelector('[data-activity-row=\"{run}\"]')"
         ));
-        k.tab_to("history-search");
+        k.tab_to("activity-search");
         k.strike(syllables);
-        assert_eq!(value("history-search"), TYPED);
-        k.wait_focus("history-search");
-        assert!(k.ui.eval("document.querySelectorAll('[data-history-row]').length") == 1);
+        assert_eq!(value("activity-search"), TYPED);
+        k.wait_focus("activity-search");
+        assert!(k.ui.eval("document.querySelectorAll('[data-activity-row]').length") == 1);
 
         k.press(&[VK_CONTROL, 0x4B]);
         k.wait_focus("palette-field");
         k.strike(syllables);
         assert_eq!(value("palette-field"), TYPED);
-        assert_eq!(k.ui.text("location.hash.split('?')[0]"), "#/history");
+        assert_eq!(k.ui.text("location.hash.split('?')[0]"), "#/activity");
         k.press(&[VK_ESCAPE]);
-        k.wait_focus("history-search");
+        k.wait_focus("activity-search");
         assert_eq!(sent.posts(), 1);
         drop(switch);
     });

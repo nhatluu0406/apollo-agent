@@ -181,8 +181,8 @@ fn revoke_one(dir: &Path) {
         assert_eq!(sent.posts(), posts, "nothing was sent");
 
         // Prior attempts keep their identity and lose their labels and content.
-        go(&ui, "#/history");
-        ui.wait("document.querySelectorAll('[data-history-row]').length === 2");
+        go(&ui, "#/activity");
+        ui.wait("document.querySelectorAll('[data-activity-row]').length === 2");
         let body = text(&ui, "body");
         assert!(
             !body.contains("Prior secret") && !body.contains("Waiting secret"),
