@@ -13,7 +13,7 @@ import { t } from "./i18n.js";
 import { closePalette, openPalette, paletteOpen, refreshPalette } from "./palette.js";
 import { forgetHistory, queueRefresh } from "./past.js";
 import { apply, onPrefChange, pref, setPref } from "./prefs.js";
-import { setRenderer, takeFocusRequest } from "./render.js";
+import { focusAfterRender, setRenderer, takeFocusRequest } from "./render.js";
 import { applyWatch, refreshRun, releaseRun } from "./run.js";
 import { bareFrame, destinations, frame, openLatestChat, sidebarCollapsed } from "./shell.js";
 import { attached, changed, load, onChange, onProfileChange, onRevocation, setAttach, setupComplete, store } from "./state.js";
@@ -309,7 +309,10 @@ async function boot() {
     if (!framed || event.isComposing) return;
     if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.key.toLowerCase() === "n" && !typing(event.target)) {
       event.preventDefault();
-      location.hash = "#/chat";
+      // The composer keeps its draft: another route renders around the same textarea.
+      focusAfterRender("goal");
+      if (location.hash === "#/chat") render();
+      else location.hash = "#/chat";
       return;
     }
     // Alt+1…9 reach the visible destinations in sidebar order, never a hidden one.

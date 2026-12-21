@@ -127,6 +127,44 @@ function liveBadge() {
   return h("span", { class: "badge live", "data-live": text }, h("span", { "aria-hidden": "true" }, text), h("span", { class: "sr" }, t("nav.chat.running", { n: text })));
 }
 
+const RECENT_LIMIT = 6;
+const DOT = { queued: "run", running: "run", verifying: "run", waiting_for_input: "warn", succeeded: "ok", failed: "err", cancelled: "off", interrupted: "warn" };
+
+/**
+ * The newest attempts across the Home pages, without a query of their own. The pages are the
+ * authorized ones: a revoked label is already gone from them, and they never cross profiles.
+ */
+export function recentRuns() {
+  const seen = new Map();
+  for (const query of ["inbox", "running", "recent"]) {
+    for (const run of summaries[query]?.page?.items ?? []) if (!seen.has(run.run_id)) seen.set(run.run_id, run);
+  }
+  return [...seen.values()].sort((a, b) => (b.admitted_at ?? "").localeCompare(a.admitted_at ?? "")).slice(0, RECENT_LIMIT);
+}
+
+function recentGroup() {
+  const runs = recentRuns();
+  if (!runs.length) return null;
+  const open = location.hash.split("?")[0];
+  return [
+    h("div", { class: "nav-h recent-h", "aria-hidden": "true" }, t("nav.group.recent")),
+    h(
+      "nav",
+      { class: "nav recent", "aria-label": t("nav.group.recent"), "data-recent": String(runs.length) },
+      runs.map((run) => {
+        const goal = run.goal ?? t("run.goal_hidden");
+        return h(
+          "a",
+          { href: `#/chat/${run.run_id}`, "data-k": `recent-${run.run_id}`, "data-run": run.run_id, "aria-current": open === `#/chat/${run.run_id}` ? "page" : false, title: goal },
+          h("span", { class: `dot ${DOT[run.state] ?? "off"}`, "aria-hidden": "true" }),
+          h("span", { class: "ell" }, goal),
+          h("span", { class: "sr" }, ` (${t(`run.${run.state}`)})`),
+        );
+      }),
+    ),
+  ];
+}
+
 function sidebar(route) {
   const item = (entry) =>
     h(
@@ -146,12 +184,13 @@ function sidebar(route) {
       { class: "side-scroll" },
       h(
         "a",
-        { class: "btn primary newbtn", href: "#/chat", "data-k": "nav-new", title: `${t("palette.new_goal")} · Ctrl+N` },
+        { class: "btn primary newbtn", href: "#/chat", "data-k": "nav-new", "aria-label": t("palette.new_goal"), title: `${t("palette.new_goal")} · Ctrl+N` },
         icon("plus", "s"),
         h("span", { class: "label" }, t("palette.new_goal")),
       ),
       h("div", { class: "nav-h first", "aria-hidden": "true" }, t("nav.group.work")),
       h("nav", { class: "nav", "aria-label": t("nav.group.work") }, destinations().map(item)),
+      recentGroup(),
     ),
     foot.length ? h("div", { class: "side-foot" }, h("nav", { class: "nav", "aria-label": t("nav.settings") }, foot.map(item))) : null,
   );

@@ -14,6 +14,7 @@ pub const ALL: &[Scenario] = &[
     ("fixture_home_recent", fixture_home_recent),
     ("fixture_summaries_error", fixture_summaries_error),
     ("fixture_shell_nav", fixture_shell_nav),
+    ("fixture_shell_recent", fixture_shell_recent),
 ];
 
 /// Test-only marker. `scripts/frontend_verify.py` requires that it never appears in the shipped UI
@@ -50,6 +51,46 @@ fn project_with_source(fixture: &ApiFixture) {
 fn summaries(fixture: &ApiFixture, items: Value) {
     let page = json!({ "data": { "items": items, "has_more": false } });
     fixture.reply("/v1/run-summaries", Reply::Json(200, page));
+}
+
+const INBOX: &str = "/v1/run-summaries?pending_decisions=true&limit=20";
+const RUNNING: &str = "/v1/run-summaries?state=queued,running,verifying&limit=20";
+const RECENT: &str = "/v1/run-summaries?terminal_only=true&limit=5";
+const ACTIVE: &str = "/v1/run-summaries?state=queued,running,waiting_for_input,verifying&limit=1";
+
+/// Each Home surface answers its own query, as the service does: the waiting attempt under Needs
+/// you, the running one under Running and the settled one under Recent results.
+fn surfaces(fixture: &ApiFixture, inbox: Vec<Value>, running: Vec<Value>, recent: Vec<Value>) {
+    let first = running.first().or(inbox.first()).cloned();
+    for (path, items) in [(INBOX, inbox), (RUNNING, running), (RECENT, recent)] {
+        summaries_at(fixture, path, json!(items));
+    }
+    summaries_at(fixture, ACTIVE, json!(first.into_iter().collect::<Vec<_>>()));
+    summaries_at(fixture, "/v1/run-summaries", json!([]));
+}
+
+fn summaries_at(fixture: &ApiFixture, path: &str, items: Value) {
+    let page = json!({ "data": { "items": items, "has_more": false } });
+    fixture.reply(path, Reply::Json(200, page));
+}
+
+fn run_in(state: &str, goal: &str, admitted: &str) -> Value {
+    let mut run = settled_run(Uuid::new_v4());
+    run["state"] = json!(state);
+    run["goal"] = json!(goal);
+    run["admitted_at"] = json!(admitted);
+    if state != "succeeded" {
+        run.as_object_mut().unwrap().remove("settled_at");
+    }
+    if state == "waiting_for_input" {
+        run["pending_decision"] = json!({
+            "decision_id": Uuid::new_v4(),
+            "kind": "source_choice",
+            "option_ids": ["policy"],
+            "expires_at": "2026-01-02T04:04:05Z",
+        });
+    }
+    run
 }
 
 fn settled_run(run_id: Uuid) -> Value {
@@ -217,26 +258,52 @@ fn fixture_summaries_error(dir: &Path) {
 }
 
 /// The shell lists only delivered destinations under one group. Alt+digit reaches the visible
-/// ones in sidebar order and nothing beyond them. Ctrl+N opens the composer.
+/// ones in sidebar order and nothing beyond them. Ctrl+N focuses the composer.
 fn fixture_shell_nav(dir: &Path) {
-    let run_id = Uuid::new_v4();
+    let (waiting, running, settled) = (
+        run_in("waiting_for_input", "Waiting goal", "2026-01-02T03:04:07Z"),
+        run_in("running", "Running goal", "2026-01-02T03:04:06Z"),
+        run_in("succeeded", "Settled goal", "2026-01-02T03:04:05Z"),
+    );
+    let running_id = running["run_id"].as_str().unwrap().to_string();
+    let waiting_id = waiting["run_id"].as_str().unwrap().to_string();
     scene(
         dir,
         move |fixture| {
             project_with_source(fixture);
-            let mut run = settled_run(run_id);
-            run["state"] = json!("running");
-            run["settled_at"] = Value::Null;
-            summaries(fixture, json!([run]));
+            surfaces(fixture, vec![waiting], vec![running], vec![settled]);
         },
         move |ui| {
             ui.wait("location.hash === '#/home'");
             english(ui);
+            ui.wait("document.querySelector('[data-section=\"recent\"] [data-run]')");
+            // Placement: each attempt appears only under its own surface.
+            for (section, goal) in [("inbox", "Waiting goal"), ("running", "Running goal"), ("recent", "Settled goal")] {
+                let rows = format!(
+                    "[...document.querySelectorAll('[data-section=\"{section}\"] .run-row .t')].map((e) => e.textContent).join()"
+                );
+                assert_eq!(ui.text(&rows), goal, "{section}");
+            }
             matrix(ui, "home-running");
-            let ids = "[...document.querySelectorAll('.side-scroll .nav a')].map((a) => a.dataset.k).join()";
+            let ids = "[...document.querySelectorAll('.side-scroll .nav:not(.recent) a')].map((a) => a.dataset.k).join()";
             assert_eq!(ui.text(ids), "nav-home,nav-chat,nav-inbox,nav-history");
             assert_eq!(ui.text("document.querySelector('.side-scroll .nav-h').textContent"), "Work");
             assert_eq!(ui.text("document.querySelector('[data-k=\"nav-new\"]').getAttribute('href')"), "#/chat");
+            // Recent: newest first, exact run routes, apart from the numbered destinations.
+            let recent = "[...document.querySelectorAll('.nav.recent a')].map((a) => a.textContent.split(' (')[0] + '=' + a.getAttribute('href')).join()";
+            assert_eq!(
+                ui.text(recent),
+                format!(
+                    "Waiting goal=#/chat/{waiting_id},Running goal=#/chat/{running_id},Settled goal=#/chat/{}",
+                    ui.text("document.querySelector('[data-section=\"recent\"] [data-run]').dataset.run")
+                )
+            );
+            // Compact rail: every control keeps a name, and Recent steps aside.
+            ui.fits(720.0);
+            let unnamed = "[...document.querySelectorAll('.side a, .topbar button')].filter((e) => !(e.getAttribute('aria-label') || e.getAttribute('title') || (e.offsetParent && e.innerText.trim()))).map((e) => e.dataset.k)";
+            assert_eq!(ui.eval(unnamed), json!([]));
+            assert_eq!(ui.eval("getComputedStyle(document.querySelector('.nav.recent')).display"), "none");
+            ui.fits(1280.0);
             // The running attempt marks Chat.
             ui.wait("document.querySelector('[data-k=\"nav-chat\"] .badge')");
             let key = |key: &str, mods: &str| {
@@ -253,11 +320,59 @@ fn fixture_shell_nav(dir: &Path) {
             key("9", "altKey: true");
             assert_eq!(ui.text("location.hash"), "#/history");
             key("2", "altKey: true");
-            ui.wait(&format!("location.hash === '#/chat/{run_id}'"));
-            key("n", "ctrlKey: true");
-            ui.wait("location.hash === '#/chat'");
+            ui.wait(&format!("location.hash === '#/chat/{running_id}'"));
+            // Ctrl+N: the composer, focused, with its draft intact.
             key("1", "altKey: true");
             ui.wait("location.hash === '#/home'");
+            ui.eval("(() => { const g = document.querySelector('[data-k=\"goal\"]'); g.value = 'draft kept'; g.dispatchEvent(new Event('input', { bubbles: true })); })()");
+            key("n", "ctrlKey: true");
+            ui.wait("location.hash === '#/chat'");
+            ui.wait_focus("goal");
+            assert_eq!(ui.text("document.querySelector('[data-k=\"goal\"]').value"), "draft kept");
+            key("n", "ctrlKey: true");
+            ui.wait_focus("goal");
+            assert_eq!(ui.text("document.querySelector('[data-k=\"goal\"]').value"), "draft kept");
+        },
+    );
+}
+
+/// An empty Home leaves no Recent group. A revoked label keeps the route but names no goal, and
+/// keyboard focus stays on the row through a refresh.
+fn fixture_shell_recent(dir: &Path) {
+    let mut hidden = run_in("succeeded", "Secret goal", "2026-01-02T03:04:05Z");
+    hidden.as_object_mut().unwrap().remove("goal");
+    let hidden_id = hidden["run_id"].as_str().unwrap().to_string();
+    scene(
+        dir,
+        move |fixture| {
+            project_with_source(fixture);
+            surfaces(fixture, vec![], vec![], vec![]);
+        },
+        move |ui| {
+            ui.wait("location.hash === '#/home'");
+            english(ui);
+            ui.wait("document.querySelector('[data-empty=\"recent\"]')");
+            assert_eq!(ui.eval("!!document.querySelector('.nav.recent, .recent-h')"), false);
+        },
+    );
+    scene(
+        dir,
+        move |fixture| {
+            project_with_source(fixture);
+            surfaces(fixture, vec![], vec![], vec![hidden]);
+        },
+        move |ui| {
+            ui.wait("location.hash === '#/home'");
+            english(ui);
+            let row = format!("document.querySelector('.nav.recent [data-run=\"{hidden_id}\"]')");
+            ui.wait(&row);
+            assert_eq!(ui.eval(&format!("{row}.textContent.includes('Secret')")), false);
+            assert!(ui.text(&format!("{row}.textContent")).contains("Goal hidden"));
+            // A refresh while the owner is on the row keeps focus there.
+            ui.eval(&format!("{row}.focus()"));
+            ui.eval("window.dispatchEvent(new Event('focus')), true");
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            assert_eq!(ui.text("document.activeElement.dataset.k"), format!("recent-{hidden_id}"));
         },
     );
 }
