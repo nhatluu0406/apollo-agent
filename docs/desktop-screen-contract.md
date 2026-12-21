@@ -69,6 +69,10 @@ Visible navigation and the command palette expose only entries whose gate has pa
 | Skills, MCP, Labs | none | No | Separate slices |
 | `#/states` fixture harness | none | No | Test data only |
 
+Sidebar layout (D2.3): the New goal button, the **Work** group with the visible entries above except Settings, the **Recent** group, and Settings in the footer. Recent lists up to six attempts from the authorized Home summaries (Needs you, Running, Recent results), newest admitted first, each linking to `#/chat/:runId`. It has no query of its own, shows the hidden-goal sentence for a revoked label, is absent when empty and is hidden in the icon rail. A running attempt count marks Chat. The top bar carries the sidebar toggle, the runner state, a search field that opens the palette (an icon button named "Search or run a command" below 1180 CSS px), language and theme.
+
+Keys: Alt+1…9 open the visible numbered destinations in sidebar order (Home, Chat, Inbox, History today). A key beyond the last visible entry does nothing, and Settings has no number. Ctrl+N focuses the composer on `#/chat` and keeps the draft. Ctrl+B toggles the sidebar and Ctrl+K the palette. None of them act while the palette or a dialog is open, while IME composition is active, or on Welcome. Ctrl+N does not act inside a text field.
+
 Command palette (Ctrl+K) lists navigation entries above, "New goal", "Stop current run" and "Retry last attempt" when eligible, language, theme, and "Copy link to this run". Each action is present only when the service state permits it. The palette also searches History rows loaded in memory. Notification drawer (F8) is not built. Inbox badge and the Home needs-you section carry the count.
 
 ## 3. Shared states
@@ -402,6 +406,25 @@ Only changes that affect normal use:
 6. Chat and Inbox share one decision record. There is no drawer or toast. Revoked options are disabled.
 7. Reports and evidence open by run and ref ID and resolve citations to a line. The side panel is a convenience view.
 8. Only qualified capabilities appear in navigation and the palette. Agents and Usage follow X1.5. The deterministic slice excludes Skills, MCP, Labs, Knowledge, Schedules, Files and the states harness.
+
+## Differences from v0.0.1 (D2.3)
+
+The accepted v0.0.1 prototype is the visual baseline. These departures are deliberate. Paired captures (production fixture scenes against the prototype, EN/VI, Light/Dark, 720/1024/1180/1280 CSS px) are in the D2.3 review evidence.
+
+| Prototype | Production | Reason |
+| --- | --- | --- |
+| Nine entries in three groups, Configure links, profile card | One Work group of delivered entries, Settings in the footer | Hidden entries are absent until their gate passes. No profile identity is available |
+| Preview badge, provider and quota pill, notification bell | Runner state only | Provider readiness and quota need X1.5. Notifications are not built |
+| "New task" | "New goal" | The Goal term is kept across the product |
+| Sidebar toggle inside the sidebar, hidden in the icon rail | Toggle in the top bar, hidden below 800 CSS px, Ctrl+B | It stays reachable after the sidebar collapses. The rail is forced below 800 px |
+| Alt+1…9 follow all nine entries | Alt+1…9 follow the visible entries only | A hidden destination has no key |
+| Activity table with agent and result columns | History list with state filter, search, exact links and outcome reasons | Rows are links. Agents and results by workflow come later |
+| Settings: simple mode, density, text size, reduce motion, Agents, Documents, Channels, Voice, Storage | General, Runner, Projects, About | The unbuilt sections stay absent |
+| Palette placeholder "Search tasks, files, agents, commands…" and a "Go" hint per row | "Type a command or search history", no hint | Only commands and loaded History exist |
+| Light `--text-3` `#6B7180` | `#626877` | `#6B7180` is 4.40 and 4.06 against the panel colours. The production value reaches AA on every surface |
+| Inline styles | None | The CSP forbids them |
+
+Views with no prototype counterpart are production extensions and follow the same conventions: the Runner and Projects settings sections, the history filter, the held-attempt section and the blocking panels.
 
 ## Verification status
 

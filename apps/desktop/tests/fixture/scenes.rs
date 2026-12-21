@@ -306,6 +306,9 @@ fn fixture_shell_nav(dir: &Path) {
             let unnamed = "[...document.querySelectorAll('.side a, .topbar button')].filter((e) => !(e.getAttribute('aria-label') || e.getAttribute('title') || (e.offsetParent && e.innerText.trim()))).map((e) => e.dataset.k)";
             assert_eq!(ui.eval(unnamed), json!([]));
             assert_eq!(ui.eval("getComputedStyle(document.querySelector('.nav.recent')).display"), "none");
+            // The icon-only search control is named by its hidden text, not only by a tooltip.
+            assert_eq!(ui.text("document.querySelector('[data-k=\"palette-open\"]').textContent"), "Search or run a command");
+            assert_eq!(ui.eval("document.querySelector('[data-k=\"palette-open\"]').getBoundingClientRect().width >= 24"), true);
             ui.fits(1280.0);
             // The running attempt marks Chat.
             ui.wait("document.querySelector('[data-k=\"nav-chat\"] .badge')");
