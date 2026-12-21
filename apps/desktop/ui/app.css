@@ -71,6 +71,7 @@ svg.i.s { width: 16px; height: 16px; } svg.i.xs { width: 14px; height: 14px; } s
 .crumbs .cur { color: var(--text); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: var(--fs-sm); font-weight: 500; color: var(--text-2); white-space: nowrap; }
 .banner { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.banner > .grow-100 { flex: 1 1 100%; }
 .banner > .grow { flex: 1 1 240px; }
 .banner.warn { background: var(--warn-soft); } .banner.err { background: var(--err-soft); } .banner.info { background: var(--accent-soft); }
 .banner > svg { color: var(--text-2); }

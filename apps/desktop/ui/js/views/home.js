@@ -5,7 +5,7 @@ import { REASONS, reasonText } from "../codes.js";
 import { stopButton, stopNotice } from "../controls.js";
 import { h, icon } from "../dom.js";
 import { dateTime, t } from "../i18n.js";
-import { attached, store } from "../state.js";
+import { attached, setupComplete, store } from "../state.js";
 import { summaries } from "../summaries.js";
 import { errorNotice, loadingView, title } from "./common.js";
 import { composer } from "./composer.js";
@@ -94,7 +94,8 @@ export function homeView(actions) {
   if (store.projects === null) return loadingView(t("loading.generic"));
   return h(
     "div",
-    { class: "page narrow", "data-state": "ready" },
+    // `empty` while no note is readable yet: the composer then asks for the first grant.
+    { class: "page narrow", "data-state": setupComplete() ? "ready" : "empty" },
     h("div", { class: "page-head" }, h("div", { class: "grow" }, title(t("home.title")))),
     store.loadError
       ? errorNotice(store.loadError, { k: "load-error", actions: [h("button", { class: "btn sm", type: "button", "data-k": "load-retry", onclick: actions.reload }, t("action.retry"))] })
@@ -116,7 +117,7 @@ export function newGoalView() {
   if (store.projects === null) return loadingView(t("loading.generic"));
   return h(
     "div",
-    { class: "page narrow", "data-state": "ready" },
+    { class: "page narrow", "data-state": setupComplete() ? "ready" : "empty" },
     h("div", { class: "page-head" }, h("div", { class: "grow" }, title(t("chat.new")))),
     composer(),
   );

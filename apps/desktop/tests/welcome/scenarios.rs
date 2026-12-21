@@ -61,18 +61,23 @@ fn welcome_first_project(dir: &Path) {
         Bridge::new(generation),
         move |page| {
             let ui = Ui(&page);
+            // A fresh profile opens Home with no setup prompt.
             ui.wait("document.getElementById('app').dataset.state === 'empty'");
-            assert_eq!(ui.text("location.hash"), "#/welcome");
-            assert_eq!(ui.step_state("runner"), "done");
-            // The attach shown is the bridge's generation, the same profile and instance as the runner's.
-            let shown = ui.text("document.querySelector('[data-attach-ids]').textContent");
-            assert!(
-                shown.contains(&ids.0.to_string()) && shown.contains(&ids.1.to_string()),
-                "{shown}"
-            );
-            assert_eq!(ui.step_state("notes"), "locked");
+            assert_eq!(ui.text("location.hash"), "#/home");
+            assert!(ui.eval("!document.querySelector('[data-step]')") == true);
+            assert_eq!(ui.eval("document.querySelectorAll('[data-composer=\"grant\"]').length"), 1);
             ui.wait_focus("page-title");
             english(&ui);
+            // The attach behind Home is the bridge's generation, the runner's own profile and instance.
+            let view = page.ok("attach_get", json!({}));
+            assert_eq!(view["profile_id"], ids.0.to_string());
+            assert_eq!(view["instance_id"], ids.1.to_string());
+            // Send stays off until there is a goal, then asks for the grant instead of submitting.
+            assert_eq!(ui.eval("document.querySelector('[data-k=\"send\"]').disabled"), true);
+            ui.eval("(() => { const g = document.querySelector('[data-k=\"goal\"]'); g.value = 'Compare the two policies'; g.dispatchEvent(new Event('input', { bubbles: true })); })()");
+            ui.click("send");
+            ui.wait_focus("folder-choose");
+            assert_eq!(ui.step_state("notes"), "locked");
 
             // A cancelled dialog changes nothing and returns focus to its button.
             ui.click("folder-choose");
@@ -101,17 +106,14 @@ fn welcome_first_project(dir: &Path) {
 
             ui.click("notes-choose");
             FileDialog::wait().choose(&quoted(&scope, &["old.md", "new.md"]));
-            ui.wait("document.querySelector('[data-step=\"notes\"]').dataset.stepState === 'done'");
-            ui.wait_focus("done-continue");
-            assert_eq!(ui.step_state("done"), "done");
-            assert!(ui.eval("!document.querySelector('[data-k=\"notes-error\"]')") == true);
-            let mut shown = ui.values("[data-step=\"notes\"] [data-source]", "source");
+            // The composer returns with the goal that asked for the grant, focused.
+            ui.wait("document.getElementById('app').dataset.state === 'ready'");
+            ui.wait_focus("goal");
+            assert_eq!(ui.text("document.querySelector('[data-k=\"goal\"]').value"), "Compare the two policies");
+            let mut shown = ui.values(".composer [data-source]", "source");
             shown.sort();
             assert_eq!(shown, ["new", "old"]);
-            let summary =
-                ui.text("document.querySelector('[data-summary=\"grants\"]').textContent");
-            assert!(summary.contains("Read-only"), "{summary}");
-            assert!(summary.contains("inside Apollo's data folder"), "{summary}");
+            assert!(ui.eval("!document.querySelector('[data-step]')") == true);
 
             // The runner holds the same IDs.
             let (projects, sources) = handle.block_on(async {
@@ -147,12 +149,9 @@ fn welcome_first_project(dir: &Path) {
             ui.wait("document.documentElement.lang === 'vi'");
             assert_eq!(
                 ui.text("document.querySelector('[data-title]').textContent"),
-                "Thi\u{1ebf}t l\u{1ead}p Apollo"
+                "Trang ch\u{1ee7}"
             );
             ui.wait_focus("pref-lang");
-            // Status lines written before the switch follow the new language too.
-            let status = ui.text("document.querySelector('[data-status=\"notes\"]').textContent");
-            assert_eq!(status, "\u{110}\u{e3} s\u{1eb5}n s\u{e0}ng 2 ghi ch\u{fa}.");
             let theme = |ui: &Ui| ui.text("document.documentElement.dataset.theme");
             ui.click("pref-theme");
             ui.wait_focus("pref-theme");
@@ -164,11 +163,6 @@ fn welcome_first_project(dir: &Path) {
             }
             ui.click("pref-lang");
             ui.wait("document.documentElement.lang === 'en'");
-
-            ui.click("done-continue");
-            ui.wait("location.hash === '#/home' && document.getElementById('app').dataset.state === 'ready'");
-            ui.wait_focus("page-title");
-            assert_eq!(ui.values(".view [data-source]", "source").len(), 2);
             assert_eq!(
                 ui.values(".nav a", "k"),
                 [
@@ -179,9 +173,6 @@ fn welcome_first_project(dir: &Path) {
                     "nav-settings"
                 ]
             );
-            for width in [720.0, 1024.0, 1180.0, 1280.0] {
-                ui.fits(width);
-            }
             let mini =
                 |ui: &Ui| ui.eval("document.getElementById('app').classList.contains('mini')");
             assert_eq!(mini(&ui), false, "1280 CSS px shows the full sidebar");
@@ -189,7 +180,7 @@ fn welcome_first_project(dir: &Path) {
             assert_eq!(mini(&ui), true);
             ui.wait_focus("sidebar-toggle");
 
-            // Welcome is never shown over valid state, and reload keeps the route.
+            // The retired Welcome route opens Home, and reload keeps the route.
             ui.eval("location.hash = '#/welcome'");
             ui.wait("location.hash === '#/home'");
             ui.eval("location.reload()");
@@ -216,7 +207,7 @@ fn welcome_first_project(dir: &Path) {
     runtime.block_on(service.shutdown()).unwrap();
 }
 
-/// A revoked project keeps its ID. Welcome names the conflict and offers the next free ID.
+/// A revoked project keeps its ID. The grant steps name the conflict and offer the next free ID.
 fn welcome_id_in_use(dir: &Path) {
     let scope = notes(dir);
     let elsewhere = dir.join("elsewhere");
@@ -253,6 +244,9 @@ fn welcome_id_in_use(dir: &Path) {
             let ui = Ui(&page);
             ui.wait("document.getElementById('app').dataset.state === 'empty'");
             english(&ui);
+            ui.eval("(() => { const g = document.querySelector('[data-k=\"goal\"]'); g.value = 'Compare'; g.dispatchEvent(new Event('input', { bubbles: true })); })()");
+            ui.click("send");
+            ui.wait_focus("folder-choose");
             ui.click("folder-choose");
             FileDialog::wait().choose(scope.to_str().unwrap());
             ui.wait("document.querySelector('[data-k=\"folder-error\"]')");

@@ -1,4 +1,4 @@
-//! J0 through the production Desktop UI: Welcome, native pickers, registration and Home.
+//! J0 through the production Desktop UI: Home, the first goal's grant, native pickers and registration.
 
 #[cfg(windows)]
 mod common;

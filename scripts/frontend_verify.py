@@ -3,7 +3,7 @@
 Modes:
   fixture  Core fixture scenes through the shipping renderer (`native_fixture`) and the check that
            fixture data stays out of the shipped bundle.
-  native   The service-backed Welcome and goal journeys (`native_welcome`, `native_goal`).
+  native   The service-backed first-grant and goal journeys (`native_welcome`, `native_goal`).
   gate     Both. Any failed, missing or unattributable result exits non-zero.
 
 Every mode builds and stages one executable pair (`apollo.exe` and `apollo-runner.exe`) from the

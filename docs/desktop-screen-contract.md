@@ -1,6 +1,6 @@
 # Desktop screen contract (D1.0)
 
-Status: accepted for the deterministic Desktop Core slice defined by [R0.1](v1-design-coverage.md#remaining-product-decisions). This contract covers Welcome/runner attachment, Home, Chat, Inbox, History, report and evidence views, and Settings. It maps each route to fields, operations, ownership, states and journeys. The [gap register](#gap-register) assigns the remaining service and bridge contracts.
+Status: accepted for the deterministic Desktop Core slice defined by [R0.1](v1-design-coverage.md#remaining-product-decisions). This contract covers runner attachment and the first grant on Home, Home, Chat, Inbox, History, report and evidence views, and Settings. It maps each route to fields, operations, ownership, states and journeys. The [gap register](#gap-register) assigns the remaining service and bridge contracts.
 
 Sources: [PLAN D1](../PLAN.md#d1-desktop-core), [STACK](../STACK.md), the [design coverage map](v1-design-coverage.md#screen-and-workflow-map), the [API/CLI](../contracts/v1/api-cli.md), [run](../contracts/v1/runs.md), [outcome](../contracts/v1/outcomes.md) and [bootstrap](../contracts/v1/runtime-bootstrap.md) contracts, the [execution contract](../contracts/v1/execution.md) where it affects visibility, the [Claude handoff](../artifacts/apollo-v0.0.0/docs/apollo-v0/SCREENS.md) and the [UX review](v0-design-review.md).
 
@@ -60,7 +60,7 @@ Visible navigation and the command palette expose only entries whose gate has pa
 | Inbox, with pending count badge | `#/inbox` | Yes | D1.0a, D1.2 |
 | History | `#/history` | Yes | D1.0a, D1.2 |
 | Settings | `#/settings/general` | Yes | D1.2 |
-| Welcome | `#/welcome` | Only when attach or first-project setup is incomplete | D1.1, D1.2 |
+| Welcome | `#/welcome` (retired in D2.4a: opens Home) | No | D1.1, D2.4a |
 | Agents, direct `!` selection, usage badges and Usage | `#/agents`, `#/usage` | No | X1.5 |
 | Settings, Agents and accounts, and Cloud connection | `#/settings/agents`, `#/settings/cloud` | No | X1.5, C5.3 and C5.6 |
 | Plan DAG, Manager receipts, `/` skills, `#` workflows | none | No | M1 and its slices |
@@ -88,7 +88,7 @@ One vocabulary applies to every route. Each state has a stable `data-state` valu
 | `denied` | `403 grant_revoked`, `scope_escape`, `destination_not_approved` (1.1) | Names the missing authority using currently authorized metadata. Clear affected cached content on denial. | Link to Settings, Projects to review grants. A new grant is a new owner action. |
 | `stale` | `stale_attempt`, `decision_conflict`, `decision_closed`, `cursor_expired`, `invalid_cursor`, newer attempt exists, `already_terminal` | Shows the recorded truth (current attempt, recorded answer, terminal snapshot). The attempted action is explained, not repeated. | Snapshot refetch and watch from the new cursor. |
 | `recovering` | Reconnect in progress, watch resume | Inline "Catching up" with the last applied step. Not shown as success. | Clears when snapshot and cursor are consistent. |
-| `profile_error` | `profile_locked`, `profile_acl_unsafe`, `profile_path_reparse_point`, `profile_owner_mismatch`, `profile_identity_missing`, invalid explicit root | Welcome panel with the typed code and one safe next step. The desktop never selects a different profile on its own. | Owner fixes the cause and retries attach. |
+| `profile_error` | `profile_locked`, `profile_acl_unsafe`, `profile_path_reparse_point`, `profile_owner_mismatch`, `profile_identity_missing`, invalid explicit root | Blocking panel with the typed code and one safe next step. The desktop never selects a different profile on its own. | Owner fixes the cause and retries attach. |
 
 Error code to state mapping uses [HTTP errors](../contracts/v1/api-cli.md#http-errors) and [the execution rejection table](../contracts/v1/execution.md#23-typed-rejection-mapping-http-run-outcome-and-cli-exit-codes). `evidence_unavailable` (410) is its own stable state, `unavailable`: "Metadata is retained but the bytes are not available." It offers copy of the digest and no fallback to current source bytes.
 
@@ -117,21 +117,25 @@ Reason copy is keyed by `outcome.reason`. D1.2 derives the EN/VI catalog from co
 
 Each table lists data, the owner of the read or operation, and the contract. Fields marked G are blocked by a [gap](#gap-register).
 
-### 4.1 Welcome and runner attachment (`#/welcome`)
+### 4.1 First launch, runner attachment and the first grant (D2.4a)
 
-Purpose: attach to one profile, then give the owner a first project with two Markdown sources under an explicit read grant.
+There is no setup route. A first launch opens Home, with or without a project. Attach states and the Start runner action appear on the runner banner at the top of every route, and Settings, Runner has the details. `#/welcome` and `#/` open Home.
+
+Purpose: let the owner write a first goal before anything is granted, then ask for exactly the folder and notes that goal needs. Returning profiles are never asked. A profile whose projects have at least one readable note shows the normal composer.
 
 | Step | Fields | Operation | Owner | Contract |
 | --- | --- | --- | --- | --- |
-| Attach | Profile root (read-only display), runner state, versions | Discover, validate path and ACL, pinned TLS, [`GET /v1/status`](../contracts/v1/api-cli.md#operations), [`GET /v1/capabilities`](../contracts/v1/api-cli.md#operations), version negotiation | Bridge | [Bootstrap](../contracts/v1/runtime-bootstrap.md#bootstrap-status-and-protocol-negotiation) |
-| Start runner | "Start Apollo runner" when discovery is absent | Launcher passes the absolute sibling `data/` path and starts `apollo-runner serve` | Bridge, launcher (D1.1) | [STACK](../STACK.md#windows-data-location) |
+| Attach | Runner state, versions, profile ID | Discover, validate path and ACL, pinned TLS, [`GET /v1/status`](../contracts/v1/api-cli.md#operations), [`GET /v1/capabilities`](../contracts/v1/api-cli.md#operations), version negotiation | Bridge | [Bootstrap](../contracts/v1/runtime-bootstrap.md#bootstrap-status-and-protocol-negotiation) |
+| Start runner | "Start Apollo runner" on the banner when discovery is absent or stopped | Launcher passes the absolute sibling `data/` path and starts `apollo-runner serve` | Bridge, launcher (D1.1) | [STACK](../STACK.md#windows-data-location) |
+| Ask | The goal field with Send enabled once there is a goal. Send does not submit while no note is readable. It opens the two steps below and moves focus to the first | none | Renderer | |
 | Choose folder | Folder name and path, "Apollo can read Markdown files in this folder. It cannot change them." | Native folder dialog, then `POST /v1/projects` with `grant_read: true` and a bridge-held key | Bridge dialog, service | [Provisioning](../contracts/v1/api-cli.md#project-and-source-provisioning) |
 | Choose notes | List of files chosen by native file dialog inside the folder | `POST /v1/projects/{id}/sources` once per file | Bridge dialog, service | Same |
-| Done | Grants summary: folder, files, read-only, internal report store | `GET /v1/projects`, `GET /v1/projects/{id}/sources` | Service | Same |
+
+One readable note completes the grant. The composer returns in place with the goal intact, the chosen notes selected and focus in the goal field, and Send then submits. A project that exists without notes resumes at the notes step. Provider, lab, Docker and repository setup are not part of this flow.
 
 `project_id` and `source_id` are opaque IDs. `already_exists` means the ID is already in use. Only a matching registration replay with the same key returns the original receipt with `replayed: true`.
 
-States: `loading` while attaching. `empty` is the folder prompt. `disconnected` offers Start runner. `incompatible` and `profile_error` use the panels in section 3. `denied`: `scope_escape` shows "That file is outside the chosen folder." Windows boundary failures (network drive, reparse point, non-UTF-8 or oversized Markdown) are `invalid_request` details and display the service message. Registration is never retried silently.
+States: `loading` while attaching. Home `data-state` is `empty` until a note is readable. `disconnected` and `stopped` show the banner with Start and Reconnect, a failed Start shows its typed error on the banner, and the grant buttons stay disabled. `incompatible` and `profile_error` use the panels in section 3. A cancelled dialog changes nothing and returns focus to its button. `denied`: `scope_escape` shows "That file is outside the chosen folder." Windows boundary failures (network drive, reparse point, non-UTF-8 or oversized Markdown) are `invalid_request` details and display the service message. Registration is never retried silently. An unsettled registration keeps its Send again and Discard notice until the owner decides.
 
 Show the owner-selected folder's authorized path in the local grant view. Use the bridge's display field for the profile root. Support copies exclude both paths under the [diagnostics policy](development-diagnostics.md#o10-review-decisions).
 
@@ -158,9 +162,9 @@ Composer rules:
 - Enter submits only when not composing (`isComposing` false and no pending Telex/VNI composition). Shift+Enter inserts a newline.
 - The selection that the picker showed, default or chosen, is kept. When one of its notes or its project loses its grant, however that becomes known, the composer says so and disables Send until the owner accepts the reduced selection. No other note takes the lost one's place.
 
-A waiting attempt that lost a grant is in neither Needs you nor Running. Home finds it with the `waiting_for_input` state read and lists it under "Access revoked" with its attempt number, admission time and a link to Chat, where only Stop remains. It is not offered as a decision, and its state chip reads "Waiting, access revoked" wherever it appears. Such an attempt keeps Home instead of Welcome. Once a lost grant is observed, open decision cards drop their note names and choices until the notes are read again.
+A waiting attempt that lost a grant is in neither Needs you nor Running. Home finds it with the `waiting_for_input` state read and lists it under "Access revoked" with its attempt number, admission time and a link to Chat, where only Stop remains. It is not offered as a decision, and its state chip reads "Waiting, access revoked" wherever it appears. Such an attempt keeps Home. Once a lost grant is observed, open decision cards drop their note names and choices until the notes are read again.
 
-States: no project goes to Welcome. Project grant revoked shows `denied` on the composer with a Settings link. `disconnected` keeps the draft and disables Send. `invalid_request` names the field.
+States: no readable note shows the grant composer (section 4.1). Project grant revoked shows `denied` on the composer with a Settings link. `disconnected` keeps the draft and disables Send. `invalid_request` names the field.
 
 ### 4.3 Chat and attempt (`#/chat/:runId`)
 
@@ -265,12 +269,13 @@ All journeys use synthetic Markdown notes in a disposable profile. Each step nam
 
 ### J0. Fresh profile to first goal
 
-1. Start from an empty `data/` directory and the portable launcher from another working directory. Attach shows `loading`, then the Welcome step "Choose a folder" with the runner state.
-2. Choose the fixture folder and register it. The grants summary shows folder, read-only and internal report destination.
-3. Choose two notes. `GET /v1/projects/{id}/sources` returns both with `grant_active: true`.
-4. Home opens with both notes preselected in order.
+1. Start from an empty `data/` directory and the portable launcher from another working directory. Attach shows `loading`, then Home with no setup step and the goal composer. A stopped runner shows the banner with Start.
+2. Write a goal and press Send. Focus moves to "Choose a folder". Cancel the dialog: nothing changes and focus returns to the button.
+3. Choose the fixture folder and register it. The folder step shows the folder name and read-only access.
+4. Choose a note that is not Markdown: the error names `invalid_request`. Choose two notes: `GET /v1/projects/{id}/sources` returns both with `grant_active: true`.
+5. The composer returns with the goal intact, both notes selected in order and focus in the goal field. Send submits the first goal.
 
-Check: `project list` and `source list` in the CLI return the same IDs.
+Check: `project list` and `source list` in the CLI return the same IDs. A returning profile with a readable note opens Home with no prompt.
 
 ### J1. Zero-decision success
 
@@ -382,12 +387,12 @@ D1.2 adds renderer tests for the scoped picker, command palette, sanitized Markd
 | G4 | Retry eligibility | Latest attempt and `reconciliation_required` for a task | Derivable from G1 with `task_id` filter and Snapshot. The service remains authoritative through its typed errors | D1.0a, covered by G1 |
 | G5 | Home, Inbox | Bridge polls fixed first pages while the relevant surface is visible, refreshes on focus, reconnect and acknowledged local changes, and coalesces overlapping reads. Keep per-run watch for an open attempt. Label counts as partial when more pages exist. | [Watch](../contracts/v1/runs.md#snapshot-watch-and-reconnect) is per run. | D1.1 sets cadence and backoff; D1.2 presents updates |
 | G6 | Chat, History | EN/VI catalog for the codes emitted by the deterministic workflow and a neutral fallback for unknown codes | [Outcome](../contracts/v1/outcomes.md) | D1.2 |
-| G7 | Welcome | Enumerating Markdown candidates under a granted folder | None, and not needed: native file dialog selection plus source registration works | F1 owns browsing. No v1.0.0 gap |
+| G7 | First grant | Enumerating Markdown candidates under a granted folder | None, and not needed: native file dialog selection plus source registration works | F1 owns browsing. No v1.0.0 gap |
 | G8 | Settings, runner | Explicit authenticated graceful shutdown for the attached runner instance, followed by separate launcher start after shutdown releases the profile lock. Keep lifecycle commands in Rust with no implicit restart or automatic mutation replay. | [PLAN D1.1](../PLAN.md#d1-desktop-core) requires authenticated stop. [Bootstrap](../contracts/v1/runtime-bootstrap.md) defines the drain order. | D1.1 reviews the service/bridge contract and verifies it through the service and CLI before enabling the action |
 | G9 | Settings, general | Persisted theme and language | No service contract. Stored in WebView2 storage beneath the profile root | D1.1 confirms storage location |
 | G10 | Home | Pending submit intent surviving reload | Bridge holds key and payload per [run identity](../contracts/v1/runs.md#identity-and-admission) | D1.1 |
 | G11 | Settings, projects | Read of destination approvals | Only the 1.1 `PUT` exists. No `GET` | Hidden in Desktop Core. X1.5 and C5.6 own the gated provider surfaces |
-| G12 | Welcome | Folder and file pickers returning authorized absolute paths | Not a service operation | D1.1, bridge-owned, capability-allowlisted |
+| G12 | First grant | Folder and file pickers returning authorized absolute paths | Not a service operation | D1.1, bridge-owned, capability-allowlisted |
 | G13 | History | Search | No server search | Client-side over loaded pages in v1.0.0. A server filter is optional in G1 |
 
 Every service operation in sections 4 and 5 resolves to a row of the [operation table](../contracts/v1/api-cli.md#operations) or to G1, G3, G8 or G11. No endpoint name is proposed here. The [Desktop bridge contract](desktop-bridge-contract.md) proposes the resolution of G5, G8, G9, G10 and G12.
@@ -423,6 +428,8 @@ The accepted v0.0.1 prototype is the visual baseline. These departures are delib
 | Palette placeholder "Search tasks, files, agents, commands…" and a "Go" hint per row | "Type a command or search history", no hint | Only commands and loaded History exist |
 | Light `--text-3` `#6B7180` | `#626877` | `#6B7180` is 4.40 and 4.06 against the panel colours. The production value reaches AA on every surface |
 | Inline styles | None | The CSP forbids them |
+
+The prototype's Welcome checklist (providers, Docker, repositories) and its project-first setup are not carried over. The first grant is asked for inside the first goal, and only for the folder and notes it needs.
 
 Views with no prototype counterpart are production extensions and follow the same conventions: the Runner and Projects settings sections, the history filter, the held-attempt section and the blocking panels.
 

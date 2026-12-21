@@ -16,7 +16,7 @@ import { apply, onPrefChange, pref, setPref } from "./prefs.js";
 import { focusAfterRender, setRenderer, takeFocusRequest } from "./render.js";
 import { applyWatch, refreshRun, releaseRun } from "./run.js";
 import { bareFrame, destinations, frame, openLatestChat, sidebarCollapsed } from "./shell.js";
-import { attached, changed, load, onChange, onProfileChange, onRevocation, setAttach, setupComplete, store } from "./state.js";
+import { attached, changed, load, onChange, onProfileChange, onRevocation, setAttach, store } from "./state.js";
 import { reconcileSubmit } from "./submit.js";
 import { hideLabels, HOME_SURFACES, readSummaries, syncProfile, takeSummaries } from "./summaries.js";
 import { attemptView } from "./views/attempt.js";
@@ -27,10 +27,8 @@ import { homeView, newGoalView } from "./views/home.js";
 import { inboxView, noteNavigation } from "./views/inbox.js";
 import { evidenceView, reportView, runDetailsView } from "./views/report.js";
 import { resetSupport, settingsTitle, settingsView, supportControls } from "./views/settings.js";
-import { welcomeView } from "./views/welcome.js";
 
 const ROUTES = {
-  welcome: { bare: true, title: () => t("welcome.title"), view: welcomeView },
   home: { bare: false, title: () => t("home.title"), view: homeView },
   chat: {
     bare: false,
@@ -53,8 +51,6 @@ const RUN_PAGES = {
 let booted = false;
 /** The `data-k` of the link that left this history entry, to focus again when Back returns here. */
 let pendingReturn = null;
-/** True while the owner is inside a Welcome visit that started with setup incomplete. */
-let welcomeVisit = false;
 let lastRoute = null;
 /** What was last reported to the bridge: the polled surfaces and the document visibility. */
 let reported = "";
@@ -72,18 +68,11 @@ function replace(hash) {
   history.replaceState(null, "", hash);
 }
 
-/** Welcome while setup is incomplete, Home otherwise. Never Welcome over valid state. */
+/** Home is always reachable. The old Welcome route and the empty route open it. */
 function resolve() {
   const route = parse();
   if (!booted || store.projects === null) return route;
-  const complete = setupComplete();
-  // An attempt that can only be stopped keeps Home, also without a granted note.
-  const home = complete || store.held.length > 0;
-  if (route.name === "" || (route.name === "home" && !home)) {
-    replace(home ? "#/home" : "#/welcome");
-    return parse();
-  }
-  if (route.name === "welcome" && complete && !welcomeVisit) {
+  if (route.name === "" || route.name === "welcome") {
     replace("#/home");
     return parse();
   }
@@ -107,9 +96,6 @@ const actions = {
     setPref("sidebarCollapsed", !sidebarCollapsed());
   },
   openPalette,
-  leaveWelcome() {
-    welcomeVisit = false;
-  },
 };
 
 /** The surfaces on screen. The Inbox badge is part of the frame of every route inside the app. */
@@ -166,7 +152,6 @@ function render() {
     return;
   }
   const route = resolve();
-  if (route.name === "welcome" && !setupComplete()) welcomeVisit = true;
   // The History filter and search change the hash without leaving the page.
   const at = route.name === "history" ? "#/history" : route.hash;
   const navigated = lastRoute !== at;

@@ -209,16 +209,16 @@ Names are bridge command names owned here. Each command validates arguments into
 | Command | Arguments | Shared client call | Result | Screen |
 | --- | --- | --- | --- | --- |
 | `attach_get` | — | (bridge state) | `AttachView` | All |
-| `attach_retry` | — | `ApiClient::connect` | `AttachView` | Welcome, banner Reconnect |
-| `runner_start` | — | Launcher 2.6 | `AttachView` | Welcome, Settings Runner |
+| `attach_retry` | — | `ApiClient::connect` | `AttachView` | Banner Reconnect |
+| `runner_start` | — | Launcher 2.6 | `AttachView` | Banner Start, Settings Runner |
 | `runner_stop` | `instance_id` | Shutdown (3.2) | `RunnerStopResult` | Settings Runner |
 | `status_get` | — | `status` | Status | Settings Runner |
-| `projects_list`, `project_get` | `project_id` | `list_projects`, `get_project` | ProjectList, ProjectRecord | Welcome, Home, Settings |
+| `projects_list`, `project_get` | `project_id` | `list_projects`, `get_project` | ProjectList, ProjectRecord | First grant, Home, Settings |
 | `sources_list`, `source_get` | `project_id`, `source_id` | `list_sources`, `get_source` | SourceList, SourceRecord | Home picker, Inbox options |
 | `project_revoke`, `source_revoke` | IDs | `revoke_project`, `revoke_source` | GrantRevocation | Settings Projects |
-| `pick_folder` | — | Native dialog (4.3) | `Pick` | Welcome, Settings |
-| `pick_sources` | `project_id` | Native dialog (4.3) | `Pick[]` | Welcome, Settings |
-| `intent_create` | `kind`, `payload` (4.4) | — | `Intent` in state `ready` | Home, Chat, Welcome |
+| `pick_folder` | — | Native dialog (4.3) | `Pick` | First grant, Settings |
+| `pick_sources` | `project_id` | Native dialog (4.3) | `Pick[]` | First grant, Settings |
+| `intent_create` | `kind`, `payload` (4.4) | — | `Intent` in state `ready` | Home, Chat, first grant |
 | `intent_send` | `intent_id` | `submit_task`, `retry_run`, `register_project`, `register_source` | `IntentResult` | Same |
 | `intent_list`, `intent_discard` | —, `intent_id` | — | `Intent[]`, none | Reload restore |
 | `run_get` | `run_id` | `get_run` | Snapshot | Chat, details |

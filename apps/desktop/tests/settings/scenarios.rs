@@ -24,7 +24,7 @@ use crate::ui::{english, Ui};
 pub const ALL: &[Scenario] = &[
     ("settings_preferences", settings_preferences),
     ("settings_stop_and_start", settings_stop_and_start),
-    ("settings_welcome_start", settings_welcome_start),
+    ("settings_home_start", settings_home_start),
     ("settings_runner_states", settings_runner_states),
     ("settings_unresolved_stop", settings_unresolved_stop),
 ];
@@ -462,7 +462,7 @@ fn settings_stop_and_start(dir: &Path) {
 }
 
 /// Welcome on an empty profile offers Start once the runner is stopped.
-fn settings_welcome_start(dir: &Path) {
+fn settings_home_start(dir: &Path) {
     let (root, runner) = bundle_runner(dir);
     let runtime = Runtime::new().unwrap();
     let generation = runtime.block_on(async {
@@ -493,25 +493,20 @@ fn settings_welcome_start(dir: &Path) {
         );
         until("the runner exit", || runners(&dir) == 0);
 
-        go(&ui, "#/welcome");
-        ui.wait("document.querySelector('[data-step=\"runner\"] [data-k=\"runner-start\"]')");
-        assert_eq!(ui.step_state("runner"), "todo");
-        let folder = "document.querySelector('[data-k=\"folder-choose\"]').disabled";
-        assert_eq!(ui.eval(folder), true, "no registration while stopped");
-        let shown =
-            ui.text("document.querySelector('[data-step=\"runner\"] .stack > span').textContent");
-        assert_eq!(shown, "The runner is stopped. Start it to continue.");
+        // Home offers Start on the banner, and no registration while the runner is stopped.
+        go(&ui, "#/home");
+        ui.wait("document.querySelector('[data-banner=\"stopped\"] [data-k=\"banner-start\"]')");
+        let send = "document.querySelector('[data-k=\"send\"]').disabled";
+        assert_eq!(ui.eval(send), true, "no registration while stopped");
+        let shown = ui.text("document.querySelector('[data-banner]').textContent");
+        assert!(shown.contains("Apollo runner is stopped."), "{shown}");
         ui.fits(720.0);
         ui.fits(1180.0);
-        ui.click("runner-start");
-        ui.wait_within(
-            "document.querySelector('[data-step=\"runner\"]').dataset.stepState === 'done'",
-            PROCESS_WAIT,
-        );
-        ui.wait_focus("step-runner");
-        let ids = ui.text("document.querySelector('[data-attach-ids]').textContent");
-        assert!(ids.contains(&profile_id), "{ids}");
-        assert_eq!(ui.eval(folder), false);
+        ui.click("banner-start");
+        ui.wait_within("!document.querySelector('[data-banner]')", PROCESS_WAIT);
+        ui.wait_focus("page-title");
+        let attached = page.ok("attach_get", json!({}));
+        assert_eq!(attached["profile_id"], profile_id.as_str());
         assert_eq!(runners(&dir), 1);
 
         let view = page.ok("attach_get", json!({}));
@@ -687,21 +682,19 @@ fn settings_runner_states(dir: &Path) {
         let state = ui.text("document.querySelector('[data-k=\"runner-state\"]').textContent");
         assert_eq!(state, "Stopped");
 
-        // Welcome offers the same Start and Reconnect, and Reconnect attaches again.
-        go(&ui, "#/welcome");
-        ui.wait("document.querySelector('[data-step=\"runner\"] [data-k=\"runner-start\"]')");
-        ui.wait(
-            "document.querySelector('[data-step=\"runner\"] [data-error=\"runner_start_failed\"]')",
-        );
+        // Home offers the same Start and Reconnect, and Reconnect attaches again.
+        go(&ui, "#/home");
+        ui.wait("document.querySelector('[data-banner] [data-k=\"banner-start\"]')");
+        ui.wait("document.querySelector('[data-banner] [data-error=\"runner_start_failed\"]')");
         write_protected_discovery(&root, &fixture.discovery);
-        ui.click("runner-reconnect");
-        ui.wait("document.querySelector('[data-step=\"runner\"]').dataset.stepState === 'done'");
+        ui.click("banner-reconnect");
+        ui.wait("!document.querySelector('[data-banner]')");
 
         // Unreachable: discovery is present but the runner does not answer.
         newer.reply("/v1/status", Reply::Drop);
         write_protected_discovery(&root, &newer.discovery);
         page.ok("attach_retry", json!({}));
-        ui.wait("document.querySelector('[data-step=\"runner\"]').dataset.stepState === 'todo'");
+        ui.wait("document.querySelector('[data-banner]')");
         let state = page.ok("attach_get", json!({}))["state"].clone();
         assert!(state == "stale" || state == "disconnected", "{state}");
         go(&ui, "#/settings/runner");
@@ -717,7 +710,7 @@ fn settings_runner_states(dir: &Path) {
 }
 
 /// A Stop whose answer is lost and whose runner cannot be seen to exit. The production UI offers no
-/// Start, in Settings or in Welcome, and Reconnect does not bring it back.
+/// Start, in Settings or on Home, and Reconnect does not bring it back.
 fn settings_unresolved_stop(dir: &Path) {
     let (runtime, root, fixture, _) = attached_to_fixture(dir);
     let capabilities = json!({ "data": {
@@ -762,8 +755,8 @@ fn settings_unresolved_stop(dir: &Path) {
         ui.wait(unresolved);
         assert!(ui.eval(no_start) == true);
 
-        go(&ui, "#/welcome");
-        ui.wait("document.querySelector('[data-step=\"runner\"] [data-warning=\"shutdown_unconfirmed\"]')");
+        go(&ui, "#/home");
+        ui.wait("document.querySelector('[data-banner] [data-warning=\"shutdown_unconfirmed\"]')");
         assert!(ui.eval(no_start) == true);
         go(&ui, "#/settings/runner");
         ui.wait("document.querySelector('[data-banner]')");

@@ -9,7 +9,7 @@ use crate::page::{attached_to_fixture, with_bridge, Scenario};
 use crate::ui::{english, Ui};
 
 pub const ALL: &[Scenario] = &[
-    ("fixture_welcome_empty", fixture_welcome_empty),
+    ("fixture_home_no_project", fixture_home_no_project),
     ("fixture_home_ready", fixture_home_ready),
     ("fixture_home_recent", fixture_home_recent),
     ("fixture_summaries_error", fixture_summaries_error),
@@ -176,17 +176,28 @@ fn scene(dir: &Path, prepare: impl FnOnce(&ApiFixture), scene: impl FnOnce(&Ui) 
     drop(runtime);
 }
 
-/// No project: the attached runner leads to Welcome with the next step unlocked.
-fn fixture_welcome_empty(dir: &Path) {
+/// No project: Home opens with no setup prompt. A goal's Send asks for the folder, with focus on
+/// the folder button, and the draft stays in its field.
+fn fixture_home_no_project(dir: &Path) {
     scene(
         dir,
-        |_| {},
+        |fixture| surfaces(fixture, vec![], vec![], vec![]),
         |ui| {
             ui.wait("document.getElementById('app').dataset.state === 'empty'");
             english(ui);
-            assert_eq!(ui.text("location.hash"), "#/welcome");
-            assert_eq!(ui.step_state("runner"), "done");
+            assert_eq!(ui.text("location.hash"), "#/home");
+            assert_eq!(ui.eval("!!document.querySelector('[data-step]')"), false);
+            assert_eq!(ui.eval("document.querySelector('[data-k=\"send\"]').disabled"), true);
+            ui.eval("(() => { const g = document.querySelector('[data-k=\"goal\"]'); g.value = 'First goal'; g.dispatchEvent(new Event('input', { bubbles: true })); })()");
+            ui.click("send");
+            ui.wait_focus("folder-choose");
             assert_eq!(ui.step_state("folder"), "todo");
+            assert_eq!(ui.step_state("notes"), "locked");
+            assert_eq!(ui.text("document.querySelector('[data-k=\"goal\"]').value"), "First goal");
+            // The retired Welcome route opens Home.
+            ui.eval("location.hash = '#/welcome', true");
+            ui.wait("location.hash === '#/home'");
+            matrix(ui, "home-no-project");
         },
     );
 }

@@ -1,12 +1,13 @@
-// The shared frame: sidebar navigation, top bar, runner banners and the bare Welcome header.
+// The shared frame: sidebar navigation, top bar, runner banners and the bare header of the blocking panels.
 
 import { bridge } from "./bridge.js";
 import { announce, h, icon, mark } from "./dom.js";
 import { t, time } from "./i18n.js";
 import { pref, setPref, THEMES } from "./prefs.js";
-import { runnerUi, startable, startRunner } from "./runner.js";
+import { runnerUi, startable, startRunner, stopUnresolved } from "./runner.js";
 import { attached, store } from "./state.js";
 import { pendingDecisions, summaries } from "./summaries.js";
+import { errorNotice } from "./views/common.js";
 
 /**
  * Navigation in screen-contract order (section 2). An entry is listed only when its route is
@@ -34,7 +35,7 @@ export function sidebarCollapsed() {
   return pref("sidebarCollapsed") ?? window.innerWidth < 1180;
 }
 
-/** Language and theme buttons, shared by the top bar and the Welcome header. */
+/** Language and theme buttons, shared by the top bar and the blocking panels. */
 export function prefControls() {
   const lang = pref("lang");
   const theme = pref("theme");
@@ -244,12 +245,15 @@ export function banners(actions, route) {
       { class: "grow" },
       h("b", {}, t(stopped ? "banner.stopped" : "banner.disconnected")),
       store.lastSeen ? ` ${t("banner.last_seen", { time: time(store.lastSeen) })}` : null,
+      stopUnresolved() ? h("span", { class: "small", "data-warning": "shutdown_unconfirmed" }, ` ${t("runner.unresolved")}`) : null,
     ),
     // Settings, Runner has its own Start next to the runner details.
     startable() && route?.name !== "settings"
       ? h("button", { class: "btn sm primary", type: "button", "data-k": "banner-start", disabled: runnerUi.busy !== null, onclick: () => startRunner("page-title") }, icon("play", "xs"), t("action.start_runner"))
       : null,
     h("button", { class: "btn sm", type: "button", "data-k": "banner-reconnect", disabled: runnerUi.busy !== null, onclick: actions.reconnect }, icon("refresh", "xs"), t("action.reconnect")),
+    // A failed Start is shown where it was pressed, also on Home for a first launch.
+    runnerUi.error && route?.name !== "settings" ? h("div", { class: "grow-100" }, errorNotice(runnerUi.error, { k: "runner-error" })) : null,
   );
 }
 
@@ -261,7 +265,7 @@ export function frame(route, view, actions) {
   ];
 }
 
-/** The frame for Welcome and the blocking panels: brand, language and theme only. */
+/** The frame for the blocking panels: brand, language and theme only. */
 export function bareFrame(route, view) {
   return [
     h(

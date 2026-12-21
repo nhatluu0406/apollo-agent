@@ -178,7 +178,7 @@ fn contrast(ui: &Ui, theme: &str, findings: &mut BTreeSet<String>) -> Value {
     audit
 }
 
-/// The first-run route, on a runner with no project. It has its own header and no sidebar.
+/// Home on a runner with no project: the goal composer that asks for the first grant.
 pub fn welcome(dir: &Path) {
     let runtime = Runtime::new().unwrap();
     let root = dir.join("data");
@@ -199,7 +199,7 @@ pub fn welcome(dir: &Path) {
         Bridge::new(generation),
         move |page| {
             let ui = Ui(&page);
-            ui.wait("location.hash === '#/welcome' && document.querySelector('[data-step]')");
+            ui.wait("location.hash === '#/home' && document.querySelector('[data-composer=\"grant\"]')");
             let mut findings = BTreeSet::new();
             for lang in ["en", "vi"] {
                 for theme in ["light", "dark"] {

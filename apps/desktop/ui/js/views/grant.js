@@ -1,4 +1,5 @@
-// Welcome and first-project setup (screen contract 4.1, journey J0).
+// The first grant, asked for inside the first goal (screen contract 4.1, journey J0): a folder, then
+// notes in it. Home shows these steps when the owner sends a goal and no note is readable yet.
 //
 // Every grant follows a native picker gesture by the owner. The renderer names picks by `pick_id`
 // only; Rust supplies the path. Registration is never retried silently: an uncertain result
@@ -9,9 +10,8 @@ import { confirmDialog } from "../dialog.js";
 import { announce, h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { focusAfterRender, rerender } from "../render.js";
-import { runnerUi, startable, startRunner, stopUnresolved } from "../runner.js";
 import { attached, load, opaqueIdFrom, register, send, discard, sourcesOf, store, unusedId } from "../state.js";
-import { errorNotice, title, versionText } from "./common.js";
+import { errorNotice } from "./common.js";
 
 /** Presentation state of this Welcome visit. A status is `[catalog key, vars]`, translated when shown. */
 const ui = {
@@ -21,8 +21,8 @@ const ui = {
   notes: { busy: false, status: null, error: null, retry: null },
 };
 
-/** The project Welcome works on: this visit's, else the first without notes, else the first. */
-export function welcomeProject() {
+/** The project the grant works on: this visit's, else the first without notes, else the first. */
+export function grantProject() {
   const projects = store.projects ?? [];
   return (
     projects.find((project) => project.project_id === ui.projectId) ??
@@ -142,7 +142,8 @@ async function registerNotes(project, items) {
   const count = sourcesOf(project.project_id).length;
   const status = count === 1 ? ["welcome.notes.one"] : ["welcome.notes.done", { count }];
   announce(t(...status));
-  focusAfterRender(count >= 2 ? "done-continue" : "notes-choose");
+  // With a readable note the composer comes back, holding the goal that asked for it.
+  focusAfterRender("goal");
   set("notes", { status });
 }
 
@@ -153,7 +154,7 @@ async function sendAgain(intent) {
   await load();
   if (result.data) {
     if (intent.kind === "register_project") ui.projectId = intent.summary.project_id;
-    focusAfterRender(intent.kind === "register_project" ? "notes-choose" : "done-continue");
+    focusAfterRender(intent.kind === "register_project" ? "notes-choose" : "goal");
     set(slot, {});
   } else if (result.error) {
     announce(t("error.code", { code: result.error.code }));
@@ -245,47 +246,11 @@ function intentNotices(kind) {
     });
 }
 
-function runnerStep() {
-  const attach = store.attach;
-  const ok = attached();
-  const busy = runnerUi.busy !== null;
-  return step(
-    1,
-    "runner",
-    stepState(ok, false, busy),
-    t("welcome.runner.title"),
-    ok
-      ? h(
-          "div",
-          { class: "stack" },
-          h("span", {}, t("welcome.runner.ok")),
-          h("span", { class: "small faint" }, t("welcome.runner.versions", { service: attach.service_version, negotiated: versionText(attach.negotiated) })),
-          h("span", { class: "small faint wrap-any" }, `${t("welcome.runner.profile")}: `, h("span", { class: "mono" }, attach.profile_root_display)),
-          h("span", { class: "xs faint wrap-any", "data-attach-ids": "" }, t("welcome.runner.ids", { profile: attach.profile_id, instance: attach.instance_id })),
-        )
-      : h(
-          "div",
-          { class: "stack" },
-          h("span", {}, t(startable() ? "welcome.runner.stopped" : "welcome.runner.down")),
-          stopUnresolved() ? h("span", { class: "small faint", "data-warning": "shutdown_unconfirmed" }, t("runner.unresolved")) : null,
-          runnerUi.error ? errorNotice(runnerUi.error, { k: "runner-error" }) : null,
-          h(
-            "div",
-            { class: "actions mt-8" },
-            startable() ? h("button", { class: "btn primary", type: "button", "data-k": "runner-start", disabled: busy, onclick: () => startRunner("step-runner") }, icon("play", "s"), t("action.start_runner")) : null,
-            h("button", { class: "btn", type: "button", "data-k": "runner-reconnect", disabled: busy, onclick: () => reconnect() }, icon("refresh", "s"), t("action.reconnect")),
-          ),
-        ),
-  );
-}
-
-let reconnect = () => {};
-
 function folderStep(project) {
   const state = ui.folder;
   const canAct = attached() && !state.busy && !ui.notes.busy;
   return step(
-    2,
+    1,
     "folder",
     stepState(Boolean(project), false, state.busy),
     t("welcome.folder.title"),
@@ -324,12 +289,12 @@ function notesStep(project) {
   const sources = project ? sourcesOf(project.project_id) : [];
   const canAct = attached() && !state.busy && !ui.folder.busy;
   if (!project) {
-    return step(3, "notes", "locked", t("welcome.notes.title"), h("p", { class: "faint" }, t("welcome.notes.locked")));
+    return step(2, "notes", "locked", t("welcome.notes.title"), h("p", { class: "faint" }, t("welcome.notes.locked")));
   }
   return step(
-    3,
+    2,
     "notes",
-    stepState(sources.length >= 2, false, state.busy),
+    stepState(sources.length >= 1, false, state.busy),
     t("welcome.notes.title"),
     h("p", { class: "muted" }, t("welcome.notes.desc", { name: folderName(project) })),
     sources.length
@@ -371,46 +336,8 @@ function notesStep(project) {
   );
 }
 
-function doneStep(project, onContinue) {
-  const sources = project ? sourcesOf(project.project_id) : [];
-  if (!sources.length) {
-    return step(4, "done", "locked", t("welcome.done.title"), h("p", { class: "faint" }, t("welcome.done.locked")));
-  }
-  return step(
-    4,
-    "done",
-    "done",
-    t("welcome.done.title"),
-    h(
-      "dl",
-      { class: "kv", "data-summary": "grants" },
-      h("dt", {}, t("welcome.done.folder")),
-      h("dd", {}, h("span", { class: "t" }, folderName(project)), h("br"), h("span", { class: "xs faint" }, project.scope_root)),
-      h("dt", {}, t("welcome.done.notes")),
-      h("dd", {}, sources.map(fileName).join(", ")),
-      h("dt", {}, t("welcome.done.access")),
-      h("dd", { class: "row" }, icon("lock", "xs"), t("welcome.done.read_only")),
-      h("dt", {}, t("welcome.done.reports")),
-      h("dd", {}, t("welcome.done.destination")),
-    ),
-    h("div", { class: "actions" }, h("a", { class: "btn primary", href: "#/home", "data-k": "done-continue", onclick: onContinue }, t("welcome.done.continue"), icon("chev-r", "s"))),
-  );
-}
-
-export function welcomeView(actions) {
-  reconnect = actions.reconnect;
-  const project = welcomeProject();
-  const state = !attached() ? "disconnected" : project ? "ready" : "empty";
-  return h(
-    "div",
-    { class: "page narrow", "data-state": state },
-    h("div", { class: "page-head" }, h("div", { class: "grow" }, title(t("welcome.title")), h("p", { class: "sub" }, t("welcome.sub")))),
-    store.loadError
-      ? errorNotice(store.loadError, {
-          k: "load-error",
-          actions: [h("button", { class: "btn sm", type: "button", "data-k": "load-retry", onclick: () => load() }, t("action.retry"))],
-        })
-      : null,
-    h("ol", { class: "clean card steps mt-16" }, runnerStep(), folderStep(project), notesStep(project), doneStep(project, actions.leaveWelcome)),
-  );
+/** The steps of the first grant, for the composer on Home. */
+export function grantSteps() {
+  const project = grantProject();
+  return h("ol", { class: "clean steps mt-16", "data-grant": project ? "notes" : "folder" }, folderStep(project), notesStep(project));
 }

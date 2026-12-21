@@ -3,7 +3,7 @@
 import { h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { focusAfterRender, rerender } from "../render.js";
-import { attached, sourcesOf, store } from "../state.js";
+import { attached, setupComplete, sourcesOf, store } from "../state.js";
 import {
   availableSources,
   canSend,
@@ -24,6 +24,7 @@ import {
   toggleSource,
 } from "../submit.js";
 import { errorNotice } from "./common.js";
+import { grantProject, grantSteps } from "./grant.js";
 
 export function lastPart(path) {
   const parts = (path ?? "").split(/[\\/]/).filter(Boolean);
@@ -69,9 +70,20 @@ export function holdRender() {
   return held;
 }
 
+/** Whether the first grant has been asked for. It stays open while a registration is unsettled. */
+let grantAsked = false;
+
+/** A goal without a readable note: Send asks for the folder and notes instead of submitting. */
+function askGrant() {
+  if (!attached() || !currentDraft().goal) return;
+  grantAsked = true;
+  focusAfterRender(grantProject() ? "notes-choose" : "folder-choose");
+  rerender();
+}
+
 function updateSend() {
   const button = document.querySelector('[data-k="send"]');
-  if (button) button.disabled = !canSend();
+  if (button) button.disabled = setupComplete() ? !canSend() : !attached() || !currentDraft().goal;
 }
 
 function endComposition() {
@@ -101,7 +113,9 @@ function goalField() {
       // Enter that commits a composition belongs to the input method.
       if (event.isComposing || composing || event.keyCode === 229) return;
       event.preventDefault();
-      if (!event.repeat) submit();
+      if (event.repeat) return;
+      if (setupComplete()) submit();
+      else askGrant();
     });
   }
   const value = currentDraft().goal;
@@ -223,7 +237,28 @@ function refusal(error) {
   return errorNotice(shown, { k: "submit-error" });
 }
 
+/** No readable note yet: the goal is written first, and Send asks for the folder and notes. */
+function grantComposer() {
+  const open = grantAsked || store.intents.some((intent) => intent.kind === "register_project" || intent.kind === "register_source");
+  return h(
+    "section",
+    { class: "composer card pad", "aria-labelledby": "composer-title", "data-composer": "grant" },
+    h("h2", { class: "h2", id: "composer-title" }, h("label", { for: "goal" }, t("composer.title"))),
+    goalField(),
+    h("p", { class: "hint" }, t("composer.grant.hint")),
+    open ? grantSteps() : null,
+    h(
+      "div",
+      { class: "actions" },
+      h("span", { class: "hint grow" }, t("composer.keys")),
+      h("button", { class: "btn primary", type: "button", "data-k": "send", disabled: !attached() || !currentDraft().goal, onclick: askGrant }, icon("play", "s"), t("composer.send")),
+    ),
+  );
+}
+
 export function composer() {
+  if (!setupComplete()) return grantComposer();
+  grantAsked = false;
   const project = selectedProject();
   if (!project) return null;
   noteShown(project.project_id);
