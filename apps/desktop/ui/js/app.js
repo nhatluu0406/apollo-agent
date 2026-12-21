@@ -31,6 +31,9 @@ import { resetSupport, settingsTitle, settingsView, supportControls } from "./vi
 import { firstUseView } from "./views/workspace.js";
 import { forgetFileContent } from "./files.js";
 import { documentView } from "./views/document.js";
+import { agentsView } from "./views/agents.js";
+import { filesGraphView, knowledgeView } from "./views/knowledge.js";
+import { notificationsView, usageView } from "./views/usage.js";
 import { explorerView, filesOverview, trashView } from "./views/files.js";
 import { needsFirstUse, readWorkspace, workspace, workspaceSupported } from "./workspace.js";
 
@@ -46,10 +49,15 @@ const ROUTES = {
   runs: { bare: false, title: (route) => t(RUN_PAGES[route.parts[2] ?? ""]?.title ?? "notfound.title"), view: (actions, route) => (RUN_PAGES[route.parts[2] ?? ""]?.view ?? notFoundView)(actions, route) },
   files: { bare: false, title: () => t("files.title"), view: (actions, route) => (FILES_PAGES[route.parts[1] ?? ""] ?? notFoundView)(route) },
   settings: { bare: false, title: (route) => settingsTitle(route.parts[1]), view: settingsView },
+  // D2.7 screens. Each reads a registered source and shows the unavailable view without one.
+  knowledge: { bare: false, title: () => t("nav.knowledge"), view: (actions, route) => knowledgeView(route) },
+  agents: { bare: false, title: () => t("nav.agents"), view: (actions, route) => agentsView(route) },
+  usage: { bare: false, title: () => t("nav.usage"), view: () => usageView() },
+  notifications: { bare: false, title: () => t("nav.notifications"), view: () => notificationsView() },
 };
 
 /** `#/files`, `#/files/c/:collection`, `#/files/doc/:document[/:revision]` and `#/files/trash`. */
-const FILES_PAGES = { "": filesOverview, c: explorerView, doc: documentView, trash: trashView };
+const FILES_PAGES = { "": filesOverview, c: explorerView, doc: documentView, trash: trashView, graph: filesGraphView };
 
 /** `#/runs/:runId`, `.../report/:refId` and `.../evidence/:refId`. */
 const RUN_PAGES = {

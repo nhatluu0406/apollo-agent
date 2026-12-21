@@ -43,10 +43,18 @@ pub const ALL: &[Scenario] = &[
     ("fixture_files_trash", workspace::files::trash),
     ("fixture_files_gate", workspace::files::gate),
     ("fixture_files_unsupported", workspace::files::unsupported),
+    ("fixture_space_production_absent", space::production_absent),
+    ("fixture_space_knowledge", space::knowledge),
+    ("fixture_space_graphs", space::graphs),
+    ("fixture_space_agents", space::agents),
+    ("fixture_space_usage_notifications", space::usage_notifications),
+    ("fixture_space_states", space::states),
 ];
 
 #[path = "workspace.rs"]
 mod workspace;
+#[path = "space.rs"]
+mod space;
 
 /// Test-only marker. `scripts/frontend_verify.py` requires that it never appears in the shipped UI
 /// or in `apollo.exe`.

@@ -1,0 +1,321 @@
+//! D2.7 scenes: Knowledge, the Files and Knowledge graphs, Agents and private Memory, Usage and
+//! Notifications, then the later group. `space_bridge.js` registers view-model sources in the
+//! renderer's `surfaces` registry from the test page. Production registers none, which the first
+//! scene proves. Nothing here ships.
+
+use std::path::Path;
+
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::*;
+
+const SPACE: &str = include_str!("space_bridge.js");
+
+fn install_space(ui: &Ui, sources: &[&str]) {
+    let source: Vec<&str> = SPACE.lines().filter(|line| !line.trim_start().starts_with("//")).collect();
+    let expression = source.join("\n");
+    assert_eq!(ui.0.settle(expression.trim().trim_end_matches(';')), serde_json::json!({ "ok": "installed" }), "the view-model stand-in did not install");
+    let list = serde_json::to_string(sources).unwrap();
+    ui.eval(&format!("window.__sf.enable({list}), true"));
+}
+
+/// An attached runner with one settled run, English, and the given sources registered.
+fn space_scene(dir: &Path, sources: &'static [&'static str], body: impl FnOnce(&Ui) + Send + 'static) {
+    scene(
+        dir,
+        |fixture| {
+            project_with_source(fixture);
+            surfaces(fixture, vec![], vec![], vec![settled_run(Uuid::new_v4())]);
+        },
+        move |ui| {
+            ui.wait("location.hash === '#/home'");
+            english(ui);
+            if !sources.is_empty() {
+                install_space(ui, sources);
+            }
+            body(ui);
+        },
+    );
+}
+
+fn go(ui: &Ui, hash: &str) {
+    ui.eval(&format!("location.hash = '{hash}', true"));
+    ui.wait(&format!("location.hash === '{hash}'"));
+}
+
+fn sf(ui: &Ui, script: &str) {
+    ui.eval(&format!("(() => {{ {script} }})(), window.__sf.redraw(), true"));
+}
+
+fn count(ui: &Ui, selector: &str) -> u64 {
+    ui.eval(&format!("document.querySelectorAll('{selector}').length")).as_u64().unwrap()
+}
+
+fn sf_calls(ui: &Ui, name: &str) -> u64 {
+    ui.eval(&format!("window.__sf.calls.filter((c) => c.name === '{name}').length")).as_u64().unwrap()
+}
+
+fn page_text(ui: &Ui) -> String {
+    ui.text("document.getElementById('app').innerText")
+}
+
+fn palette(ui: &Ui, query: &str) -> Vec<String> {
+    ui.click("palette-open");
+    ui.wait("document.querySelector('[data-k=\"palette-field\"]')");
+    ui.eval(&format!("(() => {{ const f = document.querySelector('[data-k=\"palette-field\"]'); f.value = {}; f.dispatchEvent(new Event('input', {{ bubbles: true }})); }})(), true", serde_json::to_string(query).unwrap()));
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    let rows = ui.eval("[...document.querySelectorAll('.pal-item')].map((e) => e.textContent)");
+    ui.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true");
+    ui.wait("!document.querySelector('[data-k=\"palette-field\"]')");
+    rows.as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect()
+}
+
+/// The screens have no entry point in production: no sidebar entry, no bell, no palette row, no
+/// shortcut, and a direct link opens the unavailable view with nothing in it.
+pub(super) fn production_absent(dir: &Path) {
+    space_scene(dir, &[], |ui| {
+        for id in ["knowledge", "agents", "usage", "schedules", "skills", "mcp", "labs"] {
+            assert_eq!(count(ui, &format!("[data-k=\"nav-{id}\"]")), 0, "{id} in the sidebar");
+        }
+        assert_eq!(count(ui, "[data-k=\"bell\"]"), 0);
+        assert_eq!(ui.eval("[...document.querySelectorAll('.side-scroll [data-k^=\"nav-\"]')].map((e) => e.dataset.k).join()"), "nav-new,nav-home,nav-chat,nav-inbox,nav-activity", "only the delivered destinations");
+        for hash in ["#/knowledge", "#/knowledge/notes/graph", "#/agents", "#/agents/manager/memory", "#/usage", "#/notifications", "#/files/graph", "#/schedules", "#/skills", "#/mcp", "#/labs", "#/settings/documents"] {
+            go(ui, hash);
+            ui.wait("document.querySelector('[data-state=\"unavailable\"], [data-state=\"not_found\"]')");
+            assert!(count(ui, "[data-k^=\"kn-\"], [data-k^=\"ag-\"], [data-k^=\"us-\"], [data-k^=\"nt-\"], .gmap") == 0, "{hash} shows content");
+        }
+        for query in ["Knowledge", "Agents", "Usage", "Schedules", "Retention", "Memory"] {
+            let rows = palette(ui, query);
+            assert!(rows.iter().all(|r| !r.contains("Knowledge") && !r.contains("Agents") && !r.contains("Usage") && !r.contains("Schedules")), "{query}: {rows:?}");
+        }
+        // Alt+5 is past the last destination: the route stays.
+        go(ui, "#/home");
+        ui.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: '5', altKey: true, bubbles: true })), true");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(ui.text("location.hash"), "#/home");
+        assert_eq!(ui.eval("typeof window.__sf"), "undefined");
+    });
+}
+
+/// Knowledge: topics with readers and status, search, a staged topic with Publish, the audit list with
+/// one action per item, and the Knowledge graph in its list and map forms.
+pub(super) fn knowledge(dir: &Path) {
+    space_scene(dir, &["knowledge", "agents"], |ui| {
+        ui.wait("document.querySelector('[data-k=\"nav-knowledge\"]')");
+        assert_eq!(ui.text("document.querySelector('[data-k=\"nav-knowledge\"]').getAttribute('href')"), "#/knowledge");
+        go(ui, "#/knowledge");
+        ui.wait("document.querySelector('[data-topic]')");
+        assert_eq!(count(ui, "[data-topic]"), 4, "the topics of the first project only");
+        assert!(page_text(ui).contains("Shared Knowledge"));
+        assert!(ui.text("document.querySelector('[data-topic=\"t2\"]').textContent").contains("no agent can read it yet"));
+        matrix(ui, "knowledge-topics");
+        // Search narrows by title and body, and an unknown term shows the empty match state.
+        ui.eval("(() => { const i = document.querySelector('[data-k=\"kn-search\"]'); i.value = 'nightly'; i.dispatchEvent(new Event('input', { bubbles: true })); })(), true");
+        ui.wait("document.querySelectorAll('[data-topic]').length === 1");
+        ui.eval("(() => { const i = document.querySelector('[data-k=\"kn-search\"]'); i.value = 'zzz'; i.dispatchEvent(new Event('input', { bubbles: true })); })(), true");
+        ui.wait("document.querySelector('[data-state=\"no_match\"]')");
+        ui.eval("(() => { const i = document.querySelector('[data-k=\"kn-search\"]'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })(), true");
+        // A staged topic: Publish and Discard are both offered, and nothing is chosen for the owner.
+        go(ui, "#/knowledge/notes/t/t1");
+        ui.wait("document.querySelector('[data-k=\"kn-staged\"]')");
+        assert_eq!(count(ui, "[data-k=\"kn-publish\"], [data-k=\"kn-discard\"]"), 2);
+        matrix(ui, "knowledge-staged");
+        ui.click("kn-publish");
+        ui.wait("!document.querySelector('[data-k=\"kn-staged\"]')");
+        assert_eq!(sf_calls(ui, "knowledge.publish"), 1);
+        go(ui, "#/knowledge/notes/t/t2");
+        ui.wait("document.querySelector('[data-k=\"kn-disputed\"]')");
+        // Audit: one action per item.
+        go(ui, "#/knowledge/notes/audit");
+        ui.wait("document.querySelector('[data-audit]')");
+        assert_eq!(count(ui, "[data-audit]"), 3);
+        matrix(ui, "knowledge-audit");
+        ui.click("kn-audit-a1");
+        ui.wait("document.querySelectorAll('[data-audit]').length === 2");
+        // An unknown project or topic is not found.
+        go(ui, "#/knowledge/nope");
+        ui.wait("document.querySelector('[data-state=\"not_found\"]')");
+        go(ui, "#/knowledge/notes/t/nope");
+        ui.wait("document.querySelector('[data-state=\"not_found\"]')");
+        // The palette finds shared topics.
+        let rows = palette(ui, "glossary");
+        assert!(rows.iter().any(|r| r.contains("Glossary") && r.contains("Knowledge")), "{rows:?}");
+    });
+}
+
+/// Both graphs have the list as an equivalent form with the same nodes. The map's nodes are links Tab
+/// reaches. Areas, the Evidence lens and focus by hops filter both forms alike.
+pub(super) fn graphs(dir: &Path) {
+    space_scene(dir, &["knowledge", "filesGraph"], |ui| {
+        for (hash, key) in [("#/knowledge/notes/graph", "kg-notes"), ("#/files/graph", "fg")] {
+            go(ui, hash);
+            ui.wait("document.querySelector('[data-graph=\"list\"]')");
+            let nodes = count(ui, "[data-graph=\"list\"] [data-node]");
+            assert!(nodes >= 12, "{hash}: {nodes}");
+            assert_eq!(ui.eval("document.querySelector('[data-graph=\"list\"]').getAttribute('aria-label')"), "Nodes and their links");
+            matrix(ui, &format!("graph-list-{key}"));
+            // Map: the same nodes, each a link in the tab order.
+            ui.click(&format!("{key}-mode-map"));
+            ui.wait("document.querySelector('[data-graph=\"map\"]')");
+            assert_eq!(count(ui, ".gmap a.gnode") as u64, nodes);
+            assert_eq!(ui.eval("[...document.querySelectorAll('.gmap a.gnode')].every((a) => a.getAttribute('href') && a.getAttribute('aria-label'))"), true);
+            assert_eq!(ui.eval("(() => { const a = document.querySelector('.gmap a.gnode'); a.focus(); return document.activeElement === a || a.contains(document.activeElement); })()"), true);
+            // Every node sits inside the canvas.
+            assert_eq!(ui.eval("[...document.querySelectorAll('.gmap circle')].every((c) => { const x = +c.getAttribute('cx'), y = +c.getAttribute('cy'); return x > 10 && x < 550 && y > 10 && y < 550; })"), true);
+            matrix(ui, &format!("graph-map-{key}"));
+            ui.click(&format!("{key}-mode-list"));
+            ui.wait("document.querySelector('[data-graph=\"list\"]')");
+            // Evidence lens, area filter and focus change the list and keep a way back.
+            ui.click(&format!("{key}-evidence"));
+            ui.wait(&format!("document.querySelectorAll('[data-graph=\"list\"] [data-node]').length < {nodes}"));
+            ui.click(&format!("{key}-evidence"));
+            ui.click(&format!("{key}-area-policy"));
+            ui.wait(&format!("document.querySelectorAll('[data-graph=\"list\"] [data-node]').length < {nodes}"));
+            ui.click(&format!("{key}-area-policy"));
+            let first = ui.text("document.querySelector('[data-graph=\"list\"] [data-node]').dataset.node");
+            ui.click(&format!("{key}-focus-{first}"));
+            ui.wait(&format!("document.querySelector('[data-k=\"{key}-clear\"]')"));
+            assert!(count(ui, "[data-graph=\"list\"] [data-node]") < nodes);
+            ui.click(&format!("{key}-clear"));
+            ui.wait(&format!("document.querySelectorAll('[data-graph=\"list\"] [data-node]').length === {nodes}"));
+        }
+        // An empty graph says why.
+        go(ui, "#/knowledge/lame/graph");
+        ui.wait("document.querySelector('[data-state=\"empty\"]')");
+        matrix(ui, "graph-empty");
+    });
+}
+
+/// Agents: readiness and tested version, the Overview and the private Memory tab. Memory text is read
+/// on its agent's own tab only: not in Knowledge, not in the palette, and a direct link from another
+/// scope is denied or not found.
+pub(super) fn agents(dir: &Path) {
+    space_scene(dir, &["agents", "knowledge"], |ui| {
+        go(ui, "#/agents");
+        ui.wait("document.querySelector('[data-agent]')");
+        assert_eq!(count(ui, "[data-agent]"), 3);
+        assert_eq!(ui.text("document.querySelector('[data-agent=\"coder\"] [data-ready]').dataset.ready"), "signin");
+        assert!(ui.text("document.querySelector('[data-agent=\"researcher\"]').textContent").contains("Version not observed"));
+        matrix(ui, "agents");
+        go(ui, "#/agents/manager");
+        ui.wait("document.querySelector('[data-agent-page=\"manager\"]')");
+        // An unreported figure is Unknown, never zero.
+        assert_eq!(ui.eval("!!document.querySelector('[data-usage=\"unknown\"]')"), true);
+        go(ui, "#/agents/coder");
+        ui.wait("document.querySelector('[data-k=\"ag-signin\"]')");
+        matrix(ui, "agent-overview");
+        // Memory: private to the agent, with the last load receipt and its own search.
+        go(ui, "#/agents/manager/memory");
+        ui.wait("document.querySelector('[data-memory=\"manager\"]')");
+        assert_eq!(count(ui, "[data-memory-item]"), 3);
+        assert!(page_text(ui).contains("Private to this agent"));
+        assert!(ui.text("document.querySelector('[data-k=\"mem-receipt\"]').textContent").contains("3 items"));
+        matrix(ui, "agent-memory");
+        ui.eval("(() => { const i = document.querySelector('[data-k=\"mem-search\"]'); i.value = 'retention'; i.dispatchEvent(new Event('input', { bubbles: true })); })(), true");
+        ui.wait("document.querySelectorAll('[data-memory-item]').length === 1");
+        ui.eval("(() => { const i = document.querySelector('[data-k=\"mem-search\"]'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })(), true");
+        // Promote needs a topic and a citation: the confirm control stays disabled until both exist.
+        ui.click("mem-promote-m3");
+        ui.wait("document.querySelector('[data-k=\"mem-form\"]')");
+        assert_eq!(ui.eval("document.querySelector('[data-k=\"mem-confirm\"]').disabled"), true);
+        ui.eval("(() => { const s = document.querySelector('[data-k=\"mem-topic\"]'); s.value = 't0'; s.dispatchEvent(new Event('change', { bubbles: true })); })(), true");
+        ui.wait("document.querySelector('[data-k=\"mem-form\"]')");
+        assert_eq!(ui.eval("document.querySelector('[data-k=\"mem-confirm\"]').disabled"), true, "a topic alone is not enough");
+        ui.eval("(() => { const i = document.querySelector('[data-k=\"mem-citation\"]'); i.value = 'Retention.md r4'; i.dispatchEvent(new Event('input', { bubbles: true })); })(), true");
+        ui.wait("!document.querySelector('[data-k=\"mem-confirm\"]').disabled");
+        matrix(ui, "agent-promote");
+        ui.click("mem-confirm");
+        ui.wait("document.querySelector('[data-k=\"mem-result\"]')");
+        assert_eq!(ui.eval("window.__sf.calls.filter((c) => c.name === 'agents.promote').at(-1).payload"), serde_json::json!({ "agent": "manager", "item": "m3", "topic": "t0", "citation": "Retention.md r4" }));
+        // Denied memory of another agent.
+        go(ui, "#/agents/researcher/memory");
+        ui.wait("document.querySelector('[data-state=\"denied\"]')");
+        matrix(ui, "agent-memory-denied");
+        // Scope: the coder's memory text is nowhere else.
+        let phrase = "SECRET-MEMORY-PHRASE";
+        for hash in ["#/knowledge", "#/knowledge/notes/audit", "#/agents", "#/agents/manager", "#/usage"] {
+            go(ui, hash);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(!page_text(ui).contains(phrase), "{hash} shows private memory");
+        }
+        assert!(palette(ui, "SECRET").is_empty() || palette(ui, "SECRET").iter().all(|r| !r.contains(phrase)));
+        assert!(palette(ui, "deploy key").iter().all(|r| !r.contains(phrase)));
+        go(ui, "#/knowledge/notes/t/m9");
+        ui.wait("document.querySelector('[data-state=\"not_found\"]')");
+        // An unknown agent or tab is not found.
+        go(ui, "#/agents/nobody");
+        ui.wait("document.querySelector('[data-state=\"not_found\"]')");
+        go(ui, "#/agents/manager/budget");
+        ui.wait("document.querySelector('[data-state=\"not_found\"]')");
+        // Searching agents by name works in the palette; searching memory text does not.
+        assert!(palette(ui, "manager").iter().any(|r| r.contains("Manager") && r.contains("Agents")));
+    });
+}
+
+/// Usage separates actual, estimated and unknown. Notifications link to the record, mark it read on
+/// open and show the unread count on the bell.
+pub(super) fn usage_notifications(dir: &Path) {
+    space_scene(dir, &["usage", "notifications"], |ui| {
+        go(ui, "#/usage");
+        ui.wait("document.querySelector('[data-usage-agent]')");
+        assert_eq!(count(ui, "[data-usage=\"actual\"]"), 1);
+        assert_eq!(count(ui, "[data-usage=\"estimated\"]"), 1);
+        assert_eq!(count(ui, "[data-usage=\"unknown\"]"), 2);
+        // Unknown has no bar: it never reads as zero.
+        assert_eq!(count(ui, "[data-usage=\"unknown\"] .bar"), 0);
+        assert_eq!(ui.eval("[...document.querySelectorAll('.bar')].every((b) => { const w = b.firstElementChild.style.width; return w !== '' && parseFloat(w) >= 0 && parseFloat(w) <= 100; })"), true);
+        matrix(ui, "usage");
+        assert_eq!(ui.text("document.querySelector('[data-k=\"bell-count\"]').textContent"), "2");
+        assert!(ui.text("document.querySelector('[data-k=\"bell\"]').getAttribute('aria-label')").contains("2 unread"));
+        ui.click("bell");
+        ui.wait("location.hash === '#/notifications'");
+        ui.wait("document.querySelector('[data-note]')");
+        assert_eq!(count(ui, "[data-note]"), 3);
+        matrix(ui, "notifications");
+        ui.eval("document.querySelector('[data-k=\"nt-n1\"]').addEventListener('click', (e) => e.preventDefault(), { once: true }), true");
+        ui.click("nt-n1");
+        ui.wait("window.__sf.calls.some((c) => c.name === 'notifications.read')");
+        ui.wait("document.querySelector('[data-k=\"bell-count\"]').textContent === '1'");
+    });
+}
+
+/// Every screen shows its loading, denied, error, offline and empty states with a distinct state frame.
+pub(super) fn states(dir: &Path) {
+    space_scene(dir, &["knowledge", "agents", "usage", "notifications", "filesGraph"], |ui| {
+        let screens = [
+            ("knowledge", "#/knowledge", "knowledge-audit-x"),
+            ("agents", "#/agents", ""),
+            ("usage", "#/usage", ""),
+            ("notifications", "#/notifications", ""),
+            ("filesGraph", "#/files/graph", ""),
+        ];
+        for (model, hash, _) in screens {
+            go(ui, hash);
+            ui.wait("document.querySelector('[data-state=\"ready\"]')");
+            for (state, selector) in [("loading", "[data-state=\"loading\"]"), ("denied", "[data-state=\"denied\"]"), ("error", "[data-error]"), ("offline", "[data-state=\"offline\"]")] {
+                let extra = if state == "error" { "m.error = { code: 'unavailable' };" } else { "" };
+                sf(ui, &format!("const m = window.__sf.models.{model}; m.__keep ??= m.state; m.state = '{state}'; {extra}"));
+                ui.wait(&format!("document.querySelector('{}')", selector.replace('\'', "\\'")));
+                if model == "knowledge" || model == "usage" {
+                    matrix(ui, &format!("state-{model}-{state}"));
+                }
+                sf(ui, &format!("const m = window.__sf.models.{model}; m.state = 'ready';"));
+            }
+            // Empty.
+            let clear = match model {
+                "knowledge" => "m.projects = [];",
+                "agents" => "m.agents = [];",
+                "usage" => "m.agents = [];",
+                "notifications" => "m.items = [];",
+                _ => "m.nodes = [];",
+            };
+            sf(ui, &format!("const m = window.__sf.models.{model}; m.__save = JSON.stringify(m); {clear}"));
+            ui.wait("document.querySelector('[data-state=\"empty\"]')");
+            if model == "knowledge" || model == "notifications" {
+                matrix(ui, &format!("state-{model}-empty"));
+            }
+            let _ = Value::Null;
+        }
+    });
+}

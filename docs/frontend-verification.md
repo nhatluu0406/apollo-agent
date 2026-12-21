@@ -61,3 +61,5 @@ These D1 suites remain separate gates. Run them as focused checks when a change 
 | Launcher and WebView2 | `python scripts/windows_verify.py --mode focused --slices desktop_launcher,desktop_webview2` | Windows verifier slices |
 
 D2.8 adds Telex/VNI, NVDA, DPI and side-by-side visual review for the broader screens on the exact portable candidate.
+
+D2.7 scenes (`tests/fixture/space.rs`) register view-model sources from `tests/fixture/space_bridge.js` in the renderer's `surfaces` registry. The first scene proves production registers none, so the screens have no entry point there.

@@ -2,6 +2,7 @@
 // never translated. Permission copy follows docs/desktop-screen-contract.md section 6.
 
 import { FILES_COPY } from "./copy/files.js";
+import { SURFACES_COPY } from "./copy/surfaces.js";
 import { WORKSPACE_COPY } from "./copy/workspace.js";
 
 const CATALOG = {
@@ -844,7 +845,7 @@ const CATALOG = {
 };
 
 // Screen groups keep their copy beside their module and join the catalog here.
-for (const extra of [WORKSPACE_COPY, FILES_COPY]) {
+for (const extra of [WORKSPACE_COPY, FILES_COPY, SURFACES_COPY]) {
   for (const lang of ["en", "vi"]) Object.assign(CATALOG[lang], extra[lang]);
 }
 

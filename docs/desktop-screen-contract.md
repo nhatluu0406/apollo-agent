@@ -300,6 +300,23 @@ Files appears in the navigation only when `features.documents` and `features.wor
 - **Edit and conflict.** Saving sends `document_write` with `expected_parent`. A `revision_conflict` keeps both versions on screen with three equal choices (Keep both, Use my version, Keep current); none is preselected, and nothing is overwritten.
 - **Service gates.** Real Files data waits for FD1.2 and F1.3. Rename, move, new folder, restore from Trash and the Overview "needs attention" list have no contract command yet and show as pending the service.
 
+### 4.10 D2.7 screens: Knowledge, graphs, Agents, Usage and Notifications
+
+These screens exist in the renderer so their presentation and local interaction are verified before their services exist. Each reads a small **view model** from a source registered in `ui/js/surfaces.js`. The models are renderer shapes, not wire DTOs; no endpoint, bridge command, capability key or permission rule is defined here. Production registers no source, so these screens have **no entry point** in production: not in the sidebar, the bell, the palette or Alt+digit, and a direct link opens the unavailable view with no data (scene `fixture_space_production_absent`). Fixture scenes register sources from the test target (`tests/fixture/space_bridge.js`). A control that changes data is enabled only when its model offers the action; no shipped path has one.
+
+| Screen and route | Fixture coverage | Unresolved behavior | Integration gate |
+| --- | --- | --- | --- |
+| Knowledge `#/knowledge[/<project>[/audit \| graph \| t/<topic>]]` | Topics with readers and status, search, staged topic with Publish and Discard (neither preselected), disputed notice, Audit with one action per item, not-found for unknown project or topic, loading, denied, error, offline, empty | Editing a topic, URL ingestion (OD-4), growth replay and the agent overlay are not drawn: the accepted contract has no behavior for them | W1.1 to W1.4, K1.1, K1.2 |
+| Knowledge graph `#/knowledge/<project>/graph` | List (primary, accessible) and Map forms with the same nodes, area filter, Evidence lens, focus by 1 or 2 hops, empty graph | Replay growth and the Agent overlay | K1.4, W1.4 |
+| Files graph `#/files/graph`, linked from Files Overview | The same component, with its own source | Whether Files and Knowledge graphs share a canvas is open; they are separate screens | K1.4 |
+| Agents `#/agents`, `#/agents/<id>[/memory]` | Readiness (ready, sign-in needed, not checked), tested version or "not observed", usage windows with unknown figures, Memory with scope pill, load receipt, own search, Promote needing a topic and a citation, denied Memory of another agent | Profile edit, Budget, Activity and Skills or MCP tabs: the design has them, no accepted state exists yet. The Skills and MCP tabs are links to their own screens | X1.5, AM1.1 to AM1.3 |
+| Usage `#/usage` | Actual, estimated and unknown figures kept apart; an unknown figure has no bar and never reads as zero | Admission cap and reservation display (X1 service) | X1.5 |
+| Notifications `#/notifications`, bell with unread count | Decision, result, schedule and quota items link to the exact record, mark read on open, empty | The design shows a drawer; a page is used so focus and Back stay standard. The F8 drawer return is S1.5 | N1.1, N1.3 |
+
+**Private Memory scope.** Memory text is read only on its own agent's tab. It is absent from Knowledge, Audit, graphs, the palette and every list. A direct link to a Memory item through Knowledge is not found, and another agent's Memory shows the denied state. Scene `fixture_space_agents` asserts each.
+
+**Computed styles.** The page policy blocks `style` attributes. `h()` accepts a `style` object and sets each property through CSSOM. Values come from bounded geometry: meter and progress widths are clamped to 0–100, and virtual rows use `index * 44`. The CSP is unchanged.
+
 ## 5. Acceptance journeys
 
 All journeys use synthetic Markdown notes in a disposable profile. Each step names what must be verifiable by ID. D1.2 verifies them with renderer tests and the service. D1.3 repeats them natively.

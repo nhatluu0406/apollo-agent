@@ -12,6 +12,8 @@ import { focusAfterRender, rerender } from "./render.js";
 import { shownRun } from "./run.js";
 import { FOOT_NAV, NAV, openLatestChat } from "./shell.js";
 import { attached, load } from "./state.js";
+import { agentSearch } from "./views/agents.js";
+import { knowledgeSearch } from "./views/knowledge.js";
 
 const ROW_LIMIT = 8;
 
@@ -50,7 +52,7 @@ async function copyLink(runId) {
 /** `{id, label, run}` for each command that can run now. */
 function commands() {
   const list = [...NAV, ...FOOT_NAV]
-    .filter((entry) => entry.ready)
+    .filter((entry) => entry.ready && (!entry.when || entry.when()))
     .map((entry) => ({ id: `go-${entry.id}`, icon: entry.icon, label: t("palette.go", { name: t(entry.label) }), run: entry.id === "chat" && attached() ? openLatestChat : go(entry.href) }));
   list.push({ id: "new-goal", icon: "plus", label: t("palette.new_goal"), run: go("#/chat", "goal") });
   const state = onScreen();
@@ -86,7 +88,10 @@ function items(query) {
   const found = commands().filter((command) => fold(command.label).includes(needle));
   if (!needle) return found;
   const rows = search(activityRows(), query).slice(0, ROW_LIMIT);
+  // Shared Knowledge topics and agents only. Private Agent Memory is never searched here.
+  const screens = [...knowledgeSearch(needle), ...agentSearch(needle)].map((row) => ({ ...row, group: true, run: go(row.href) }));
   return found.concat(
+    screens,
     rows.map((run) => ({
       id: `run-${run.run_id}`,
       icon: "pulse",

@@ -6,6 +6,8 @@ import { t, time } from "./i18n.js";
 import { pref, setPref, THEMES } from "./prefs.js";
 import { runnerUi, startable, startRunner, stopUnresolved } from "./runner.js";
 import { filesSupported } from "./files.js";
+import { surfaceOn } from "./surfaces.js";
+import { unreadCount } from "./views/usage.js";
 import { attached, store } from "./state.js";
 import { pendingDecisions, summaries } from "./summaries.js";
 import { errorNotice } from "./views/common.js";
@@ -22,6 +24,10 @@ export const NAV = [
   { id: "activity", href: "#/activity", label: "nav.activity", icon: "pulse", ready: true },
   // Offered only when the runner advertises documents and the folder feature (documents contract 8.1).
   { id: "files", href: "#/files", label: "nav.files", icon: "folder", ready: true, when: filesSupported },
+  // The D2.7 screens appear only while a source for them is registered; production registers none.
+  { id: "knowledge", href: "#/knowledge", label: "nav.knowledge", icon: "book", ready: true, when: () => surfaceOn("knowledge") },
+  { id: "agents", href: "#/agents", label: "nav.agents", icon: "users", ready: true, when: () => surfaceOn("agents") },
+  { id: "usage", href: "#/usage", label: "nav.usage", icon: "gauge", ready: true, when: () => surfaceOn("usage") },
 ];
 /** Visible destinations in sidebar order. Alt+1…9 follow this list, so a hidden entry has no key. */
 export function destinations() {
@@ -200,6 +206,13 @@ function sidebar(route) {
   );
 }
 
+/** The notifications link, with the unread count, only while the screen has a source. */
+function bell() {
+  const unread = unreadCount();
+  if (unread === null) return null;
+  return h("a", { class: "ibtn", href: "#/notifications", "data-k": "bell", title: t("nav.notifications"), "aria-label": unread ? t("sf.notes.bell_unread", { n: unread }) : t("nav.notifications") }, icon("bell"), unread ? h("span", { class: "badge", "data-k": "bell-count" }, String(unread)) : null);
+}
+
 function topbar(route, actions) {
   const collapsed = sidebarCollapsed();
   return h(
@@ -220,6 +233,7 @@ function topbar(route, actions) {
     ),
     h("div", { class: "crumbs" }, h("span", { class: "cur" }, route.title)),
     runnerPill(),
+    bell(),
     h(
       "button",
       { class: "search-btn", type: "button", "data-k": "palette-open", "aria-haspopup": "dialog", "aria-label": t("palette.trigger"), "aria-keyshortcuts": "Control+K", title: `${t("palette.title")} · Ctrl+K`, onclick: actions.openPalette },

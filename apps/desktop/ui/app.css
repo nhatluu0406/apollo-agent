@@ -410,3 +410,16 @@ summary { cursor: pointer; font-weight: 600; }
 .editor { width: 100%; min-height: 260px; font-family: var(--mono); }
 .h3 { font-size: var(--fs); margin: 0 0 4px; }
 .md-p, .md { overflow-wrap: anywhere; }
+
+/* D2.7 screens: the graph map and the shared list pieces. */
+.gmap { width: 100%; max-width: 560px; height: auto; display: block; margin: 0 auto; }
+.gedge { stroke: var(--line-2); stroke-width: 1; }
+.gnode { cursor: pointer; }
+.gnode circle { fill: var(--panel); stroke: var(--text-3); stroke-width: 2; }
+.gnode.ev circle { stroke: var(--ok); }
+.gnode.sel circle { fill: var(--accent); stroke: var(--accent); }
+.gnode text { fill: var(--text-2); font-size: 11px; }
+.gnode:focus { outline: none; }
+.gnode:focus-visible circle { stroke: var(--focus); stroke-width: 4; }
+.stack-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.input { width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-control); border-radius: var(--r); background: var(--panel); color: var(--text); font: inherit; }

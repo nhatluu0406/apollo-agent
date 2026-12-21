@@ -6,6 +6,7 @@
 import { dateTime, t } from "../i18n.js";
 import { h, icon } from "../dom.js";
 import { focusAfterRender, rerender } from "../render.js";
+import { surfaceOn } from "../surfaces.js";
 import { files, filesSupported, loadCollections, loadDocuments, collectionById } from "../files.js";
 import { store } from "../state.js";
 import { workspace } from "../workspace.js";
@@ -146,6 +147,7 @@ export function filesOverview() {
               h("h2", { class: "h2", id: "files-recent" }, t("files.recent")),
               recent.length ? h("ul", { class: "clean list card mt-8" }, recent.map(({ d, c }) => docRow(d, collectionName(c)))) : h("p", { class: "faint small mt-8", "data-empty": "recent" }, t(pending ? "loading.generic" : "files.recent.empty")),
             ),
+            surfaceOn("filesGraph") ? h("a", { class: "btn sm", href: "#/files/graph", "data-k": "files-graph" }, icon("graph", "xs"), t("sf.files_graph")) : null,
             h("a", { class: "btn sm", href: "#/files/trash", "data-k": "files-trash" }, icon("x", "xs"), t("files.trash")),
           )
         : h("div", { class: "empty", "data-empty": "collections" }, icon("folder"), h("span", { class: "t" }, t("files.empty.title")), h("p", {}, t("files.empty.body"))),
