@@ -56,7 +56,7 @@ Layout (create feature directories when their stage first needs them):
   evidence/             source snapshots and check evidence (C3+)
   logs/                 bounded JSONL diagnostics (runner + Desktop writers)
   staging/              temporary files when needed
-  wiki/                 Wiki storage (W1+)
+  workspace/            portable default document workspace, created only on owner confirmation (FD1, documents.md)
   desktop.lock          Desktop instance lock (D1+)
   webview/              WebView2 user data (D1+)
 ```

@@ -1,0 +1,3190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://apollo.local/contracts/v1/documents.schema.json",
+  "title": "Apollo FD1.1 workspace and document revision contract",
+  "$defs": {
+    "Uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "OpaqueId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "not": {
+        "enum": [
+          ".",
+          ".."
+        ]
+      }
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "AbsolutePath": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 4096,
+      "pattern": "^[A-Za-z]:\\\\"
+    },
+    "RelPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^/\\\\:*?\"<>|\\u0000-\\u001f]+(/[^/\\\\:*?\"<>|\\u0000-\\u001f]+)*$",
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "(^|/)\\.{1,2}(/|$)"
+          },
+          {
+            "pattern": "[. ](/|$)"
+          }
+        ]
+      }
+    },
+    "Slug": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "Anchor": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^(_preamble|[a-z0-9]+(-[a-z0-9]+)*)$"
+    },
+    "MarkdownMediaType": {
+      "const": "text/markdown; charset=utf-8"
+    },
+    "Base64": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+\\/]*={0,2}$"
+    },
+    "WorkspaceKind": {
+      "enum": [
+        "portable_default",
+        "external"
+      ]
+    },
+    "WorkspaceTarget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "portable_default"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "external"
+            },
+            "root": {
+              "$ref": "#/$defs/AbsolutePath"
+            }
+          },
+          "required": [
+            "kind",
+            "root"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "WorkspaceState": {
+      "enum": [
+        "unselected",
+        "ready",
+        "unavailable",
+        "busy"
+      ]
+    },
+    "WorkspaceSetup": {
+      "enum": [
+        "first_use",
+        "existing_profile",
+        "complete"
+      ]
+    },
+    "UnavailableReason": {
+      "enum": [
+        "missing",
+        "not_directory",
+        "reparse_point",
+        "not_local",
+        "unwritable",
+        "acl_unsafe",
+        "marker_missing",
+        "marker_mismatch"
+      ]
+    },
+    "RootRejection": {
+      "enum": [
+        "not_local",
+        "reparse_point",
+        "not_directory",
+        "drive_root",
+        "inside_profile",
+        "contains_profile",
+        "overlaps_project",
+        "unwritable",
+        "acl_unsafe",
+        "not_empty"
+      ]
+    },
+    "CheckReason": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RootRejection"
+        },
+        {
+          "enum": [
+            "unknown_workspace",
+            "foreign_profile"
+          ]
+        }
+      ]
+    },
+    "PreviousBinding": {
+      "type": "object",
+      "properties": {
+        "workspace_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "copy_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkspaceKind"
+        },
+        "root": {
+          "$ref": "#/$defs/AbsolutePath"
+        },
+        "ended_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "ended_by": {
+          "enum": [
+            "start_new",
+            "reuse",
+            "locate",
+            "relocate",
+            "restore"
+          ]
+        }
+      },
+      "required": [
+        "workspace_id",
+        "copy_id",
+        "kind",
+        "root",
+        "ended_at",
+        "ended_by"
+      ],
+      "additionalProperties": false
+    },
+    "OperationKind": {
+      "enum": [
+        "relocate",
+        "restore",
+        "backup"
+      ]
+    },
+    "OperationState": {
+      "enum": [
+        "running",
+        "committed",
+        "failed",
+        "cancelled",
+        "abandoned"
+      ]
+    },
+    "OperationPhase": {
+      "enum": [
+        "copying",
+        "verifying",
+        "switching",
+        "done"
+      ]
+    },
+    "OperationProgress": {
+      "type": "object",
+      "properties": {
+        "bytes_done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "objects_done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "objects_total": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "bytes_done",
+        "bytes_total",
+        "objects_done",
+        "objects_total"
+      ],
+      "additionalProperties": false
+    },
+    "OperationError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "digest_mismatch",
+            "object_missing",
+            "target_unwritable",
+            "target_not_empty",
+            "source_unavailable",
+            "destination_full"
+          ]
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceOperation": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/OperationKind"
+        },
+        "state": {
+          "$ref": "#/$defs/OperationState"
+        },
+        "phase": {
+          "$ref": "#/$defs/OperationPhase"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "source_root": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/AbsolutePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_root": {
+          "$ref": "#/$defs/AbsolutePath"
+        },
+        "started_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "finished_at": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "progress": {
+          "$ref": "#/$defs/OperationProgress"
+        },
+        "cancellable": {
+          "type": "boolean"
+        },
+        "error": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/OperationError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "kind",
+        "state",
+        "phase",
+        "workspace_id",
+        "source_root",
+        "target_root",
+        "started_at",
+        "finished_at",
+        "progress",
+        "cancellable",
+        "error"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "running"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "finished_at": {
+                "type": "null"
+              },
+              "error": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "committed"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "phase": {
+                "const": "done"
+              },
+              "cancellable": {
+                "const": false
+              },
+              "error": {
+                "type": "null"
+              },
+              "finished_at": {
+                "$ref": "#/$defs/Timestamp"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "error": {
+                "$ref": "#/$defs/OperationError"
+              },
+              "cancellable": {
+                "const": false
+              },
+              "finished_at": {
+                "$ref": "#/$defs/Timestamp"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "cancelled",
+                  "abandoned"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "error": {
+                "type": "null"
+              },
+              "cancellable": {
+                "const": false
+              },
+              "finished_at": {
+                "$ref": "#/$defs/Timestamp"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "phase": {
+                "enum": [
+                  "switching",
+                  "done"
+                ]
+              }
+            },
+            "required": [
+              "phase"
+            ]
+          },
+          "then": {
+            "properties": {
+              "cancellable": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "WorkspaceStatus": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/WorkspaceState"
+        },
+        "workspace_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "copy_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/WorkspaceKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "root": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/AbsolutePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "binding_rev": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/UnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "setup": {
+          "$ref": "#/$defs/WorkspaceSetup"
+        },
+        "portable_default_root": {
+          "$ref": "#/$defs/AbsolutePath"
+        },
+        "operation": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/WorkspaceOperation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/PreviousBinding"
+          }
+        },
+        "checked_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "state",
+        "workspace_id",
+        "copy_id",
+        "kind",
+        "root",
+        "binding_rev",
+        "reason",
+        "setup",
+        "portable_default_root",
+        "operation",
+        "previous",
+        "checked_at"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "unselected"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "workspace_id": {
+                "type": "null"
+              },
+              "copy_id": {
+                "type": "null"
+              },
+              "kind": {
+                "type": "null"
+              },
+              "root": {
+                "type": "null"
+              },
+              "reason": {
+                "type": "null"
+              },
+              "binding_rev": {
+                "const": 0
+              },
+              "setup": {
+                "enum": [
+                  "first_use",
+                  "existing_profile"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "ready"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "workspace_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "copy_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "kind": {
+                "$ref": "#/$defs/WorkspaceKind"
+              },
+              "root": {
+                "$ref": "#/$defs/AbsolutePath"
+              },
+              "binding_rev": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "setup": {
+                "const": "complete"
+              },
+              "reason": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "unavailable"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "workspace_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "copy_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "kind": {
+                "$ref": "#/$defs/WorkspaceKind"
+              },
+              "root": {
+                "$ref": "#/$defs/AbsolutePath"
+              },
+              "binding_rev": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "setup": {
+                "const": "complete"
+              },
+              "reason": {
+                "$ref": "#/$defs/UnavailableReason"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "busy"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "workspace_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "copy_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "kind": {
+                "$ref": "#/$defs/WorkspaceKind"
+              },
+              "root": {
+                "$ref": "#/$defs/AbsolutePath"
+              },
+              "binding_rev": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "setup": {
+                "const": "complete"
+              },
+              "reason": {
+                "type": "null"
+              },
+              "operation": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/WorkspaceOperation"
+                  },
+                  {
+                    "properties": {
+                      "state": {
+                        "const": "running"
+                      },
+                      "kind": {
+                        "enum": [
+                          "relocate",
+                          "restore"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "setup": {
+                "const": "first_use"
+              }
+            },
+            "required": [
+              "setup"
+            ]
+          },
+          "then": {
+            "properties": {
+              "previous": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "WorkspaceCheck": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/WorkspaceTarget"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "CandidateSummary": {
+      "type": "object",
+      "properties": {
+        "collections": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "documents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revisions": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "collections",
+        "documents",
+        "revisions"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceCandidate": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/WorkspaceTarget"
+        },
+        "root": {
+          "$ref": "#/$defs/AbsolutePath"
+        },
+        "verdict": {
+          "enum": [
+            "create",
+            "reuse",
+            "rejected"
+          ]
+        },
+        "existing": {
+          "enum": [
+            "none",
+            "own",
+            "foreign",
+            "unrecognized"
+          ]
+        },
+        "workspace_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CheckReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "free_bytes": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CandidateSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "target",
+        "root",
+        "verdict",
+        "existing",
+        "workspace_id",
+        "reason",
+        "free_bytes",
+        "summary"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "create"
+              }
+            },
+            "required": [
+              "verdict"
+            ]
+          },
+          "then": {
+            "properties": {
+              "existing": {
+                "const": "none"
+              },
+              "workspace_id": {
+                "type": "null"
+              },
+              "reason": {
+                "type": "null"
+              },
+              "summary": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "reuse"
+              }
+            },
+            "required": [
+              "verdict"
+            ]
+          },
+          "then": {
+            "properties": {
+              "existing": {
+                "const": "own"
+              },
+              "workspace_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "reason": {
+                "type": "null"
+              },
+              "summary": {
+                "$ref": "#/$defs/CandidateSummary"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "rejected"
+              }
+            },
+            "required": [
+              "verdict"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "$ref": "#/$defs/CheckReason"
+              },
+              "summary": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "existing": {
+                "const": "foreign"
+              }
+            },
+            "required": [
+              "existing"
+            ]
+          },
+          "then": {
+            "properties": {
+              "verdict": {
+                "const": "rejected"
+              },
+              "reason": {
+                "const": "foreign_profile"
+              },
+              "workspace_id": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "reason": {
+                "const": "foreign_profile"
+              }
+            },
+            "required": [
+              "reason"
+            ]
+          },
+          "then": {
+            "properties": {
+              "existing": {
+                "const": "foreign"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "reason": {
+                "const": "unknown_workspace"
+              }
+            },
+            "required": [
+              "reason"
+            ]
+          },
+          "then": {
+            "properties": {
+              "existing": {
+                "const": "own"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SelectWorkspace": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/WorkspaceTarget"
+        },
+        "mode": {
+          "enum": [
+            "create",
+            "reuse"
+          ]
+        },
+        "expected_binding_rev": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "target",
+        "mode",
+        "expected_binding_rev"
+      ],
+      "additionalProperties": false
+    },
+    "LocateWorkspace": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "$ref": "#/$defs/AbsolutePath"
+        },
+        "expected_binding_rev": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "root",
+        "expected_binding_rev"
+      ],
+      "additionalProperties": false
+    },
+    "RelocateWorkspace": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/WorkspaceTarget"
+        },
+        "expected_binding_rev": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "target",
+        "expected_binding_rev"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceSelection": {
+      "type": "object",
+      "properties": {
+        "workspace_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "copy_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkspaceKind"
+        },
+        "root": {
+          "$ref": "#/$defs/AbsolutePath"
+        },
+        "binding_rev": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "unavailable_revisions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replayed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "copy_id",
+        "kind",
+        "root",
+        "binding_rev",
+        "created",
+        "unavailable_revisions",
+        "replayed"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "created": {
+                "const": true
+              }
+            },
+            "required": [
+              "created"
+            ]
+          },
+          "then": {
+            "properties": {
+              "unavailable_revisions": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "BackupPlanRequest": {
+      "type": "object",
+      "properties": {
+        "destination_root": {
+          "$ref": "#/$defs/AbsolutePath"
+        }
+      },
+      "required": [
+        "destination_root"
+      ],
+      "additionalProperties": false
+    },
+    "BackupPlan": {
+      "type": "object",
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkspaceKind"
+        },
+        "destination_root": {
+          "$ref": "#/$defs/AbsolutePath"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "documents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revisions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "objects": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "requires_review": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "plan_id",
+        "workspace_id",
+        "kind",
+        "destination_root",
+        "bytes",
+        "documents",
+        "revisions",
+        "objects",
+        "requires_review",
+        "created_at",
+        "expires_at"
+      ],
+      "additionalProperties": true
+    },
+    "CreateBackup": {
+      "type": "object",
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "reviewed_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "plan_id"
+      ],
+      "additionalProperties": false
+    },
+    "RestoreWorkspace": {
+      "type": "object",
+      "properties": {
+        "backup_root": {
+          "$ref": "#/$defs/AbsolutePath"
+        },
+        "target": {
+          "$ref": "#/$defs/WorkspaceTarget"
+        },
+        "expected_binding_rev": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "backup_root",
+        "target",
+        "expected_binding_rev"
+      ],
+      "additionalProperties": false
+    },
+    "BackupManifest": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "const": "apollo.workspace-backup"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "schema_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "service_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "source_copy_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "consistency_binding_rev": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "documents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revisions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "objects": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "metadata_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "objects_sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "format",
+        "format_version",
+        "schema_version",
+        "service_version",
+        "workspace_id",
+        "profile_id",
+        "source_copy_id",
+        "created_at",
+        "consistency_binding_rev",
+        "documents",
+        "revisions",
+        "objects",
+        "bytes",
+        "metadata_sha256",
+        "objects_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceMarker": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "const": "apollo.workspace"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "copy_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "staging",
+            "bound",
+            "retired"
+          ]
+        },
+        "operation_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "written_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "format",
+        "format_version",
+        "workspace_id",
+        "profile_id",
+        "copy_id",
+        "state",
+        "operation_id",
+        "written_at"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "staging"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "operation_id": {
+                "$ref": "#/$defs/Uuid"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CollectionKind": {
+      "enum": [
+        "personal_files",
+        "project_files",
+        "knowledge"
+      ]
+    },
+    "CollectionRole": {
+      "enum": [
+        "wiki",
+        "digest",
+        "reports",
+        "documents",
+        "knowledge"
+      ]
+    },
+    "CollectionScope": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "personal"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "project"
+            },
+            "project_id": {
+              "$ref": "#/$defs/OpaqueId"
+            }
+          },
+          "required": [
+            "kind",
+            "project_id"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Collection": {
+      "type": "object",
+      "properties": {
+        "collection_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/CollectionKind"
+        },
+        "role": {
+          "$ref": "#/$defs/CollectionRole"
+        },
+        "scope": {
+          "$ref": "#/$defs/CollectionScope"
+        },
+        "path": {
+          "$ref": "#/$defs/RelPath"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "collection_id",
+        "workspace_id",
+        "kind",
+        "role",
+        "scope",
+        "path",
+        "created_at"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "personal_files"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "role": {
+                "enum": [
+                  "wiki",
+                  "digest"
+                ]
+              },
+              "scope": {
+                "properties": {
+                  "kind": {
+                    "const": "personal"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "project_files"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "role": {
+                "enum": [
+                  "reports",
+                  "documents"
+                ]
+              },
+              "scope": {
+                "properties": {
+                  "kind": {
+                    "const": "project"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "knowledge"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "role": {
+                "const": "knowledge"
+              },
+              "scope": {
+                "properties": {
+                  "kind": {
+                    "const": "project"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CollectionList": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Collection"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": true
+    },
+    "Creator": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "user"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "attempt"
+            },
+            "run_id": {
+              "$ref": "#/$defs/Uuid"
+            }
+          },
+          "required": [
+            "kind",
+            "run_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "external_edit"
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "kind",
+            "observed_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "backup_restore"
+            },
+            "operation_id": {
+              "$ref": "#/$defs/Uuid"
+            }
+          },
+          "required": [
+            "kind",
+            "operation_id"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Section": {
+      "type": "object",
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/Anchor"
+        },
+        "author": {
+          "enum": [
+            "user",
+            "agent"
+          ]
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "anchor",
+        "author",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "Template": {
+      "type": "object",
+      "properties": {
+        "template_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "template_id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectSourceGrant": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "project_source"
+        },
+        "project_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "source_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "registration_rev": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "project_id",
+        "source_id",
+        "registration_rev"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectGrant": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "project"
+        },
+        "project_id": {
+          "$ref": "#/$defs/OpaqueId"
+        }
+      },
+      "required": [
+        "kind",
+        "project_id"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceCollectionGrant": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "workspace_collection"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "collection_id": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "kind",
+        "workspace_id",
+        "collection_id"
+      ],
+      "additionalProperties": false
+    },
+    "GrantAtCapture": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ProjectSourceGrant"
+        },
+        {
+          "$ref": "#/$defs/ProjectGrant"
+        },
+        {
+          "$ref": "#/$defs/WorkspaceCollectionGrant"
+        }
+      ]
+    },
+    "RevisionRef": {
+      "type": "object",
+      "properties": {
+        "collection_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "document_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "collection_id",
+        "document_id",
+        "revision",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "RunEvidenceRef": {
+      "type": "object",
+      "properties": {
+        "ref_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "kind": {
+          "enum": [
+            "source_snapshot",
+            "check_input"
+          ]
+        },
+        "run_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "captured_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "media_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "grant": {
+          "$ref": "#/$defs/GrantAtCapture"
+        }
+      },
+      "required": [
+        "ref_id",
+        "sha256",
+        "kind",
+        "run_id",
+        "captured_at",
+        "media_type",
+        "grant"
+      ],
+      "additionalProperties": false
+    },
+    "RevisionEvidenceRef": {
+      "type": "object",
+      "properties": {
+        "ref_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "kind": {
+          "const": "document_revision"
+        },
+        "origin": {
+          "$ref": "#/$defs/RevisionRef"
+        },
+        "captured_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "media_type": {
+          "$ref": "#/$defs/MarkdownMediaType"
+        },
+        "grant": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProjectGrant"
+            },
+            {
+              "$ref": "#/$defs/WorkspaceCollectionGrant"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ref_id",
+        "sha256",
+        "kind",
+        "origin",
+        "captured_at",
+        "media_type",
+        "grant"
+      ],
+      "additionalProperties": false
+    },
+    "DocumentEvidenceRef": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RunEvidenceRef"
+        },
+        {
+          "$ref": "#/$defs/RevisionEvidenceRef"
+        }
+      ]
+    },
+    "EvidenceIdentity": {
+      "type": "object",
+      "properties": {
+        "ref_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "kind": {
+          "enum": [
+            "source_snapshot",
+            "check_input",
+            "document_revision"
+          ]
+        }
+      },
+      "required": [
+        "ref_id",
+        "sha256",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "Revision": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "collection_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "parent_revision": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restored_from": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "byte_length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "media_type": {
+          "$ref": "#/$defs/MarkdownMediaType"
+        },
+        "creator": {
+          "$ref": "#/$defs/Creator"
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "sections": {
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4096,
+              "items": {
+                "$ref": "#/$defs/Section"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "maxItems": 256
+        },
+        "template": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Template"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "document_id",
+        "collection_id",
+        "revision",
+        "parent_revision",
+        "restored_from",
+        "sha256",
+        "byte_length",
+        "media_type",
+        "creator",
+        "redacted",
+        "sections",
+        "evidence",
+        "template",
+        "created_at"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "redacted": {
+                "const": false
+              }
+            },
+            "required": [
+              "redacted"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sections": {
+                "type": "array"
+              },
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/DocumentEvidenceRef"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "redacted": {
+                "const": true
+              }
+            },
+            "required": [
+              "redacted"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sections": {
+                "type": "null"
+              },
+              "template": {
+                "type": "null"
+              },
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/EvidenceIdentity"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "RevisionHead": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "revision",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "Document": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "collection_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "slug": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Slug"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RelPath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aliases": {
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "$ref": "#/$defs/Slug"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "active",
+            "trashed"
+          ]
+        },
+        "head": {
+          "$ref": "#/$defs/RevisionHead"
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "document_id",
+        "collection_id",
+        "slug",
+        "path",
+        "aliases",
+        "state",
+        "head",
+        "redacted",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "redacted": {
+                "const": false
+              }
+            },
+            "required": [
+              "redacted"
+            ]
+          },
+          "then": {
+            "properties": {
+              "slug": {
+                "$ref": "#/$defs/Slug"
+              },
+              "path": {
+                "$ref": "#/$defs/RelPath"
+              },
+              "aliases": {
+                "type": "array"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "redacted": {
+                "const": true
+              }
+            },
+            "required": [
+              "redacted"
+            ]
+          },
+          "then": {
+            "properties": {
+              "slug": {
+                "type": "null"
+              },
+              "path": {
+                "type": "null"
+              },
+              "aliases": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "DocumentPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/Document"
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,512}$"
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
+        "has_more"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "has_more": {
+                "const": true
+              }
+            },
+            "required": [
+              "has_more"
+            ]
+          },
+          "then": {
+            "properties": {},
+            "required": [
+              "next_cursor"
+            ]
+          }
+        }
+      ]
+    },
+    "RevisionPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/Revision"
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,512}$"
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
+        "has_more"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "has_more": {
+                "const": true
+              }
+            },
+            "required": [
+              "has_more"
+            ]
+          },
+          "then": {
+            "properties": {},
+            "required": [
+              "next_cursor"
+            ]
+          }
+        }
+      ]
+    },
+    "CreateDocument": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelPath"
+        },
+        "slug": {
+          "$ref": "#/$defs/Slug"
+        },
+        "encoding": {
+          "const": "base64"
+        },
+        "bytes": {
+          "$ref": "#/$defs/Base64"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "path",
+        "encoding",
+        "bytes",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "WriteRevision": {
+      "type": "object",
+      "properties": {
+        "expected_parent": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "encoding": {
+          "const": "base64"
+        },
+        "bytes": {
+          "$ref": "#/$defs/Base64"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "expected_parent",
+        "encoding",
+        "bytes",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "RestoreRevision": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expected_parent": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "revision",
+        "expected_parent"
+      ],
+      "additionalProperties": false
+    },
+    "RevisionReceipt": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "collection_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "parent_revision": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "restored_from": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "external_edit_recorded": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "replayed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "document_id",
+        "collection_id",
+        "revision",
+        "parent_revision",
+        "sha256",
+        "restored_from",
+        "external_edit_recorded",
+        "replayed"
+      ],
+      "additionalProperties": true
+    },
+    "RevisionContent": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "media_type": {
+          "$ref": "#/$defs/MarkdownMediaType"
+        },
+        "encoding": {
+          "const": "base64"
+        },
+        "bytes": {
+          "$ref": "#/$defs/Base64"
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "sha256",
+        "media_type",
+        "encoding",
+        "bytes"
+      ],
+      "additionalProperties": true
+    },
+    "EdgeSource": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "document_id",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "EdgeTarget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "document"
+            },
+            "document_id": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "revision": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "document_id",
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "unresolved"
+            },
+            "slug": {
+              "$ref": "#/$defs/Slug"
+            }
+          },
+          "required": [
+            "kind",
+            "slug"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "LinkEdge": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/EdgeSource"
+        },
+        "to": {
+          "$ref": "#/$defs/EdgeTarget"
+        },
+        "edge": {
+          "enum": [
+            "link",
+            "citation",
+            "derived_from",
+            "contradicts",
+            "promoted_from"
+          ]
+        },
+        "anchor": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Anchor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "edge",
+        "anchor"
+      ],
+      "additionalProperties": true
+    },
+    "EdgeList": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LinkEdge"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": true
+    },
+    "DocumentsErrorCode": {
+      "enum": [
+        "workspace_root_invalid",
+        "workspace_unselected",
+        "workspace_unavailable",
+        "workspace_busy",
+        "workspace_already_selected",
+        "binding_conflict",
+        "workspace_mismatch",
+        "workspace_foreign",
+        "operation_committed",
+        "backup_plan_stale",
+        "backup_incompatible",
+        "revision_conflict",
+        "path_occupied",
+        "user_section_modified",
+        "revision_mismatch",
+        "revision_unavailable"
+      ]
+    },
+    "DocumentsError": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "details": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "details"
+          ],
+          "additionalProperties": true,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "workspace_root_invalid"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "reason": {
+                        "$ref": "#/$defs/RootRejection"
+                      }
+                    },
+                    "required": [
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "workspace_unselected"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "setup": {
+                        "enum": [
+                          "first_use",
+                          "existing_profile"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "setup"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "workspace_unavailable"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "workspace_id": {
+                        "$ref": "#/$defs/Uuid"
+                      },
+                      "reason": {
+                        "$ref": "#/$defs/UnavailableReason"
+                      }
+                    },
+                    "required": [
+                      "workspace_id",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "workspace_busy"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "operation_id": {
+                        "$ref": "#/$defs/Uuid"
+                      },
+                      "kind": {
+                        "$ref": "#/$defs/OperationKind"
+                      }
+                    },
+                    "required": [
+                      "operation_id",
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "workspace_already_selected"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "workspace_id": {
+                        "$ref": "#/$defs/Uuid"
+                      },
+                      "binding_rev": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "workspace_id",
+                      "binding_rev"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "binding_conflict"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "expected_binding_rev": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "binding_rev": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "expected_binding_rev",
+                      "binding_rev"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "workspace_mismatch"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "found": {
+                        "enum": [
+                          "none",
+                          "other_workspace",
+                          "unknown_workspace",
+                          "other_copy",
+                          "pending",
+                          "staging",
+                          "retired",
+                          "foreign"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "found"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "workspace_foreign"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "operation_committed"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "operation_id": {
+                        "$ref": "#/$defs/Uuid"
+                      }
+                    },
+                    "required": [
+                      "operation_id"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "backup_plan_stale"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "plan_id": {
+                        "$ref": "#/$defs/Uuid"
+                      },
+                      "reviewed_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "current_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "plan_id",
+                      "reviewed_bytes",
+                      "current_bytes"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "backup_incompatible"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "reason": {
+                        "enum": [
+                          "unknown_format",
+                          "newer_schema",
+                          "unknown_workspace",
+                          "diverged"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "revision_conflict"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "document_id": {
+                        "$ref": "#/$defs/Uuid"
+                      },
+                      "expected_parent": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "current_revision": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "current_sha256": {
+                        "$ref": "#/$defs/Sha256"
+                      },
+                      "external_edit_recorded": {
+                        "oneOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "document_id",
+                      "expected_parent",
+                      "current_revision",
+                      "current_sha256",
+                      "external_edit_recorded"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "path_occupied"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "collection_id": {
+                        "$ref": "#/$defs/Uuid"
+                      },
+                      "path": {
+                        "$ref": "#/$defs/RelPath"
+                      },
+                      "document_id": {
+                        "$ref": "#/$defs/Uuid"
+                      }
+                    },
+                    "required": [
+                      "collection_id",
+                      "path",
+                      "document_id"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "user_section_modified"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "document_id": {
+                        "$ref": "#/$defs/Uuid"
+                      },
+                      "anchors": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 4096,
+                        "items": {
+                          "$ref": "#/$defs/Anchor"
+                        }
+                      }
+                    },
+                    "required": [
+                      "document_id",
+                      "anchors"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "revision_mismatch"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "document_id": {
+                        "$ref": "#/$defs/Uuid"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "expected_sha256": {
+                        "$ref": "#/$defs/Sha256"
+                      },
+                      "recorded_sha256": {
+                        "$ref": "#/$defs/Sha256"
+                      }
+                    },
+                    "required": [
+                      "document_id",
+                      "revision",
+                      "expected_sha256",
+                      "recorded_sha256"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "code": {
+                    "const": "revision_unavailable"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "details": {
+                    "type": "object",
+                    "properties": {
+                      "document_id": {
+                        "$ref": "#/$defs/Uuid"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "document_id",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "additionalProperties": true,
+      "not": {
+        "required": [
+          "data"
+        ]
+      }
+    }
+  }
+}

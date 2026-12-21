@@ -1,6 +1,7 @@
 pub mod admission;
 pub mod comparison;
 pub mod diagnostics;
+pub mod documents;
 pub mod execution;
 pub mod protocol;
 pub mod provisioning;

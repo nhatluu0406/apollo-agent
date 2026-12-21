@@ -1,8 +1,8 @@
 # Core v1 API and CLI
 
-The [bootstrap](runtime-bootstrap.md), [run lifecycle](runs.md) and [verified outcome](outcomes.md) contracts define Core v1.0 behavior. [JSON Schema](core.schema.json) defines active v1.0 JSON fragments and envelopes. [Golden examples](examples.json) bind each sample to a schema definition and expected validation result. C1 verifies Rust round-trips and D1 verifies the native bridge. The [accepted v1.1 execution contract](execution.md) defines the additive execution boundary for C6.2. Its [draft wire schema](execution.draft.schema.json) remains separate until implementation.
+The [bootstrap](runtime-bootstrap.md), [run lifecycle](runs.md) and [verified outcome](outcomes.md) contracts define Core v1.0 behavior. [JSON Schema](core.schema.json) defines active v1.0 JSON fragments and envelopes. [Golden examples](examples.json) bind each sample to a schema definition and expected validation result. C1 verifies Rust round-trips and D1 verifies the native bridge. The [accepted v1.1 execution contract](execution.md) defines the additive execution boundary for C6.2. Its [draft wire schema](execution.draft.schema.json) remains separate until implementation. The [workspace and document revision contract](documents.md) (FD1.1) defines the additive `features.workspace` and `features.documents` routes. FD1.2 serves them.
 
-Run `python scripts/verify_core_contracts.py` with Python's `jsonschema` package installed. The verifier validates Draft 2020-12 examples, rejects duplicate JSON keys in fixtures, and verifies the exact bytes of the content response example.
+Run `python scripts/verify_core_contracts.py` with Python's `jsonschema` package installed. The verifier validates Draft 2020-12 examples, rejects duplicate JSON keys in fixtures, and verifies the exact bytes of the content response example. It also validates the [documents examples](documents.examples.json) and their semantic rules.
 
 ## Operations
 

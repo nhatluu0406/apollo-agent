@@ -1,0 +1,4016 @@
+[
+  {
+    "name": "status_fresh_profile_first_use",
+    "definition": "WorkspaceStatus",
+    "valid": true,
+    "value": {
+      "state": "unselected",
+      "workspace_id": null,
+      "copy_id": null,
+      "kind": null,
+      "root": null,
+      "binding_rev": 0,
+      "reason": null,
+      "setup": "first_use",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_existing_profile_unselected",
+    "definition": "WorkspaceStatus",
+    "valid": true,
+    "value": {
+      "state": "unselected",
+      "workspace_id": null,
+      "copy_id": null,
+      "kind": null,
+      "root": null,
+      "binding_rev": 0,
+      "reason": null,
+      "setup": "existing_profile",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_ready_portable_default",
+    "definition": "WorkspaceStatus",
+    "valid": true,
+    "value": {
+      "state": "ready",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 1,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_ready_external",
+    "definition": "WorkspaceStatus",
+    "valid": true,
+    "value": {
+      "state": "ready",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "external",
+      "root": "D:\\Documents\\Apollo workspace",
+      "binding_rev": 3,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_missing_external_drive",
+    "definition": "WorkspaceStatus",
+    "valid": true,
+    "value": {
+      "state": "unavailable",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "external",
+      "root": "D:\\Documents\\Apollo workspace",
+      "binding_rev": 2,
+      "reason": "missing",
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_unavailable_unwritable",
+    "definition": "WorkspaceStatus",
+    "valid": true,
+    "value": {
+      "state": "unavailable",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "external",
+      "root": "D:\\Documents\\Apollo workspace",
+      "binding_rev": 2,
+      "reason": "unwritable",
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_unavailable_marker_mismatch",
+    "definition": "WorkspaceStatus",
+    "valid": true,
+    "value": {
+      "state": "unavailable",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "external",
+      "root": "D:\\Documents\\Apollo workspace",
+      "binding_rev": 2,
+      "reason": "marker_mismatch",
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_busy_relocating",
+    "definition": "WorkspaceStatus",
+    "valid": true,
+    "value": {
+      "state": "busy",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 1,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": {
+        "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+        "kind": "relocate",
+        "state": "running",
+        "phase": "copying",
+        "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+        "source_root": "E:\\Apollo\\data\\workspace",
+        "target_root": "D:\\Documents\\Apollo workspace",
+        "started_at": "2026-12-22T09:30:00Z",
+        "finished_at": null,
+        "progress": {
+          "bytes_done": 1048576,
+          "bytes_total": 39845888,
+          "objects_done": 12,
+          "objects_total": 214
+        },
+        "cancellable": true,
+        "error": null
+      },
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_ready_after_abandoned_relocate",
+    "definition": "WorkspaceStatus",
+    "valid": true,
+    "value": {
+      "state": "ready",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 1,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": {
+        "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+        "kind": "relocate",
+        "state": "abandoned",
+        "phase": "copying",
+        "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+        "source_root": "E:\\Apollo\\data\\workspace",
+        "target_root": "D:\\Documents\\Apollo workspace",
+        "started_at": "2026-12-22T09:30:00Z",
+        "finished_at": "2026-12-22T09:40:00Z",
+        "progress": {
+          "bytes_done": 1048576,
+          "bytes_total": 39845888,
+          "objects_done": 12,
+          "objects_total": 214
+        },
+        "cancellable": false,
+        "error": null
+      },
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_ready_after_start_new_keeps_previous",
+    "definition": "WorkspaceStatus",
+    "valid": true,
+    "value": {
+      "state": "ready",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 3,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [
+        {
+          "workspace_id": "0b1d9e44-2c6a-4f17-8e53-a9c4d2f71e08",
+          "copy_id": "6d2f9a0c-1e3b-4c5d-9f7a-8b0e2d4c6a1f",
+          "kind": "external",
+          "root": "F:\\Old workspace",
+          "ended_at": "2026-12-22T09:30:00Z",
+          "ended_by": "start_new"
+        }
+      ],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_unselected_with_root",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "state": "unselected",
+      "workspace_id": null,
+      "copy_id": null,
+      "kind": null,
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 0,
+      "reason": null,
+      "setup": "first_use",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_ready_without_workspace_id",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "state": "ready",
+      "workspace_id": null,
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 1,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_unavailable_without_reason",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "state": "unavailable",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "external",
+      "root": "D:\\Documents\\Apollo workspace",
+      "binding_rev": 2,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_ready_with_reason",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "state": "ready",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 1,
+      "reason": "missing",
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_unselected_complete_setup",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "state": "unselected",
+      "workspace_id": null,
+      "copy_id": null,
+      "kind": null,
+      "root": null,
+      "binding_rev": 0,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_ready_binding_rev_zero",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "state": "ready",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 0,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_busy_without_operation",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "state": "busy",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 1,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_busy_with_backup_operation",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "state": "busy",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 1,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": {
+        "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+        "kind": "backup",
+        "state": "running",
+        "phase": "copying",
+        "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+        "source_root": "E:\\Apollo\\data\\workspace",
+        "target_root": "D:\\Documents\\Apollo workspace",
+        "started_at": "2026-12-22T09:30:00Z",
+        "finished_at": null,
+        "progress": {
+          "bytes_done": 1048576,
+          "bytes_total": 39845888,
+          "objects_done": 12,
+          "objects_total": 214
+        },
+        "cancellable": true,
+        "error": null
+      },
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_first_use_with_previous",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "state": "unselected",
+      "workspace_id": null,
+      "copy_id": null,
+      "kind": null,
+      "root": null,
+      "binding_rev": 0,
+      "reason": null,
+      "setup": "first_use",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [
+        {
+          "workspace_id": "0b1d9e44-2c6a-4f17-8e53-a9c4d2f71e08",
+          "copy_id": "6d2f9a0c-1e3b-4c5d-9f7a-8b0e2d4c6a1f",
+          "kind": "external",
+          "root": "F:\\Old workspace",
+          "ended_at": "2026-12-22T09:30:00Z",
+          "ended_by": "start_new"
+        }
+      ],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_unc_root",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "state": "ready",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "external",
+      "root": "\\\\nas\\apollo",
+      "binding_rev": 1,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_unknown_reason",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "state": "unavailable",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "external",
+      "root": "D:\\Documents\\Apollo workspace",
+      "binding_rev": 2,
+      "reason": "offline",
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_previous_repeats_current_copy",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "state": "ready",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 2,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [
+        {
+          "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+          "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+          "kind": "external",
+          "root": "F:\\Old workspace",
+          "ended_at": "2026-12-22T09:30:00Z",
+          "ended_by": "start_new"
+        }
+      ],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "status_previous_duplicate_copy",
+    "definition": "WorkspaceStatus",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "state": "ready",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 4,
+      "reason": null,
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [
+        {
+          "workspace_id": "0b1d9e44-2c6a-4f17-8e53-a9c4d2f71e08",
+          "copy_id": "6d2f9a0c-1e3b-4c5d-9f7a-8b0e2d4c6a1f",
+          "kind": "external",
+          "root": "F:\\Old workspace",
+          "ended_at": "2026-12-22T09:30:00Z",
+          "ended_by": "start_new"
+        },
+        {
+          "workspace_id": "0b1d9e44-2c6a-4f17-8e53-a9c4d2f71e08",
+          "copy_id": "6d2f9a0c-1e3b-4c5d-9f7a-8b0e2d4c6a1f",
+          "kind": "external",
+          "root": "F:\\Old workspace",
+          "ended_at": "2026-12-22T09:30:00Z",
+          "ended_by": "relocate"
+        }
+      ],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "operation_relocate_copying",
+    "definition": "WorkspaceOperation",
+    "valid": true,
+    "value": {
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "kind": "relocate",
+      "state": "running",
+      "phase": "copying",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "source_root": "E:\\Apollo\\data\\workspace",
+      "target_root": "D:\\Documents\\Apollo workspace",
+      "started_at": "2026-12-22T09:30:00Z",
+      "finished_at": null,
+      "progress": {
+        "bytes_done": 1048576,
+        "bytes_total": 39845888,
+        "objects_done": 12,
+        "objects_total": 214
+      },
+      "cancellable": true,
+      "error": null
+    }
+  },
+  {
+    "name": "operation_relocate_committed",
+    "definition": "WorkspaceOperation",
+    "valid": true,
+    "value": {
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "kind": "relocate",
+      "state": "committed",
+      "phase": "done",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "source_root": "E:\\Apollo\\data\\workspace",
+      "target_root": "D:\\Documents\\Apollo workspace",
+      "started_at": "2026-12-22T09:30:00Z",
+      "finished_at": "2026-12-22T09:40:00Z",
+      "progress": {
+        "bytes_done": 39845888,
+        "bytes_total": 39845888,
+        "objects_done": 214,
+        "objects_total": 214
+      },
+      "cancellable": false,
+      "error": null
+    }
+  },
+  {
+    "name": "operation_restore_failed_digest",
+    "definition": "WorkspaceOperation",
+    "valid": true,
+    "value": {
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "kind": "restore",
+      "state": "failed",
+      "phase": "verifying",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "source_root": "G:\\Backups\\apollo-workspace-4f6c2a91-20261220T210000Z",
+      "target_root": "D:\\Documents\\Apollo workspace",
+      "started_at": "2026-12-22T09:30:00Z",
+      "finished_at": "2026-12-22T09:40:00Z",
+      "progress": {
+        "bytes_done": 1048576,
+        "bytes_total": 39845888,
+        "objects_done": 12,
+        "objects_total": 214
+      },
+      "cancellable": false,
+      "error": {
+        "code": "digest_mismatch"
+      }
+    }
+  },
+  {
+    "name": "operation_backup_cancelled",
+    "definition": "WorkspaceOperation",
+    "valid": true,
+    "value": {
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "kind": "backup",
+      "state": "cancelled",
+      "phase": "copying",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "source_root": "E:\\Apollo\\data\\workspace",
+      "target_root": "G:\\Backups",
+      "started_at": "2026-12-22T09:30:00Z",
+      "finished_at": "2026-12-22T09:40:00Z",
+      "progress": {
+        "bytes_done": 1048576,
+        "bytes_total": 39845888,
+        "objects_done": 12,
+        "objects_total": 214
+      },
+      "cancellable": false,
+      "error": null
+    }
+  },
+  {
+    "name": "operation_relocate_abandoned_after_restart",
+    "definition": "WorkspaceOperation",
+    "valid": true,
+    "value": {
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "kind": "relocate",
+      "state": "abandoned",
+      "phase": "copying",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "source_root": "E:\\Apollo\\data\\workspace",
+      "target_root": "D:\\Documents\\Apollo workspace",
+      "started_at": "2026-12-22T09:30:00Z",
+      "finished_at": "2026-12-22T09:40:00Z",
+      "progress": {
+        "bytes_done": 1048576,
+        "bytes_total": 39845888,
+        "objects_done": 12,
+        "objects_total": 214
+      },
+      "cancellable": false,
+      "error": null
+    }
+  },
+  {
+    "name": "operation_cancellable_after_switch",
+    "definition": "WorkspaceOperation",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "kind": "relocate",
+      "state": "running",
+      "phase": "switching",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "source_root": "E:\\Apollo\\data\\workspace",
+      "target_root": "D:\\Documents\\Apollo workspace",
+      "started_at": "2026-12-22T09:30:00Z",
+      "finished_at": null,
+      "progress": {
+        "bytes_done": 1048576,
+        "bytes_total": 39845888,
+        "objects_done": 12,
+        "objects_total": 214
+      },
+      "cancellable": true,
+      "error": null
+    }
+  },
+  {
+    "name": "operation_failed_without_error",
+    "definition": "WorkspaceOperation",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "kind": "relocate",
+      "state": "failed",
+      "phase": "copying",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "source_root": "E:\\Apollo\\data\\workspace",
+      "target_root": "D:\\Documents\\Apollo workspace",
+      "started_at": "2026-12-22T09:30:00Z",
+      "finished_at": "2026-12-22T09:40:00Z",
+      "progress": {
+        "bytes_done": 1048576,
+        "bytes_total": 39845888,
+        "objects_done": 12,
+        "objects_total": 214
+      },
+      "cancellable": false,
+      "error": null
+    }
+  },
+  {
+    "name": "operation_committed_not_done",
+    "definition": "WorkspaceOperation",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "kind": "relocate",
+      "state": "committed",
+      "phase": "verifying",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "source_root": "E:\\Apollo\\data\\workspace",
+      "target_root": "D:\\Documents\\Apollo workspace",
+      "started_at": "2026-12-22T09:30:00Z",
+      "finished_at": "2026-12-22T09:40:00Z",
+      "progress": {
+        "bytes_done": 39845888,
+        "bytes_total": 39845888,
+        "objects_done": 214,
+        "objects_total": 214
+      },
+      "cancellable": false,
+      "error": null
+    }
+  },
+  {
+    "name": "operation_running_with_finish",
+    "definition": "WorkspaceOperation",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "kind": "relocate",
+      "state": "running",
+      "phase": "copying",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "source_root": "E:\\Apollo\\data\\workspace",
+      "target_root": "D:\\Documents\\Apollo workspace",
+      "started_at": "2026-12-22T09:30:00Z",
+      "finished_at": "2026-12-22T09:40:00Z",
+      "progress": {
+        "bytes_done": 1048576,
+        "bytes_total": 39845888,
+        "objects_done": 12,
+        "objects_total": 214
+      },
+      "cancellable": true,
+      "error": null
+    }
+  },
+  {
+    "name": "check_portable_default",
+    "definition": "WorkspaceCheck",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "portable_default"
+      }
+    }
+  },
+  {
+    "name": "check_external",
+    "definition": "WorkspaceCheck",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      }
+    }
+  },
+  {
+    "name": "check_relative_root",
+    "definition": "WorkspaceCheck",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "workspace"
+      }
+    }
+  },
+  {
+    "name": "check_portable_with_root",
+    "definition": "WorkspaceCheck",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "portable_default",
+        "root": "D:\\Documents\\Apollo workspace"
+      }
+    }
+  },
+  {
+    "name": "check_unknown_field",
+    "definition": "WorkspaceCheck",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "portable_default"
+      },
+      "force": true
+    }
+  },
+  {
+    "name": "candidate_fresh_portable_default",
+    "definition": "WorkspaceCandidate",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "portable_default"
+      },
+      "root": "E:\\Apollo\\data\\workspace",
+      "verdict": "create",
+      "existing": "none",
+      "workspace_id": null,
+      "reason": null,
+      "free_bytes": 44023414784,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_empty_chosen_folder",
+    "definition": "WorkspaceCandidate",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "create",
+      "existing": "none",
+      "workspace_id": null,
+      "reason": null,
+      "free_bytes": 44023414784,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_existing_own_workspace",
+    "definition": "WorkspaceCandidate",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "reuse",
+      "existing": "own",
+      "workspace_id": "0b1d9e44-2c6a-4f17-8e53-a9c4d2f71e08",
+      "reason": null,
+      "free_bytes": 44023414784,
+      "summary": {
+        "collections": 6,
+        "documents": 31,
+        "revisions": 88
+      }
+    }
+  },
+  {
+    "name": "candidate_foreign_workspace",
+    "definition": "WorkspaceCandidate",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "rejected",
+      "existing": "foreign",
+      "workspace_id": null,
+      "reason": "foreign_profile",
+      "free_bytes": 44023414784,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_unwritable_folder",
+    "definition": "WorkspaceCandidate",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "rejected",
+      "existing": "none",
+      "workspace_id": null,
+      "reason": "unwritable",
+      "free_bytes": null,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_unrecognized_content",
+    "definition": "WorkspaceCandidate",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "rejected",
+      "existing": "unrecognized",
+      "workspace_id": null,
+      "reason": "not_empty",
+      "free_bytes": 44023414784,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_own_unknown_workspace",
+    "definition": "WorkspaceCandidate",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "rejected",
+      "existing": "own",
+      "workspace_id": null,
+      "reason": "unknown_workspace",
+      "free_bytes": 44023414784,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_overlaps_project",
+    "definition": "WorkspaceCandidate",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "rejected",
+      "existing": "none",
+      "workspace_id": null,
+      "reason": "overlaps_project",
+      "free_bytes": 44023414784,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_reuse_foreign",
+    "definition": "WorkspaceCandidate",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "reuse",
+      "existing": "foreign",
+      "workspace_id": "0b1d9e44-2c6a-4f17-8e53-a9c4d2f71e08",
+      "reason": null,
+      "free_bytes": 44023414784,
+      "summary": {
+        "collections": 6,
+        "documents": 31,
+        "revisions": 88
+      }
+    }
+  },
+  {
+    "name": "candidate_foreign_leaks_workspace_id",
+    "definition": "WorkspaceCandidate",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "rejected",
+      "existing": "foreign",
+      "workspace_id": "0b1d9e44-2c6a-4f17-8e53-a9c4d2f71e08",
+      "reason": "foreign_profile",
+      "free_bytes": 44023414784,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_rejected_without_reason",
+    "definition": "WorkspaceCandidate",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "rejected",
+      "existing": "foreign",
+      "workspace_id": null,
+      "reason": null,
+      "free_bytes": 44023414784,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_create_with_reason",
+    "definition": "WorkspaceCandidate",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "portable_default"
+      },
+      "root": "E:\\Apollo\\data\\workspace",
+      "verdict": "create",
+      "existing": "none",
+      "workspace_id": null,
+      "reason": "unwritable",
+      "free_bytes": 44023414784,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_foreign_reason_on_own",
+    "definition": "WorkspaceCandidate",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "rejected",
+      "existing": "own",
+      "workspace_id": null,
+      "reason": "foreign_profile",
+      "free_bytes": 44023414784,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_reuse_without_summary",
+    "definition": "WorkspaceCandidate",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "reuse",
+      "existing": "own",
+      "workspace_id": "0b1d9e44-2c6a-4f17-8e53-a9c4d2f71e08",
+      "reason": null,
+      "free_bytes": 44023414784,
+      "summary": null
+    }
+  },
+  {
+    "name": "select_portable_default_create",
+    "definition": "SelectWorkspace",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "portable_default"
+      },
+      "mode": "create",
+      "expected_binding_rev": 0
+    }
+  },
+  {
+    "name": "select_start_new_from_unavailable",
+    "definition": "SelectWorkspace",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "E:\\Apollo\\data\\workspace-new"
+      },
+      "mode": "create",
+      "expected_binding_rev": 2
+    }
+  },
+  {
+    "name": "select_reuse_existing",
+    "definition": "SelectWorkspace",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "mode": "reuse",
+      "expected_binding_rev": 0
+    }
+  },
+  {
+    "name": "select_missing_expected_rev",
+    "definition": "SelectWorkspace",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "portable_default"
+      },
+      "mode": "create"
+    }
+  },
+  {
+    "name": "select_adopt_mode",
+    "definition": "SelectWorkspace",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "portable_default"
+      },
+      "mode": "adopt",
+      "expected_binding_rev": 0
+    }
+  },
+  {
+    "name": "locate_moved_folder",
+    "definition": "LocateWorkspace",
+    "valid": true,
+    "value": {
+      "root": "F:\\Apollo\\data\\workspace",
+      "expected_binding_rev": 2
+    }
+  },
+  {
+    "name": "locate_without_binding",
+    "definition": "LocateWorkspace",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "root": "D:\\Documents\\Apollo workspace",
+      "expected_binding_rev": 0
+    }
+  },
+  {
+    "name": "relocate_to_external",
+    "definition": "RelocateWorkspace",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "expected_binding_rev": 1
+    }
+  },
+  {
+    "name": "relocate_from_unselected",
+    "definition": "RelocateWorkspace",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "expected_binding_rev": 0
+    }
+  },
+  {
+    "name": "selection_created",
+    "definition": "WorkspaceSelection",
+    "valid": true,
+    "value": {
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 1,
+      "created": true,
+      "unavailable_revisions": 0,
+      "replayed": false
+    }
+  },
+  {
+    "name": "selection_replayed",
+    "definition": "WorkspaceSelection",
+    "valid": true,
+    "value": {
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 1,
+      "created": true,
+      "unavailable_revisions": 0,
+      "replayed": true
+    }
+  },
+  {
+    "name": "selection_reuse_with_missing_objects",
+    "definition": "WorkspaceSelection",
+    "valid": true,
+    "value": {
+      "workspace_id": "0b1d9e44-2c6a-4f17-8e53-a9c4d2f71e08",
+      "copy_id": "c9a7e5d3-b1f0-4e2c-8d6b-4a2c0e8f6d4b",
+      "kind": "external",
+      "root": "D:\\Documents\\Apollo workspace",
+      "binding_rev": 1,
+      "created": false,
+      "unavailable_revisions": 3,
+      "replayed": false
+    }
+  },
+  {
+    "name": "selection_created_with_missing_objects",
+    "definition": "WorkspaceSelection",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "portable_default",
+      "root": "E:\\Apollo\\data\\workspace",
+      "binding_rev": 1,
+      "created": true,
+      "unavailable_revisions": 2,
+      "replayed": false
+    }
+  },
+  {
+    "name": "backup_plan_request",
+    "definition": "BackupPlanRequest",
+    "valid": true,
+    "value": {
+      "destination_root": "G:\\Backups"
+    }
+  },
+  {
+    "name": "backup_plan_external_requires_review",
+    "definition": "BackupPlan",
+    "valid": true,
+    "value": {
+      "plan_id": "f1e3d5c7-a9b0-4c2e-8f4a-6b8d0f2a4c6e",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "external",
+      "destination_root": "G:\\Backups",
+      "bytes": 39845888,
+      "documents": 31,
+      "revisions": 88,
+      "objects": 214,
+      "requires_review": true,
+      "created_at": "2026-12-22T09:30:00Z",
+      "expires_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "backup_plan_portable_no_review",
+    "definition": "BackupPlan",
+    "valid": true,
+    "value": {
+      "plan_id": "f1e3d5c7-a9b0-4c2e-8f4a-6b8d0f2a4c6e",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "portable_default",
+      "destination_root": "G:\\Backups",
+      "bytes": 39845888,
+      "documents": 31,
+      "revisions": 88,
+      "objects": 214,
+      "requires_review": false,
+      "created_at": "2026-12-22T09:30:00Z",
+      "expires_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "backup_plan_external_without_review",
+    "definition": "BackupPlan",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "plan_id": "f1e3d5c7-a9b0-4c2e-8f4a-6b8d0f2a4c6e",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "external",
+      "destination_root": "G:\\Backups",
+      "bytes": 39845888,
+      "documents": 31,
+      "revisions": 88,
+      "objects": 214,
+      "requires_review": false,
+      "created_at": "2026-12-22T09:30:00Z",
+      "expires_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "backup_plan_portable_with_review",
+    "definition": "BackupPlan",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "plan_id": "f1e3d5c7-a9b0-4c2e-8f4a-6b8d0f2a4c6e",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "portable_default",
+      "destination_root": "G:\\Backups",
+      "bytes": 39845888,
+      "documents": 31,
+      "revisions": 88,
+      "objects": 214,
+      "requires_review": true,
+      "created_at": "2026-12-22T09:30:00Z",
+      "expires_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "create_backup_external_reviewed",
+    "definition": "CreateBackup",
+    "valid": true,
+    "value": {
+      "plan_id": "f1e3d5c7-a9b0-4c2e-8f4a-6b8d0f2a4c6e",
+      "reviewed_bytes": 39845888
+    }
+  },
+  {
+    "name": "create_backup_portable",
+    "definition": "CreateBackup",
+    "valid": true,
+    "value": {
+      "plan_id": "f1e3d5c7-a9b0-4c2e-8f4a-6b8d0f2a4c6e"
+    }
+  },
+  {
+    "name": "create_backup_with_path",
+    "definition": "CreateBackup",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "plan_id": "f1e3d5c7-a9b0-4c2e-8f4a-6b8d0f2a4c6e",
+      "destination_root": "G:\\Backups"
+    }
+  },
+  {
+    "name": "restore_into_chosen_folder",
+    "definition": "RestoreWorkspace",
+    "valid": true,
+    "value": {
+      "backup_root": "G:\\Backups\\apollo-workspace-4f6c2a91-20261220T210000Z",
+      "target": {
+        "kind": "external",
+        "root": "F:\\Restored workspace"
+      },
+      "expected_binding_rev": 2
+    }
+  },
+  {
+    "name": "restore_without_target",
+    "definition": "RestoreWorkspace",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "backup_root": "G:\\Backups\\x",
+      "expected_binding_rev": 2
+    }
+  },
+  {
+    "name": "backup_manifest",
+    "definition": "BackupManifest",
+    "valid": true,
+    "value": {
+      "format": "apollo.workspace-backup",
+      "format_version": 1,
+      "schema_version": 8,
+      "service_version": "1.0.0",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "profile_id": "11111111-2222-4333-8444-555555555555",
+      "source_copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "created_at": "2026-12-22T09:30:00Z",
+      "consistency_binding_rev": 1,
+      "documents": 31,
+      "revisions": 88,
+      "objects": 214,
+      "bytes": 39845888,
+      "metadata_sha256": "45447b7afbd5e544f7d0f1df0fccd26014d9850130abd3f020b89ff96b82079f",
+      "objects_sha256": "e4cd302972b0cf4e227de8277f328e7631b1cd98655ebf610b401514d47338f7"
+    }
+  },
+  {
+    "name": "backup_manifest_future_format",
+    "definition": "BackupManifest",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "format": "apollo.workspace-backup",
+      "format_version": 2,
+      "schema_version": 8,
+      "service_version": "1.0.0",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "profile_id": "11111111-2222-4333-8444-555555555555",
+      "source_copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "created_at": "2026-12-22T09:30:00Z",
+      "consistency_binding_rev": 1,
+      "documents": 31,
+      "revisions": 88,
+      "objects": 214,
+      "bytes": 39845888,
+      "metadata_sha256": "45447b7afbd5e544f7d0f1df0fccd26014d9850130abd3f020b89ff96b82079f",
+      "objects_sha256": "e4cd302972b0cf4e227de8277f328e7631b1cd98655ebf610b401514d47338f7"
+    }
+  },
+  {
+    "name": "backup_manifest_unknown_field",
+    "definition": "BackupManifest",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "format": "apollo.workspace-backup",
+      "format_version": 1,
+      "schema_version": 8,
+      "service_version": "1.0.0",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "profile_id": "11111111-2222-4333-8444-555555555555",
+      "source_copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "created_at": "2026-12-22T09:30:00Z",
+      "consistency_binding_rev": 1,
+      "documents": 31,
+      "revisions": 88,
+      "objects": 214,
+      "bytes": 39845888,
+      "metadata_sha256": "45447b7afbd5e544f7d0f1df0fccd26014d9850130abd3f020b89ff96b82079f",
+      "objects_sha256": "e4cd302972b0cf4e227de8277f328e7631b1cd98655ebf610b401514d47338f7",
+      "credentials": "x"
+    }
+  },
+  {
+    "name": "marker_bound",
+    "definition": "WorkspaceMarker",
+    "valid": true,
+    "value": {
+      "format": "apollo.workspace",
+      "format_version": 1,
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "profile_id": "11111111-2222-4333-8444-555555555555",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "state": "bound",
+      "operation_id": null,
+      "written_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "marker_staging",
+    "definition": "WorkspaceMarker",
+    "valid": true,
+    "value": {
+      "format": "apollo.workspace",
+      "format_version": 1,
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "profile_id": "11111111-2222-4333-8444-555555555555",
+      "copy_id": "c9a7e5d3-b1f0-4e2c-8d6b-4a2c0e8f6d4b",
+      "state": "staging",
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "written_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "marker_retired",
+    "definition": "WorkspaceMarker",
+    "valid": true,
+    "value": {
+      "format": "apollo.workspace",
+      "format_version": 1,
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "profile_id": "11111111-2222-4333-8444-555555555555",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "state": "retired",
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "written_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "marker_staging_without_operation",
+    "definition": "WorkspaceMarker",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "format": "apollo.workspace",
+      "format_version": 1,
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "profile_id": "11111111-2222-4333-8444-555555555555",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "state": "staging",
+      "operation_id": null,
+      "written_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "marker_with_bearer",
+    "definition": "WorkspaceMarker",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "format": "apollo.workspace",
+      "format_version": 1,
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "profile_id": "11111111-2222-4333-8444-555555555555",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "state": "bound",
+      "operation_id": null,
+      "written_at": "2026-12-22T09:30:00Z",
+      "bearer_token": "secret"
+    }
+  },
+  {
+    "name": "collection_personal_wiki",
+    "definition": "Collection",
+    "valid": true,
+    "value": {
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "personal_files",
+      "role": "wiki",
+      "scope": {
+        "kind": "personal"
+      },
+      "path": "files/wiki",
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "collection_project_reports",
+    "definition": "Collection",
+    "valid": true,
+    "value": {
+      "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "project_files",
+      "role": "reports",
+      "scope": {
+        "kind": "project",
+        "project_id": "ca-phe-la-me"
+      },
+      "path": "files/projects/ca-phe-la-me/reports",
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "collection_knowledge_hashed_segment",
+    "definition": "Collection",
+    "valid": true,
+    "value": {
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "knowledge",
+      "role": "knowledge",
+      "scope": {
+        "kind": "project",
+        "project_id": "client:acme"
+      },
+      "path": "knowledge/p-3b1f0c9a2d4e6f81",
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "collection_list",
+    "definition": "CollectionList",
+    "valid": true,
+    "value": {
+      "items": [
+        {
+          "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+          "kind": "personal_files",
+          "role": "wiki",
+          "scope": {
+            "kind": "personal"
+          },
+          "path": "files/wiki",
+          "created_at": "2026-12-22T09:30:00Z"
+        },
+        {
+          "collection_id": "6b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e",
+          "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+          "kind": "personal_files",
+          "role": "digest",
+          "scope": {
+            "kind": "personal"
+          },
+          "path": "files/digest",
+          "created_at": "2026-12-22T09:30:00Z"
+        },
+        {
+          "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+          "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+          "kind": "project_files",
+          "role": "reports",
+          "scope": {
+            "kind": "project",
+            "project_id": "ca-phe-la-me"
+          },
+          "path": "files/projects/ca-phe-la-me/reports",
+          "created_at": "2026-12-22T09:30:00Z"
+        },
+        {
+          "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+          "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+          "kind": "knowledge",
+          "role": "knowledge",
+          "scope": {
+            "kind": "project",
+            "project_id": "client:acme"
+          },
+          "path": "knowledge/p-3b1f0c9a2d4e6f81",
+          "created_at": "2026-12-22T09:30:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "name": "collection_personal_with_project_scope",
+    "definition": "Collection",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "personal_files",
+      "role": "wiki",
+      "scope": {
+        "kind": "project",
+        "project_id": "ca-phe-la-me"
+      },
+      "path": "files/wiki",
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "collection_project_files_wiki_role",
+    "definition": "Collection",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "project_files",
+      "role": "wiki",
+      "scope": {
+        "kind": "project",
+        "project_id": "ca-phe-la-me"
+      },
+      "path": "files/projects/ca-phe-la-me/reports",
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "collection_path_escape",
+    "definition": "Collection",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "personal_files",
+      "role": "wiki",
+      "scope": {
+        "kind": "personal"
+      },
+      "path": "files/../../outside",
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "collection_path_absolute",
+    "definition": "Collection",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "personal_files",
+      "role": "wiki",
+      "scope": {
+        "kind": "personal"
+      },
+      "path": "C:/Users/x",
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "collection_path_colon_segment",
+    "definition": "Collection",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "kind": "knowledge",
+      "role": "knowledge",
+      "scope": {
+        "kind": "project",
+        "project_id": "client:acme"
+      },
+      "path": "knowledge/client:acme",
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_first_by_attempt_with_run_evidence",
+    "definition": "Revision",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 1,
+      "parent_revision": null,
+      "restored_from": null,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "attempt",
+        "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_external_edit_user_section",
+    "definition": "Revision",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 2,
+      "parent_revision": 1,
+      "restored_from": null,
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc",
+      "byte_length": 66,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "external_edit",
+        "observed_at": "2026-12-22T09:40:00Z"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        },
+        {
+          "anchor": "ghi-chu",
+          "author": "user",
+          "sha256": "edb465624291e4053c6c5ea4b7eb320dec773e10a57d26b95dcf0564f8e310f8"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "revision_cites_files_revision_as_knowledge_evidence",
+    "definition": "Revision",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 3,
+      "parent_revision": 2,
+      "restored_from": null,
+      "sha256": "e49d63b2a8a78f048bafc4b4590029603a5a4165ee8bf98af15d62f24cd83479",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "attempt",
+        "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        },
+        {
+          "anchor": "ghi-chu",
+          "author": "user",
+          "sha256": "edb465624291e4053c6c5ea4b7eb320dec773e10a57d26b95dcf0564f8e310f8"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "d293a4b5-c6d7-4e23-8ef5-708192a3b4c5",
+          "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180",
+          "kind": "document_revision",
+          "origin": {
+            "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+            "revision": 4,
+            "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
+          },
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "workspace_collection",
+            "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+            "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_restore_as_new",
+    "definition": "Revision",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 4,
+      "parent_revision": 3,
+      "restored_from": 1,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "user"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "revision_backup_restore",
+    "definition": "Revision",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 5,
+      "parent_revision": 4,
+      "restored_from": 2,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "backup_restore",
+        "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_redacted_after_revocation",
+    "definition": "Revision",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 2,
+      "parent_revision": 1,
+      "restored_from": null,
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc",
+      "byte_length": 66,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "external_edit",
+        "observed_at": "2026-12-22T09:40:00Z"
+      },
+      "redacted": true,
+      "sections": null,
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot"
+        }
+      ],
+      "template": null,
+      "created_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "revision_redacted_keeps_anchors",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 2,
+      "parent_revision": 1,
+      "restored_from": null,
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc",
+      "byte_length": 66,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "external_edit",
+        "observed_at": "2026-12-22T09:40:00Z"
+      },
+      "redacted": true,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        },
+        {
+          "anchor": "ghi-chu",
+          "author": "user",
+          "sha256": "edb465624291e4053c6c5ea4b7eb320dec773e10a57d26b95dcf0564f8e310f8"
+        }
+      ],
+      "evidence": [],
+      "template": null,
+      "created_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "revision_redacted_keeps_run_id",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 2,
+      "parent_revision": 1,
+      "restored_from": null,
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc",
+      "byte_length": 66,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "external_edit",
+        "observed_at": "2026-12-22T09:40:00Z"
+      },
+      "redacted": true,
+      "sections": null,
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": null,
+      "created_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "revision_parent_skips",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 3,
+      "parent_revision": 1,
+      "restored_from": null,
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc",
+      "byte_length": 66,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "external_edit",
+        "observed_at": "2026-12-22T09:40:00Z"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        },
+        {
+          "anchor": "ghi-chu",
+          "author": "user",
+          "sha256": "edb465624291e4053c6c5ea4b7eb320dec773e10a57d26b95dcf0564f8e310f8"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "revision_first_with_parent",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 1,
+      "parent_revision": 1,
+      "restored_from": null,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "attempt",
+        "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_later_without_parent",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 2,
+      "parent_revision": null,
+      "restored_from": null,
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc",
+      "byte_length": 66,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "external_edit",
+        "observed_at": "2026-12-22T09:40:00Z"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        },
+        {
+          "anchor": "ghi-chu",
+          "author": "user",
+          "sha256": "edb465624291e4053c6c5ea4b7eb320dec773e10a57d26b95dcf0564f8e310f8"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "revision_restored_from_future",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 4,
+      "parent_revision": 3,
+      "restored_from": 4,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "attempt",
+        "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_duplicate_anchor",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 2,
+      "parent_revision": 1,
+      "restored_from": null,
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc",
+      "byte_length": 66,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "external_edit",
+        "observed_at": "2026-12-22T09:40:00Z"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "user",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "ghi-chu",
+          "author": "user",
+          "sha256": "edb465624291e4053c6c5ea4b7eb320dec773e10a57d26b95dcf0564f8e310f8"
+        },
+        {
+          "anchor": "ghi-chu",
+          "author": "user",
+          "sha256": "edb465624291e4053c6c5ea4b7eb320dec773e10a57d26b95dcf0564f8e310f8"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "revision_evidence_digest_differs_from_origin",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 1,
+      "parent_revision": null,
+      "restored_from": null,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "attempt",
+        "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "d293a4b5-c6d7-4e23-8ef5-708192a3b4c5",
+          "sha256": "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa",
+          "kind": "document_revision",
+          "origin": {
+            "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+            "revision": 4,
+            "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
+          },
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "workspace_collection",
+            "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+            "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_unknown_creator",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 1,
+      "parent_revision": null,
+      "restored_from": null,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "manager"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_attempt_without_run",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 1,
+      "parent_revision": null,
+      "restored_from": null,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "attempt"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_no_sections",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 1,
+      "parent_revision": null,
+      "restored_from": null,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "attempt",
+        "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3"
+      },
+      "redacted": false,
+      "sections": [],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_bad_anchor",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 1,
+      "parent_revision": null,
+      "restored_from": null,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "attempt",
+        "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "Cold Brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_document_evidence_project_source_grant",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 1,
+      "parent_revision": null,
+      "restored_from": null,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "attempt",
+        "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "d293a4b5-c6d7-4e23-8ef5-708192a3b4c5",
+          "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180",
+          "kind": "document_revision",
+          "origin": {
+            "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+            "revision": 4,
+            "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
+          },
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "ca-phe-la-me",
+            "source_id": "menu.md",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "revision_evidence_path_origin",
+    "definition": "Revision",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+      "revision": 1,
+      "parent_revision": null,
+      "restored_from": null,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "byte_length": 31,
+      "media_type": "text/markdown; charset=utf-8",
+      "creator": {
+        "kind": "attempt",
+        "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3"
+      },
+      "redacted": false,
+      "sections": [
+        {
+          "anchor": "_preamble",
+          "author": "agent",
+          "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+        },
+        {
+          "anchor": "cold-brew",
+          "author": "agent",
+          "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+        }
+      ],
+      "evidence": [
+        {
+          "ref_id": "d293a4b5-c6d7-4e23-8ef5-708192a3b4c5",
+          "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180",
+          "kind": "document_revision",
+          "origin": {
+            "path": "files/wiki/menu.md",
+            "revision": 4
+          },
+          "captured_at": "2026-12-22T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "workspace_collection",
+            "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+            "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+          }
+        }
+      ],
+      "template": {
+        "template_id": "knowledge.topic",
+        "version": 2
+      },
+      "created_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
+    "name": "evidence_files_revision_for_knowledge",
+    "definition": "DocumentEvidenceRef",
+    "valid": true,
+    "value": {
+      "ref_id": "d293a4b5-c6d7-4e23-8ef5-708192a3b4c5",
+      "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180",
+      "kind": "document_revision",
+      "origin": {
+        "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 4,
+        "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
+      },
+      "captured_at": "2026-12-22T09:30:00Z",
+      "media_type": "text/markdown; charset=utf-8",
+      "grant": {
+        "kind": "workspace_collection",
+        "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+        "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+      }
+    }
+  },
+  {
+    "name": "evidence_run_source_snapshot",
+    "definition": "DocumentEvidenceRef",
+    "valid": true,
+    "value": {
+      "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+      "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+      "kind": "source_snapshot",
+      "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+      "captured_at": "2026-12-22T09:30:00Z",
+      "media_type": "text/markdown; charset=utf-8",
+      "grant": {
+        "kind": "project_source",
+        "project_id": "ca-phe-la-me",
+        "source_id": "menu.md",
+        "registration_rev": 1
+      }
+    }
+  },
+  {
+    "name": "evidence_project_collection_revision",
+    "definition": "DocumentEvidenceRef",
+    "valid": true,
+    "value": {
+      "ref_id": "d293a4b5-c6d7-4e23-8ef5-708192a3b4c5",
+      "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180",
+      "kind": "document_revision",
+      "origin": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 4,
+        "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
+      },
+      "captured_at": "2026-12-22T09:30:00Z",
+      "media_type": "text/markdown; charset=utf-8",
+      "grant": {
+        "kind": "project",
+        "project_id": "ca-phe-la-me"
+      }
+    }
+  },
+  {
+    "name": "evidence_revision_digest_mismatch",
+    "definition": "DocumentEvidenceRef",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "ref_id": "d293a4b5-c6d7-4e23-8ef5-708192a3b4c5",
+      "sha256": "97b0560280ed60a5a1eaa1bc45492543c8a986ad5a25b468c427eb83c3e88191",
+      "kind": "document_revision",
+      "origin": {
+        "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 4,
+        "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
+      },
+      "captured_at": "2026-12-22T09:30:00Z",
+      "media_type": "text/markdown; charset=utf-8",
+      "grant": {
+        "kind": "workspace_collection",
+        "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+        "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+      }
+    }
+  },
+  {
+    "name": "evidence_revision_without_exact_revision",
+    "definition": "DocumentEvidenceRef",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "ref_id": "d293a4b5-c6d7-4e23-8ef5-708192a3b4c5",
+      "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180",
+      "kind": "document_revision",
+      "origin": {
+        "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
+      },
+      "captured_at": "2026-12-22T09:30:00Z",
+      "media_type": "text/markdown; charset=utf-8",
+      "grant": {
+        "kind": "workspace_collection",
+        "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+        "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+      }
+    }
+  },
+  {
+    "name": "evidence_run_without_run_id",
+    "definition": "DocumentEvidenceRef",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+      "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+      "kind": "source_snapshot",
+      "captured_at": "2026-12-22T09:30:00Z",
+      "media_type": "text/markdown; charset=utf-8",
+      "grant": {
+        "kind": "project_source",
+        "project_id": "ca-phe-la-me",
+        "source_id": "menu.md",
+        "registration_rev": 1
+      }
+    }
+  },
+  {
+    "name": "evidence_without_grant",
+    "definition": "DocumentEvidenceRef",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "ref_id": "d293a4b5-c6d7-4e23-8ef5-708192a3b4c5",
+      "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180",
+      "kind": "document_revision",
+      "origin": {
+        "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 4,
+        "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
+      },
+      "captured_at": "2026-12-22T09:30:00Z",
+      "media_type": "text/markdown; charset=utf-8"
+    }
+  },
+  {
+    "name": "revision_ref_exact",
+    "definition": "RevisionRef",
+    "valid": true,
+    "value": {
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+      "revision": 4,
+      "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
+    }
+  },
+  {
+    "name": "revision_ref_by_path",
+    "definition": "RevisionRef",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "path": "files/wiki/menu.md",
+      "revision": 4,
+      "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
+    }
+  },
+  {
+    "name": "revision_ref_without_digest",
+    "definition": "RevisionRef",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+      "revision": 4
+    }
+  },
+  {
+    "name": "document_active",
+    "definition": "Document",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "slug": "cold-brew",
+      "path": "do-uong/cold-brew.md",
+      "aliases": [
+        "cold-brew-cam-sa"
+      ],
+      "state": "active",
+      "head": {
+        "revision": 2,
+        "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+      },
+      "redacted": false,
+      "created_at": "2026-12-22T09:30:00Z",
+      "updated_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "document_trashed_keeps_id",
+    "definition": "Document",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "slug": "cold-brew",
+      "path": "do-uong/cold-brew.md",
+      "aliases": [
+        "cold-brew-cam-sa"
+      ],
+      "state": "trashed",
+      "head": {
+        "revision": 2,
+        "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+      },
+      "redacted": false,
+      "created_at": "2026-12-22T09:30:00Z",
+      "updated_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "document_redacted_after_revocation",
+    "definition": "Document",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+      "slug": null,
+      "path": null,
+      "aliases": null,
+      "state": "active",
+      "head": {
+        "revision": 2,
+        "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+      },
+      "redacted": true,
+      "created_at": "2026-12-22T09:30:00Z",
+      "updated_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "document_redacted_with_path",
+    "definition": "Document",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "slug": null,
+      "path": "do-uong/cold-brew.md",
+      "aliases": null,
+      "state": "active",
+      "head": {
+        "revision": 2,
+        "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+      },
+      "redacted": true,
+      "created_at": "2026-12-22T09:30:00Z",
+      "updated_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "document_backslash_path",
+    "definition": "Document",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "slug": "cold-brew",
+      "path": "do-uong\\cold-brew.md",
+      "aliases": [
+        "cold-brew-cam-sa"
+      ],
+      "state": "active",
+      "head": {
+        "revision": 2,
+        "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+      },
+      "redacted": false,
+      "created_at": "2026-12-22T09:30:00Z",
+      "updated_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "document_trailing_dot_segment",
+    "definition": "Document",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "slug": "cold-brew",
+      "path": "do-uong./cold-brew.md",
+      "aliases": [
+        "cold-brew-cam-sa"
+      ],
+      "state": "active",
+      "head": {
+        "revision": 2,
+        "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+      },
+      "redacted": false,
+      "created_at": "2026-12-22T09:30:00Z",
+      "updated_at": "2026-12-22T09:40:00Z"
+    }
+  },
+  {
+    "name": "document_page",
+    "definition": "DocumentPage",
+    "valid": true,
+    "value": {
+      "items": [
+        {
+          "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+          "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          "slug": "cold-brew",
+          "path": "do-uong/cold-brew.md",
+          "aliases": [
+            "cold-brew-cam-sa"
+          ],
+          "state": "active",
+          "head": {
+            "revision": 2,
+            "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+          },
+          "redacted": false,
+          "created_at": "2026-12-22T09:30:00Z",
+          "updated_at": "2026-12-22T09:40:00Z"
+        }
+      ],
+      "next_cursor": "eyJwIjoiZG8tdW9uZyJ9",
+      "has_more": true
+    }
+  },
+  {
+    "name": "document_page_last",
+    "definition": "DocumentPage",
+    "valid": true,
+    "value": {
+      "items": [
+        {
+          "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+          "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          "slug": "cold-brew",
+          "path": "do-uong/cold-brew.md",
+          "aliases": [
+            "cold-brew-cam-sa"
+          ],
+          "state": "active",
+          "head": {
+            "revision": 2,
+            "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+          },
+          "redacted": false,
+          "created_at": "2026-12-22T09:30:00Z",
+          "updated_at": "2026-12-22T09:40:00Z"
+        }
+      ],
+      "has_more": false
+    }
+  },
+  {
+    "name": "document_page_more_without_cursor",
+    "definition": "DocumentPage",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "items": [
+        {
+          "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+          "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          "slug": "cold-brew",
+          "path": "do-uong/cold-brew.md",
+          "aliases": [
+            "cold-brew-cam-sa"
+          ],
+          "state": "active",
+          "head": {
+            "revision": 2,
+            "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+          },
+          "redacted": false,
+          "created_at": "2026-12-22T09:30:00Z",
+          "updated_at": "2026-12-22T09:40:00Z"
+        }
+      ],
+      "has_more": true
+    }
+  },
+  {
+    "name": "revision_page",
+    "definition": "RevisionPage",
+    "valid": true,
+    "value": {
+      "items": [
+        {
+          "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+          "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+          "revision": 2,
+          "parent_revision": 1,
+          "restored_from": null,
+          "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc",
+          "byte_length": 66,
+          "media_type": "text/markdown; charset=utf-8",
+          "creator": {
+            "kind": "external_edit",
+            "observed_at": "2026-12-22T09:40:00Z"
+          },
+          "redacted": false,
+          "sections": [
+            {
+              "anchor": "_preamble",
+              "author": "agent",
+              "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+            },
+            {
+              "anchor": "cold-brew",
+              "author": "agent",
+              "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+            },
+            {
+              "anchor": "ghi-chu",
+              "author": "user",
+              "sha256": "edb465624291e4053c6c5ea4b7eb320dec773e10a57d26b95dcf0564f8e310f8"
+            }
+          ],
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-22T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "ca-phe-la-me",
+                "source_id": "menu.md",
+                "registration_rev": 1
+              }
+            }
+          ],
+          "template": {
+            "template_id": "knowledge.topic",
+            "version": 2
+          },
+          "created_at": "2026-12-22T09:40:00Z"
+        },
+        {
+          "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+          "collection_id": "8d4e5f60-7182-4d9e-9fa0-2b3c4d5e6f70",
+          "revision": 1,
+          "parent_revision": null,
+          "restored_from": null,
+          "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+          "byte_length": 31,
+          "media_type": "text/markdown; charset=utf-8",
+          "creator": {
+            "kind": "attempt",
+            "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3"
+          },
+          "redacted": false,
+          "sections": [
+            {
+              "anchor": "_preamble",
+              "author": "agent",
+              "sha256": "695252f664b93b2375fc1738693a32a19e8c722fe14e81a3d80cc5b85a923da0"
+            },
+            {
+              "anchor": "cold-brew",
+              "author": "agent",
+              "sha256": "e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb"
+            }
+          ],
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-22T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "ca-phe-la-me",
+                "source_id": "menu.md",
+                "registration_rev": 1
+              }
+            }
+          ],
+          "template": {
+            "template_id": "knowledge.topic",
+            "version": 2
+          },
+          "created_at": "2026-12-22T09:30:00Z"
+        }
+      ],
+      "has_more": false
+    }
+  },
+  {
+    "name": "create_document",
+    "definition": "CreateDocument",
+    "valid": true,
+    "value": {
+      "path": "do-uong/cold-brew.md",
+      "slug": "cold-brew",
+      "encoding": "base64",
+      "bytes": "IyBDb2xkIGJyZXcKCkdpw6Egc2l6ZSBMOiA1NWsuCg==",
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8"
+    }
+  },
+  {
+    "name": "create_document_digest_mismatch",
+    "definition": "CreateDocument",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "path": "do-uong/cold-brew.md",
+      "encoding": "base64",
+      "bytes": "IyBDb2xkIGJyZXcKCkdpw6Egc2l6ZSBMOiA1NWsuCg==",
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+    }
+  },
+  {
+    "name": "create_document_escape",
+    "definition": "CreateDocument",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "path": "../outside.md",
+      "encoding": "base64",
+      "bytes": "IyBDb2xkIGJyZXcKCkdpw6Egc2l6ZSBMOiA1NWsuCg==",
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8"
+    }
+  },
+  {
+    "name": "write_revision",
+    "definition": "WriteRevision",
+    "valid": true,
+    "value": {
+      "expected_parent": 1,
+      "encoding": "base64",
+      "bytes": "IyBDb2xkIGJyZXcKCkdpw6Egc2l6ZSBMOiA1NWsuCgojIyBHaGkgY2jDugoKU+G7rWEgbmdvw6BpIEFwb2xsby4K",
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+    }
+  },
+  {
+    "name": "write_revision_without_expected_parent",
+    "definition": "WriteRevision",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "encoding": "base64",
+      "bytes": "IyBDb2xkIGJyZXcKCkdpw6Egc2l6ZSBMOiA1NWsuCgojIyBHaGkgY2jDugoKU+G7rWEgbmdvw6BpIEFwb2xsby4K",
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+    }
+  },
+  {
+    "name": "write_revision_with_authorship",
+    "definition": "WriteRevision",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "expected_parent": 1,
+      "encoding": "base64",
+      "bytes": "IyBDb2xkIGJyZXcKCkdpw6Egc2l6ZSBMOiA1NWsuCgojIyBHaGkgY2jDugoKU+G7rWEgbmdvw6BpIEFwb2xsby4K",
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc",
+      "sections": [
+        {
+          "anchor": "ghi-chu",
+          "author": "user",
+          "sha256": "edb465624291e4053c6c5ea4b7eb320dec773e10a57d26b95dcf0564f8e310f8"
+        }
+      ]
+    }
+  },
+  {
+    "name": "write_revision_digest_mismatch",
+    "definition": "WriteRevision",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "expected_parent": 1,
+      "encoding": "base64",
+      "bytes": "IyBDb2xkIGJyZXcKCkdpw6Egc2l6ZSBMOiA1NWsuCgojIyBHaGkgY2jDugoKU+G7rWEgbmdvw6BpIEFwb2xsby4K",
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8"
+    }
+  },
+  {
+    "name": "restore_revision",
+    "definition": "RestoreRevision",
+    "valid": true,
+    "value": {
+      "revision": 1,
+      "expected_parent": 3
+    }
+  },
+  {
+    "name": "restore_revision_by_path",
+    "definition": "RestoreRevision",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "path": "do-uong/cold-brew.md",
+      "revision": 1,
+      "expected_parent": 3
+    }
+  },
+  {
+    "name": "restore_revision_of_head",
+    "definition": "RestoreRevision",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "revision": 3,
+      "expected_parent": 3
+    }
+  },
+  {
+    "name": "revision_receipt",
+    "definition": "RevisionReceipt",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "revision": 3,
+      "parent_revision": 2,
+      "sha256": "e49d63b2a8a78f048bafc4b4590029603a5a4165ee8bf98af15d62f24cd83479",
+      "restored_from": null,
+      "external_edit_recorded": null,
+      "replayed": false
+    }
+  },
+  {
+    "name": "revision_receipt_restore",
+    "definition": "RevisionReceipt",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "revision": 4,
+      "parent_revision": 3,
+      "sha256": "e49d63b2a8a78f048bafc4b4590029603a5a4165ee8bf98af15d62f24cd83479",
+      "restored_from": 1,
+      "external_edit_recorded": null,
+      "replayed": false
+    }
+  },
+  {
+    "name": "revision_receipt_first",
+    "definition": "RevisionReceipt",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "revision": 1,
+      "parent_revision": null,
+      "sha256": "e49d63b2a8a78f048bafc4b4590029603a5a4165ee8bf98af15d62f24cd83479",
+      "restored_from": null,
+      "external_edit_recorded": null,
+      "replayed": false
+    }
+  },
+  {
+    "name": "revision_receipt_parent_mismatch",
+    "definition": "RevisionReceipt",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "revision": 3,
+      "parent_revision": 1,
+      "sha256": "e49d63b2a8a78f048bafc4b4590029603a5a4165ee8bf98af15d62f24cd83479",
+      "restored_from": null,
+      "external_edit_recorded": null,
+      "replayed": false
+    }
+  },
+  {
+    "name": "revision_receipt_external_edit_after",
+    "definition": "RevisionReceipt",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "revision": 3,
+      "parent_revision": 2,
+      "sha256": "e49d63b2a8a78f048bafc4b4590029603a5a4165ee8bf98af15d62f24cd83479",
+      "restored_from": null,
+      "external_edit_recorded": 3,
+      "replayed": false
+    }
+  },
+  {
+    "name": "revision_content",
+    "definition": "RevisionContent",
+    "valid": true,
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "revision": 1,
+      "sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+      "media_type": "text/markdown; charset=utf-8",
+      "encoding": "base64",
+      "bytes": "IyBDb2xkIGJyZXcKCkdpw6Egc2l6ZSBMOiA1NWsuCg=="
+    }
+  },
+  {
+    "name": "revision_content_bytes_differ",
+    "definition": "RevisionContent",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+      "revision": 2,
+      "sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc",
+      "media_type": "text/markdown; charset=utf-8",
+      "encoding": "base64",
+      "bytes": "IyBDb2xkIGJyZXcKCkdpw6Egc2l6ZSBMOiA1NWsuCg=="
+    }
+  },
+  {
+    "name": "edge_citation_exact_revision",
+    "definition": "LinkEdge",
+    "valid": true,
+    "value": {
+      "from": {
+        "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+        "revision": 3
+      },
+      "to": {
+        "kind": "document",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 4
+      },
+      "edge": "citation",
+      "anchor": "cold-brew"
+    }
+  },
+  {
+    "name": "edge_link_current_head",
+    "definition": "LinkEdge",
+    "valid": true,
+    "value": {
+      "from": {
+        "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+        "revision": 3
+      },
+      "to": {
+        "kind": "document",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": null
+      },
+      "edge": "link",
+      "anchor": null
+    }
+  },
+  {
+    "name": "edge_unresolved_slug",
+    "definition": "LinkEdge",
+    "valid": true,
+    "value": {
+      "from": {
+        "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+        "revision": 3
+      },
+      "to": {
+        "kind": "unresolved",
+        "slug": "gia-sua-tuoi"
+      },
+      "edge": "link",
+      "anchor": "cold-brew"
+    }
+  },
+  {
+    "name": "edge_promoted_from",
+    "definition": "LinkEdge",
+    "valid": true,
+    "value": {
+      "from": {
+        "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+        "revision": 3
+      },
+      "to": {
+        "kind": "document",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 4
+      },
+      "edge": "promoted_from",
+      "anchor": "cold-brew"
+    }
+  },
+  {
+    "name": "edge_list",
+    "definition": "EdgeList",
+    "valid": true,
+    "value": {
+      "items": [
+        {
+          "from": {
+            "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+            "revision": 3
+          },
+          "to": {
+            "kind": "document",
+            "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+            "revision": 4
+          },
+          "edge": "citation",
+          "anchor": "cold-brew"
+        }
+      ]
+    }
+  },
+  {
+    "name": "edge_to_path",
+    "definition": "LinkEdge",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "from": {
+        "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+        "revision": 3
+      },
+      "to": {
+        "kind": "path",
+        "path": "files/wiki/x.md"
+      },
+      "edge": "citation",
+      "anchor": "cold-brew"
+    }
+  },
+  {
+    "name": "edge_unknown_kind",
+    "definition": "LinkEdge",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "from": {
+        "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+        "revision": 3
+      },
+      "to": {
+        "kind": "document",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 4
+      },
+      "edge": "mentions",
+      "anchor": "cold-brew"
+    }
+  },
+  {
+    "name": "edge_from_without_revision",
+    "definition": "LinkEdge",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "from": {
+        "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081"
+      },
+      "to": {
+        "kind": "document",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 4
+      },
+      "edge": "citation",
+      "anchor": "cold-brew"
+    }
+  },
+  {
+    "name": "error_revision_conflict_after_external_edit",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "revision_conflict",
+        "message": "See details.",
+        "details": {
+          "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+          "expected_parent": 1,
+          "current_revision": 2,
+          "current_sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc",
+          "external_edit_recorded": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "error_path_occupied",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "path_occupied",
+        "message": "See details.",
+        "details": {
+          "collection_id": "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          "path": "do-uong/cold-brew.md",
+          "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_user_section_modified",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "user_section_modified",
+        "message": "See details.",
+        "details": {
+          "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+          "anchors": [
+            "ghi-chu"
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "error_revision_unavailable",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "revision_unavailable",
+        "message": "See details.",
+        "details": {
+          "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+          "revision": 5
+        }
+      }
+    }
+  },
+  {
+    "name": "error_revision_mismatch",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "revision_mismatch",
+        "message": "See details.",
+        "details": {
+          "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+          "revision": 2,
+          "expected_sha256": "b858775cc42b933a7cfa4cf34520e26d6e8f0b74482f45f681f439463a010cb8",
+          "recorded_sha256": "a10588e836d037daa6ea5e4bda3b6d45e81b216d1fdfa649e5e82a3f0e51e8fc"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_workspace_unavailable",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "workspace_unavailable",
+        "message": "See details.",
+        "details": {
+          "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+          "reason": "missing"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_workspace_unselected",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "workspace_unselected",
+        "message": "See details.",
+        "details": {
+          "setup": "existing_profile"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_workspace_busy",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "workspace_busy",
+        "message": "See details.",
+        "details": {
+          "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+          "kind": "relocate"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_root_invalid_inside_profile",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "workspace_root_invalid",
+        "message": "See details.",
+        "details": {
+          "reason": "inside_profile"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_binding_conflict",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "binding_conflict",
+        "message": "See details.",
+        "details": {
+          "expected_binding_rev": 1,
+          "binding_rev": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "error_workspace_mismatch_other_copy",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "workspace_mismatch",
+        "message": "See details.",
+        "details": {
+          "found": "other_copy"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_workspace_foreign",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "workspace_foreign",
+        "message": "See details.",
+        "details": {}
+      }
+    }
+  },
+  {
+    "name": "error_operation_committed",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "operation_committed",
+        "message": "See details.",
+        "details": {
+          "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_backup_plan_stale",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "backup_plan_stale",
+        "message": "See details.",
+        "details": {
+          "plan_id": "f1e3d5c7-a9b0-4c2e-8f4a-6b8d0f2a4c6e",
+          "reviewed_bytes": 39845888,
+          "current_bytes": 52428800
+        }
+      }
+    }
+  },
+  {
+    "name": "error_backup_newer_schema",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "backup_incompatible",
+        "message": "See details.",
+        "details": {
+          "reason": "newer_schema"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_already_selected",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "workspace_already_selected",
+        "message": "See details.",
+        "details": {
+          "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+          "binding_rev": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "error_grant_revoked_core_code",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "grant_revoked",
+        "message": "See details.",
+        "details": {}
+      }
+    }
+  },
+  {
+    "name": "error_conflict_without_current",
+    "definition": "DocumentsError",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "error": {
+        "code": "revision_conflict",
+        "message": "See details.",
+        "details": {
+          "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+          "expected_parent": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "error_foreign_leaks_profile",
+    "definition": "DocumentsError",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "error": {
+        "code": "workspace_foreign",
+        "message": "See details.",
+        "details": {
+          "profile_id": "11111111-2222-4333-8444-555555555555"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_root_invalid_raw_os_text",
+    "definition": "DocumentsError",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "error": {
+        "code": "workspace_root_invalid",
+        "message": "See details.",
+        "details": {
+          "reason": "not_local",
+          "os_error": "Access is denied. (os error 5)"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_unavailable_unknown_reason",
+    "definition": "DocumentsError",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "error": {
+        "code": "workspace_unavailable",
+        "message": "See details.",
+        "details": {
+          "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+          "reason": "offline"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_with_data",
+    "definition": "DocumentsError",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "error": {
+        "code": "not_found",
+        "message": "See details.",
+        "details": {}
+      },
+      "data": {}
+    }
+  },
+  {
+    "name": "error_mismatch_found_unknown",
+    "definition": "DocumentsError",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "error": {
+        "code": "workspace_mismatch",
+        "message": "See details.",
+        "details": {
+          "found": "similar"
+        }
+      }
+    }
+  }
+]
