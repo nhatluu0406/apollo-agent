@@ -4,6 +4,7 @@
 
 import { bridge, BridgeError } from "./bridge.js";
 import { rerender } from "./render.js";
+import { reconcileInboxRun } from "./summaries.js";
 import { attached, onRevocation, revocationCount, revocationObserved, seeSummaries, store, withoutLabels } from "./state.js";
 
 const TERMINAL = ["succeeded", "failed", "cancelled", "interrupted"];
@@ -60,6 +61,7 @@ async function read(target, asked = false) {
       target.run = answer;
       target.error = null;
       seeSummaries([target.run]);
+      if (reconcileInboxRun(answer)) rerender();
       if (RETRYABLE.includes(target.run.state)) target.latest = await latestAttempt(target.run.task_id);
       if (target.recovering && (await caughtUp(target))) target.recovering = false;
     } catch (error) {

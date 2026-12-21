@@ -96,3 +96,19 @@ export function settledDecision(decisionId) {
   const items = slot.page.items.filter((run) => run.pending_decision?.decision_id !== decisionId);
   Object.assign(slot, { page: { ...slot.page, items }, version: slot.version + 1 });
 }
+
+/**
+ * Drop a run from the cached Inbox page when a fresh summary shows it no longer waits for input.
+ * The bridge polls on its own schedule; expiry and denial can settle the attempt before the next
+ * inbox push, which would otherwise leave a stale badge. Runs that still have `pending_decision` are
+ * left to the poll so focus reads do not replace open controls.
+ */
+export function reconcileInboxRun(run) {
+  const slot = summaries.inbox;
+  if (!slot?.page || run.pending_decision) return false;
+  const before = slot.page.items;
+  const items = before.filter((item) => item.run_id !== run.run_id);
+  if (items.length === before.length) return false;
+  Object.assign(slot, { page: { ...slot.page, items }, version: slot.version + 1 });
+  return true;
+}
