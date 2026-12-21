@@ -15,7 +15,7 @@ import { forgetHistory, queueRefresh } from "./past.js";
 import { apply, onPrefChange, pref, setPref } from "./prefs.js";
 import { setRenderer, takeFocusRequest } from "./render.js";
 import { applyWatch, refreshRun, releaseRun } from "./run.js";
-import { bareFrame, frame, sidebarCollapsed } from "./shell.js";
+import { bareFrame, destinations, frame, openLatestChat, sidebarCollapsed } from "./shell.js";
 import { attached, changed, load, onChange, onProfileChange, onRevocation, setAttach, setupComplete, store } from "./state.js";
 import { reconcileSubmit } from "./submit.js";
 import { hideLabels, HOME_SURFACES, readSummaries, syncProfile, takeSummaries } from "./summaries.js";
@@ -300,9 +300,25 @@ async function boot() {
       return;
     }
     if (paletteOpen() || dialogOpen()) return;
-    if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b" && !document.querySelector(".app.bare")) {
+    const framed = !document.querySelector(".app.bare");
+    if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b" && framed) {
       event.preventDefault();
       actions.toggleSidebar();
+      return;
+    }
+    if (!framed || event.isComposing) return;
+    if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.key.toLowerCase() === "n" && !typing(event.target)) {
+      event.preventDefault();
+      location.hash = "#/chat";
+      return;
+    }
+    // Alt+1…9 reach the visible destinations in sidebar order, never a hidden one.
+    if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && /^[1-9]$/.test(event.key)) {
+      const entry = destinations()[Number(event.key) - 1];
+      if (!entry) return;
+      event.preventDefault();
+      if (entry.id === "chat" && attached()) openLatestChat();
+      else location.hash = entry.href;
     }
   });
 
@@ -336,6 +352,11 @@ async function boot() {
   else store.projects = store.projects ?? [];
   booted = true;
   render();
+}
+
+/** Whether keys go to a field that takes text. */
+function typing(target) {
+  return target instanceof Element && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 }
 
 boot().catch((error) => {

@@ -13,6 +13,7 @@ pub const ALL: &[Scenario] = &[
     ("fixture_home_ready", fixture_home_ready),
     ("fixture_home_recent", fixture_home_recent),
     ("fixture_summaries_error", fixture_summaries_error),
+    ("fixture_shell_nav", fixture_shell_nav),
 ];
 
 /// Test-only marker. `scripts/frontend_verify.py` requires that it never appears in the shipped UI
@@ -166,6 +167,51 @@ fn fixture_summaries_error(dir: &Path) {
             english(ui);
             ui.wait("document.querySelector('[data-k=\"summaries-error-recent\"]')");
             assert!(ui.eval("!!document.querySelector('[data-state=\"ready\"]')") == true);
+        },
+    );
+}
+
+/// The shell lists only delivered destinations under one group. Alt+digit reaches the visible
+/// ones in sidebar order and nothing beyond them. Ctrl+N opens the composer.
+fn fixture_shell_nav(dir: &Path) {
+    let run_id = Uuid::new_v4();
+    scene(
+        dir,
+        move |fixture| {
+            project_with_source(fixture);
+            let mut run = settled_run(run_id);
+            run["state"] = json!("running");
+            run["settled_at"] = Value::Null;
+            summaries(fixture, json!([run]));
+        },
+        move |ui| {
+            ui.wait("location.hash === '#/home'");
+            english(ui);
+            let ids = "[...document.querySelectorAll('.side-scroll .nav a')].map((a) => a.dataset.k).join()";
+            assert_eq!(ui.text(ids), "nav-home,nav-chat,nav-inbox,nav-history");
+            assert_eq!(ui.text("document.querySelector('.side-scroll .nav-h').textContent"), "Work");
+            assert_eq!(ui.text("document.querySelector('[data-k=\"nav-new\"]').getAttribute('href')"), "#/chat");
+            // The running attempt marks Chat.
+            ui.wait("document.querySelector('[data-k=\"nav-chat\"] .badge')");
+            let key = |key: &str, mods: &str| {
+                ui.eval(&format!(
+                    "document.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', {mods}, bubbles: true, cancelable: true }})), true"
+                ));
+            };
+            key("3", "altKey: true");
+            ui.wait("location.hash === '#/inbox'");
+            key("4", "altKey: true");
+            ui.wait("location.hash === '#/history'");
+            // No fifth destination: the key does nothing.
+            key("5", "altKey: true");
+            key("9", "altKey: true");
+            assert_eq!(ui.text("location.hash"), "#/history");
+            key("2", "altKey: true");
+            ui.wait(&format!("location.hash === '#/chat/{run_id}'"));
+            key("n", "ctrlKey: true");
+            ui.wait("location.hash === '#/chat'");
+            key("1", "altKey: true");
+            ui.wait("location.hash === '#/home'");
         },
     );
 }

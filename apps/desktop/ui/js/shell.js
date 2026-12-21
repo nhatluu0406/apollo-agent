@@ -19,6 +19,11 @@ export const NAV = [
   { id: "inbox", href: "#/inbox", label: "nav.inbox", icon: "inbox", ready: true },
   { id: "history", href: "#/history", label: "nav.history", icon: "clock", ready: true },
 ];
+/** Visible destinations in sidebar order. Alt+1…9 follow this list, so a hidden entry has no key. */
+export function destinations() {
+  return NAV.filter((entry) => entry.ready);
+}
+
 export const FOOT_NAV = [{ id: "settings", href: "#/settings/general", label: "nav.settings", icon: "gear", ready: true }];
 
 const RUNNER_TONE = { attached: "ok", stopping: "warn", draining: "warn", stale: "warn" };
@@ -110,6 +115,18 @@ function badge() {
   return h("span", { class: "badge", "data-badge": text }, h("span", { "aria-hidden": "true" }, text), h("span", { class: "sr" }, t("nav.inbox.pending", { n: text })));
 }
 
+/** Running attempts, from the Home query that the bridge already polls. */
+function liveCount() {
+  const page = summaries.running?.page;
+  return page ? `${page.items.length}${page.next_cursor ? "+" : ""}` : null;
+}
+
+function liveBadge() {
+  const text = liveCount();
+  if (!text || text === "0") return null;
+  return h("span", { class: "badge live", "data-badge": text }, h("span", { "aria-hidden": "true" }, text), h("span", { class: "sr" }, t("nav.chat.running", { n: text })));
+}
+
 function sidebar(route) {
   const item = (entry) =>
     h(
@@ -117,14 +134,25 @@ function sidebar(route) {
       { href: entry.href, "data-k": `nav-${entry.id}`, "aria-current": route.name === entry.id ? "page" : false, title: t(entry.label), onclick: entry.id === "chat" ? chatLink : null },
       icon(entry.icon),
       h("span", { class: "label" }, t(entry.label)),
-      entry.id === "inbox" ? badge() : null,
+      entry.id === "inbox" ? badge() : entry.id === "chat" ? liveBadge() : null,
     );
   const foot = FOOT_NAV.filter((entry) => entry.ready);
   return h(
     "aside",
     { class: "side", "aria-label": "Apollo" },
     h("div", { class: "side-top" }, h("a", { class: "brand", href: "#/home", "data-k": "brand", "aria-label": `Apollo, ${t("nav.home")}` }, mark(), h("span", { class: "name" }, "Apollo"))),
-    h("div", { class: "side-scroll" }, h("nav", { class: "nav", "aria-label": t("nav.main") }, NAV.filter((entry) => entry.ready).map(item))),
+    h(
+      "div",
+      { class: "side-scroll" },
+      h(
+        "a",
+        { class: "btn primary newbtn", href: "#/chat", "data-k": "nav-new", title: `${t("palette.new_goal")} · Ctrl+N` },
+        icon("plus", "s"),
+        h("span", { class: "label" }, t("palette.new_goal")),
+      ),
+      h("div", { class: "nav-h first", "aria-hidden": "true" }, t("nav.group.work")),
+      h("nav", { class: "nav", "aria-label": t("nav.group.work") }, destinations().map(item)),
+    ),
     foot.length ? h("div", { class: "side-foot" }, h("nav", { class: "nav", "aria-label": t("nav.settings") }, foot.map(item))) : null,
   );
 }

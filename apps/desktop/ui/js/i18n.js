@@ -5,6 +5,8 @@ const CATALOG = {
   en: {
     "skip": "Skip to main content",
     "nav.main": "Main",
+    "nav.group.work": "Work",
+    "nav.chat.running": "{n} running",
     "nav.home": "Home",
     "nav.chat": "Chat",
     "nav.inbox": "Inbox",
@@ -420,6 +422,8 @@ const CATALOG = {
   vi: {
     "skip": "Chuyển đến nội dung chính",
     "nav.main": "Chính",
+    "nav.group.work": "Công việc",
+    "nav.chat.running": "{n} đang chạy",
     "nav.home": "Trang chủ",
     "nav.chat": "Trò chuyện",
     "nav.inbox": "Hộp quyết định",
