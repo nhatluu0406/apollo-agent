@@ -114,6 +114,25 @@
     }
   },
   {
+    "name": "status_unavailable_acl_unsafe",
+    "definition": "WorkspaceStatus",
+    "valid": true,
+    "value": {
+      "state": "unavailable",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "copy_id": "a3e8c1f2-5b7d-4e90-8a16-2c4f6e8a0b3d",
+      "kind": "external",
+      "root": "D:\\Documents\\Apollo workspace",
+      "binding_rev": 2,
+      "reason": "acl_unsafe",
+      "setup": "complete",
+      "portable_default_root": "E:\\Apollo\\data\\workspace",
+      "operation": null,
+      "previous": [],
+      "checked_at": "2026-12-22T09:30:00Z"
+    }
+  },
+  {
     "name": "status_unavailable_marker_mismatch",
     "definition": "WorkspaceStatus",
     "valid": true,
@@ -670,6 +689,30 @@
     }
   },
   {
+    "name": "operation_restore_abandoned_after_restart",
+    "definition": "WorkspaceOperation",
+    "valid": true,
+    "value": {
+      "operation_id": "e2d4c6a8-0f1e-4b3d-9c5a-7e9f1b3d5c7a",
+      "kind": "restore",
+      "state": "abandoned",
+      "phase": "verifying",
+      "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
+      "source_root": "G:\\Backups\\apollo-workspace-4f6c2a91-20261220T210000Z",
+      "target_root": "F:\\Restored workspace",
+      "started_at": "2026-12-22T09:30:00Z",
+      "finished_at": "2026-12-22T09:40:00Z",
+      "progress": {
+        "bytes_done": 1048576,
+        "bytes_total": 39845888,
+        "objects_done": 12,
+        "objects_total": 214
+      },
+      "cancellable": false,
+      "error": null
+    }
+  },
+  {
     "name": "operation_cancellable_after_switch",
     "definition": "WorkspaceOperation",
     "valid": false,
@@ -916,6 +959,24 @@
       "workspace_id": null,
       "reason": "unwritable",
       "free_bytes": null,
+      "summary": null
+    }
+  },
+  {
+    "name": "candidate_acl_unsafe_inherited_write",
+    "definition": "WorkspaceCandidate",
+    "valid": true,
+    "value": {
+      "target": {
+        "kind": "external",
+        "root": "D:\\Documents\\Apollo workspace"
+      },
+      "root": "D:\\Documents\\Apollo workspace",
+      "verdict": "rejected",
+      "existing": "none",
+      "workspace_id": null,
+      "reason": "acl_unsafe",
+      "free_bytes": 44023414784,
       "summary": null
     }
   },
@@ -3532,7 +3593,8 @@
       "to": {
         "kind": "document",
         "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
-        "revision": 4
+        "revision": 4,
+        "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
       },
       "edge": "citation",
       "anchor": "cold-brew"
@@ -3550,7 +3612,8 @@
       "to": {
         "kind": "document",
         "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
-        "revision": null
+        "revision": null,
+        "sha256": null
       },
       "edge": "link",
       "anchor": null
@@ -3585,7 +3648,8 @@
       "to": {
         "kind": "document",
         "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
-        "revision": 4
+        "revision": 4,
+        "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
       },
       "edge": "promoted_from",
       "anchor": "cold-brew"
@@ -3605,7 +3669,8 @@
           "to": {
             "kind": "document",
             "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
-            "revision": 4
+            "revision": 4,
+            "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
           },
           "edge": "citation",
           "anchor": "cold-brew"
@@ -3632,6 +3697,46 @@
     }
   },
   {
+    "name": "edge_exact_revision_without_digest",
+    "definition": "LinkEdge",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "from": {
+        "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+        "revision": 3
+      },
+      "to": {
+        "kind": "document",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 4,
+        "sha256": null
+      },
+      "edge": "citation",
+      "anchor": "cold-brew"
+    }
+  },
+  {
+    "name": "edge_head_link_with_digest",
+    "definition": "LinkEdge",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "from": {
+        "document_id": "9e5f6071-8293-4eaf-8ab1-3c4d5e6f7081",
+        "revision": 3
+      },
+      "to": {
+        "kind": "document",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": null,
+        "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
+      },
+      "edge": "citation",
+      "anchor": "cold-brew"
+    }
+  },
+  {
     "name": "edge_unknown_kind",
     "definition": "LinkEdge",
     "valid": false,
@@ -3644,7 +3749,8 @@
       "to": {
         "kind": "document",
         "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
-        "revision": 4
+        "revision": 4,
+        "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
       },
       "edge": "mentions",
       "anchor": "cold-brew"
@@ -3662,7 +3768,8 @@
       "to": {
         "kind": "document",
         "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
-        "revision": 4
+        "revision": 4,
+        "sha256": "8f7992eb7ab08833d787b03f88e2d76817e881217de2579c3df6bc6f56eec180"
       },
       "edge": "citation",
       "anchor": "cold-brew"
@@ -3905,6 +4012,35 @@
         "details": {
           "workspace_id": "4f6c2a91-7d3e-4b8a-9c21-5e0f3a7b6d10",
           "binding_rev": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "error_provisioning_overlaps_workspace",
+    "definition": "DocumentsError",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "invalid_request",
+        "message": "See details.",
+        "details": {
+          "reason": "overlaps_workspace"
+        }
+      }
+    }
+  },
+  {
+    "name": "error_backup_unknown_workspace_retired",
+    "definition": "DocumentsError",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "error": {
+        "code": "backup_incompatible",
+        "message": "See details.",
+        "details": {
+          "reason": "unknown_workspace"
         }
       }
     }

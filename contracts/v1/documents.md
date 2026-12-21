@@ -73,12 +73,19 @@ Every check, select, locate, relocate and restore target goes through the same v
 2. Neither the root nor any existing ancestor is a reparse point (`reparse_point`). The target is a directory when it exists (`not_directory`).
 3. The root is not a drive root such as `D:\` (`drive_root`).
 4. An external root is not inside `<data_root>`, and it does not contain `<data_root>` (`inside_profile`, `contains_profile`). Only the portable default may sit inside the profile root.
-5. The root does not equal, contain or sit inside any registered project scope root, active or revoked (`overlaps_project`). Managed write authority and read-only source grants stay in separate folder trees.
+5. The root does not equal, contain or sit inside any registered project scope root, active or revoked (`overlaps_project`). Managed write authority and read-only source grants stay in separate folder trees. The same rule binds in reverse: project and source registration rejects any path that equals, contains or sits inside one of these roots (section 2.6):
+   - the bound workspace root;
+   - a root in `previous`;
+   - the target of a running or `abandoned` operation.
 6. The current user can create, write and delete a probe file in it (`unwritable`). The probe is `.apollo-probe-<uuid>`, opened with `CREATE_NEW` and deleted before the response. A leftover probe has no meaning and is ignored.
 7. The root owner is the current user, and no ACE grants write to principals outside the current user, `SYSTEM` and `Administrators` (`acl_unsafe`). A root that Apollo creates gets a protected DACL for the current user, as the profile root does. This choice is [P2](#10-policy-choices).
 8. For `create`, relocate and restore targets, the folder is absent or empty (`not_empty`). Two cases count as empty: an own `pending` marker of an unbound workspace with its layout folders, and an own `staging` marker of an `abandoned` operation with the bytes it wrote. The service verifies every reused byte again before it binds. Apollo never takes over a folder with other content. This choice is [P3](#10-policy-choices).
 
 A failed rule is `workspace_root_invalid` with that `reason`. Rules 1 to 5 run before any directory is opened for write.
+
+### 2.6 Provisioning against the workspace
+
+`RegisterProject` and `RegisterSource` keep their [provisioning rules](api-cli.md#project-and-source-provisioning). They also refuse a scope root or source path that equals, contains or sits inside a workspace root named in rule 5. The refusal is `400 invalid_request` with `details.reason: "overlaps_workspace"`, and nothing is persisted. Grants that already exist are not changed when a workspace is later selected, because rule 5 refuses that workspace root. FD1 never writes beneath a project scope root, and no grant can name a managed workspace folder.
 
 ## 3. Workspace identity and binding
 
@@ -98,12 +105,17 @@ The profile store holds at most one current binding: `workspace_id`, `copy_id`, 
 
 ### 3.3 Status
 
-`GET /v1/workspace` returns `WorkspaceStatus`. Each call checks the bound root again: it opens the root, reads the marker and runs rules 1, 2 and 7. The bound root is never created by a status call.
+`GET /v1/workspace` returns `WorkspaceStatus`. Each call checks the bound root again. It opens the root, runs rules 1, 2 and 7, and reads the marker. The marker matches only when all of these hold:
+
+- its state is `bound`;
+- its `workspace_id`, `profile_id` and `copy_id` equal the binding.
+
+An absent or unreadable marker is `marker_missing`. Any other marker is `marker_mismatch`, including an older copy of the same workspace, or a `pending`, `staging` or `retired` marker. A mismatch is never `ready`. The bound root is never created by a status call. Every operation that reads or writes the workspace applies the same match on the opened root before it starts.
 
 | `state` | Meaning | Fields |
 | --- | --- | --- |
 | `unselected` | No current binding | `workspace_id`, `kind`, `root` and `reason` are null |
-| `ready` | The bound root is present and its marker matches the binding | `reason` is null |
+| `ready` | The bound root is present and its marker is `bound` with the bound `workspace_id`, `profile_id` and `copy_id` | `reason` is null |
 | `unavailable` | A binding exists, but the root cannot be used | `reason` is `missing`, `not_directory`, `reparse_point`, `not_local`, `unwritable`, `acl_unsafe`, `marker_missing` or `marker_mismatch` |
 | `busy` | A relocate or restore holds the workspace | `operation` is set. Reads continue from the bound root. Writes return `workspace_busy` |
 
@@ -145,7 +157,15 @@ All workspace mutations need the authenticated profile owner, an `Idempotency-Ke
 
 ### 4.2 Select
 
-`POST /v1/workspace/select` with `SelectWorkspace` binds a workspace. It is allowed when the state is `unselected` or `unavailable`. When the state is `ready` it returns `workspace_already_selected`, and relocate is the way to change it. When the state is `busy` it returns `workspace_busy`.
+`POST /v1/workspace/select` with `SelectWorkspace` binds a workspace.
+
+| State | `mode: create` | `mode: reuse` |
+| --- | --- | --- |
+| `unselected` or `unavailable` | Allowed | Allowed |
+| `ready` | `workspace_already_selected`. Relocate moves the current workspace | Allowed for a workspace other than the current one. This is how the owner reconnects a previous workspace after Start new. Reusing the current workspace returns `workspace_already_selected` |
+| `busy` | `workspace_busy` | `workspace_busy` |
+
+A select that replaces a binding moves the old binding to `previous`. It never changes or deletes the old root.
 
 - `mode: create` creates a new workspace. The steps are:
   1. validate;
@@ -162,7 +182,7 @@ The receipt is `WorkspaceSelection`.
 
 ### 4.3 First launch and existing profiles
 
-- A fresh profile has state `unselected` and setup `first_use`. Desktop checks the portable default, shows its layout and checks, and asks for one confirmation (`select`, portable default, `create`). Choose a folder runs a `workspace` pick, then a check, then the same confirmation. Cancelling the dialog sends nothing and returns focus to the button. Desktop then opens Home.
+- A fresh profile has state `unselected` and setup `first_use`. Desktop checks the portable default, shows its layout and checks, and asks for one confirmation (`select`, portable default, `create`). Choose a folder runs a `workspace` pick, then a check, then the same confirmation. Cancelling the dialog sends nothing, returns focus to the button and keeps the confirmation screen. A rejected check or select also keeps it. Desktop opens Home only after a select succeeds.
 - An existing profile has setup `existing_profile`. Its projects, runs and reports work without a workspace. The first workspace-dependent action leads to the same check and confirmation.
 - An existing `<data_root>\workspace` folder is handled by its check result like any other target. Apollo never deletes or rewrites it to make room.
 
@@ -226,14 +246,18 @@ A workspace backup has the manifest (`BackupManifest`), a metadata export of the
 - For the portable default, `requires_review` is false.
 - For an external workspace, `requires_review` is true. `POST /v1/workspace/backups` then needs `reviewed_bytes` equal to the plan's `bytes`, and Desktop shows that size before the owner confirms. A backup that would exceed `reviewed_bytes` by more than 10 percent at its consistency point, or a plan that has expired, returns `backup_plan_stale` with the current size. External workspace backup stays disabled until the owner makes this explicit selection.
 
-`POST /v1/workspace/backups` with `CreateBackup` returns a `WorkspaceOperation` of kind `backup`. It writes `apollo-workspace-<first 8 hex of workspace_id>-<UTC yyyymmddThhmmssZ>/` under the chosen destination. It writes the manifest last, so a folder without a manifest is not a backup. The destination follows the root rules 1, 2, 4 and 6 and must not be inside the workspace. Cancel is accepted until the manifest is written.
+`POST /v1/workspace/backups` with `CreateBackup` returns a `WorkspaceOperation` of kind `backup`. It writes `apollo-workspace-<first 8 hex of workspace_id>-<UTC yyyymmddThhmmssZ>/` under the chosen destination. It writes the manifest last, so a folder without a manifest is not a backup. The destination follows root rules 1, 2, 4, 5 and 6. It must not be inside the workspace. A destination inside a project scope root is refused with `overlaps_project`, so a backup never writes into a read-only source tree. Cancel is accepted until the manifest is written.
 
 ### 5.3 Restore
 
-`POST /v1/workspace/restore` with `RestoreWorkspace` restores a backup into an empty target and binds it. It returns a `WorkspaceOperation` of kind `restore`. It is allowed when the state is `unselected` or `unavailable`.
+`POST /v1/workspace/restore` with `RestoreWorkspace` restores a backup into an empty target and binds it. It returns a `WorkspaceOperation` of kind `restore`.
+
+- It is allowed when the state is `unselected` or `unavailable`.
+- It is allowed when the state is `ready` only for a backup of a workspace other than the current one. The current binding then moves to `previous`. A backup of the current workspace while `ready` returns `workspace_already_selected`. Relocate, or restore-as-new on single documents, covers that case.
+- When the state is `busy` it returns `workspace_busy`.
 
 1. The manifest must have format `apollo.workspace-backup`, a known `format_version` and a `schema_version` no newer than the running service. Otherwise `backup_incompatible` with reason `unknown_format` or `newer_schema`.
-2. The manifest `profile_id` must be this profile, and its `workspace_id` the bound or a previous workspace. Otherwise `workspace_foreign`, or `backup_incompatible` with reason `unknown_workspace`.
+2. The manifest `profile_id` must be this profile. Otherwise the restore returns `workspace_foreign`, because adoption is deferred. Any `workspace_id` of this profile is accepted. That covers the bound workspace, one in `previous`, and one the profile store does not know. The last case arises on a fresh `unselected` profile, or after the profile store was restored from an older backup. For an unknown workspace the store has no rows, so step 4 imports the whole metadata export.
 3. Each object, and the metadata export, must match its digest. Otherwise the operation fails with `digest_mismatch`.
 4. Merge the metadata by exact identity, `(document_id, revision)`. A pair that is present on both sides with different digests ends the restore with reason `diverged`, and nothing is changed. Revisions present only in the backup are added.
 5. Revisions recorded after the backup keep their records. Their objects are missing, so exact references to them return `revision_unavailable`. They never resolve to older bytes. The service checks each document whose recorded head has no object after the merge. It records a new revision as restore-as-new from the newest revision that has an object, with creator `backup_restore`, and writes that revision's bytes as the working file. The current head therefore never silently rolls back.
@@ -245,7 +269,7 @@ The same cancel and interruption rules as relocate apply.
 
 - R1.0a includes the portable default workspace in the profile backup as a workspace backup taken at the same consistency point.
 - An external workspace joins a profile backup only after the plan and size review in section 5.2. Otherwise the profile backup records the binding and states that the workspace was not included.
-- A restored profile whose external workspace was not included opens with state `unavailable` and reason `missing`, or `ready` if the old root is still present. A newer-schema profile backup is refused by R1.0a before FD1 sees it.
+- A restored profile whose external workspace was not included opens with state `unavailable` and reason `missing`. If the old root is still present, the state is `ready` only when its marker passes the full match in section 3.3. Otherwise it is `marker_mismatch`, and Locate, reuse or restore applies. A newer-schema profile backup is refused by R1.0a before FD1 sees it.
 
 ## 6. Documents and revisions
 
@@ -266,7 +290,7 @@ Select with `create` creates the two personal collections. A project's collectio
 - `document_id` is a UUID assigned at creation. It never changes on rename, move, restore, relocation or backup restore.
 - `slug` is fixed after the first revision. A rename adds the old slug to `aliases`.
 - `path` is the current path relative to the collection. Two documents with state `active` never share a path in one collection. A path freed by rename, move or Trash may be taken by a new document with a new ID.
-- An exact reference (`RevisionRef`) is `collection_id`, `document_id`, `revision` and `sha256`. Every link, citation, tab, evidence reference and edge that names a revision uses it. Desktop tabs encode it as `doc:<document_id>@<revision>`.
+- An exact reference (`RevisionRef`) is `collection_id`, `document_id`, `revision` and `sha256`. Every citation, tab and evidence reference that names a revision uses it. A link edge (section 6.9) names its target by `document_id`. When it names an exact revision, it also carries that revision's `sha256`, and the target's collection comes from the document record. Desktop tabs encode it as `doc:<document_id>@<revision>`.
 
 Resolution rules:
 
@@ -296,7 +320,15 @@ The history of a document is linear. Revisions are immutable.
 
 - **Optimistic writes.** `WriteRevision` names `expected_parent`. If the head is not `expected_parent`, the write returns `revision_conflict` with the current revision and digest, and nothing is written. The renderer offers Keep both, Use my version and Keep current, with no preselection. Each of those choices is a new write against the current head. Create (`CreateDocument`) names a path. An active document at that path returns `path_occupied` with its `document_id`.
 - **External edits.** The service detects an external edit by comparing the SHA-256 of a working file with its head revision. It runs the check on content read, before every write, before backup, relocate and restore verification, at service start for documents opened since the last start, and on an explicit rescan. If they differ, it records the file as a new revision with creator `external_edit` and `user` authorship for each changed section, before it does anything else. A write that finds an external edit records it first and then returns `revision_conflict` with `external_edit_recorded` set, so an external change is never overwritten. A missing working file is not an edit. The document reads as missing in path navigation, and Apollo restores the working file from the head only on an explicit owner action. File watchers are out of scope ([P5](#10-policy-choices)).
-- **Writes.** A write stages bytes under `.apollo/staging/`, checks the digest, and places the object with no-replace semantics. It then commits the revision record together with a pending working-file replace, replaces the working file, and clears the pending replace. If the process stops or the replace fails, the revision stands. Detection skips a document with a pending replace. The service completes the replace on the next start or access, but only if the working file still has the parent digest. A file with any other digest is recorded as an external edit on top of the new head. A stale file is therefore never recorded as an edit, and a real edit is never overwritten.
+- **Writes.** A write stages bytes under `.apollo/staging/`, checks the digest, and places the object with no-replace semantics. It then commits the revision record together with a pending working-file replace, replaces the working file, and clears the pending replace. If the process stops or the replace fails, the revision stands. Detection skips a document with a pending replace. The service settles the replace on the next start or access by the working file's digest:
+
+| Working-file digest | Action |
+| --- | --- |
+| Equals the new head | The replace already happened. Clear the pending replace and record nothing |
+| Equals the parent | Complete the replace, then clear it |
+| Anything else, including a missing file | Record an external edit on top of the new head for an existing file, or treat it as missing (above), then clear the replace |
+
+A stale file is therefore never recorded as an edit, the head is never duplicated as an edit, and a real edit is never overwritten.
 
 ### 6.4 Rename, move and Trash invariants
 
@@ -358,7 +390,7 @@ Errors use the Core `ErrorEnvelope`. Consumers branch on `code`. `details` follo
 | `workspace_foreign` | 409 | 5 | none. The other profile ID is never returned |
 | `operation_committed` | 409 | 5 | `operation_id` |
 | `backup_plan_stale` | 409 | 5 | `plan_id`, `reviewed_bytes`, `current_bytes` |
-| `backup_incompatible` | 409 | 5 | `reason`: `unknown_format`, `newer_schema`, `unknown_workspace` or `diverged` |
+| `backup_incompatible` | 409 | 5 | `reason`: `unknown_format`, `newer_schema` or `diverged` |
 | `revision_conflict` | 409 | 5 | `document_id`, `expected_parent`, `current_revision`, `current_sha256`, `external_edit_recorded` |
 | `path_occupied` | 409 | 5 | `collection_id`, `path`, `document_id` |
 | `user_section_modified` | 409 | 5 | `document_id`, `anchors` |
@@ -422,6 +454,9 @@ Renderer states for D2.4b, all from typed data:
 | Existing own workspace | check `verdict: reuse`, `existing: own`, `summary` |
 | Foreign workspace | check `verdict: rejected`, `existing: foreign`, `reason: foreign_profile` |
 | Unwritable folder | check `verdict: rejected`, `reason: unwritable` |
+| Folder with unsafe permissions (P2) | check `verdict: rejected`, `reason: acl_unsafe`, or status `unavailable` with `reason: acl_unsafe`. Explain that other accounts can change files there, and offer Choose another folder or a new folder that Apollo creates |
+| Folder inside a project source | check `verdict: rejected`, `reason: overlaps_project` |
+| Reconnect a previous workspace while ready | An entry in `previous`, then a check with `verdict: reuse`, then `select` with `mode: reuse`, or `restore` from its backup |
 | Missing workspace | `state: unavailable`, `reason: missing`. Actions: Try again (`workspace_get`), Locate, Restore from backup, Start new (`select` create) |
 | Relocate or restore running | `state: busy`, `operation` with `phase` and `progress` |
 | Interrupted operation | `operation.state: abandoned` and its `target_root` |

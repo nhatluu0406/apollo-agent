@@ -2498,14 +2498,66 @@
                   "type": "null"
                 }
               ]
+            },
+            "sha256": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Sha256"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
             "kind",
             "document_id",
-            "revision"
+            "revision",
+            "sha256"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "revision": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "revision"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "sha256": {
+                    "type": "null"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "revision"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "sha256": {
+                    "$ref": "#/$defs/Sha256"
+                  }
+                }
+              }
+            }
+          ]
         },
         {
           "type": "object",
@@ -2959,7 +3011,6 @@
                         "enum": [
                           "unknown_format",
                           "newer_schema",
-                          "unknown_workspace",
                           "diverged"
                         ]
                       }

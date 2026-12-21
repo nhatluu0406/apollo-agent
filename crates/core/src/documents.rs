@@ -672,9 +672,11 @@ pub struct EdgeSource {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EdgeTarget {
+    /// `revision` and `sha256` are both set for an exact revision, or both null for the head.
     Document {
         document_id: Uuid,
         revision: Option<u64>,
+        sha256: Option<String>,
     },
     Unresolved {
         slug: String,
