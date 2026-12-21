@@ -42,12 +42,12 @@ Track regressions and added scope as new items in the owning workstream, with a 
 
 ### Delivery snapshot
 
-Updated after FD1.1 acceptance at `5f38070`. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. R1 counts the preparation, Core and delivery items required through R1.2. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. The ratios show verified checklist coverage. Milestone exits are the release-readiness measure.
+Updated after the D2.4b, D2.6 and D2.7 frontend acceptance at `f461a1d`. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. R1 counts the preparation, Core and delivery items required through R1.2. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. The ratios show verified checklist coverage. Milestone exits are the release-readiness measure.
 
 | Scope | Accepted | State |
 | --- | --- | --- |
-| R1 checklist | 35 / 62 (56%) | Includes whole-product frontend parity before feature integration. Hosted Windows, live providers, headless documents and schedules, and packaging remain open |
-| v1.0.0 checklist | 35 / 117 (30%) | Includes the later R2–R11 capabilities and stable gates |
+| R1 checklist | 38 / 62 (61%) | Includes whole-product frontend parity before feature integration. Hosted Windows, live providers, headless documents and schedules, and packaging remain open |
+| v1.0.0 checklist | 38 / 117 (32%) | Includes the later R2–R11 capabilities and stable gates |
 | R1–R11 exit gates | 0 / 11 | R0.1 baseline accepted separately |
 | Local development preview | `e5985aa` | Clean frontend gate and exact-pair portable smoke passed on WebView2 `159.0.4402.72`. Open `apollo.exe`. The existing `data/` was preserved |
 
@@ -154,7 +154,6 @@ Use Cursor Composer for implementation against accepted contracts and reproducib
 | R1 batch | Lead | Handoff boundary |
 | --- | --- | --- |
 | O1.6 + O1.7 | Agy Neon, with Opus for unresolved native behavior | On hosted `67efce8`, the run reached `webview2_overrides` after `native_read_bridge` passed. Investigate elevated Runtime override observations without weakening Apollo refusal coverage. Coordinate verifier changes with the frontend batch |
-| D2.4b + D2.6 + D2.7 | Claude Code Sonnet | After FD1.1, work through the D2.7 screen groups in order. Use one Grok review of the combined batch and reserve Opus for final visual review and unresolved behavior |
 | D2.8 | Codex | Exact-candidate frontend acceptance and preview evidence |
 | X1.2 Live + X1.3c + X1.4c | Cursor Composer | Collect evidence for eligible CLI providers in one Windows session where possible. Keep approvals and verdicts per provider. Escalate an unresolved control or teardown issue to Opus |
 | X1.5a and eligible O1.4 | Agy Neon | Keep quota/readiness observations read-only. Prioritize X1.5a and add the optional developer helper in the same batch only if it can reuse the qualified probes without delaying R1 |
@@ -231,13 +230,17 @@ Build each approved v0.0.1 screen in the shipping renderer. Start with visual an
 - [x] **D2.5** Delivered report and evidence tabs beside Chat with a reachable `+`, exact citations, narrow return and revoked-byte removal. F1.3 owns general Files tabs.
 
 Accepted D2.3–D2.5 at `e5985aa`: Grok recheck passed, clean frontend gate passed 53 scenes, and the exact-pair portable preview passed. D2.8 and release gates retain real-key, accessibility and exact-candidate qualification.
-- [ ] **D2.4b** After FD1.1, deliver workspace selection, recovery and Settings Storage in the renderer. A fresh profile offers the portable default and one confirmation before Home. An existing profile without a selection receives a dismissible Home action and confirms at first workspace-dependent use. Verify empty, cancelled, existing, foreign, unwritable and missing cases with fixtures. FD1.2 qualifies the native service-backed flow.
-  - Refine the New goal Project picker to match the v0.0.1 controls in Light and Dark, including the open option list. Keep the selected value and focus clear, avoid repeated project names, and preserve project scope, selected notes and the goal draft. Verify pointer and keyboard selection, Escape, long names and clipping at 720 px in WebView2. Capture the open and closed states for D2.8.
-- [ ] **D2.6** After D2.5 and FD1.1, deliver Files Overview, Explorer, project reports, Personal Wiki and digest lists, document preview, revision history, restore and Trash. Verify scoped search, stable exact links, denied writes and a windowed list with at least 1,000 synthetic files. F1 and K1 qualify the real reads, writes and publication.
-- [ ] **D2.7** Cover the remaining accepted routes and states using the same renderer and fixture gate. Verify each group before moving on: Knowledge, both graphs, Agents and private Memory, Usage and notifications; then Schedules, Skills, MCP, Labs and remaining Settings, including document formats. Verify each route against the coverage map with loading, empty, denied, offline and error cases where applicable. Map each feature to its existing integration gate and retain accessibility alternatives for the graphs.
+
+- [x] **D2.4b** Delivered workspace selection, recovery, Settings Storage and the redesigned Project picker. FD1.2 qualifies the service-backed workspace flows.
+- [x] **D2.6** Delivered Files Overview, the windowed Explorer, project reports, Wiki and Digest lists, exact revision links, conflict and restore views, and Trash in fixtures. F1 and K1 qualify the service-backed behavior.
+- [x] **D2.7** Delivered fixture coverage for Knowledge, both graphs with accessible list views, Agents and private Memory, Usage and Notifications, Schedules, Skills, MCP, Labs and Settings Documents. The [screen contract](docs/desktop-screen-contract.md#410-d27-screens-knowledge-graphs-agents-usage-and-notifications) maps remaining behavior to its integration gates.
+
+Accepted D2.4b, D2.6 and D2.7 at `f461a1d`. The independent frontend gate passed 45 fixture scenes, 42 native tests and bundle exclusion. New surfaces stay unavailable in production until their integration gates pass.
+
 - [ ] **D2.8** Accept whole-product frontend parity with the complete fixture matrix and service-backed journeys for the enabled surfaces on one exact portable candidate. Review side-by-side captures and calibrated visual tolerances. Run native keyboard, Telex/VNI, NVDA and DPI checks as applicable, and verify the clean portable smoke and manifest before publishing the preview. Repeat `frontend_verify.py gate` on the exact R1.2 and VS.3 candidates.
   - Record a route and state inventory against the v0.0.1 coverage map, with a capture and verdict for every applicable scene in EN/VI, Light/Dark and at 720/1024/1180/1280 CSS px. Include transient states such as hover, focus, open menus, dialogs, toasts and crowded tabs. Review visual hierarchy, placement, legibility and consistency alongside the reference, and record the reason for each accepted deviation.
   - Exercise controls through pointer and keyboard in the production WebView2 renderer. Assert that required targets stay visible, reachable and usable across scroll, resize, hover, overlays, reload and Back. Check clipping and hit targets in addition to overflow. Verify collapse and reopen in both wide and compact navigation, including an accessible way to open Recent at 720 px, focus return on dismissal and rail state across resize. Keep Recent as shortcuts to Chat and Home's Recent results as terminal outcomes.
+  - Give exact revision links distinct EN/VI messages for a missing revision record, a failed history read and a known revision with unavailable content. Verify each state without opening another revision.
   - Check the Activity navigation against the design and the delivered data. Cover active and settled attempts and verify exact links. Assign schedule and decision activity to their feature integration gates.
   - Use focused scenes and impacted native checks during iteration. Run the complete matrix once on the candidate, reuse exact-candidate evidence at handoff and rerun affected scenes after fixes. Require an indexed capture set, interaction results and a review verdict with every applicable scene accounted for before acceptance.
 
@@ -291,7 +294,7 @@ R2 and R10 work after D1.0 and FD1.2. Sequential ownership of scoped file reads 
 
 - [ ] **F1.1** Qualify authorized project tree/read through service and CLI with exact revision references.
 - [ ] **F1.2** Qualify Markdown edits as FD1 revisions, optimistic conflicts, external-edit detection, preservation of originals and explicit export. Qualify managed-folder creation, document and folder rename and move, and recoverable deletion with restore. Verify name collisions, write authority, preserved history and exact revision links. Verify a follow-up uses the selected revision and creates a new checked output version.
-- [ ] **F1.3** After the corresponding service gates, connect the D2.5 panel and D2.6 Files, revision and restore views to qualified service operations. From a run result, open its exact saved revision in Files and return to the originating attempt. Qualify native browsing, editing, restore, revision-aware follow-up and Explorer search against at least 1,000 synthetic files. Verify project reports are organized under their originating project.
+- [ ] **F1.3** After the corresponding service gates, connect the D2.5 panel and D2.6 Files, revision and restore views to qualified service operations. From a run result, open its exact saved revision in Files and return to the originating attempt. Qualify native browsing, editing, restore, revision-aware follow-up and Explorer search against at least 1,000 synthetic files. Verify project reports are organized under their originating project. Own the Files Overview Needs attention feed with scoped items and an action per item. Qualify general Files tabs beside Chat with exact revision identity, a file picker and keyboard focus return.
 - [ ] **F1.4** Qualify document attachments, isolated Office/PDF preview and Office output through format-specific gates. Start with DOCX, then cover XLSX, PPTX and PDF preview. Verify unsupported, corrupt and large inputs, read-only preview and exact artifact links. Qualify optional OnlyOffice editing separately from embedded preview and agent-created output, including its licence and the Settings › Documents section.
 
 ### K1. Personal Wiki
