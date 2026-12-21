@@ -328,7 +328,7 @@ export function operationCard(operation, { inFlow = false } = {}) {
       ? h(
           "div",
           { class: "stack" },
-          h("div", { class: "bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(percent), "aria-label": t(`workspace.op.${operation.kind}`) }, h("i", { style: `width:${percent}%` })),
+          h("div", { class: "bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(percent), "aria-label": t(`workspace.op.${operation.kind}`) }, h("i", { style: { width: `${percent}%` } })),
           h("span", { class: "small faint", "data-field": "progress" }, `${t("workspace.progress", { done: sizeText(progress.bytes_done), total: sizeText(bytesTotal) })} · ${t("workspace.progress", { done: countText(progress.objects_done), total: countText(progress.objects_total) })}`),
         )
       : h("p", { class: "small", "data-field": "op-result" }, failed ? t(`workspace.op.error.${operation.error?.code}`) : stateText),

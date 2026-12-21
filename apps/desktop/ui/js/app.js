@@ -29,6 +29,9 @@ import { inboxView, noteNavigation } from "./views/inbox.js";
 import { evidenceView, reportView, runDetailsView } from "./views/report.js";
 import { resetSupport, settingsTitle, settingsView, supportControls } from "./views/settings.js";
 import { firstUseView } from "./views/workspace.js";
+import { forgetFileContent } from "./files.js";
+import { documentView } from "./views/document.js";
+import { explorerView, filesOverview, trashView } from "./views/files.js";
 import { needsFirstUse, readWorkspace, workspace, workspaceSupported } from "./workspace.js";
 
 const ROUTES = {
@@ -41,8 +44,12 @@ const ROUTES = {
   inbox: { bare: false, title: () => t("nav.inbox"), view: inboxView },
   activity: { bare: false, title: () => t("nav.activity"), view: activityView },
   runs: { bare: false, title: (route) => t(RUN_PAGES[route.parts[2] ?? ""]?.title ?? "notfound.title"), view: (actions, route) => (RUN_PAGES[route.parts[2] ?? ""]?.view ?? notFoundView)(actions, route) },
+  files: { bare: false, title: () => t("files.title"), view: (actions, route) => (FILES_PAGES[route.parts[1] ?? ""] ?? notFoundView)(route) },
   settings: { bare: false, title: (route) => settingsTitle(route.parts[1]), view: settingsView },
 };
+
+/** `#/files`, `#/files/c/:collection`, `#/files/doc/:document[/:revision]` and `#/files/trash`. */
+const FILES_PAGES = { "": filesOverview, c: explorerView, doc: documentView, trash: trashView };
 
 /** `#/runs/:runId`, `.../report/:refId` and `.../evidence/:refId`. */
 const RUN_PAGES = {
@@ -161,6 +168,8 @@ function render() {
   if (navigated) noteNavigation(lastRoute, at);
   lastRoute = at;
   // Chat's preview and panel bytes are not kept once the route leaves Chat.
+  // Document bytes are not kept once the route leaves Files.
+  if (route.name !== "files") forgetFileContent();
   if (route.name !== "chat") {
     forgetContent("preview");
     forgetContent("panel");

@@ -35,6 +35,14 @@ pub const ALL: &[Scenario] = &[
     ("fixture_workspace_unknown_send", workspace::unknown_send),
     ("fixture_workspace_unsupported", workspace::unsupported),
     ("fixture_project_picker", workspace::project_picker),
+    ("fixture_files_overview", workspace::files::overview),
+    ("fixture_files_explorer_big", workspace::files::explorer_big),
+    ("fixture_files_revisions", workspace::files::revisions),
+    ("fixture_files_conflict", workspace::files::conflict),
+    ("fixture_files_denied", workspace::files::denied),
+    ("fixture_files_trash", workspace::files::trash),
+    ("fixture_files_gate", workspace::files::gate),
+    ("fixture_files_unsupported", workspace::files::unsupported),
 ];
 
 #[path = "workspace.rs"]

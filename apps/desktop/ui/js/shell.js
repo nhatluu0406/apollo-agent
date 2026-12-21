@@ -5,6 +5,7 @@ import { announce, h, icon, mark } from "./dom.js";
 import { t, time } from "./i18n.js";
 import { pref, setPref, THEMES } from "./prefs.js";
 import { runnerUi, startable, startRunner, stopUnresolved } from "./runner.js";
+import { filesSupported } from "./files.js";
 import { attached, store } from "./state.js";
 import { pendingDecisions, summaries } from "./summaries.js";
 import { errorNotice } from "./views/common.js";
@@ -19,10 +20,12 @@ export const NAV = [
   { id: "chat", href: "#/chat", label: "nav.chat", icon: "chat", ready: true },
   { id: "inbox", href: "#/inbox", label: "nav.inbox", icon: "inbox", ready: true },
   { id: "activity", href: "#/activity", label: "nav.activity", icon: "pulse", ready: true },
+  // Offered only when the runner advertises documents and the folder feature (documents contract 8.1).
+  { id: "files", href: "#/files", label: "nav.files", icon: "folder", ready: true, when: filesSupported },
 ];
 /** Visible destinations in sidebar order. Alt+1…9 follow this list, so a hidden entry has no key. */
 export function destinations() {
-  return NAV.filter((entry) => entry.ready);
+  return NAV.filter((entry) => entry.ready && (!entry.when || entry.when()));
 }
 
 export const FOOT_NAV = [{ id: "settings", href: "#/settings/general", label: "nav.settings", icon: "gear", ready: true }];

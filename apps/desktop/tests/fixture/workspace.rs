@@ -10,6 +10,9 @@ use super::*;
 
 const BRIDGE: &str = include_str!("workspace_bridge.js");
 
+#[path = "files.rs"]
+pub(super) mod files;
+
 const WS_ID: &str = "7b1c0e52-3f0a-4d6e-9a41-1c2d3e4f5a61";
 const COPY_A: &str = "a1111111-1111-4111-8111-111111111111";
 const COPY_B: &str = "b2222222-2222-4222-8222-222222222222";
@@ -93,9 +96,14 @@ fn selection(rev: u32) -> Value {
 
 /// The runner advertises the workspace operations, as FD1.2 will.
 fn advertise(fixture: &ApiFixture) {
+    advertise_with(fixture, false);
+}
+
+/// `documents` also advertises the document routes of F1.3.
+fn advertise_with(fixture: &ApiFixture, documents: bool) {
     let capabilities = json!({ "data": {
         "protocol_version": { "major": 1, "minor": 0 },
-        "features": { "projects": true, "run_summaries": true, "workspace": true },
+        "features": { "projects": true, "run_summaries": true, "workspace": true, "documents": documents },
         "limits": { "max_request_bytes": 65536 },
     }});
     fixture.reply("/v1/capabilities", Reply::Json(200, capabilities));
@@ -104,9 +112,13 @@ fn advertise(fixture: &ApiFixture) {
 /// A workspace scene: the runner advertises the feature, Home has its data, and the bridge stand-in
 /// answers from `cfg` once the page is up.
 fn ws_scene(dir: &Path, cfg: Value, with_project: bool, body: impl FnOnce(&Ui) + Send + 'static) {
+    ws_scene_with(dir, cfg, with_project, false, body);
+}
+
+fn ws_scene_with(dir: &Path, cfg: Value, with_project: bool, documents: bool, body: impl FnOnce(&Ui) + Send + 'static) {
     scene_with(
         dir,
-        advertise,
+        move |fixture| advertise_with(fixture, documents),
         move |fixture| {
             if with_project {
                 project_with_source(fixture);

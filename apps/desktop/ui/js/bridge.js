@@ -79,6 +79,14 @@ export const bridge = {
   workspaceBackupPlan: (pickId) => call("workspace_backup_plan", { pick_id: pickId }),
   workspaceOperationGet: (operationId) => call("workspace_operation_get", { operation_id: operationId }),
   workspaceOperationCancel: (operationId) => call("workspace_operation_cancel", { operation_id: operationId }),
+  /** Document reads (documents contract 8.1). Offered only when the runner advertises `features.documents`. */
+  collectionsList: () => call("collections_list"),
+  documentsList: (collectionId, cursor) => call("documents_list", cursor ? { collection_id: collectionId, cursor } : { collection_id: collectionId }),
+  documentGet: (documentId) => call("document_get", { document_id: documentId }),
+  revisionsList: (documentId, cursor) => call("revisions_list", cursor ? { document_id: documentId, cursor } : { document_id: documentId }),
+  /** The bytes of one exact revision. `sha256` makes the service refuse a different digest. */
+  revisionContent: (documentId, revision, sha256) => call("revision_content_get", { document_id: documentId, revision, sha256 }),
+  edgesList: (documentId) => call("edges_list", { document_id: documentId }),
   intentCreate: (kind, payload) => call("intent_create", { kind, payload }),
   intentSend: (intentId) => call("intent_send", { intent_id: intentId }),
   intentList: () => call("intent_list"),

@@ -289,6 +289,16 @@ Intent kinds (4.4) and their payloads. Each `pick_id` is replaced by its path wh
 
 Until FD1.2, the fixture scenes in `apps/desktop/tests/fixture/` replace the matching methods of the renderer's `bridge` module in the test page. Tauri freezes `__TAURI_INTERNALS__.invoke`, so the module object is the seam. No fixture code ships.
 
+### 4.8a Document commands (FD1.1, D2.6; implemented by F1.3)
+
+Reads: `collections_list`, `documents_list(collection_id, cursor?)`, `document_get`, `revisions_list`, `revision_content_get(document_id, revision, sha256)` and `edges_list`. Writes go through intents only. The renderer calls them only when `AttachView.features.documents` is true. Intent kinds and payloads:
+
+- `document_write {document_id, expected_parent, text}`
+- `document_restore {document_id, revision, expected_parent}`
+- `document_create {collection_id, path, text}`
+
+A `revision_conflict` is a rejected result, never a resend. An unknown result offers Send again and Discard.
+
 ### 4.4 Intent custody (G10)
 
 Submit, retry, project registration and source registration need an `Idempotency-Key` ([run identity](../contracts/v1/runs.md#identity-and-admission)). The bridge owns key and payload together:

@@ -290,6 +290,16 @@ Display rules: the portable default is always "Apollo folder › data › worksp
 
 Settings, Storage holds the location, its state, Move to another folder, Back up, Restore from a backup and the list of earlier locations with Reconnect. Backup shows the plan size first. An external destination needs the owner's review of that size before Create backup is enabled.
 
+### 4.9 Files (D2.6)
+
+Files appears in the navigation only when `features.documents` and `features.workspace` are both advertised, and an unadvertised route is "not found". Routes: `#/files` (Overview), `#/files/c/<collection_id>?dir&q&scope&sort&desc&sel` (Explorer), `#/files/doc/<document_id>[/<revision>?sha=<digest>]` (document, exact revision) and `#/files/trash`.
+
+- **Overview** lists the personal places (Wiki, Digest), the project report collections, recent changes and a Trash link. Knowledge collections belong to the Knowledge screen and are not listed.
+- **Explorer** shows a folder tree, breadcrumbs, scoped search (this folder or everything), sorting and a windowed list: only the rows near the viewport are in the page, with `aria-posinset` and `aria-setsize`, and arrow, Home, End and Page keys move the selection. The fixture holds more than 1,000 synthetic files. A project source folder is read-only. New, rename, move and delete show a denied cue and send no request.
+- **Document** opens the head or an exact revision. An exact link names its digest; a digest that differs from the record shows `revision_mismatch` and requests no content. History lists each revision with its author and an Open link, and Restore asks for confirmation, then sends the `document_restore` intent with the head as `expected_parent`. A redacted document shows no path or content. Trashed documents are never edited.
+- **Edit and conflict.** Saving sends `document_write` with `expected_parent`. A `revision_conflict` keeps both versions on screen with three equal choices (Keep both, Use my version, Keep current); none is preselected, and nothing is overwritten.
+- **Service gates.** Real Files data waits for FD1.2 and F1.3. Rename, move, new folder, restore from Trash and the Overview "needs attention" list have no contract command yet and show as pending the service.
+
 ## 5. Acceptance journeys
 
 All journeys use synthetic Markdown notes in a disposable profile. Each step names what must be verifiable by ID. D1.2 verifies them with renderer tests and the service. D1.3 repeats them natively.

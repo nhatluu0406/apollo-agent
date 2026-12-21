@@ -12,6 +12,8 @@ export function h(tag, props = {}, ...children) {
     if (value === undefined || value === null || value === false) continue;
     if (name === "class") element.className = value;
     else if (name === "text") element.textContent = value;
+    // The page policy blocks style attributes; the style object goes through CSSOM, which it allows.
+    else if (name === "style" && typeof value === "object") for (const [property, text] of Object.entries(value)) element.style.setProperty(property, String(text));
     else if (name.startsWith("on") && typeof value === "function") element.addEventListener(name.slice(2), value);
     else element.setAttribute(name, value === true ? "" : String(value));
   }
