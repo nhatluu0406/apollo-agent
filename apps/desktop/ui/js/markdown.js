@@ -20,7 +20,8 @@ const QUOTE = /^ {0,3}>[ ]?(.*)$/;
 
 /**
  * Render `text` for one attempt. `scope` is `{runId, reportRef, evidenceRefs: Set, copy(url, k)}`.
- * `copy` makes the button for an external URL. `headingShift` is how many levels the report's
+ * `keys` prefixes every `data-k`, so a second rendering on the page (the workspace panel beside the
+ * Chat preview) keeps unique keys. `copy` makes the button for an external URL. `headingShift` is how many levels the report's
  * headings move down, one by default. Returns the block nodes.
  */
 export function renderMarkdown(text, scope) {
@@ -245,7 +246,7 @@ function anchor(link, ctx) {
   const href = route && ownRoute(route[1].toLowerCase(), route[2], route[3]?.toLowerCase(), route[4], ctx);
   if (!href) return [h("span", { class: "md-inert", "data-inert-link": "" }, link.raw)];
   ctx.counters.link += 1;
-  return [h("a", { href, class: "md-link", "data-k": `md-link-${ctx.counters.link}` }, link.label)];
+  return [h("a", { href, class: "md-link", "data-k": `${ctx.keys ?? ""}md-link-${ctx.counters.link}` }, link.label)];
 }
 
 function ownRoute(runId, kind, refId, line, ctx) {
@@ -262,7 +263,7 @@ function citation(raw, refId, line, ctx) {
   ctx.counters.cite += 1;
   return h(
     "a",
-    { href: `#/runs/${ctx.runId}/evidence/${refId}?line=${line}`, class: "md-cite mono", "data-k": `cite-${ctx.counters.cite}`, "data-citation": `${refId}:${line}` },
+    { href: `#/runs/${ctx.runId}/evidence/${refId}?line=${line}`, class: "md-cite mono", "data-k": `${ctx.keys ?? ""}cite-${ctx.counters.cite}`, "data-citation": `${refId}:${line}` },
     raw,
   );
 }
@@ -277,7 +278,7 @@ function external(text, ctx) {
     if (!/^https?:\/\/./.test(url)) continue;
     if (match.index > last) out.push(text.slice(last, match.index));
     ctx.counters.url += 1;
-    out.push(h("span", { class: "md-url mono", "data-external-url": "" }, url), ctx.copy(url, `md-copy-${ctx.counters.url}`));
+    out.push(h("span", { class: "md-url mono", "data-external-url": "" }, url), ctx.copy(url, `${ctx.keys ?? ""}md-copy-${ctx.counters.url}`));
     last = match.index + url.length;
   }
   if (last < text.length) out.push(text.slice(last));

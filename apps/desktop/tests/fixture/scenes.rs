@@ -251,11 +251,14 @@ fn fixture_home_recent(dir: &Path) {
         dir,
         move |fixture| {
             project_with_source(fixture);
-            summaries(fixture, json!([settled_run(run_id)]));
+            surfaces(fixture, vec![], vec![], vec![settled_run(run_id)]);
         },
         move |ui| {
             ui.wait("location.hash === '#/home'");
             english(ui);
+            // The other surfaces answer their own queries: only Recent results lists it.
+            ui.wait("document.querySelector('[data-section=\"recent\"] [data-run]')");
+            assert_eq!(ui.eval("document.querySelectorAll('[data-section] [data-run]').length"), 1);
             let row = format!(
                 "document.querySelector('[data-section=\"recent\"] [data-run=\"{run_id}\"]')"
             );
@@ -376,6 +379,27 @@ fn fixture_shell_nav(dir: &Path) {
 /// An empty Home leaves no Recent group. A revoked label keeps the route but names no goal, and
 /// keyboard focus stays on the row through a refresh.
 fn fixture_shell_recent(dir: &Path) {
+    // More than six distinct attempts across the surfaces: Recent keeps the newest six.
+    let many = |state: &str, n: usize, day: usize| -> Vec<Value> {
+        (0..n).map(|i| run_in(state, &format!("{state} {i}"), &format!("2026-01-0{}T03:04:05Z", day + i))).collect()
+    };
+    let (waiting, running, settled) = (many("waiting_for_input", 3, 1), many("running", 3, 4), many("succeeded", 3, 7));
+    scene(
+        dir,
+        move |fixture| {
+            project_with_source(fixture);
+            surfaces(fixture, waiting, running, settled);
+        },
+        move |ui| {
+            ui.wait("location.hash === '#/home'");
+            english(ui);
+            ui.wait("document.querySelectorAll('.nav.recent a').length > 0");
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            assert_eq!(ui.eval("document.querySelectorAll('.nav.recent a').length"), 6);
+            // Newest first: the settled attempts admitted last.
+            assert!(ui.text("document.querySelector('.nav.recent a').textContent").starts_with("succeeded 2"));
+        },
+    );
     let mut hidden = run_in("succeeded", "Secret goal", "2026-01-02T03:04:05Z");
     hidden.as_object_mut().unwrap().remove("goal");
     let hidden_id = hidden["run_id"].as_str().unwrap().to_string();
@@ -609,6 +633,8 @@ fn fixture_panel_tabs(dir: &Path) {
             ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-tab-{report_id}'"));
             ui.wait("document.querySelector('.wpanel [data-panel-tab] .md')");
             assert_eq!(ui.text("location.hash"), format!("#/chat/{run_id}?tab=run:{run_id}/{report_id}"));
+            // The preview and the report tab render the same Markdown: no key repeats.
+            assert_eq!(ui.eval("(() => { const k = [...document.querySelectorAll('[data-k]')].map((e) => e.dataset.k); return k.length - new Set(k).size; })()"), 0);
 
             // A citation in the preview opens the exact line, marked, and keeps the draft route.
             ui.eval("document.querySelector('.chat-main .md-cite').click(), true");

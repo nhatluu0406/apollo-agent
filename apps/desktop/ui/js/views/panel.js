@@ -18,6 +18,9 @@ const NARROW = 1024;
 /** A tab link: `#/runs/:runId/report|evidence/:refId[?line=N]`. */
 const LINK = /^#\/runs\/([^/?#]+)\/(report|evidence)\/([^/?#]+)(?:\?line=([1-9][0-9]{0,8}))?$/;
 
+/** The pending close of the `+` menu: opening it again cancels it. */
+let closing = null;
+
 /** `tabs` are `{id, kind, line}`. `opener` is the Chat control that opened the panel. */
 const state = { runId: null, tabs: [], active: null, open: false, opener: null, menu: false, appliedHash: null, scrolled: null };
 
@@ -263,7 +266,8 @@ function menu(run) {
         if (event.relatedTarget && event.currentTarget.contains(event.relatedTarget)) return;
         if (event.relatedTarget === document.querySelector('[data-k="panel-add"]')) return;
         // Not inside a render: removing the focused item fires this while the DOM is replaced.
-        setTimeout(() => {
+        clearTimeout(closing);
+        closing = setTimeout(() => {
           if (!state.menu || document.querySelector('[data-k="panel-menu"]')?.contains(document.activeElement)) return;
           state.menu = false;
           rerender();
@@ -310,7 +314,7 @@ function body(run, hidden) {
     return h("div", { class: "notice off", "data-content-state": "not_found" }, icon("info", "s"), h("div", { class: "grow" }, h("span", {}, t("content.not_found"))));
   }
   const content = contentBody(shown, () => {
-    if (tab.kind === "report") return h("article", { class: "md", "data-content-body": "" }, renderMarkdown(shown.text, reportScope(run, ref)));
+    if (tab.kind === "report") return h("article", { class: "md", "data-content-body": "" }, renderMarkdown(shown.text, { ...reportScope(run, ref), keys: "panel-" }));
     const raw = tab.line === null ? null : String(tab.line);
     return lines(shown, tab.line, raw, false);
   });
@@ -364,6 +368,7 @@ export function panelAside(run, hidden) {
             "aria-label": t("panel.add"),
             title: t("panel.add"),
             onclick: () => {
+              clearTimeout(closing);
               state.menu = !state.menu;
               const first = run.report?.ref_id ?? run.evidence[0]?.ref_id;
               focusAfterRender(state.menu && first ? `panel-pick-${first}` : "panel-add");

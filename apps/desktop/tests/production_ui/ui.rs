@@ -77,7 +77,7 @@ impl Ui<'_> {
         }
         std::thread::sleep(Duration::from_millis(150));
         let overflow = self.eval(
-            "[document.documentElement, ...document.querySelectorAll('.view, .topbar, .bare-head')]
+            "[document.documentElement, ...document.querySelectorAll('.view, .topbar, .bare-head, .chat-main, .wpanel, .panel-body')]
                .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName)",
         );
         let culprits = if overflow == json!([]) {
