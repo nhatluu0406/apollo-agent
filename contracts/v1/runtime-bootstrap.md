@@ -34,8 +34,10 @@ All Apollo-managed state for one profile lives beneath a single protected local 
 
 | Mode | Resolution |
 | --- | --- |
-| Installed profile | `%LOCALAPPDATA%\Apollo\data` when no explicit root is supplied |
-| Portable preview or fixture | Absolute path to the `data` directory selected explicitly (launcher resolves relative paths before invoking Apollo) |
+| Default (no `--data-dir`) | `data\` beside the canonical executable image: `apollo.exe` for Desktop, `apollo-runner.exe` for the runner and CLI. Resolved from the opened image (`current_exe`, final path by handle, reparse points rejected), independent of the cwd and of whether the CLI was invoked through `PATH`. Never `%LOCALAPPDATA%` |
+| Explicit profile or fixture | Absolute `--data-dir` path. A relative path returns `invalid_request` |
+
+Desktop and runner share one rule (`apollo_client::profile::portable_data_root`), so both executables in an extracted bundle select the same profile. Profiles that earlier builds created under `%LOCALAPPDATA%\Apollo\data` stay in place and are never read or migrated automatically. Select one with an explicit `--data-dir`, or move it as described in [portable data](../../docs/windows-portable-data.md).
 
 Failure behavior:
 
@@ -68,7 +70,7 @@ apollo-v1.0.0/
   apollo.exe            Desktop entry point
   apollo-runner.exe     runner and CLI
   README.md
-  data/                 explicit portable root (sibling to the executable)
+  data/                 default profile root (sibling to both executables)
 ```
 
 ## Windows path identity and ACL
@@ -222,6 +224,8 @@ C1 automates or documents manual runs of these scenarios. Expected observations 
 ## Portable preview check (C1)
 
 From a **different working directory**, run the C1 preview executable with the sibling `data/` root selected explicitly. Service and CLI must report the same root and place all Apollo-managed output beneath it. Repeat with an inaccessible explicit root and confirm the same typed failure at service and CLI without partial writes.
+
+Since R1.0p the same check also runs without `--data-dir`: invoked from another cwd, directly or through `PATH`, the runner and Desktop select the bundle's sibling `data/` with the same profile ID and write nothing to the cwd or `%LOCALAPPDATA%` (`apollo-cli` test `portable_default_root`, `apollo-desktop` test `portable_paths`).
 
 Verifier (planned at C1.3): documented smoke steps in `artifacts/apollo-v1.0.0/README.md` plus automated checks in `runtime_lifecycle` and `status_cli` where applicable. Refreshing the preview must preserve its existing `data/` directory.
 

@@ -12,9 +12,15 @@ use clap::{Parser, Subcommand};
 use uuid::Uuid;
 
 #[derive(Parser)]
-#[command(name = "apollo", version, about = "Apollo v1 CLI")]
+#[command(
+    name = "apollo-runner",
+    version,
+    about = "Apollo v1 runner and CLI",
+    long_about = "Apollo v1 runner and CLI. Without --data-dir, the profile root is the `data` directory beside apollo-runner.exe, independent of the working directory or PATH."
+)]
 struct Cli {
-    #[arg(long, global = true)]
+    /// Absolute profile root. Defaults to `data` beside apollo-runner.exe; never falls back.
+    #[arg(long, global = true, value_name = "ABSOLUTE_PATH")]
     data_dir: Option<PathBuf>,
 
     #[command(subcommand)]

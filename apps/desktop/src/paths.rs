@@ -34,7 +34,7 @@ impl BundlePaths {
             .to_path_buf();
         let runner = bundle_dir.join("apollo-runner.exe");
         validate_runner(&runner)?;
-        let default_data_root = bundle_dir.join("data");
+        let default_data_root = profile::portable_data_root(&bundle_dir);
         Ok(Self {
             exe,
             bundle_dir,

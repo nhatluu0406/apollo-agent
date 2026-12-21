@@ -62,6 +62,33 @@ async fn portable_sibling_data_from_external_cwd_vietnamese() {
         .expect("attach after launch");
     let status = client.status().await.expect("status");
     assert_eq!(status.data.state, apollo_core::wire::ServiceState::Ready);
+    assert_eq!(
+        paths.default_data_root,
+        apollo_client::profile::portable_data_root(&paths.bundle_dir)
+    );
+
+    // Raw runner CLI without --data-dir, invoked through PATH from another cwd, sees the same profile.
+    let mut search = vec![bundle.clone()];
+    search.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let out = std::process::Command::new("apollo-runner")
+        .arg("status")
+        .current_dir(&external_cwd)
+        .env("PATH", std::env::join_paths(search).unwrap())
+        .output()
+        .expect("runner status via PATH");
+    assert!(
+        out.status.success(),
+        "runner status stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let cli: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        cli["data"]["profile_id"],
+        status.data.profile_id.to_string()
+    );
+    assert_eq!(fs::read_dir(&external_cwd).unwrap().count(), 0);
 
     let _ = result.detach_runner();
     shutdown_root(&data).await;

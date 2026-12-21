@@ -13,8 +13,18 @@ pub use checks::{validate_existing_profile_root, validate_profile_root};
 #[cfg(windows)]
 pub use checks::win;
 
+/// Directory name of the portable profile root beside `apollo.exe` and `apollo-runner.exe`.
+pub const PORTABLE_DATA_DIR: &str = "data";
+
+/// Portable profile root for an executable directory, shared by Desktop and the runner.
+pub fn portable_data_root(exe_dir: &Path) -> PathBuf {
+    exe_dir.join(PORTABLE_DATA_DIR)
+}
+
+/// Resolves the profile root: an explicit absolute `--data-dir`, otherwise `data/` beside the
+/// canonical running image. Never consults cwd, PATH or `%LOCALAPPDATA%`, and never falls back.
 pub fn resolve_data_root(explicit: Option<&Path>) -> Result<PathBuf, ClientError> {
-    match explicit {
+    let root = match explicit {
         Some(path) => {
             if !path.is_absolute() {
                 return Err(ClientError::api(
@@ -22,15 +32,52 @@ pub fn resolve_data_root(explicit: Option<&Path>) -> Result<PathBuf, ClientError
                     "data-dir must be an absolute path",
                 ));
             }
-            #[cfg(windows)]
-            validate_existing_profile_root(path)?;
-            Ok(path.to_path_buf())
+            path.to_path_buf()
         }
-        None => {
-            let base = std::env::var("LOCALAPPDATA")
-                .map_err(|_| ClientError::api("invalid_request", "LOCALAPPDATA missing"))?;
-            Ok(PathBuf::from(base).join("Apollo").join("data"))
-        }
+        None => default_data_root()?,
+    };
+    validate_existing_profile_root(&root)?;
+    Ok(root)
+}
+
+/// `data/` beside the canonical path of the running executable image.
+pub fn default_data_root() -> Result<PathBuf, ClientError> {
+    let exe = std::env::current_exe()
+        .map_err(|e| ClientError::api("invalid_request", format!("current_exe failed: {e}")))?;
+    let image = canonical_image_path(&exe)?;
+    let dir = image.parent().ok_or_else(|| {
+        ClientError::api(
+            "invalid_request",
+            "executable image has no parent directory",
+        )
+    })?;
+    Ok(portable_data_root(dir))
+}
+
+/// Canonical path of an executable image, resolved from the opened file. Rejects reparse points.
+pub fn canonical_image_path(exe: &Path) -> Result<PathBuf, ClientError> {
+    #[cfg(windows)]
+    {
+        use checks::win::{
+            final_path_by_handle, open_file_read_validate, reject_reparse_point,
+            verify_regular_file, HandleGuard,
+        };
+
+        let handle = open_file_read_validate(exe).map_err(|e| {
+            ClientError::api(
+                "invalid_request",
+                format!("executable image: {}", e.message()),
+            )
+        })?;
+        let _guard = HandleGuard(handle);
+        verify_regular_file(handle)?;
+        reject_reparse_point(handle)?;
+        final_path_by_handle(handle)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::canonicalize(exe)
+            .map_err(|e| ClientError::api("invalid_request", format!("canonicalize: {e}")))
     }
 }
 
