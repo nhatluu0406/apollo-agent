@@ -25,7 +25,7 @@ The suites need an interactive Windows session with the WebView2 Runtime. They s
 The JSON report goes to `state/reports/frontend-verify/<mode>-<UTC stamp>.json`, with a copy at `latest-<mode>.json` and one log per suite. It records:
 
 - `source`: `git rev-parse HEAD` and any uncommitted tracked paths.
-- `pair`: path and SHA-256 of `apollo.exe` and `apollo-runner.exe`, and whether Cargo rebuilt them. `apollo.exe` is the `CARGO_BIN_EXE_apollo` of the suites. The suites embed the shipping renderer, `apps/desktop/ui`, through `shell::context()` from the same build. `apollo-runner.exe` is passed to the suites through `APOLLO_TEST_APOLLO_EXE` and `APOLLO_TEST_APOLLO_SHA256`, which the tests verify before use.
+- `pair`: path and SHA-256 of `apollo.exe` and `apollo-runner.exe`. `cargo_fresh` is Cargo's `fresh` flag, `true` when the artifact was already up to date, or `null` for a runner reused through `--reuse`. `apollo.exe` is the `CARGO_BIN_EXE_apollo` of the suites. The suites embed the shipping renderer, `apps/desktop/ui`, through `shell::context()` from the same build. `apollo-runner.exe` is passed to the suites through `APOLLO_TEST_APOLLO_EXE` and `APOLLO_TEST_APOLLO_SHA256`, which the tests verify before use.
 - `staged_smoke`: both executables copied into a disposable `Apollo thử nghiệm/apollo-v1.0.0` bundle, digests compared, `apollo-runner.exe --version` run, and the bundle checked to still hold only the two executables.
 - `runtime`: WebView2 Runtime and Edge versions from the EdgeUpdate registration in each hive, Windows, rustc, Cargo and Python versions.
 - `suites`: per suite the command, exit code, duration and per-scene outcome. Scenes come from the suite's `--list` output. A listed scene without a result is `missing` and fails the suite.
