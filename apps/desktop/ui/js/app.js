@@ -158,6 +158,11 @@ function render() {
   const navigated = lastRoute !== at;
   if (navigated) noteNavigation(lastRoute, at);
   lastRoute = at;
+  // Chat's preview and panel bytes are not kept once the route leaves Chat.
+  if (route.name !== "chat") {
+    forgetContent("preview");
+    forgetContent("panel");
+  }
   if (navigated && route.name === "history") queueRefresh();
 
   const activeKey = document.activeElement?.dataset?.k;
