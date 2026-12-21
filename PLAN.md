@@ -49,7 +49,7 @@ Updated after the D2.4b, D2.6 and D2.7 frontend acceptance at `f461a1d`. Count a
 | R1 checklist | 38 / 62 (61%) | Includes whole-product frontend parity before feature integration. Hosted Windows, live providers, headless documents and schedules, and packaging remain open |
 | v1.0.0 checklist | 38 / 117 (32%) | Includes the later R2–R11 capabilities and stable gates |
 | R1–R11 exit gates | 0 / 11 | R0.1 baseline accepted separately |
-| Local development preview | `e5985aa` | Clean frontend gate and exact-pair portable smoke passed on WebView2 `159.0.4402.72`. Open `apollo.exe`. The existing `data/` was preserved |
+| Local development preview | `f461a1d` | Clean frontend gate and exact-pair portable smoke passed on WebView2 `159.0.4402.72`. Open `apollo.exe`. The existing `data/` was preserved. D2.8 qualification remains open |
 
 ### Handoff and closeout
 
