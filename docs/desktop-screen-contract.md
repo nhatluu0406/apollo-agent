@@ -188,6 +188,15 @@ Behavior:
 - Decision card, report and evidence use the shared components in sections 4.4 and 4.6.
 - The selected report side panel is a convenience view. The link `#/runs/:runId/report/:refId` is the identity.
 
+Workspace panel (D2.5). A "Report panel" control in the Chat header shows or hides a panel beside Chat, with the number of open tabs.
+- **Tabs.** One tab per report or evidence of this attempt: "Report" and "Evidence N". A tab holds only its ref ID and the cited line. The tab strip scrolls, and the `+` that opens a menu of this attempt's report and evidence stays outside the scrolling list, so it is visible with any number of tabs. With no tab the panel shows an empty state that names `+`. An attempt without a report or evidence says so in the menu.
+- **Bytes.** Only the active tab reads bytes, through the same authorized, digest-checked reads as the report and evidence routes, and drops them when a grant is lost. The report preview and the active tab read independently. A denied tab shows the denial and no content and stays in the strip. A runner restart or reload reads the active tab again.
+- **Link.** The active tab is in the address: `#/chat/:runId?tab=run:<runId>/<refId>[:line]`. Switching, opening and closing replace the entry, never push. Reload restores the tabs of the attempt from the session and the active one from the address. Another profile never sees them.
+- **Opening.** While the panel is open, report and evidence links of the attempt open as tabs: the Outcome link, Markdown links and citations in the preview and in a report tab. Chat keeps its draft, route and result. With the panel closed these links navigate to the exact route as in D1, and Ctrl, Shift and middle clicks always do. Each tab has "Open as a page" for its exact route.
+- **Citations.** A citation opens or selects the evidence tab, marks the cited line and scrolls it into view. Closing an inactive tab leaves the active tab, its line and the address alone, and moves focus to the active tab.
+- **Keyboard.** The strip is a tab list: Left, Right, Home and End move and activate, Delete closes the focused tab, and each tab has a Close button named for it. `+` opens a menu with Up and Down. Escape closes the menu and returns focus to `+`. Opening a tab moves focus to it.
+- **Narrow windows.** Below 1024 CSS px the panel covers Chat and shows "Back to Chat". Back to Chat and Escape hide it and return focus to the control that opened it, such as the citation, or to the Report panel control.
+
 States: `loading` skeleton. `disconnected` freezes progress and says whether the last applied event was terminal. `recovering` after reconnect. `stale` as above. `denied` when the grant is revoked: state and checks remain visible, the report and evidence show "Access to these notes was revoked. Stop still works."
 
 ### 4.4 Inbox (`#/inbox`, `#/inbox/:runId/:decisionId`)
@@ -428,6 +437,9 @@ The accepted v0.0.1 prototype is the visual baseline. These departures are delib
 | Palette placeholder "Search tasks, files, agents, commands…" and a "Go" hint per row | "Type a command or search history", no hint | Only commands and loaded History exist |
 | Light `--text-3` `#6B7180` | `#626877` | `#6B7180` is 4.40 and 4.06 against the panel colours. The production value reaches AA on every surface |
 | Inline styles | None | The CSP forbids them |
+| Panel beside Chat for documents, Files tabs and revisions | Panel for this attempt's report and evidence only | Files and revisions need F1.3. Report and evidence reads are qualified |
+| Citations and links open the panel at all times | They open tabs only while the panel is open | Keeps the D1 route behavior and Back focus return until the owner opens the panel |
+| `?tab=<collection>:<path>@<rev>` | `?tab=run:<runId>/<refId>[:line]` | Tabs name run artifacts by ID and digest, not by path |
 
 The prototype's Welcome checklist (providers, Docker, repositories) and its project-first setup are not carried over. The first grant is asked for inside the first goal, and only for the folder and notes it needs.
 
