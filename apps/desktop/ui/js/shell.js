@@ -216,7 +216,13 @@ function topbar(route, actions) {
     ),
     h("div", { class: "crumbs" }, h("span", { class: "cur" }, route.title)),
     runnerPill(),
-    h("button", { class: "ibtn", type: "button", "data-k": "palette-open", "aria-label": t("palette.title"), "aria-haspopup": "dialog", title: `${t("palette.title")} · Ctrl+K`, onclick: actions.openPalette }, icon("search")),
+    h(
+      "button",
+      { class: "search-btn", type: "button", "data-k": "palette-open", "aria-haspopup": "dialog", title: `${t("palette.title")} · Ctrl+K`, onclick: actions.openPalette },
+      icon("search"),
+      h("span", { class: "search-text" }, t("palette.trigger")),
+      h("kbd", { class: "search-kbd", "aria-hidden": "true" }, "Ctrl K"),
+    ),
     prefControls(),
   );
 }

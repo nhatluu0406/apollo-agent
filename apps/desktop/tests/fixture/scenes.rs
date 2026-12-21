@@ -15,6 +15,9 @@ pub const ALL: &[Scenario] = &[
     ("fixture_summaries_error", fixture_summaries_error),
     ("fixture_shell_nav", fixture_shell_nav),
     ("fixture_shell_recent", fixture_shell_recent),
+    ("fixture_attempt_result", fixture_attempt_result),
+    ("fixture_inbox_history", fixture_inbox_history),
+    ("fixture_settings_palette", fixture_settings_palette),
 ];
 
 /// Test-only marker. `scripts/frontend_verify.py` requires that it never appears in the shipped UI
@@ -375,4 +378,133 @@ fn fixture_shell_recent(dir: &Path) {
             assert_eq!(ui.text("document.activeElement.dataset.k"), format!("recent-{hidden_id}"));
         },
     );
+}
+
+const REPORT: &str = "# Retention policy comparison\n\nThe two notes agree on a 90-day window [1].\n\n## Differences\n\n- The first note keeps backups for 30 days.\n- The second note keeps them for 35 days.\n\nSee the quoted line in the evidence.\n";
+const EVIDENCE: &str = "> Backups are kept for 30 days.\n";
+
+fn content(run_id: Uuid, ref_id: Uuid, text: &str) -> (Value, String) {
+    use base64::Engine;
+    let sha = apollo_core::sources::sha256_hex(text.as_bytes());
+    let body = json!({ "data": {
+        "run_id": run_id,
+        "ref_id": ref_id,
+        "sha256": sha,
+        "media_type": "text/markdown; charset=utf-8",
+        "encoding": "base64",
+        "bytes": base64::engine::general_purpose::STANDARD.encode(text),
+    }});
+    (body, sha)
+}
+
+/// A verified attempt: the Chat result with a report preview, the run details, the exact report
+/// and its evidence, each in the 16 cells.
+fn fixture_attempt_result(dir: &Path) {
+    let run_id = Uuid::new_v4();
+    let (report_id, evidence_id) = (Uuid::new_v4(), Uuid::new_v4());
+    let (report, report_sha) = content(run_id, report_id, REPORT);
+    let (evidence, evidence_sha) = content(run_id, evidence_id, EVIDENCE);
+    let mut run = settled_run(run_id);
+    run["goal"] = json!("Compare the two retention notes");
+    run["report"] = json!({ "ref_id": report_id, "sha256": report_sha, "kind": "report" });
+    run["evidence"] = json!([{ "ref_id": evidence_id, "sha256": evidence_sha, "kind": "quote" }]);
+    run["checks"] = json!([
+        { "code": "pinned_revisions_valid", "status": "passed", "evidence": [] },
+        { "code": "citation_resolves", "status": "passed", "evidence": [{ "ref_id": evidence_id, "sha256": evidence_sha, "kind": "quote" }] },
+        { "code": "report_structure_valid", "status": "passed", "evidence": [] },
+    ]);
+    run["outcome_reason"] = Value::Null;
+    run.as_object_mut().unwrap().remove("outcome_reason");
+    let id = run_id;
+    scene(
+        dir,
+        move |fixture| {
+            project_with_source(fixture);
+            surfaces(fixture, vec![], vec![], vec![run.clone()]);
+            fixture.reply(
+                &format!("/v1/run-summaries/{id}"),
+                Reply::Json(200, json!({ "data": run })),
+            );
+            fixture.reply(&format!("/v1/runs/{id}/artifacts/{report_id}"), Reply::Json(200, report));
+            fixture.reply(&format!("/v1/runs/{id}/evidence/{evidence_id}"), Reply::Json(200, evidence));
+        },
+        move |ui| {
+            ui.wait("location.hash === '#/home'");
+            english(ui);
+            let go = |hash: &str| ui.eval(&format!("location.hash = '{hash}', true"));
+            go(&format!("#/chat/{id}"));
+            ui.wait("document.querySelector('[data-section=\"preview\"][data-preview-state=\"ready\"]')");
+            assert_eq!(ui.eval("document.querySelector('[data-section=\"outcome\"]').dataset.verified"), "true");
+            matrix(ui, "attempt-result");
+            go(&format!("#/runs/{id}"));
+            ui.wait("document.querySelector('[data-view=\"run\"], [data-view=\"runs\"]') || document.querySelector('.view h1')");
+            matrix(ui, "run-details");
+            go(&format!("#/runs/{id}/report/{report_id}"));
+            ui.wait("document.querySelector('[data-content-state=\"ready\"]')");
+            matrix(ui, "run-report");
+            go(&format!("#/runs/{id}/evidence/{evidence_id}"));
+            ui.wait("document.querySelector('[data-content-state=\"ready\"][data-evidence]')");
+            matrix(ui, "run-evidence");
+        },
+    );
+}
+
+/// Inbox and History lists, matched at each width.
+fn fixture_inbox_history(dir: &Path) {
+    let waiting = run_in("waiting_for_input", "Which retention note is current?", "2026-01-02T03:04:07Z");
+    let failed = {
+        let mut run = run_in("failed", "Compare the access policies", "2026-01-02T03:04:06Z");
+        run["outcome_reason"] = json!("check_failed");
+        run
+    };
+    let settled = run_in("succeeded", "Compare the two retention notes", "2026-01-02T03:04:05Z");
+    scene(
+        dir,
+        move |fixture| {
+            project_with_source(fixture);
+            surfaces(fixture, vec![waiting.clone()], vec![], vec![settled.clone(), failed.clone()]);
+            summaries_at(fixture, "/v1/run-summaries", json!([waiting, failed, settled]));
+        },
+        |ui| {
+            ui.wait("location.hash === '#/home'");
+            english(ui);
+            let go = |hash: &str| ui.eval(&format!("location.hash = '{hash}', true"));
+            go("#/inbox");
+            ui.wait("document.querySelector('[data-decision-row]')");
+            matrix(ui, "inbox");
+            go("#/history");
+            ui.wait("document.querySelectorAll('.view .run-row, .view tbody tr').length >= 3");
+            matrix(ui, "history");
+        },
+    );
+}
+
+/// Settings sections and the palette.
+fn fixture_settings_palette(dir: &Path) {
+    scene(
+        dir,
+        |fixture| {
+            project_with_source(fixture);
+            surfaces(fixture, vec![], vec![], vec![]);
+        },
+        |ui| {
+            ui.wait("location.hash === '#/home'");
+            english(ui);
+            for section in ["general", "runner", "projects", "about"] {
+                ui.eval(&format!("location.hash = '#/settings/{section}', true"));
+                ui.wait(&format!("location.hash === '#/settings/{section}' && document.querySelector('[data-view=\"settings\"] h1, [data-view=\"settings\"] h2')"));
+                matrix(ui, &format!("settings-{section}"));
+            }
+            ui.eval("location.hash = '#/home', true");
+            ui.wait("document.querySelector('[data-k=\"palette-open\"]')");
+            ui.click("palette-open");
+            ui.wait("document.querySelector('[role=\"dialog\"] [role=\"option\"], .palette [role=\"option\"]')");
+            matrix_in_palette(ui);
+        },
+    );
+}
+
+fn matrix_in_palette(ui: &Ui) {
+    // The palette stays open across the cells: it is the screen under test.
+    matrix(ui, "palette");
 }

@@ -203,6 +203,7 @@ dependencies = [
  "apollo-client",
  "apollo-core",
  "apollo-service",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "rcgen",
