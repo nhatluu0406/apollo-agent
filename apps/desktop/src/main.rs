@@ -1,4 +1,4 @@
-//! `apollo-desktop` — portable launcher and native shell.
+//! `apollo` — portable launcher and native shell. It has no runner commands such as `serve`.
 #![windows_subsystem = "windows"]
 
 #[cfg(windows)]
@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 #[derive(Debug, Parser)]
-#[command(name = "apollo-desktop", version, about = "Apollo Desktop")]
+#[command(name = "apollo", version, about = "Apollo Desktop")]
 struct Cli {
     /// Absolute profile root override (development). Portable launches omit this
     /// and use the sibling `data/` directory beside the launcher image.
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
 #[cfg(not(windows))]
 fn main() -> ExitCode {
     let _ = Cli::parse();
-    eprintln!("apollo-desktop requires Windows");
+    eprintln!("apollo requires Windows");
     ExitCode::from(3)
 }
 

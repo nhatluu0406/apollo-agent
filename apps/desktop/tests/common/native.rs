@@ -1,4 +1,4 @@
-//! Drives the real `apollo-desktop.exe` window from outside the process.
+//! Drives the real `apollo.exe` window from outside the process.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
@@ -105,7 +105,7 @@ impl Desktop {
         job: Job,
         configure: impl FnOnce(&mut Command),
     ) -> Self {
-        let mut command = Command::new(bundle.join("apollo-desktop.exe"));
+        let mut command = Command::new(bundle.join("apollo.exe"));
         clear_webview2_settings(&mut command);
         command
             .current_dir(cwd)
@@ -114,7 +114,7 @@ impl Desktop {
             .stderr(Stdio::null())
             .creation_flags(CREATE_SUSPENDED);
         configure(&mut command);
-        let mut child = command.spawn().expect("spawn apollo-desktop");
+        let mut child = command.spawn().expect("spawn apollo");
         // Assign before the first instruction runs, so no child can start outside the job.
         job.assign(&mut child);
         resume(child.id());
@@ -156,7 +156,7 @@ impl Desktop {
     pub fn record(&self) -> Value {
         self.records
             .recv_timeout(START_TIMEOUT)
-            .expect("apollo-desktop startup record")
+            .expect("apollo startup record")
     }
 
     pub fn ready(&self) -> Value {
@@ -360,7 +360,7 @@ fn resume(pid: u32) {
         }
         CloseHandle(snapshot);
     }
-    assert!(resumed > 0, "resume apollo-desktop");
+    assert!(resumed > 0, "resume apollo");
 }
 
 fn process_image(pid: u32) -> Option<PathBuf> {

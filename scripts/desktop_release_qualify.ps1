@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  D1.3a.2: observe a staged release apollo-desktop.exe on its sibling data/ profile.
+  D1.3a.2: observe a staged release apollo.exe on its sibling data/ profile.
 
   The release window accepts no script from outside: it refuses the WebView2 debugging and
   browser-argument overrides. This script therefore drives the production UI through UI Automation
@@ -204,8 +204,8 @@ $TreeScope = [System.Windows.Automation.TreeScope]
 $all = [System.Windows.Automation.Condition]::TrueCondition
 
 $session = (Resolve-Path -LiteralPath $Session).Path
-$desktopExe = Join-Path $session 'apollo-desktop.exe'
-$cliExe = Join-Path $session 'apollo.exe'
+$desktopExe = Join-Path $session 'apollo.exe'
+$cliExe = Join-Path $session 'apollo-runner.exe'
 $data = Join-Path $session 'data'
 if (Test-Path -LiteralPath $data) { throw "data/ already exists in $session; stage a fresh session." }
 $deadlineSpan = [TimeSpan]::FromSeconds($TimeoutSeconds)
@@ -323,7 +323,7 @@ $runnerPid = $null
 [ReleaseProbe]::Start($desktop.Id, 0, 50)
 try {
     $ready = $desktop.StandardOutput.ReadLineAsync()
-    if (-not $ready.Wait($deadlineSpan)) { throw 'no ready line from apollo-desktop.exe' }
+    if (-not $ready.Wait($deadlineSpan)) { throw 'no ready line from apollo.exe' }
     $readyLine = $ready.Result | ConvertFrom-Json
     $result.ready = [ordered]@{ window = $readyLine.window; webview2 = $readyLine.webview2.version; attach_state = $readyLine.attach.state }
     if ($readyLine.window -ne 'ready') { Fail "ready line: $($ready.Result)" } else { Pass "window ready on WebView2 $($readyLine.webview2.version)" }

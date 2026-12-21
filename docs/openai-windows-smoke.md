@@ -27,7 +27,7 @@ Live smoke **always** runs `cargo build --release -p apollo-cli --locked` on a *
 
 Developer bootstrap (`openai-smoke-setup provision` under `scripts/openai-smoke-setup/`) owns budget scope, connection, profile shell (including 4096 output default), fixture project/sources, and DPAPI credential install. The release CLI runs after `serve`: destination approval, `execution profile put`, `probe`, then **one** `submit`, `wait`, and reopen verification. Shared reopen checks fetch the report artifact and **both** pinned source evidence objects, validate digests and markers, and compare execution/report metadata after restart without resubmitting.
 
-Live mode refuses a non-fixture `-ScopeRoot` and any `-ProfileRoot` that already contains service state. The portable preview at `artifacts/apollo-v1.0.0/apollo.exe` is never used for live smoke.
+Live mode refuses a non-fixture `-ScopeRoot` and any `-ProfileRoot` that already contains service state. The portable preview at `artifacts/apollo-v1.0.0/apollo-runner.exe` is never used for live smoke.
 
 ## Evidence
 

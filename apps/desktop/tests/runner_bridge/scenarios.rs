@@ -78,7 +78,7 @@ fn attach_states(page: &Page) -> Vec<String> {
 fn runners(dir: &Path) -> usize {
     let running = processes_under(dir).into_iter();
     running
-        .filter(|(_, image)| image.ends_with("apollo.exe"))
+        .filter(|(_, image)| image.ends_with("apollo-runner.exe"))
         .count()
 }
 
@@ -123,7 +123,7 @@ fn stop_and_start(dir: &Path) {
     let bundle = dir.join("bundle");
     stage_portable_bundle(&bundle);
     let root = bundle.join("data");
-    let runner = bundle.join("apollo.exe");
+    let runner = bundle.join("apollo-runner.exe");
     let scope = dir.join("Tài liệu");
     std::fs::create_dir(&scope).unwrap();
     std::fs::write(scope.join("old.md"), "# Policy v1\n\nRetention: 30 days\n").unwrap();

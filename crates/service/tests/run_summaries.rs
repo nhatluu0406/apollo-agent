@@ -120,7 +120,7 @@ fn build_apollo_cli() -> PathBuf {
             "-p",
             "apollo-cli",
             "--bin",
-            "apollo",
+            "apollo-runner",
             "--message-format=json",
         ])
         .output()
@@ -135,7 +135,7 @@ fn build_apollo_cli() -> PathBuf {
         .stdout
         .split(|b| *b == b'\n')
         .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
-        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "apollo")
+        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "apollo-runner")
         .find_map(|m| m["executable"].as_str().map(PathBuf::from))
         .expect("apollo executable")
 }

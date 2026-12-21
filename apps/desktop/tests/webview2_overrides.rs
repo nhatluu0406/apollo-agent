@@ -404,7 +404,7 @@ fn the_policy_agrees_with_webview2() {
     // The real L1–L5 sequence: the typed failure arrives before the runner, the root or any folder.
     let refused = |code: &str, source: &str| {
         let launched = tokio.block_on(launch(LaunchOptions {
-            launcher_exe: Some(bundle.join("apollo-desktop.exe")),
+            launcher_exe: Some(bundle.join("apollo.exe")),
             ..LaunchOptions::default()
         }));
         let error: LaunchError = launched.err().expect("launch must be refused");

@@ -1,4 +1,4 @@
-//! V3 and the IPC part of V11, through the native window that `apollo-desktop.exe` opens.
+//! V3 and the IPC part of V11, through the native window that `apollo.exe` opens.
 
 #[cfg(windows)]
 mod common;

@@ -45,7 +45,7 @@ Keep one warm build directory and reuse artifacts for the same source inputs, to
 ### Named release serve probe (full gate only)
 
 1. `cargo build --locked --release -p apollo-cli`
-2. `python scripts/windows_release_probe.py --write-manifest-for target/release/apollo.exe` → `target/.apollo-release-candidate.json`
+2. `python scripts/windows_release_probe.py --write-manifest-for target/release/apollo-runner.exe` → `target/.apollo-release-candidate.json`
 3. `python scripts/windows_release_probe.py --manifest target/.apollo-release-candidate.json`
 
 The manifest records schema `apollo.release_probe_manifest.v1`, absolute exe path, and SHA-256 from **immediately after** this gate's release build. The probe rejects missing manifest, digest mismatch (stale/replaced exe), or missing `APOLLO_RELEASE_PROBE_MANIFEST` in the ignored Rust test. Passing only `--exe` without a gate manifest is not supported.
@@ -74,7 +74,7 @@ Native WebView2 / goal suites stay serial per desktop (`--test-threads=1`). `nat
 | OpenAI harness gates | `cargo test --locked -p apollo-cli --test openai_smoke_harness_gates -- --test-threads=1` | Synthetic fixtures in harness gates; live OpenAI uses its own clean-tree release build. |
 | Codex headless CLI gate | `cargo test --locked -p apollo-cli --features qualification-fixture --test codex_cli_headless -- --test-threads=1` | Separate from service `execution_codex_cli` teardown tests. |
 | Service x12 teardown | `cargo test --locked -p apollo-service --test execution_codex_cli unconfirmed_teardown -- --test-threads=1` | Bounded waits in the x12 fixture path only. |
-| Native goal UI | `cargo test --locked -p apollo-desktop --test native_goal -- --test-threads=1` | The current helper uses a sibling `apollo.exe` if present and falls back to Cargo JSON. O1.7 verifies or replaces the sibling shortcut so a stale runner cannot qualify a candidate. |
+| Native goal UI | `cargo test --locked -p apollo-desktop --test native_goal -- --test-threads=1` | The current helper uses a sibling `apollo-runner.exe` if present and falls back to Cargo JSON. O1.7 verifies or replaces the sibling shortcut so a stale runner cannot qualify a candidate. |
 
 ## Hosted baseline (pending re-measure after O1.7 closeout SHA)
 

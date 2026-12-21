@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   OfflineValidate: Rust harness tests plus optional OfflineOrchestrate (test-only replay).
-  Live: release apollo.exe built from the checkout (no portable preview default), owner gate, credential file.
+  Live: release apollo-runner.exe built from the checkout (no portable preview default), owner gate, credential file.
 
   Credential never belongs in argv, chat, or the repo. Use a local file and -CredentialFile.
 #>
@@ -108,7 +108,7 @@ function Assert-CleanGitTree {
 
 function Build-ReleaseApolloExe {
     Assert-CleanGitTree
-    $exe = Join-Path $RepoRoot 'target\release\apollo.exe'
+    $exe = Join-Path $RepoRoot 'target\release\apollo-runner.exe'
     Push-Location $RepoRoot
     if (-not $env:CARGO_INCREMENTAL) { $env:CARGO_INCREMENTAL = '0' }
     cargo build --release -p apollo-cli --locked | Out-Null
@@ -121,7 +121,7 @@ function Build-ReleaseApolloExe {
 }
 
 function Build-OfflineReplayApolloExe {
-    $exe = Join-Path $RepoRoot 'target\debug\apollo.exe'
+    $exe = Join-Path $RepoRoot 'target\debug\apollo-runner.exe'
     Push-Location $RepoRoot
     $env:CARGO_INCREMENTAL = '0'
     cargo build -p apollo-cli --features qualification-fixture --locked | Out-Null

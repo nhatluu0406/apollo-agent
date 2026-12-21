@@ -44,7 +44,7 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 fn runners(dir: &Path) -> usize {
     let running = processes_under(dir).into_iter();
     running
-        .filter(|(_, image)| image.ends_with("apollo.exe"))
+        .filter(|(_, image)| image.ends_with("apollo-runner.exe"))
         .count()
 }
 
@@ -147,7 +147,7 @@ fn notes(dir: &Path) -> PathBuf {
 fn bundle_runner(dir: &Path) -> (PathBuf, PathBuf) {
     let bundle = dir.join("bundle");
     stage_portable_bundle(&bundle);
-    (bundle.join("data"), bundle.join("apollo.exe"))
+    (bundle.join("data"), bundle.join("apollo-runner.exe"))
 }
 
 fn source_ids(value: &Value) -> Vec<String> {

@@ -25,7 +25,7 @@ fn names(dir: &Path) -> BTreeSet<String> {
 
 /// `apollo status`: its envelope, or the exit code and the typed code printed on stderr.
 fn cli_status(bundle: &Path, root: &Path) -> Result<Value, (i32, String)> {
-    let output = Command::new(bundle.join("apollo.exe"))
+    let output = Command::new(bundle.join("apollo-runner.exe"))
         .arg("--data-dir")
         .arg(root)
         .arg("status")
@@ -102,8 +102,8 @@ fn v9_webview_data_stays_in_the_portable_root() {
     // Nothing beside the executable, in the working directory or under the app identifier.
     let expected = [
         "WebView2Loader.dll",
-        "apollo-desktop.exe",
         "apollo.exe",
+        "apollo-runner.exe",
         "data",
     ];
     assert_eq!(names(bundle), expected.map(String::from).into());
@@ -177,7 +177,7 @@ fn v9_external_webview2_settings_are_refused_before_any_effect() {
     desktop.ready();
     let mut children = desktop.children();
     children.sort();
-    assert_eq!(children, ["apollo.exe", "msedgewebview2.exe"]);
+    assert_eq!(children, ["apollo-runner.exe", "msedgewebview2.exe"]);
     assert_eq!(desktop.close(), 0);
 }
 

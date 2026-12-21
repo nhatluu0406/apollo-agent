@@ -99,7 +99,7 @@ impl ForegroundServe {
         if endpoint.exists() {
             std::fs::remove_file(&endpoint).unwrap();
         }
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_apollo"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_apollo-runner"));
         cmd.args(["serve", "--data-dir"])
             .arg(root)
             .env_clear()
@@ -134,7 +134,7 @@ impl Drop for ForegroundServe {
 }
 
 async fn apollo(root: &Path, args: &[&str]) -> (Option<i32>, serde_json::Value, String) {
-    let mut cmd = AsyncCommand::new(env!("CARGO_BIN_EXE_apollo"));
+    let mut cmd = AsyncCommand::new(env!("CARGO_BIN_EXE_apollo-runner"));
     cmd.arg("--data-dir")
         .arg(root)
         .args(args)

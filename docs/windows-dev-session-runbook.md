@@ -4,8 +4,8 @@ Repeatable disposable sessions live under ignored [`state/dev/`](../STACK.md#win
 
 ```text
 state/dev/<session>/
+  apollo-runner.exe       copy of target/debug/apollo-runner.exe
   apollo.exe              copy of target/debug/apollo.exe
-  apollo-desktop.exe      copy of target/debug/apollo-desktop.exe
   data/                   profile root (sibling; created by runner or Desktop)
   inputs/                 synthetic fixtures
   captures/               local transcripts (never committed)
@@ -46,31 +46,31 @@ Portable sibling `data/` follows the staged Desktop executable ([contract](../co
 ```powershell
 $session = '<absolute>\state\dev\<session>'
 $other = $env:TEMP
-$desk = Start-Process -FilePath (Join-Path $session 'apollo-desktop.exe') -WorkingDirectory $other -PassThru
+$desk = Start-Process -FilePath (Join-Path $session 'apollo.exe') -WorkingDirectory $other -PassThru
 ```
 
 Confirm the profile with the staged CLI (explicit root until `data/` exists, then the same path):
 
 ```powershell
-& (Join-Path $session 'apollo.exe') --data-dir (Join-Path $session 'data') status
+& (Join-Path $session 'apollo-runner.exe') --data-dir (Join-Path $session 'data') status
 ```
 
-Record `profile_id`, `instance_id`, and discovery `pid`. While Desktop is open, `data/desktop.lock` should exist. Close the window (`CloseMainWindow()` or owner gesture), wait for the process to exit, then **reopen** the same staged `apollo-desktop.exe` from another cwd. CLI `status` on the same `--data-dir` must show the same `profile_id` and, while the runner still serves, the same `instance_id`.
+Record `profile_id`, `instance_id`, and discovery `pid`. While Desktop is open, `data/desktop.lock` should exist. Close the window (`CloseMainWindow()` or owner gesture), wait for the process to exit, then **reopen** the same staged `apollo.exe` from another cwd. CLI `status` on the same `--data-dir` must show the same `profile_id` and, while the runner still serves, the same `instance_id`.
 
 Alternatively start a detached staged runner first:
 
 ```powershell
-Start-Process (Join-Path $session 'apollo.exe') -ArgumentList '--data-dir',(Join-Path $session 'data'),'serve' -WindowStyle Hidden
+Start-Process (Join-Path $session 'apollo-runner.exe') -ArgumentList '--data-dir',(Join-Path $session 'data'),'serve' -WindowStyle Hidden
 ```
 
-Confirm the running image path is the staged `apollo.exe`, not `target/debug/apollo.exe`.
+Confirm the running image path is the staged `apollo-runner.exe`, not `target/debug/apollo-runner.exe`.
 
 ## Stop (scoped authenticated shutdown)
 
 Stop only the runner for **this** session root:
 
 ```powershell
-& (Join-Path $session 'apollo.exe') --data-dir (Join-Path $session 'data') shutdown
+& (Join-Path $session 'apollo-runner.exe') --data-dir (Join-Path $session 'data') shutdown
 ```
 
 Exit code `0` is confirmed shutdown. Exit `3` (`shutdown_unconfirmed`) is ambiguous: do not treat the profile as idle. Closing the Desktop window does not stop the runner.

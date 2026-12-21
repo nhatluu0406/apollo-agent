@@ -42,7 +42,7 @@ pub fn open(
 }
 
 /// Test-only V11 capture hook: opens the exact production window with `--log-net-log` appended to
-/// its explicit WebView2 options. Not reachable from `apollo-desktop.exe` (`main.rs` calls only
+/// its explicit WebView2 options. Not reachable from `apollo.exe` (`main.rs` calls only
 /// [`open`], with no flag, environment variable or configuration path to enable capture).
 #[doc(hidden)]
 pub fn open_with_netlog_for_test(

@@ -65,7 +65,8 @@ Single portable preview bundle (first published at C1):
 
 ```text
 apollo-v1.0.0/
-  apollo.exe
+  apollo.exe            Desktop entry point
+  apollo-runner.exe     runner and CLI
   README.md
   data/                 explicit portable root (sibling to the executable)
 ```

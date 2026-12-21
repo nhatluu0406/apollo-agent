@@ -85,8 +85,8 @@ $devRoot = Get-DevRoot -Root $RepoRoot
 $sessionDir = Resolve-SessionDir -DevRoot $devRoot -Name $Session
 $dataRoot = Join-Path $sessionDir 'data'
 $build = if ($Release) { 'release' } else { 'debug' }
-$cli = Join-Path $RepoRoot "target/$build/apollo.exe"
-$desktop = Join-Path $RepoRoot "target/$build/apollo-desktop.exe"
+$cli = Join-Path $RepoRoot "target/$build/apollo-runner.exe"
+$desktop = Join-Path $RepoRoot "target/$build/apollo.exe"
 
 foreach ($src in @($cli, $desktop)) {
     if (-not (Test-Path -LiteralPath $src)) {
@@ -110,13 +110,13 @@ New-Item -ItemType Directory -Path (Join-Path $sessionDir 'inputs') | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $sessionDir 'captures') | Out-Null
 # `data/` is created by the runner on first serve or Desktop launch (bootstrap contract).
 
-Copy-Item -LiteralPath $cli -Destination (Join-Path $sessionDir 'apollo.exe')
-Copy-Item -LiteralPath $desktop -Destination (Join-Path $sessionDir 'apollo-desktop.exe')
+Copy-Item -LiteralPath $cli -Destination (Join-Path $sessionDir 'apollo-runner.exe')
+Copy-Item -LiteralPath $desktop -Destination (Join-Path $sessionDir 'apollo.exe')
 
 @{
     session = $sessionDir
     data    = $dataRoot
-    apollo  = Join-Path $sessionDir 'apollo.exe'
-    desktop = Join-Path $sessionDir 'apollo-desktop.exe'
+    apollo  = Join-Path $sessionDir 'apollo-runner.exe'
+    desktop = Join-Path $sessionDir 'apollo.exe'
     build   = $build
 } | ConvertTo-Json -Compress

@@ -32,7 +32,7 @@ impl BundlePaths {
                 LaunchError::typed("invalid_request", "launcher image has no parent directory")
             })?
             .to_path_buf();
-        let runner = bundle_dir.join("apollo.exe");
+        let runner = bundle_dir.join("apollo-runner.exe");
         validate_runner(&runner)?;
         let default_data_root = bundle_dir.join("data");
         Ok(Self {

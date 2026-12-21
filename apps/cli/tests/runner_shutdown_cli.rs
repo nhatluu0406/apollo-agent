@@ -9,7 +9,7 @@ use tempfile::TempDir;
 use tokio::process::Command as AsyncCommand;
 
 fn apollo_exe() -> &'static str {
-    env!("CARGO_BIN_EXE_apollo")
+    env!("CARGO_BIN_EXE_apollo-runner")
 }
 
 fn wait_for_discovery_after(root: &Path, prev_instance: Option<uuid::Uuid>, timeout: Duration) {

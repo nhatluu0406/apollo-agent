@@ -12,7 +12,7 @@ async fn status_cli_round_trip() {
     let root = dir.path().join("cli-profile");
     let service = start_service(&root).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let apollo = env!("CARGO_BIN_EXE_apollo");
+    let apollo = env!("CARGO_BIN_EXE_apollo-runner");
     let out = Command::new(apollo)
         .args(["status", "--data-dir"])
         .arg(&root)
@@ -37,7 +37,7 @@ async fn status_cli_from_other_working_directory() {
     let root = dir.path().join("cwd-profile");
     let service = start_service(&root).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let apollo = env!("CARGO_BIN_EXE_apollo");
+    let apollo = env!("CARGO_BIN_EXE_apollo-runner");
     let out = Command::new(apollo)
         .current_dir(std::env::temp_dir())
         .args(["status", "--data-dir"])

@@ -45,15 +45,15 @@ fn v10_concurrent_launches_open_one_window_on_one_runner() {
     );
 
     assert_eq!(refused.close(), 3);
-    assert_eq!(running(dir.path(), "apollo-desktop.exe"), 1);
     assert_eq!(running(dir.path(), "apollo.exe"), 1);
+    assert_eq!(running(dir.path(), "apollo-runner.exe"), 1);
     assert_eq!(open.visible_windows().len(), 1);
 
     // A later launch is refused too, with a dialog as its only window.
     let mut late = Desktop::start(&bundle, dir.path());
     assert_eq!(late.refused(), "desktop_already_open");
     assert_eq!(late.close(), 3);
-    assert_eq!(running(dir.path(), "apollo.exe"), 1);
+    assert_eq!(running(dir.path(), "apollo-runner.exe"), 1);
 
     // A bundle with its own root is independent.
     let other_bundle = dir.path().join("other");

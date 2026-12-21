@@ -18,7 +18,7 @@ async fn v10_competing_launchers_one_runner_loser_attaches() {
     let bundle = dir.path().join("bundle");
     stage_portable_bundle(&bundle);
     let root = bundle.join("data");
-    let desktop_image = bundle.join("apollo-desktop.exe");
+    let desktop_image = bundle.join("apollo.exe");
 
     let opts_a = LaunchOptions {
         data_dir: None,

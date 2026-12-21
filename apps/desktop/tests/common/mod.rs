@@ -25,7 +25,7 @@ pub fn apollo_exe() -> PathBuf {
 }
 
 pub fn desktop_exe() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_apollo-desktop"))
+    PathBuf::from(env!("CARGO_BIN_EXE_apollo"))
 }
 
 /// Runner image that stays alive without writing discovery (startup deadline tests).
@@ -52,7 +52,7 @@ fn resolve_apollo_exe() -> PathBuf {
         _ => panic!("{QUALIFIED_EXE} and {QUALIFIED_SHA256} must be set together"),
     }
     let exe = unqualified_apollo_exe();
-    eprintln!("apollo.exe provenance: unqualified local run ({QUALIFIED_EXE} not set)");
+    eprintln!("apollo-runner.exe provenance: unqualified local run ({QUALIFIED_EXE} not set)");
     exe
 }
 
@@ -69,7 +69,7 @@ fn qualified_apollo_exe(exe: PathBuf, expected: &str) -> PathBuf {
 
 fn unqualified_apollo_exe() -> PathBuf {
     if let Some(parent) = desktop_exe().parent() {
-        let beside = parent.join("apollo.exe");
+        let beside = parent.join("apollo-runner.exe");
         if beside.is_file() {
             return beside;
         }
@@ -89,7 +89,7 @@ fn build_apollo_cli() -> PathBuf {
             "-p",
             "apollo-cli",
             "--bin",
-            "apollo",
+            "apollo-runner",
             "--message-format=json",
         ])
         .output()
@@ -104,7 +104,7 @@ fn build_apollo_cli() -> PathBuf {
         .stdout
         .split(|b| *b == b'\n')
         .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
-        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "apollo")
+        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "apollo-runner")
         .find_map(|m| m["executable"].as_str().map(PathBuf::from))
         .expect("apollo executable from cargo json")
 }
@@ -117,11 +117,11 @@ pub fn copy_file(src: &Path, dst: &Path) {
         .unwrap_or_else(|e| panic!("copy {} -> {}: {e}", src.display(), dst.display()));
 }
 
-/// Stage `apollo.exe` and `apollo-desktop.exe` under `bundle_dir`.
+/// Stage `apollo-runner.exe` and `apollo.exe` under `bundle_dir`.
 pub fn stage_portable_bundle(bundle_dir: &Path) {
     fs::create_dir_all(bundle_dir).expect("bundle dir");
-    copy_file(&apollo_exe(), &bundle_dir.join("apollo.exe"));
-    copy_file(&desktop_exe(), &bundle_dir.join("apollo-desktop.exe"));
+    copy_file(&apollo_exe(), &bundle_dir.join("apollo-runner.exe"));
+    copy_file(&desktop_exe(), &bundle_dir.join("apollo.exe"));
 }
 
 /// Temporary directory that ends every process started from an executable inside it.

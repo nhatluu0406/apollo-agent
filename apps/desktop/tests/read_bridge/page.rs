@@ -1,6 +1,6 @@
 //! Runs one scenario per process and drives the page from the test side.
 //!
-//! The page is reached with WebView2 `ExecuteScript` from this process. `apollo-desktop.exe` has no
+//! The page is reached with WebView2 `ExecuteScript` from this process. `apollo.exe` has no
 //! matching control.
 
 #![allow(dead_code)]

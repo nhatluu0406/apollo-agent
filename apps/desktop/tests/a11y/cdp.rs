@@ -1,5 +1,5 @@
 //! DevTools protocol calls from the test process, for screenshots, the accessibility tree and
-//! media emulation. `apollo-desktop.exe` has no matching control.
+//! media emulation. `apollo.exe` has no matching control.
 
 use std::sync::mpsc::channel;
 use std::time::Duration;

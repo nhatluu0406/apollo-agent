@@ -18,7 +18,7 @@ use tokio::process::Command as AsyncCommand;
 use uuid::Uuid;
 
 fn apollo_exe() -> &'static str {
-    env!("CARGO_BIN_EXE_apollo")
+    env!("CARGO_BIN_EXE_apollo-runner")
 }
 
 fn wait_for_discovery(root: &Path, timeout: Duration) {

@@ -24,7 +24,7 @@ fn repo_fixture_scope() -> PathBuf {
 }
 
 fn apollo(root: &Path, args: &[&str]) -> (i32, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_apollo"))
+    let out = Command::new(env!("CARGO_BIN_EXE_apollo-runner"))
         .arg("--data-dir")
         .arg(root)
         .args(args)
@@ -42,7 +42,7 @@ fn spawn_serve(root: &Path, replay: &Replay, ca: &Path, logs: &Path) -> std::pro
     if endpoint.exists() {
         std::fs::remove_file(&endpoint).unwrap();
     }
-    Command::new(env!("CARGO_BIN_EXE_apollo"))
+    Command::new(env!("CARGO_BIN_EXE_apollo-runner"))
         .args(["serve", "--data-dir"])
         .arg(root)
         .env(REPLAY_ADDR_ENV, replay.addr.to_string())

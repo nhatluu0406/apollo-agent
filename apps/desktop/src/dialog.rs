@@ -88,7 +88,7 @@ fn next_step(code: &str) -> &'static str {
         "protocol_major_incompatible"
         | "protocol_minor_unsupported"
         | "schema_version_unsupported" => {
-            "Stop the running Apollo runner with its own version of apollo.exe, then open Apollo again."
+            "Stop the running Apollo runner with its own version of apollo-runner.exe, then open Apollo again."
         }
         code if code.starts_with("profile_") => {
             "Check that the data folder belongs to your Windows account and is not a link."

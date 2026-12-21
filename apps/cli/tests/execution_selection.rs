@@ -49,7 +49,7 @@ async fn start(root: &Path, scope: &Path) -> (RunningService, Arc<FakeAdapter>) 
 }
 
 async fn apollo(root: &Path, args: &[&str]) -> (Option<i32>, serde_json::Value, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_apollo"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_apollo-runner"));
     cmd.arg("--data-dir")
         .arg(root)
         .args(args)

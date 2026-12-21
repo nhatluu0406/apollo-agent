@@ -17,7 +17,10 @@ const NEVER_READY_DEADLINE: Duration = Duration::from_millis(800);
 
 fn stage_bundle_with_parked_runner(bundle_dir: &Path) {
     stage_portable_bundle(bundle_dir);
-    copy_file(&startup_deadline_stub_exe(), &bundle_dir.join("apollo.exe"));
+    copy_file(
+        &startup_deadline_stub_exe(),
+        &bundle_dir.join("apollo-runner.exe"),
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -27,7 +30,7 @@ async fn startup_deadline_poll_respects_override_without_launch() {
     stage_bundle_with_parked_runner(&bundle);
     let root = bundle.join("data");
     std::fs::create_dir_all(&root).unwrap();
-    let (mut child, _) = spawn_runner(&bundle.join("apollo.exe"), &root).unwrap();
+    let (mut child, _) = spawn_runner(&bundle.join("apollo-runner.exe"), &root).unwrap();
     let started = Instant::now();
     let observation = wait_for_attach_after_spawn(&root, &mut child, Some(NEVER_READY_DEADLINE))
         .await
@@ -60,7 +63,7 @@ async fn startup_deadline_when_runner_never_becomes_ready() {
     let started = Instant::now();
     let result = launch(LaunchOptions {
         data_dir: Some(root.clone()),
-        launcher_exe: Some(bundle.join("apollo-desktop.exe")),
+        launcher_exe: Some(bundle.join("apollo.exe")),
         skip_webview2_check: true,
         startup_deadline: Some(NEVER_READY_DEADLINE),
     })
@@ -105,7 +108,7 @@ async fn startup_deadline_profile_locked_winner_attach_within_window() {
 
     let loser = launch(LaunchOptions {
         data_dir: None,
-        launcher_exe: Some(bundle.join("apollo-desktop.exe")),
+        launcher_exe: Some(bundle.join("apollo.exe")),
         skip_webview2_check: true,
         startup_deadline: Some(Duration::from_secs(15)),
     })

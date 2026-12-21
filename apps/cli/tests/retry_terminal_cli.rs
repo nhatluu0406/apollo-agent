@@ -48,7 +48,7 @@ async fn start(root: &Path, advertised: Option<Range>) -> RunningService {
 }
 
 async fn apollo(root: &Path, args: &[&str]) -> (Option<i32>, Value, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_apollo"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_apollo-runner"));
     cmd.arg("--data-dir")
         .arg(root)
         .args(args)

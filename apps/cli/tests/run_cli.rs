@@ -46,7 +46,7 @@ fn register_default_grants(svc: &RunningService) {
 }
 
 async fn apollo_cmd(root: &std::path::Path, args: &[&str]) -> std::process::Output {
-    let apollo = env!("CARGO_BIN_EXE_apollo");
+    let apollo = env!("CARGO_BIN_EXE_apollo-runner");
     let mut cmd = Command::new(apollo);
     cmd.arg("--data-dir").arg(root);
     for arg in args {

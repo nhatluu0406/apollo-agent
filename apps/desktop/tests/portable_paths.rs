@@ -18,7 +18,7 @@ async fn portable_sibling_data_from_external_cwd_vietnamese() {
     let dir = TestDir::new();
     let bundle = vietnamese_bundle_parent(&dir);
     stage_portable_bundle(&bundle);
-    let desktop = bundle.join("apollo-desktop.exe");
+    let desktop = bundle.join("apollo.exe");
 
     let external_cwd = dir.path().join("other cwd with spaces");
     fs::create_dir_all(&external_cwd).unwrap();
@@ -78,7 +78,7 @@ async fn explicit_data_dir_absolute_vietnamese() {
 
     let result = launch(LaunchOptions {
         data_dir: Some(root.clone()),
-        launcher_exe: Some(bundle.join("apollo-desktop.exe")),
+        launcher_exe: Some(bundle.join("apollo.exe")),
         skip_webview2_check: false,
         startup_deadline: None,
     })
@@ -92,6 +92,52 @@ async fn explicit_data_dir_absolute_vietnamese() {
     shutdown_root(&root).await;
 }
 
+/// Desktop `apollo.exe` has no runner commands, so a runner invocation aimed at it fails at once.
+#[test]
+fn desktop_refuses_serve_without_window_or_profile_writes() {
+    let dir = TestDir::new();
+    let bundle = dir.path().join("bundle");
+    stage_portable_bundle(&bundle);
+    let root = dir.path().join("Dữ liệu thử nghiệm").join("data");
+
+    let started = std::time::Instant::now();
+    let mut child = std::process::Command::new(bundle.join("apollo.exe"))
+        .arg("--data-dir")
+        .arg(&root)
+        .arg("serve")
+        .current_dir(dir.path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn apollo.exe");
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            panic!("apollo.exe serve did not exit");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(status.code(), Some(2), "clap usage failure");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("'serve'"),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty(), "no window or launch record");
+    assert!(!root.exists() && !root.parent().unwrap().exists());
+    let mut entries: Vec<_> = fs::read_dir(&bundle)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    entries.sort();
+    assert_eq!(entries, ["apollo-runner.exe", "apollo.exe"]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn relative_data_dir_is_invalid_request() {
     let dir = TestDir::new();
@@ -100,7 +146,7 @@ async fn relative_data_dir_is_invalid_request() {
 
     let err = match launch(LaunchOptions {
         data_dir: Some(std::path::PathBuf::from("relative-data")),
-        launcher_exe: Some(bundle.join("apollo-desktop.exe")),
+        launcher_exe: Some(bundle.join("apollo.exe")),
         skip_webview2_check: true,
         startup_deadline: None,
     })

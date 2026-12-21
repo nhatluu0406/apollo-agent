@@ -18,7 +18,7 @@ use common::{
 fn launch_opts(bundle: &std::path::Path) -> LaunchOptions {
     LaunchOptions {
         data_dir: None,
-        launcher_exe: Some(bundle.join("apollo-desktop.exe")),
+        launcher_exe: Some(bundle.join("apollo.exe")),
         skip_webview2_check: false,
         startup_deadline: None,
     }

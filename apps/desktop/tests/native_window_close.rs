@@ -15,7 +15,7 @@ use serde_json::Value;
 
 /// Independent evidence from the CLI: the instance ID while the runner serves.
 fn serving_instance(bundle: &Path) -> Option<Value> {
-    let output = Command::new(bundle.join("apollo.exe"))
+    let output = Command::new(bundle.join("apollo-runner.exe"))
         .arg("--data-dir")
         .arg(bundle.join("data"))
         .arg("status")
@@ -31,7 +31,7 @@ fn serving_instance(bundle: &Path) -> Option<Value> {
 fn runner_pids(dir: &Path) -> Vec<u32> {
     processes_under(dir)
         .into_iter()
-        .filter(|(_, image)| image.ends_with("apollo.exe"))
+        .filter(|(_, image)| image.ends_with("apollo-runner.exe"))
         .map(|(pid, _)| pid)
         .collect()
 }

@@ -10,7 +10,7 @@ use apollo_service::bootstrap::{start_service, RunningService};
 use tempfile::tempdir;
 
 fn apollo_exe() -> &'static str {
-    env!("CARGO_BIN_EXE_apollo")
+    env!("CARGO_BIN_EXE_apollo-runner")
 }
 
 async fn shutdown_with_deadline(service: RunningService) {

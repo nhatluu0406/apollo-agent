@@ -1,4 +1,4 @@
-//! V6 and the mutation part of V11, through the native window that `apollo-desktop.exe` opens.
+//! V6 and the mutation part of V11, through the native window that `apollo.exe` opens.
 
 #[cfg(windows)]
 mod common;

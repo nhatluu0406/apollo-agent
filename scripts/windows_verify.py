@@ -13,11 +13,11 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASE_EXE = ROOT / "target" / "release" / "apollo.exe"
+RELEASE_EXE = ROOT / "target" / "release" / "apollo-runner.exe"
 MANIFEST_PATH = ROOT / "target" / ".apollo-release-candidate.json"
 PROBE_SCRIPT = ROOT / "scripts" / "windows_release_probe.py"
 # Desktop native tests stage this copy of the CLI, never a sibling left in target/debug.
-TEST_CLI = ROOT / "target" / "apollo-test-cli" / "apollo.exe"
+TEST_CLI = ROOT / "target" / "apollo-test-cli" / "apollo-runner.exe"
 
 FOCUSED_SLICES: dict[str, tuple[str, ...]] = {
     "cli_harness": (
@@ -271,7 +271,7 @@ def run_focused(slice_names: tuple[str, ...]) -> int:
         cli_started = time.perf_counter()
         stage_test_cli(
             bin_artifact(
-                "apollo",
+                "apollo-runner",
                 (
                     "cargo",
                     "build",
@@ -281,7 +281,7 @@ def run_focused(slice_names: tuple[str, ...]) -> int:
                     "-p",
                     "apollo-cli",
                     "--bin",
-                    "apollo",
+                    "apollo-runner",
                     "--message-format=json-render-diagnostics",
                 ),
                 env,
@@ -339,7 +339,7 @@ def run_full(ci: bool) -> int:
     # Build first so the desktop tests stage the CLI from this exact build.
     stage_test_cli(
         bin_artifact(
-            "apollo",
+            "apollo-runner",
             (
                 "cargo",
                 "test",

@@ -15,7 +15,7 @@ use apollo_service::bootstrap::start_service;
 use tempfile::tempdir;
 
 fn apollo_exe() -> &'static str {
-    env!("CARGO_BIN_EXE_apollo")
+    env!("CARGO_BIN_EXE_apollo-runner")
 }
 
 fn wait_for_discovery(root: &std::path::Path, timeout: Duration) {
@@ -427,7 +427,7 @@ fn portable_release_bundle_other_cwd_smoke() {
         .join("..")
         .join("target")
         .join("release")
-        .join("apollo.exe");
+        .join("apollo-runner.exe");
     assert!(
         release.is_file(),
         "release binary missing; run cargo build --release -p apollo-cli"
@@ -435,8 +435,8 @@ fn portable_release_bundle_other_cwd_smoke() {
 
     let bundle = tempfile::tempdir().unwrap();
     let data = bundle.path().join("data");
-    std::fs::copy(&release, bundle.path().join("apollo.exe")).unwrap();
-    let exe = std::fs::canonicalize(bundle.path().join("apollo.exe")).unwrap();
+    std::fs::copy(&release, bundle.path().join("apollo-runner.exe")).unwrap();
+    let exe = std::fs::canonicalize(bundle.path().join("apollo-runner.exe")).unwrap();
 
     let mut child = Command::new(&exe)
         .current_dir(std::env::temp_dir())

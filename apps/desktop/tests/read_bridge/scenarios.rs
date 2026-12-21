@@ -94,14 +94,14 @@ fn reads_match_the_cli(dir: &Path) {
     let runtime = Runtime::new().unwrap();
     let mut launched = runtime
         .block_on(launch(LaunchOptions {
-            launcher_exe: Some(bundle.join("apollo-desktop.exe")),
+            launcher_exe: Some(bundle.join("apollo.exe")),
             ..LaunchOptions::default()
         }))
         .unwrap();
     let generation = launched.observation.generation.take().unwrap();
     let root = launched.profile_root.clone();
     let cli = Cli {
-        exe: bundle.join("apollo.exe"),
+        exe: bundle.join("apollo-runner.exe"),
         root: root.clone(),
     };
     cli.data_with(

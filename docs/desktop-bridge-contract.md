@@ -10,8 +10,8 @@ Out of scope: Desktop screens (D1.2), native journey verification (D1.3), provid
 
 | Party | Owns | Never holds |
 | --- | --- | --- |
-| Runner (`apollo.exe serve`) | Profile lock, SQLite, discovery, policy, run state, drain and recovery | Window state |
-| Launcher and bridge (Rust side of `apollo-desktop.exe`) | Path resolution, runner process spawn, discovery reads, `ApiClient` per attach generation, intents and idempotency keys, picks, watches, polling, native dialogs, diagnostics | Policy decisions. It forwards the service answer |
+| Runner (`apollo-runner.exe serve`) | Profile lock, SQLite, discovery, policy, run state, drain and recovery | Window state |
+| Launcher and bridge (Rust side of `apollo.exe`) | Path resolution, runner process spawn, discovery reads, `ApiClient` per attach generation, intents and idempotency keys, picks, watches, polling, native dialogs, diagnostics | Policy decisions. It forwards the service answer |
 | Renderer (WebView2) | Routes, presentation state, preferences in WebView2 storage | Bearer token, CA, discovery contents, process IDs, idempotency keys, picked paths before registration, any filesystem or network access |
 
 The renderer reaches the service only through the commands in section 4.2. The bridge uses only the shared client. It never opens its own HTTP stack and never reads `endpoint.json` outside [`profile::read_discovery`](../crates/client/src/profile/mod.rs).
@@ -22,22 +22,22 @@ The renderer reaches the service only through the commands in section 4.2. The b
 
 ```text
 apollo-v1.0.0/
-  apollo-desktop.exe   Desktop and launcher
-  apollo.exe           CLI and runner
+  apollo.exe           Desktop and launcher
+  apollo-runner.exe    CLI and runner
   README.md
   data/                profile root
 ```
 
-The Desktop executable cannot be named `Apollo.exe`. NTFS names are case-insensitive, so it would collide with the CLI `apollo.exe`.
+`apollo.exe` is the only Desktop entry point. It has no runner commands, so `apollo.exe --data-dir <root> serve` fails before it opens a window or touches the profile. Run the CLI and runner through `apollo-runner.exe`. Both executables embed a Windows icon resource: the orange Apollo sunrise for Desktop and the slate double-horizon companion for the runner.
 
 The launcher resolves every path from its own image, never from the working directory, `PATH` or the registry:
 
 1. Take `std::env::current_exe()`, open it, and canonicalize the opened handle as the bootstrap contract does for the root ([path identity](../contracts/v1/runtime-bootstrap.md#windows-path-identity-and-acl)). The bundle directory is its parent.
-2. The runner is `<bundle>\apollo.exe`. It must be a regular file and not a reparse point. Otherwise fail with `runner_missing`.
+2. The runner is `<bundle>\apollo-runner.exe`. It must be a regular file and not a reparse point. Otherwise fail with `runner_missing`.
 3. The profile root is `<bundle>\data`, absolute. In portable mode the launcher never falls back to `%LOCALAPPDATA%\Apollo\data` ([data root selection](../contracts/v1/runtime-bootstrap.md#data-root-selection)).
 4. All paths stay `PathBuf`/UTF-16. The runner is spawned with `std::process::Command::new(runner).arg("--data-dir").arg(root).arg("serve")`, which quotes each argument for the Windows command line. Never go through `cmd.exe` or a hand-built command string. Paths containing spaces and Vietnamese characters must round-trip exactly (verifier V9).
 
-A development build may accept `--data-dir PATH` on `apollo-desktop.exe`. The same rules apply: absolute only, no fallback, and the typed failure for an inaccessible root.
+A development build may accept `--data-dir PATH` on `apollo.exe`. The same rules apply: absolute only, no fallback, and the typed failure for an inaccessible root.
 
 ### 2.2 Profile root ownership
 
@@ -76,7 +76,7 @@ L5 runs at most once per launch. After the owner stops the runner explicitly (se
 
 ### 2.4 Competing Desktop instances
 
-One Desktop process serves one profile root. `desktop.lock` is opened with share mode zero, not inheritable, as the runner opens `owner.lock`. A second `apollo-desktop.exe` on the same root fails L6. It shows "Apollo is already open for this data folder." and exits without touching the runner. Bundles with different roots run side by side.
+One Desktop process serves one profile root. `desktop.lock` is opened with share mode zero, not inheritable, as the runner opens `owner.lock`. A second `apollo.exe` on the same root fails L6. It shows "Apollo is already open for this data folder." and exits without touching the runner. Bundles with different roots run side by side.
 
 The Tauri single-instance plugin passes the second launch's arguments and working directory to the first instance ([single-instance](https://v2.tauri.app/plugin/single-instance/)). It is keyed by app identifier, not by profile root, so it would merge separate bundles. Focusing the existing window is decision U3.
 
@@ -101,7 +101,7 @@ At D1.2a.2b, the incompatible panel shows the typed code and Reconnect. D1.3a.1 
 
 ### 2.6 Runner start
 
-1. Spawn `apollo.exe --data-dir <root> serve` with:
+1. Spawn `apollo-runner.exe --data-dir <root> serve` with:
    - `CREATE_NO_WINDOW`, so the console runner opens no window ([process creation flags](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags)).
    - `CREATE_NEW_PROCESS_GROUP`, so console control events aimed at the Desktop's group never reach the runner (same page).
    - `CREATE_BREAKAWAY_FROM_JOB`. Children join the parent's job by default ([job objects, "Managing Processes in Jobs"](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)). A job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` would kill the runner with the Desktop ([`JOBOBJECT_BASIC_LIMIT_INFORMATION`](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information)). Breakaway requires the job to set `JOB_OBJECT_LIMIT_BREAKAWAY_OK` ([process creation flags](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags)). If spawn fails with access denied, spawn again without the flag and record the warning `runner_job_bound` in diagnostics and Settings, Runner: "The runner may stop when the program that opened Apollo closes."
@@ -371,7 +371,7 @@ Cadence:
 | V6 | Intent and pick custody in `apps/desktop/tests/native_mutation_bridge.rs` | The renderer cannot supply an idempotency key or path. An unknown intent survives renderer reload. Concurrent sends of one intent make one request. A lost submit is sent again only by `intent_send`, with the same key and payload, and returns the original receipt. An expired pick gives `pick_expired`. Another profile sees none of it | D1.1 |
 | V7 | Runner survives window close | Launch the Desktop inside a test job with `KILL_ON_JOB_CLOSE \| BREAKAWAY_OK`. Close the window by `WM_CLOSE` and close the job. The runner PID stays alive and `apollo status` succeeds. Repeat in a job without `BREAKAWAY_OK`: the warning `runner_job_bound` is recorded | D1.1 |
 | V8 | Explicit Stop runner from Desktop | The confirmation shows the active counts. The process exits, `owner.lock` can be acquired by a new `apollo serve`, and Start reattaches | D1.1 after G-S |
-| V9 | Paths | Launch `apollo-desktop.exe` from another cwd in a bundle at `<tmp>\Apollo thử nghiệm\apollo-v1.0.0`. Runner, CLI and Desktop report the same root. Verify the effective WebView2 UDF is `data/webview/`. A conflicting UDF and every refused WebView2 setting (2.2) fail with a typed code before the runner or a browser process starts, with no write outside the root. No `%LOCALAPPDATA%` or `%APPDATA%` entry exists for the app identifier. `webview/` and `desktop.lock` exist under `data/` with owner-only DACLs. An inaccessible explicit root gives the same typed code at CLI and Desktop without partial writes | D1.1 |
+| V9 | Paths | Launch `apollo.exe` from another cwd in a bundle at `<tmp>\Apollo thử nghiệm\apollo-v1.0.0`. Runner, CLI and Desktop report the same root. Verify the effective WebView2 UDF is `data/webview/`. A conflicting UDF and every refused WebView2 setting (2.2) fail with a typed code before the runner or a browser process starts, with no write outside the root. No `%LOCALAPPDATA%` or `%APPDATA%` entry exists for the app identifier. `webview/` and `desktop.lock` exist under `data/` with owner-only DACLs. An inaccessible explicit root gives the same typed code at CLI and Desktop without partial writes | D1.1 |
 | V10 | Competing starts | Two Desktop launches on one fresh root give one runner and one Desktop. The second Desktop shows `desktop_already_open`, and the losing spawn's `profile_locked` attaches to the winner | D1.1 |
 | V11 | IPC containment in `native_read_bridge.rs` and `native_mutation_bridge.rs`, and the staged release executable through `scripts/desktop_release_qualify.ps1` | From the renderer, a command missing from the allowlist and a command from a non-`main` label are rejected. Navigation to an external URL is cancelled. No renderer-visible value contains the bearer, CA or port. TCP and host resolution are observed separately, each with a positive control on a local fixture: a listener counts connections, and the Chromium network log records resolver requests. The release executable accepts no outside script, so its check drives the production UI and native pickers, reads the effective browser command line, samples the TCP and UDP endpoints of its process tree, and confirms refusal of a debugging override. Repeat both when the WebView2 Runtime changes | D1.1, renderer test plus native check in D1.3. Release check D1.3a.2 |
 
@@ -410,6 +410,6 @@ Later slices, in order:
 | U2 | Intents do not survive Desktop exit | Keep intents in memory. History helps locate an admitted run; it does not prove whether an ambiguous request committed |
 | U3 | Second Desktop on the same root exits with a message instead of focusing the first window | Accept for v1.0.0. A per-root focus handoff needs a profile-scoped channel. The single-instance plugin is keyed by app identifier |
 | U4 | Tauri isolation pattern | Enable explicitly in slice 2. Bring any required deviation to contract review |
-| U5 | Executable name `apollo-desktop.exe` | Required by NTFS case-insensitivity unless the CLI is renamed |
+| U5 | Executable names `apollo.exe` (Desktop) and `apollo-runner.exe` (runner and CLI) | Accepted at R1.0n. The CLI was renamed so the Desktop entry point can take the product name |
 | U6 | `desktop.lock` and Desktop-created `webview/` amend the bootstrap rule that clients create no profile state | Accept, limited to these two entries, created only after the root validates |
 | U7 | Polling cadence 5 s focused and 15 s unfocused | Confirm in D1.3 against CPU and battery observations |

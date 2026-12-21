@@ -12,8 +12,9 @@ build = "build.rs"
 name = "apollo_desktop"
 path = "src/lib.rs"
 
+# Ships as `apollo.exe`, the portable entry point. The runner is the sibling `apollo-runner.exe`.
 [[bin]]
-name = "apollo-desktop"
+name = "apollo"
 path = "src/main.rs"
 
 # Parks forever so launcher startup-deadline tests can distinguish poll exhaustion from fast child exit.

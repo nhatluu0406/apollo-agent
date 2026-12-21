@@ -141,6 +141,7 @@ dependencies = [
  "apollo-service",
  "base64 0.22.1",
  "clap",
+ "embed-resource",
  "openai-smoke-setup",
  "rcgen",
  "reqwest 0.12.28",

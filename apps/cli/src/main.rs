@@ -1145,7 +1145,7 @@ fn support_message(code: &str) -> &'static str {
             "The Apollo runner did not accept this connection."
         }
         "protocol_major_incompatible" | "protocol_minor_unsupported" => {
-            "This apollo.exe and the runner use different protocol versions."
+            "This apollo-runner.exe and the runner use different protocol versions."
         }
         "grant_revoked" => "Access to this project or note has been revoked.",
         "scope_escape" => "The path is outside the authorized folder.",

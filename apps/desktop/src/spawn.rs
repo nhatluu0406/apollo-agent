@@ -80,7 +80,7 @@ pub struct SpawnOutcome {
     pub runner_owned_by_desktop: bool,
 }
 
-/// Spawn `apollo.exe --data-dir <root> serve` with the contract creation flags.
+/// Spawn `apollo-runner.exe --data-dir <root> serve` with the contract creation flags.
 pub fn spawn_runner(
     runner: &Path,
     root: &Path,

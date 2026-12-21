@@ -704,7 +704,7 @@ pub fn build_apollo_cli() -> PathBuf {
                     "-p",
                     "apollo-cli",
                     "--bin",
-                    "apollo",
+                    "apollo-runner",
                     "--message-format=json",
                     "--target-dir",
                 ])
@@ -722,7 +722,7 @@ pub fn build_apollo_cli() -> PathBuf {
                 .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
                 .filter(|m| {
                     m["reason"] == "compiler-artifact"
-                        && m["target"]["name"] == "apollo"
+                        && m["target"]["name"] == "apollo-runner"
                         && m["package_id"]
                             .as_str()
                             .is_some_and(|id| id.contains("apollo-cli"))

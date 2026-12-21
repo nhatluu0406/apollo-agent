@@ -61,7 +61,7 @@ pub struct Bridge {
     wake: tokio::sync::Notify,
     /// One attach attempt, Stop runner or Start at a time.
     reattach: tokio::sync::Mutex<()>,
-    /// `apollo.exe` of the bundle, for Start. Without it Start fails with `runner_missing`.
+    /// `apollo-runner.exe` of the bundle, for Start. Without it Start fails with `runner_missing`.
     runner: Option<PathBuf>,
     /// How long Stop runner waits for the confirmed process to exit.
     stop_timeout: Duration,
