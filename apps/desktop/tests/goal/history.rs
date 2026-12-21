@@ -89,7 +89,7 @@ pub(crate) fn settle(sent: &Sent, client: &ApiClient) {
 }
 
 fn rows(ui: &Ui) -> Vec<String> {
-    ui.values(ROWS, "historyRow")
+    ui.values(ROWS, "activityRow")
 }
 
 fn wait_rows(ui: &Ui, count: usize) {
@@ -300,7 +300,7 @@ fn pages(dir: &Path) {
         ui.wait("document.documentElement.lang === 'vi'");
         ui.wait("document.querySelector('[data-search-scope]')");
         let text = body_text(&ui);
-        assert!(text.contains("L\u{1ecb}ch s\u{1eed}"), "{text}");
+        assert!(text.contains("Ho\u{1ea1}t \u{111}\u{1ed9}ng"), "{text}");
         assert!(
             text.contains("\u{110}\u{1ea1}t 5/5 ki\u{1ec3}m tra"),
             "{text}"
@@ -610,7 +610,7 @@ fn reorder(dir: &Path) {
         let first = listed(sent, client, "limit=20");
         ui.click("activity-refresh");
         ui.wait(&format!(
-            "document.querySelector('{ROWS}').dataset.historyRow === '{}'",
+            "document.querySelector('{ROWS}').dataset.activityRow === '{}'",
             ids(&first)[0]
         ));
         wait_rows(&ui, PAGE);
@@ -749,7 +749,7 @@ fn palette(dir: &Path) {
             "go-home",
             "go-chat",
             "go-inbox",
-            "go-history",
+            "go-activity",
             "go-settings",
             "new-goal",
         ] {
@@ -865,8 +865,8 @@ fn palette(dir: &Path) {
         press(&ui, "Enter", false);
         ui.wait("document.documentElement.lang === 'vi'");
         open_palette(&ui);
-        type_into(&ui, "palette-field", "lich su");
-        ui.wait("document.querySelector('[data-command=\"go-history\"]')");
+        type_into(&ui, "palette-field", "hoat dong");
+        ui.wait("document.querySelector('[data-command=\"go-activity\"]')");
         press(&ui, "Escape", false);
         english(&ui);
     });
