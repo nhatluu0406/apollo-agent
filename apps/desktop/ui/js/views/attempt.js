@@ -13,6 +13,7 @@ import { refreshRun, terminal, useRun } from "../run.js";
 import { attached } from "../state.js";
 import { submitUi } from "../submit.js";
 import { disclosure, errorNotice, loadingView, notFoundView, title } from "./common.js";
+import { panelAside, panelLinks, panelToggle, syncPanel } from "./panel.js";
 import { contentBody, reportScope } from "./report.js";
 import { stateChip } from "./runs.js";
 
@@ -93,10 +94,10 @@ const PREVIEW_CHARS = 4000;
  */
 function preview(run, hidden) {
   if (!terminal(run) || !run.report) {
-    forgetContent();
+    forgetContent("preview");
     return null;
   }
-  const shown = useContent(run.run_id, "report", run.report, hidden);
+  const shown = useContent(run.run_id, "report", run.report, hidden, "preview");
   if (hidden) return null;
   let truncated = false;
   const body = contentBody(shown, () => {
@@ -215,15 +216,16 @@ export function attemptView(_actions, route) {
   }
   if (!run) return loadingView(t("attempt.title"));
   follow(run);
+  syncPanel(run);
   const revoked = run.goal === undefined || run.goal === null;
-  return h(
+  const page = h(
     "div",
-    { class: "page narrow", "data-state": "ready", "data-attempt": run.run_id },
+    { class: "page narrow" },
     h(
       "div",
       { class: "page-head" },
       h("div", { class: "grow" }, h("div", { class: "goal-head" }, title(revoked ? t("run.goal_hidden") : run.goal, "page-title", { "data-goal": "" })), attemptMeta(run)),
-      refresh(busy),
+      h("div", { class: "row" }, panelToggle(), refresh(busy)),
     ),
     submitUi.replayed === run.run_id ? h("div", { class: "notice info", "data-replayed": "" }, icon("info", "s"), h("div", { class: "grow" }, h("span", {}, t("attempt.replayed")))) : null,
     error ? errorNotice(error, { k: "attempt-error" }) : null,
@@ -254,5 +256,12 @@ export function attemptView(_actions, route) {
       h("a", { class: "btn", href: "#/home", "data-k": "attempt-home" }, icon("back", "s"), t("notfound.home")),
       h("a", { class: "btn", href: "#/chat", "data-k": "attempt-new" }, icon("plus", "s"), t("chat.new")),
     ),
+  );
+  const aside = panelAside(run, revoked);
+  return h(
+    "div",
+    { class: `chat-split${aside ? " with-panel" : ""}`, "data-state": "ready", "data-attempt": run.run_id },
+    h("div", { class: "chat-main", onclick: (event) => panelLinks(run, event) }, page),
+    aside,
   );
 }

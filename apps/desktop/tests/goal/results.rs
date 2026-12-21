@@ -28,6 +28,7 @@ pub const ALL: &[Scenario] = &[
     ("results_chat_preview_is_fenced", preview_fenced),
     ("results_unavailable_and_integrity_stay_explicit", refused),
     ("results_reopen_after_runner_restart", restart),
+    ("results_panel_tabs_follow_the_runner", panel),
 ];
 
 const QUIET: Duration = Duration::from_millis(1200);
@@ -775,6 +776,85 @@ fn restart(dir: &Path) {
                 ui.text("document.querySelector('[data-content-sha256]').dataset.contentSha256"),
                 before["outcome"]["report"]["sha256"].as_str().unwrap()
             );
+        },
+    );
+    let service = runner.lock().unwrap().take().unwrap();
+    runtime.block_on(service.shutdown()).unwrap();
+}
+
+/// The workspace panel beside Chat on the real service: the report opens as a tab with the same
+/// bytes as the CLI, tabs and bytes survive a runner restart and a reload, and a revoked note
+/// removes the bytes while the tab stays.
+fn panel(dir: &Path) {
+    let stage = stage(dir);
+    let sent = stage.sent();
+    let restart = stage.restart_metrics();
+    let root: PathBuf = stage.root.clone();
+    let runtime = stage.runtime;
+    let client = stage.client;
+    let generation = runtime.block_on(attach(&root));
+    let runner = Arc::new(Mutex::new(Some(stage.service)));
+    let held = runner.clone();
+    with_bridge(
+        &root.clone(),
+        shell::context(),
+        Bridge::new(generation),
+        move |page: Page| {
+            let ui = Ui(&page);
+            ready(&ui);
+            english(&ui);
+            let run = succeed(&ui, "Panel after restart");
+            let before = show(&sent, &client, &run);
+            let report = before["outcome"]["report"]["ref_id"].as_str().unwrap().to_string();
+            let evidence = before["outcome"]["evidence"][0]["ref_id"].as_str().unwrap().to_string();
+            let (_, bytes) = cli_content(&sent, &client, &run, true, &report).unwrap();
+            let heading = String::from_utf8(bytes).unwrap().lines().next().unwrap().trim_start_matches('#').trim().to_string();
+
+            go(&ui, &format!("#/chat/{run}"));
+            ui.wait("document.querySelector('[data-section=\"preview\"][data-preview-state=\"ready\"]')");
+            // The report opens beside Chat with the exact bytes, and the link carries the tab.
+            // With the panel closed the link navigates as before. Open, it opens a tab.
+            ui.click("panel-toggle");
+            ui.wait("document.querySelector('[data-panel-empty]')");
+            ui.click("open-report");
+            ui.wait("document.querySelector('.wpanel [data-panel-tab] .md')");
+            ui.wait_focus(&format!("panel-tab-{report}"));
+            assert!(ui.text("document.querySelector('.wpanel .md').textContent").contains(&heading));
+            assert_eq!(ui.text("location.hash"), format!("#/chat/{run}?tab=run:{run}/{report}"));
+            // The evidence opens from the menu, and the draft composer route stays Chat.
+            ui.click("panel-add");
+            ui.click(&format!("panel-pick-{evidence}"));
+            ui.wait("document.querySelector('.wpanel [data-panel-tab] .lines')");
+            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 2);
+            let lines = ui.values(".wpanel [data-line]", "line");
+
+            // The runner stops: tabs and what was read stay, marked as last seen.
+            let service = held.lock().unwrap().take().unwrap();
+            sent.handle.block_on(service.shutdown()).unwrap();
+            ui.wait("document.querySelector('[data-connection=\"disconnected\"]')");
+            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 2);
+            assert_eq!(ui.values(".wpanel [data-line]", "line"), lines);
+
+            // It starts again with the same profile: the active tab reads the same bytes.
+            let service = sent.handle.block_on(start_service_with_metrics(&root, restart)).unwrap();
+            *held.lock().unwrap() = Some(service);
+            ui.wait("!document.querySelector('[data-connection]')");
+            ui.wait("document.querySelector('.wpanel [data-content-state=\"ready\"]')");
+            assert_eq!(ui.values(".wpanel [data-line]", "line"), lines);
+            page.reload();
+            ui.wait("document.querySelector('.wpanel [data-content-state=\"ready\"]')");
+            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 2);
+            assert_eq!(ui.values(".wpanel [data-line]", "line"), lines);
+
+            // A revoked note: the runner refuses the bytes, they go, and the tabs stay.
+            let fresh = sent.handle.block_on(attach(&root)).client;
+            for note in ["old", "new"] {
+                sent.handle.block_on(fresh.revoke_source("policies", note)).unwrap();
+            }
+            ui.eval("window.dispatchEvent(new Event('focus'))");
+            ui.wait("document.querySelector('.wpanel [data-content-state=\"denied\"]')");
+            assert_eq!(ui.eval("!!document.querySelector('.wpanel .lines, .wpanel .md')"), false);
+            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 2);
         },
     );
     let service = runner.lock().unwrap().take().unwrap();

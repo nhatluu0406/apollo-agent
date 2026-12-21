@@ -11,29 +11,40 @@ const MEDIA_TYPE = "text/markdown; charset=utf-8";
 /** Codes after which the bytes must not stay on screen, and the state each one shows. */
 const EVICTING = { grant_revoked: "denied", evidence_unavailable: "unavailable", not_found: "not_found", invalid_request: "not_found" };
 
-let shown = null;
+/**
+ * The content on screen, one per slot. A page has one (`page`); Chat has the report preview
+ * (`preview`) and the workspace panel's active tab (`panel`). Nothing is kept for a tab that is not
+ * shown.
+ */
+const slots = new Map();
 
-/** Forget the bytes, so that no read in flight can bring them back. */
-export function forgetContent() {
-  if (shown) shown.token += 1;
-  shown = null;
+/** Forget the bytes of one slot, or of every slot, so that no read in flight can bring them back. */
+export function forgetContent(slot) {
+  for (const name of slot ? [slot] : [...slots.keys()]) {
+    const target = slots.get(name);
+    if (target) target.token += 1;
+    slots.delete(name);
+  }
 }
 
 /** Read the shown content again, for example when the window gains focus. */
 export function refreshContent() {
-  if (shown && attached()) read(shown);
+  if (!attached()) return;
+  for (const target of slots.values()) read(target);
 }
 
 /**
  * The content of `ref` (`{ref_id, sha256}` from the attempt summary) on the route `kind`.
  * `hidden` is true when the summary withholds the goal: authority changed, so what was shown goes.
  */
-export function useContent(runId, kind, ref, hidden) {
+export function useContent(runId, kind, ref, hidden, slot = "page") {
   const resource = `${kind}/${runId}/${ref.ref_id}/${ref.sha256}`;
   const g = attached() ? store.attach.g : null;
+  let shown = slots.get(slot);
   if (!shown || shown.resource !== resource) {
-    forgetContent();
-    shown = { resource, runId, kind, ref, token: 0, g: null, hidden, state: "loading", text: null, error: null, actual: null };
+    forgetContent(slot);
+    shown = { slot, resource, runId, kind, ref, token: 0, g: null, hidden, state: "loading", text: null, error: null, actual: null };
+    slots.set(slot, shown);
   } else if (hidden && !shown.hidden) {
     // Revocation observed: nothing read before it may be shown. The runner answers again.
     evict(shown, "loading");
@@ -44,7 +55,8 @@ export function useContent(runId, kind, ref, hidden) {
   // A lost runner keeps what was last seen. A new generation reads again.
   if (g !== null && shown.g !== g) {
     shown.g = g;
-    queueMicrotask(() => read(shown));
+    const target = shown;
+    queueMicrotask(() => read(target));
   }
   return shown;
 }
@@ -58,10 +70,10 @@ function evict(target, state, error = null) {
 }
 
 async function read(target) {
-  if (shown !== target) return;
+  if (slots.get(target.slot) !== target) return;
   const token = (target.token += 1);
   const g = store.attach?.g;
-  const current = () => shown === target && target.token === token;
+  const current = () => slots.get(target.slot) === target && target.token === token;
   let answer;
   try {
     answer = await (target.kind === "report" ? bridge.artifactGet(target.runId, target.ref.ref_id) : bridge.evidenceGet(target.runId, target.ref.ref_id));

@@ -18,6 +18,8 @@ pub const ALL: &[Scenario] = &[
     ("fixture_attempt_result", fixture_attempt_result),
     ("fixture_inbox_history", fixture_inbox_history),
     ("fixture_settings_palette", fixture_settings_palette),
+    ("fixture_panel_tabs", fixture_panel_tabs),
+    ("fixture_panel_revoked", fixture_panel_revoked),
 ];
 
 /// Test-only marker. `scripts/frontend_verify.py` requires that it never appears in the shipped UI
@@ -521,4 +523,186 @@ fn fixture_settings_palette(dir: &Path) {
 fn matrix_in_palette(ui: &Ui) {
     // The palette stays open across the cells: it is the screen under test.
     matrix(ui, "palette");
+}
+
+/// The workspace panel beside Chat: empty state, the `+` menu, report and evidence tabs, a
+/// citation opening its exact line, crowded tabs with `+` in view, switching and closing with
+/// pointer and keyboard, an inactive close that keeps the cited line, reload, the narrow return and
+/// revoked bytes.
+fn fixture_panel_tabs(dir: &Path) {
+    let run_id = Uuid::new_v4();
+    let report_id = Uuid::new_v4();
+    let evidence: Vec<Uuid> = (0..6).map(|_| Uuid::new_v4()).collect();
+    let first = evidence[0];
+    let report_text = format!("# Retention policy comparison\n\nBackups are kept for 30 days [{first}:L2].\n\nSecond claim [{}:L1].\n", evidence[1]);
+    let evidence_text = "line one\n> Backups are kept for 30 days.\nline three\n";
+    let (report, report_sha) = content(run_id, report_id, &report_text);
+    let mut refs = Vec::new();
+    let mut replies = Vec::new();
+    for id in &evidence {
+        let (body, sha) = content(run_id, *id, evidence_text);
+        refs.push(json!({ "ref_id": id, "sha256": sha, "kind": "source_snapshot" }));
+        replies.push((format!("/v1/runs/{run_id}/evidence/{id}"), body));
+    }
+    let mut run = settled_run(run_id);
+    run["goal"] = json!("Compare the two retention notes");
+    run["report"] = json!({ "ref_id": report_id, "sha256": report_sha, "kind": "report" });
+    run["evidence"] = json!(refs);
+    run["checks"] = json!([{ "code": "pinned_revisions_valid", "status": "passed", "evidence": [] }]);
+    run.as_object_mut().unwrap().remove("outcome_reason");
+    let report_path = format!("/v1/runs/{run_id}/artifacts/{report_id}");
+    scene(
+        dir,
+        move |fixture| {
+            project_with_source(fixture);
+            surfaces(fixture, vec![], vec![], vec![run.clone()]);
+            fixture.reply(&format!("/v1/run-summaries/{run_id}"), Reply::Json(200, json!({ "data": run })));
+            fixture.reply(&report_path, Reply::Json(200, report));
+            for (path, body) in replies {
+                fixture.reply(&path, Reply::Json(200, body));
+            }
+        },
+        move |ui| {
+            ui.wait("location.hash === '#/home'");
+            english(ui);
+            ui.eval(&format!("location.hash = '#/chat/{run_id}', true"));
+            ui.wait("document.querySelector('[data-section=\"preview\"][data-preview-state=\"ready\"]')");
+            let key = |target: &str, key: &str| {
+                ui.eval(&format!(
+                    "document.querySelector('{target}').dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', bubbles: true, cancelable: true }})), true"
+                ));
+            };
+
+            // Empty state: the panel opens with `+` in view and nothing read.
+            assert_eq!(ui.eval("!!document.querySelector('.wpanel')"), false);
+            ui.click("panel-toggle");
+            ui.wait("document.querySelector('[data-panel-empty]')");
+            ui.wait_focus("panel-add");
+            assert_eq!(ui.text("document.querySelector('[data-k=\"panel-toggle\"]').getAttribute('aria-expanded')"), "true");
+            matrix(ui, "panel-empty");
+
+            // `+` lists the report and each evidence. Picking the report opens its tab, focused.
+            ui.click("panel-add");
+            ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-pick-{report_id}'"));
+            assert_eq!(ui.eval("document.querySelectorAll('[role=menuitem]').length"), 7);
+            key("[data-k=\"panel-menu\"]", "ArrowDown");
+            ui.eval(&format!("document.querySelector('[data-k=\"panel-pick-{report_id}\"]').focus()"));
+            ui.click(&format!("panel-pick-{report_id}"));
+            ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-tab-{report_id}'"));
+            ui.wait("document.querySelector('.wpanel [data-panel-tab] .md')");
+            assert_eq!(ui.text("location.hash"), format!("#/chat/{run_id}?tab=run:{run_id}/{report_id}"));
+
+            // A citation in the preview opens the exact line, marked, and keeps the draft route.
+            ui.eval("document.querySelector('.chat-main .md-cite').click(), true");
+            ui.wait(&format!("document.querySelector('.wpanel [data-panel-tab=\"{first}\"][data-panel-line=\"2\"] .lines li.target')"));
+            assert_eq!(ui.text("location.hash"), format!("#/chat/{run_id}?tab=run:{run_id}/{first}:2"));
+            assert_eq!(ui.text("document.querySelector('.wpanel .lines li.target .lt').textContent"), "> Backups are kept for 30 days.");
+            matrix(ui, "panel-cite");
+
+            // Crowded tabs: every evidence opens, and `+` stays inside the panel, outside the list.
+            for id in &evidence[1..] {
+                ui.click("panel-add");
+                ui.click(&format!("panel-pick-{id}"));
+                ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-tab-{id}'"));
+            }
+            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 7);
+            let visible = "(() => { const p = document.querySelector('.wpanel').getBoundingClientRect(); const a = document.querySelector('[data-k=\"panel-add\"]').getBoundingClientRect(); return a.left >= p.left && a.right <= p.right && !document.querySelector('.tabs').contains(document.querySelector('[data-k=\"panel-add\"]')); })()";
+            assert_eq!(ui.eval(visible), true);
+            matrix(ui, "panel-crowded");
+
+            // Keyboard: arrows move and activate, Home and End jump.
+            ui.eval(&format!("document.querySelector('[data-k=\"panel-tab-{}\"]').focus()", evidence[5]));
+            key(&format!("[data-k=\"panel-tab-{}\"]", evidence[5]), "Home");
+            ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-tab-{report_id}'"));
+            key(&format!("[data-k=\"panel-tab-{report_id}\"]"), "ArrowRight");
+            ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-tab-{first}'"));
+            assert_eq!(ui.text("document.querySelector('.wpanel [data-panel-line]').dataset.panelLine"), "2");
+
+            // Closing an inactive tab keeps the active tab and its cited line, and focus moves to it.
+            ui.click(&format!("panel-close-{}", evidence[3]));
+            ui.wait(&format!("!document.querySelector('[data-tab=\"{}\"]')", evidence[3]));
+            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 6);
+            assert_eq!(ui.text("document.querySelector('.tab.active .tab-main').dataset.k"), format!("panel-tab-{first}"));
+            assert_eq!(ui.text("document.querySelector('.wpanel [data-panel-line]').dataset.panelLine"), "2");
+            assert!(ui.text("location.hash").ends_with(&format!("{first}:2")));
+            // Delete closes the active tab and the next one is read.
+            ui.eval(&format!("document.querySelector('[data-k=\"panel-tab-{first}\"]').focus()"));
+            key(&format!("[data-k=\"panel-tab-{first}\"]"), "Delete");
+            ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-tab-{}'", evidence[1]));
+
+            // Reload restores the tabs and the active one from the link and the session.
+            let before = ui.text("[...document.querySelectorAll('.wpanel [role=tab]')].map((e) => e.dataset.k).join()");
+            ui.eval("location.reload()");
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            ui.0.loaded();
+            ui.wait("document.querySelector('.wpanel [data-panel-tab] .lines, .wpanel [data-panel-tab] .md')");
+            assert_eq!(ui.text("[...document.querySelectorAll('.wpanel [role=tab]')].map((e) => e.dataset.k).join()"), before);
+
+            // Narrow: the panel covers Chat. Back to Chat and Escape return focus to the citation.
+            ui.fits(720.0);
+            assert_eq!(ui.eval("document.querySelector('.wpanel').getBoundingClientRect().width >= document.querySelector('.chat-split').getBoundingClientRect().width - 2"), true);
+            ui.click("panel-back");
+            ui.wait("!document.querySelector('.wpanel')");
+            ui.wait_focus("panel-toggle");
+            ui.click("panel-toggle");
+            ui.wait("document.querySelector('.wpanel')");
+            ui.eval("document.querySelector('[data-k=\"panel-back\"]').click(), true");
+            ui.wait("!document.querySelector('.wpanel')");
+            ui.click("panel-toggle");
+            ui.wait("document.querySelector('.wpanel')");
+            ui.eval("document.querySelector('.chat-main .md-cite').focus(), true");
+            ui.eval("document.querySelector('.chat-main .md-cite').click(), true");
+            ui.wait("document.querySelector('.wpanel .lines li.target')");
+            key(".wpanel", "Escape");
+            ui.wait("!document.querySelector('.wpanel')");
+            ui.wait_focus("cite-1");
+            ui.fits(1280.0);
+        },
+    );
+}
+
+/// A deep link opens its tab at the cited line. When the runner then withholds the bytes, the panel
+/// shows the denial and nothing of the evidence, and the tab itself stays.
+fn fixture_panel_revoked(dir: &Path) {
+    let run_id = Uuid::new_v4();
+    let evidence_id = Uuid::new_v4();
+    let text = "secret one\n> secret cited line\nsecret three\n";
+    let (body, sha) = content(run_id, evidence_id, text);
+    let mut run = settled_run(run_id);
+    run["goal"] = json!("Compare the two retention notes");
+    run["evidence"] = json!([{ "ref_id": evidence_id, "sha256": sha, "kind": "source_snapshot" }]);
+    run["checks"] = json!([]);
+    run.as_object_mut().unwrap().remove("outcome_reason");
+    let path = format!("/v1/runs/{run_id}/evidence/{evidence_id}");
+    let shared: std::sync::Arc<std::sync::Mutex<Option<ApiFixture>>> = Default::default();
+    let keep = shared.clone();
+    let evidence_path = path.clone();
+    scene(
+        dir,
+        move |fixture| {
+            project_with_source(fixture);
+            surfaces(fixture, vec![], vec![], vec![run.clone()]);
+            fixture.reply(&format!("/v1/run-summaries/{run_id}"), Reply::Json(200, json!({ "data": run })));
+            fixture.reply(&evidence_path, Reply::Json(200, body));
+            *keep.lock().unwrap() = Some(fixture.clone());
+        },
+        move |ui| {
+            ui.wait("location.hash === '#/home'");
+            english(ui);
+            ui.eval(&format!("location.hash = '#/chat/{run_id}?tab=run:{run_id}/{evidence_id}:2', true"));
+            ui.wait("document.querySelector('.wpanel .lines li.target')");
+            assert!(ui.text("document.querySelector('.wpanel').textContent").contains("secret cited line"));
+            let fixture = shared.lock().unwrap().clone().unwrap();
+            let denied = json!({ "error": { "code": "grant_revoked", "message": "revoked", "details": {} } });
+            fixture.reply(&path, Reply::Json(403, denied));
+            // The window gaining focus reads the shown content again.
+            ui.eval("window.dispatchEvent(new Event('focus')), true");
+            ui.wait("document.querySelector('.wpanel [data-content-state=\"denied\"]')");
+            let panel = ui.text("document.querySelector('.wpanel').textContent");
+            assert!(!panel.contains("secret"), "{panel}");
+            assert_eq!(ui.eval("!!document.querySelector('.wpanel .lines')"), false);
+            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 1);
+            matrix(ui, "panel-revoked");
+        },
+    );
 }

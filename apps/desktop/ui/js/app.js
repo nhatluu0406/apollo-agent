@@ -20,6 +20,7 @@ import { attached, changed, load, onChange, onProfileChange, onRevocation, setAt
 import { reconcileSubmit } from "./submit.js";
 import { hideLabels, HOME_SURFACES, readSummaries, syncProfile, takeSummaries } from "./summaries.js";
 import { attemptView } from "./views/attempt.js";
+import { forgetPanel, panelEscape } from "./views/panel.js";
 import { blockingPanel, loadingView, notFoundView } from "./views/common.js";
 import { holdRender } from "./views/composer.js";
 import { holdSearch, historyView } from "./views/history.js";
@@ -153,7 +154,7 @@ function render() {
   }
   const route = resolve();
   // The History filter and search change the hash without leaving the page.
-  const at = route.name === "history" ? "#/history" : route.hash;
+  const at = route.name === "history" ? "#/history" : route.name === "chat" ? route.hash.split("?")[0] : route.hash;
   const navigated = lastRoute !== at;
   if (navigated) noteNavigation(lastRoute, at);
   lastRoute = at;
@@ -197,9 +198,13 @@ function render() {
   document.body.dataset.route = route.hash;
   document.title = `${routeInfo.title} · Apollo`;
   document.querySelector(".skip").textContent = t("skip");
-  const scroll = navigated ? 0 : (app.querySelector(".view")?.scrollTop ?? 0);
+  const SCROLLERS = [".view", ".chat-main", ".panel-body"];
+  const scroll = SCROLLERS.map((selector) => (navigated ? 0 : (app.querySelector(selector)?.scrollTop ?? 0)));
   app.replaceChildren(...(bare ? bareFrame(routeInfo, view) : frame(routeInfo, view, actions)));
-  if (scroll) app.querySelector(".view").scrollTop = scroll;
+  SCROLLERS.forEach((selector, index) => {
+    const element = scroll[index] && app.querySelector(selector);
+    if (element) element.scrollTop = scroll[index];
+  });
 
   const requested = takeFocusRequest();
   // The opener may appear only once its content has been read, after the route's first render.
@@ -235,6 +240,7 @@ async function boot() {
     forgetControls();
     forgetContent();
     forgetHistory();
+    forgetPanel();
     closePalette({ restore: false });
     releaseRun();
   });
@@ -285,6 +291,10 @@ async function boot() {
       return;
     }
     if (paletteOpen() || dialogOpen()) return;
+    if (event.key === "Escape" && !event.isComposing && parse().name === "chat" && panelEscape(event)) {
+      event.preventDefault();
+      return;
+    }
     const framed = !document.querySelector(".app.bare");
     if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b" && framed) {
       event.preventDefault();

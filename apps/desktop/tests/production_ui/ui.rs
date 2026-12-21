@@ -66,13 +66,30 @@ impl Ui<'_> {
         let window = &self.0.window;
         window.set_size(LogicalSize::new(width, 640.0)).unwrap();
         self.wait(&format!("window.innerWidth === {width}"));
-        // Let the resize listener render the collapsed or expanded sidebar.
+        // Let the resize listener render the collapsed or expanded sidebar. An owner's own toggle
+        // keeps its choice, so this waits only a little for the width's default.
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        let settled = format!(
+            "(() => {{ const a = document.getElementById('app'); return a.classList.contains('bare') || a.classList.contains('mini') === ({width} < 1180); }})()"
+        );
+        while self.eval(&settled) != true && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         std::thread::sleep(Duration::from_millis(150));
         let overflow = self.eval(
             "[document.documentElement, ...document.querySelectorAll('.view, .topbar, .bare-head')]
                .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName)",
         );
-        assert_eq!(overflow, json!([]), "overflow at {width} CSS px");
+        let culprits = if overflow == json!([]) {
+            Value::Null
+        } else {
+            self.eval(
+                "(() => { const v = document.querySelector('.view'); const r = v.getBoundingClientRect().right;
+                   return [...v.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > r + 1)
+                     .slice(0, 6).map((e) => e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right - r) + ' w=' + Math.round(e.getBoundingClientRect().width) + ' view=' + v.clientWidth + '/' + v.scrollWidth + ' lang=' + document.documentElement.lang + ' theme=' + document.documentElement.dataset.theme + ' main=' + Math.round(document.querySelector('.chat-main')?.getBoundingClientRect().width ?? -1)); })()",
+            )
+        };
+        assert_eq!(overflow, json!([]), "overflow at {width} CSS px, past the edge: {culprits}");
     }
 }
 

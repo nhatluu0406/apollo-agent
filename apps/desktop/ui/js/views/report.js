@@ -191,7 +191,7 @@ function refsSection(run) {
   );
 }
 
-function kindText(kind) {
+export function kindText(kind) {
   return ["source_snapshot", "check_input"].includes(kind) ? t(`evidence.kind.${kind}`) : kind;
 }
 
@@ -320,13 +320,14 @@ export function evidenceView(_actions, route) {
   return contentPage({ heading, kind: "evidence", run, shown, link, extra, body });
 }
 
-function lines(shown, line, raw) {
+/** `focus` is false in the workspace panel, which keeps focus on its tab. */
+export function lines(shown, line, raw, focus = true) {
   const text = shown.text.endsWith("\n") ? shown.text.slice(0, -1) : shown.text;
   const rows = text.split("\n");
   const found = line !== null && line <= rows.length;
   const key = `${shown.resource}?${line}`;
   // Once per entry, so that a later render leaves focus where the owner put it.
-  if (found && shown.focused !== key && !history.state?.opener) {
+  if (focus && found && shown.focused !== key && !history.state?.opener) {
     const at = document.activeElement;
     if (!at || at === document.body || at.hasAttribute("data-title")) {
       shown.focused = key;
