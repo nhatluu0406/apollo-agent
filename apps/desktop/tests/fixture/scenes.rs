@@ -70,6 +70,50 @@ fn settled_run(run_id: Uuid) -> Value {
     })
 }
 
+pub const WIDTHS: [f64; 4] = [720.0, 1024.0, 1180.0, 1280.0];
+
+/// Show `lang` and `theme` through the page's own controls.
+fn show(ui: &Ui, lang: &str, theme: &str) {
+    for _ in 0..2 {
+        if ui.text("document.documentElement.lang") != lang {
+            ui.click("pref-lang");
+            ui.wait(&format!("document.documentElement.lang === '{lang}'"));
+        }
+    }
+    for _ in 0..3 {
+        if ui.text("document.documentElement.dataset.theme") != theme {
+            ui.click("pref-theme");
+        }
+    }
+    ui.wait(&format!("document.documentElement.dataset.theme === '{theme}'"));
+}
+
+/// The screen in EN/VI, Light/Dark and at 720/1024/1180/1280 CSS px: no overflow in any of the 16
+/// cells, and a PNG per cell when `APOLLO_FRONTEND_CAPTURES` names a folder. The page ends in
+/// English with the theme it had.
+fn matrix(ui: &Ui, name: &str) {
+    let folder = std::env::var_os("APOLLO_FRONTEND_CAPTURES").map(std::path::PathBuf::from);
+    if let Some(folder) = &folder {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let was = ui.text("document.documentElement.dataset.theme");
+    for lang in ["en", "vi"] {
+        for theme in ["light", "dark"] {
+            show(ui, lang, theme);
+            for width in WIDTHS {
+                ui.fits(width);
+                if let Some(folder) = &folder {
+                    ui.0.window.set_size(tauri::LogicalSize::new(width, 760.0)).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    let png = crate::cdp::screenshot(&ui.0.window);
+                    std::fs::write(folder.join(format!("{name}-{width}-{theme}-{lang}.png")), png).unwrap();
+                }
+            }
+        }
+    }
+    show(ui, "en", &was);
+}
+
 /// Open the shipping renderer on the prepared fixture and run `scene` against it.
 fn scene(dir: &Path, prepare: impl FnOnce(&ApiFixture), scene: impl FnOnce(&Ui) + Send + 'static) {
     let (runtime, root, fixture, generation) = attached_to_fixture(dir);
@@ -145,6 +189,7 @@ fn fixture_home_recent(dir: &Path) {
             assert!(text.contains("Compare retention policy"), "{text}");
             let href = ui.text(&format!("{row}.getAttribute('href')"));
             assert_eq!(href, format!("#/chat/{run_id}"));
+            matrix(ui, "home-recent");
         },
     );
 }
@@ -187,6 +232,7 @@ fn fixture_shell_nav(dir: &Path) {
         move |ui| {
             ui.wait("location.hash === '#/home'");
             english(ui);
+            matrix(ui, "home-running");
             let ids = "[...document.querySelectorAll('.side-scroll .nav a')].map((a) => a.dataset.k).join()";
             assert_eq!(ui.text(ids), "nav-home,nav-chat,nav-inbox,nav-history");
             assert_eq!(ui.text("document.querySelector('.side-scroll .nav-h').textContent"), "Work");

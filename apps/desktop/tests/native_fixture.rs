@@ -3,6 +3,9 @@
 //! test target. `scripts/frontend_verify.py` checks that none of it reaches the shipped bundle.
 
 #[cfg(windows)]
+#[path = "a11y/cdp.rs"]
+mod cdp;
+#[cfg(windows)]
 mod common;
 #[cfg(windows)]
 #[path = "read_bridge/page.rs"]

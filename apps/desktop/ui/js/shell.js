@@ -124,7 +124,7 @@ function liveCount() {
 function liveBadge() {
   const text = liveCount();
   if (!text || text === "0") return null;
-  return h("span", { class: "badge live", "data-badge": text }, h("span", { "aria-hidden": "true" }, text), h("span", { class: "sr" }, t("nav.chat.running", { n: text })));
+  return h("span", { class: "badge live", "data-live": text }, h("span", { "aria-hidden": "true" }, text), h("span", { class: "sr" }, t("nav.chat.running", { n: text })));
 }
 
 function sidebar(route) {
