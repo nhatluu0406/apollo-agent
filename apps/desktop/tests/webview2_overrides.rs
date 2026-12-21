@@ -17,7 +17,7 @@ use apollo_desktop::webview2::{
     effective_user_data_folder, ensure_webview2_runtime, reject_overrides, same_folder,
 };
 use apollo_desktop::{launch, LaunchError, LaunchOptions};
-use common::browser::{command_line, command_line_text, elevation, windows_arguments};
+use common::browser::{command_line, command_line_text, elevation, windows_arguments, Elevation};
 use common::native::processes_under;
 use common::{stage_portable_bundle, TestDir};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -147,8 +147,12 @@ fn installed_runtime() -> OsString {
     OsString::from_wide(&buffer[..bytes as usize / 2 - 1])
 }
 
-/// Create the environment as Wry does: no browser folder, an explicit user data folder.
-fn environment(folder: &Path) -> ICoreWebView2Environment {
+/// Create the environment as Wry does: no browser folder, an explicit user data folder, and
+/// optional explicit `AdditionalBrowserArguments` on `CoreWebView2EnvironmentOptions`.
+fn environment_with_options(
+    folder: &Path,
+    additional_args: Option<&str>,
+) -> ICoreWebView2Environment {
     let (sender, receiver) = mpsc::channel();
     let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
         move |result, environment| {
@@ -156,7 +160,12 @@ fn environment(folder: &Path) -> ICoreWebView2Environment {
             Ok(())
         },
     ));
-    let options = ICoreWebView2EnvironmentOptions::from(CoreWebView2EnvironmentOptions::default());
+    let raw_options = CoreWebView2EnvironmentOptions::default();
+    if let Some(args) = additional_args {
+        // SAFETY: `raw_options` is owned on this thread and has not been handed to WebView2 yet.
+        unsafe { raw_options.set_additional_browser_arguments(args.to_string()) };
+    }
+    let options = ICoreWebView2EnvironmentOptions::from(raw_options);
     unsafe {
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
@@ -169,6 +178,11 @@ fn environment(folder: &Path) -> ICoreWebView2Environment {
     webview2_com::wait_with_pump(receiver)
         .expect("setup: environment callback")
         .expect("setup: environment")
+}
+
+/// Create the environment as Wry does: no browser folder, an explicit user data folder.
+fn environment(folder: &Path) -> ICoreWebView2Environment {
+    environment_with_options(folder, None)
 }
 
 fn effective(folder: &Path) -> PathBuf {
@@ -269,56 +283,170 @@ impl std::fmt::Display for Browser {
     }
 }
 
+/// Which channel supplied (or withheld) `DEBUG_PORT` for one raw Runtime observation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ObservationChannel {
+    /// Clean launch with no arguments; baseline negative control.
+    NoArguments,
+    /// Explicit `CoreWebView2EnvironmentOptions.AdditionalBrowserArguments`; independent
+    /// positive observation control honored on both standard and elevated hosts.
+    ExplicitOptions,
+    /// `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` environment variable.
+    Environment,
+    /// In-process private hive overriding `HKEY_LOCAL_MACHINE` via `RegOverridePredefKey`.
+    /// Does not write to the host machine HKLM hive and does not establish the same condition
+    /// as real machine policy under elevation.
+    PrivateHiveHklm,
+    /// In-process private hive overriding `HKEY_CURRENT_USER` via `RegOverridePredefKey`.
+    PrivateHiveHkcu,
+}
+
+const ALL_CHANNELS: [ObservationChannel; 5] = [
+    ObservationChannel::NoArguments,
+    ObservationChannel::ExplicitOptions,
+    ObservationChannel::Environment,
+    ObservationChannel::PrivateHiveHklm,
+    ObservationChannel::PrivateHiveHkcu,
+];
+
+/// Expected `DebugPort` outcome for one channel on a known host elevation context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExpectedDebugPort {
+    Exact,
+    Absent,
+    /// Private-hive `HKLM` under elevation: `RegOverridePredefKey` on a temp app hive does not
+    /// establish real machine HKLM policy (hosted Runtime 158.0.4370.61 elevated observed
+    /// `Absent`; real machine HKLM policy is exercised on a disposable host in R1.1a).
+    /// `OtherValue` is still rejected.
+    ExactOrAbsentPrivateHiveHklm,
+}
+
+impl ExpectedDebugPort {
+    fn matches(self, actual: DebugPort) -> bool {
+        match self {
+            Self::Exact => actual == DebugPort::Exact,
+            Self::Absent => actual == DebugPort::Absent,
+            Self::ExactOrAbsentPrivateHiveHklm => {
+                matches!(actual, DebugPort::Exact | DebugPort::Absent)
+            }
+        }
+    }
+}
+
+fn expected_for_host(channel: ObservationChannel, elevated: bool) -> ExpectedDebugPort {
+    match channel {
+        ObservationChannel::NoArguments => ExpectedDebugPort::Absent,
+        ObservationChannel::ExplicitOptions => ExpectedDebugPort::Exact,
+        ObservationChannel::Environment | ObservationChannel::PrivateHiveHkcu => {
+            if elevated {
+                ExpectedDebugPort::Absent
+            } else {
+                ExpectedDebugPort::Exact
+            }
+        }
+        ObservationChannel::PrivateHiveHklm => {
+            if elevated {
+                ExpectedDebugPort::ExactOrAbsentPrivateHiveHklm
+            } else {
+                ExpectedDebugPort::Exact
+            }
+        }
+    }
+}
+
 /// What this host's browser reported for one controlled launch. Apollo policy is checked before
-/// these observations are asserted at the end.
+/// these observations are evaluated at the end.
 struct RuntimeObservation {
+    channel: ObservationChannel,
     label: String,
     browser: Browser,
-    expected: DebugPort,
 }
 
-fn observe_browser(folder: &Path, label: &str, expected: DebugPort) -> RuntimeObservation {
+fn observe_browser_with_options(
+    folder: &Path,
+    channel: ObservationChannel,
+    label: &str,
+    additional_args: Option<&str>,
+) -> RuntimeObservation {
     RuntimeObservation {
+        channel,
         label: label.to_string(),
-        browser: start_browser(folder),
-        expected,
+        browser: start_browser_with_options(folder, additional_args),
     }
 }
 
-fn assert_runtime_observations(observations: &[RuntimeObservation]) {
-    let mismatches: Vec<_> = observations
-        .iter()
-        .filter(|observation| observation.browser.launch.debug_port != observation.expected)
-        .collect();
-    if mismatches.is_empty() {
-        return;
+fn observe_browser(folder: &Path, channel: ObservationChannel, label: &str) -> RuntimeObservation {
+    observe_browser_with_options(folder, channel, label, None)
+}
+
+fn evaluate_runtime_observations(
+    host: Result<Elevation, String>,
+    observations: &[RuntimeObservation],
+) -> Result<(), String> {
+    let host = host.map_err(|error| {
+        format!(
+            "host elevation evidence unavailable: {error}\n\
+             Apollo override refusal and folder checks already ran."
+        )
+    })?;
+
+    let mut problems = Vec::new();
+    for channel in ALL_CHANNELS {
+        let count = observations.iter().filter(|o| o.channel == channel).count();
+        if count != 1 {
+            problems.push(format!(
+                "  missing or duplicate observation for {channel:?}: saw {count}, expected 1"
+            ));
+        }
     }
-    // WebView2 documents that elevated apps ignore flags from the environment.
-    let host = elevation().map_or_else(|error| error, |elevation| elevation.to_string());
+
+    for observation in observations {
+        let expected = expected_for_host(observation.channel, host.elevated);
+        if !expected.matches(observation.browser.launch.debug_port) {
+            problems.push(format!(
+                "  {} ({:?}) expected {:?}, got {:?} ({})",
+                observation.label,
+                observation.channel,
+                expected,
+                observation.browser.launch.debug_port,
+                observation.browser
+            ));
+        }
+    }
+
+    if problems.is_empty() {
+        return Ok(());
+    }
+
     let mut message =
         format!("runtime browser observations did not match this WebView2 host ({host}):\n");
-    for observation in mismatches {
-        message.push_str(&format!(
-            "  {} expected {:?}, got {:?} ({})\n",
-            observation.label,
-            observation.expected,
-            observation.browser.launch.debug_port,
-            observation.browser
-        ));
+    for problem in problems {
+        message.push_str(&problem);
+        message.push('\n');
     }
     message.push_str(
         "Apollo override refusal and folder checks already ran. \
+         Independent live observation control is CoreWebView2EnvironmentOptions (ExplicitOptions). \
          Parser positive controls are in parses_a_quoted_debug_port_argument and \
          ignores_a_lookalike_inside_a_quoted_value.",
     );
-    panic!("{message}");
+    Err(message)
+}
+
+fn assert_runtime_observations(
+    host: Result<Elevation, String>,
+    observations: &[RuntimeObservation],
+) {
+    if let Err(message) = evaluate_runtime_observations(host, observations) {
+        panic!("{message}");
+    }
 }
 
 /// Start the browser process for `folder` on a message-only window and record how it was launched.
 // The bindings use a `windows` version whose `HWND` this package cannot name.
 #[allow(clippy::missing_transmute_annotations)]
-fn start_browser(folder: &Path) -> Browser {
-    let environment = environment(folder);
+fn start_browser_with_options(folder: &Path, additional_args: Option<&str>) -> Browser {
+    let environment = environment_with_options(folder, additional_args);
     let mut runtime = windows_core::PWSTR::null();
     unsafe { environment.BrowserVersionString(&mut runtime) }.expect("setup: runtime version");
     // Version characters only, so the label is safe to print.
@@ -422,8 +550,14 @@ fn the_policy_agrees_with_webview2() {
     assert!(same_folder(&effective(&expected), &expected));
     runtime_observations.push(observe_browser(
         &dir.path().join("no-arguments"),
-        "policy, no arguments",
-        DebugPort::Absent,
+        ObservationChannel::NoArguments,
+        "baseline, no arguments",
+    ));
+    runtime_observations.push(observe_browser_with_options(
+        &dir.path().join("explicit-options"),
+        ObservationChannel::ExplicitOptions,
+        "control, CoreWebView2EnvironmentOptions",
+        Some(DEBUG_PORT),
     ));
 
     // Folder, environment. An empty value also moves the data, beside the executable.
@@ -442,13 +576,16 @@ fn the_policy_agrees_with_webview2() {
     env_additional_arguments_verified.set(true);
     runtime_observations.push(observe_browser(
         &dir.path().join("environment-arguments"),
+        ObservationChannel::Environment,
         &format!("policy, {ARGUMENTS}"),
-        DebugPort::Exact,
     ));
     std::env::remove_var(ARGUMENTS);
 
     std::env::set_var("APOLLO_TEST_PARENT", bundle.join("data"));
-    for (root, name) in [(&machine, "HKLM"), (&user, "HKCU")] {
+    for (root, name, channel) in [
+        (&machine, "HKLM", ObservationChannel::PrivateHiveHklm),
+        (&user, "HKCU", ObservationChannel::PrivateHiveHkcu),
+    ] {
         // Folder policy: WebView2 honours the application ID and the executable name, not `*`.
         for app in [exe, APP_ID] {
             let folder_policy = |value: (u32, &[u8]), check: &dyn Fn()| {
@@ -514,8 +651,8 @@ fn the_policy_agrees_with_webview2() {
             || {
                 runtime_observations.push(observe_browser(
                     &dir.path().join(name),
-                    &format!("policy, {name} AdditionalBrowserArguments"),
-                    DebugPort::Exact,
+                    channel,
+                    &format!("policy, {name} AdditionalBrowserArguments (private hive)"),
                 ));
             },
         );
@@ -525,7 +662,7 @@ fn the_policy_agrees_with_webview2() {
         env_additional_arguments_verified.get(),
         "mandatory Apollo refusal check for WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS did not run",
     );
-    assert_runtime_observations(&runtime_observations);
+    assert_runtime_observations(elevation(), &runtime_observations);
 }
 
 const SECRET: &str = r"C:\Users\Private Name\data";
@@ -649,4 +786,218 @@ fn command_line_text_validates_the_returned_buffer() {
             "{returned} bytes"
         );
     }
+}
+
+fn synthetic_observation(channel: ObservationChannel, debug_port: DebugPort) -> RuntimeObservation {
+    RuntimeObservation {
+        channel,
+        label: format!("synthetic {channel:?}"),
+        browser: Browser {
+            runtime: "158.0.4370.61".into(),
+            launch: Launch {
+                debug_port,
+                switches: match debug_port {
+                    DebugPort::Exact | DebugPort::OtherValue => vec![
+                        "--remote-debugging-port",
+                        "--embedded-browser-webview",
+                        "--user-data-dir",
+                    ],
+                    DebugPort::Absent => vec!["--embedded-browser-webview", "--user-data-dir"],
+                },
+            },
+            port_file: debug_port == DebugPort::Exact,
+        },
+    }
+}
+
+fn observation_set(
+    no_args: DebugPort,
+    explicit: DebugPort,
+    env: DebugPort,
+    hklm: DebugPort,
+    hkcu: DebugPort,
+) -> Vec<RuntimeObservation> {
+    vec![
+        synthetic_observation(ObservationChannel::NoArguments, no_args),
+        synthetic_observation(ObservationChannel::ExplicitOptions, explicit),
+        synthetic_observation(ObservationChannel::Environment, env),
+        synthetic_observation(ObservationChannel::PrivateHiveHklm, hklm),
+        synthetic_observation(ObservationChannel::PrivateHiveHkcu, hkcu),
+    ]
+}
+
+#[test]
+fn standard_host_requires_exact_for_all_override_channels() {
+    let standard = Elevation {
+        elevated: false,
+        kind: 3,
+    };
+    let passing = observation_set(
+        DebugPort::Absent,
+        DebugPort::Exact,
+        DebugPort::Exact,
+        DebugPort::Exact,
+        DebugPort::Exact,
+    );
+    evaluate_runtime_observations(Ok(standard), &passing).unwrap();
+
+    // Preserves known failing cases on a standard host: any missing positive observation fails.
+    for (case, set) in [
+        (
+            "no-arguments leaked",
+            observation_set(
+                DebugPort::Exact,
+                DebugPort::Exact,
+                DebugPort::Exact,
+                DebugPort::Exact,
+                DebugPort::Exact,
+            ),
+        ),
+        (
+            "explicit options absent",
+            observation_set(
+                DebugPort::Absent,
+                DebugPort::Absent,
+                DebugPort::Exact,
+                DebugPort::Exact,
+                DebugPort::Exact,
+            ),
+        ),
+        (
+            "environment absent",
+            observation_set(
+                DebugPort::Absent,
+                DebugPort::Exact,
+                DebugPort::Absent,
+                DebugPort::Exact,
+                DebugPort::Exact,
+            ),
+        ),
+        (
+            "private-hive HKLM absent",
+            observation_set(
+                DebugPort::Absent,
+                DebugPort::Exact,
+                DebugPort::Exact,
+                DebugPort::Absent,
+                DebugPort::Exact,
+            ),
+        ),
+        (
+            "private-hive HKCU absent",
+            observation_set(
+                DebugPort::Absent,
+                DebugPort::Exact,
+                DebugPort::Exact,
+                DebugPort::Exact,
+                DebugPort::Absent,
+            ),
+        ),
+    ] {
+        let error = evaluate_runtime_observations(Ok(standard), &set)
+            .expect_err(&format!("standard host must reject: {case}"));
+        assert!(
+            error.contains("elevated false"),
+            "{case}: missing host context in {error}"
+        );
+    }
+}
+
+#[test]
+fn elevated_host_requires_explicit_options_control_and_rejects_inconsistent_observations() {
+    let elevated = Elevation {
+        elevated: true,
+        kind: 1,
+    };
+    // Exact shape recorded in hosted job 156336518970 (Runtime 158.0.4370.61 elevated default),
+    // plus the independent ExplicitOptions positive control.
+    let hosted_shape = observation_set(
+        DebugPort::Absent,
+        DebugPort::Exact,
+        DebugPort::Absent,
+        DebugPort::Absent,
+        DebugPort::Absent,
+    );
+    evaluate_runtime_observations(Ok(elevated), &hosted_shape).unwrap();
+
+    // If a Runtime honors the private-hive HKLM override while elevated, that is also consistent.
+    let hklm_honored = observation_set(
+        DebugPort::Absent,
+        DebugPort::Exact,
+        DebugPort::Absent,
+        DebugPort::Exact,
+        DebugPort::Absent,
+    );
+    evaluate_runtime_observations(Ok(elevated), &hklm_honored).unwrap();
+
+    // Broken independent positive control on an elevated host must fail.
+    let broken_control = observation_set(
+        DebugPort::Absent,
+        DebugPort::Absent,
+        DebugPort::Absent,
+        DebugPort::Absent,
+        DebugPort::Absent,
+    );
+    let err = evaluate_runtime_observations(Ok(elevated), &broken_control).unwrap_err();
+    assert!(err.contains("ExplicitOptions"), "{err}");
+
+    // Inconsistent observations on an elevated host must fail.
+    for (case, set) in [
+        (
+            "environment unexpectedly exact",
+            observation_set(
+                DebugPort::Absent,
+                DebugPort::Exact,
+                DebugPort::Exact,
+                DebugPort::Absent,
+                DebugPort::Absent,
+            ),
+        ),
+        (
+            "HKCU unexpectedly exact",
+            observation_set(
+                DebugPort::Absent,
+                DebugPort::Exact,
+                DebugPort::Absent,
+                DebugPort::Absent,
+                DebugPort::Exact,
+            ),
+        ),
+        (
+            "HKLM other value",
+            observation_set(
+                DebugPort::Absent,
+                DebugPort::Exact,
+                DebugPort::Absent,
+                DebugPort::OtherValue,
+                DebugPort::Absent,
+            ),
+        ),
+        (
+            "no-arguments leaked",
+            observation_set(
+                DebugPort::Exact,
+                DebugPort::Exact,
+                DebugPort::Absent,
+                DebugPort::Absent,
+                DebugPort::Absent,
+            ),
+        ),
+    ] {
+        assert!(
+            evaluate_runtime_observations(Ok(elevated), &set).is_err(),
+            "elevated host must reject: {case}"
+        );
+    }
+
+    // Missing channel evidence must fail.
+    let mut missing_channel = hosted_shape;
+    missing_channel.retain(|o| o.channel != ObservationChannel::ExplicitOptions);
+    let err = evaluate_runtime_observations(Ok(elevated), &missing_channel).unwrap_err();
+    assert!(err.contains("missing or duplicate observation"), "{err}");
+
+    // Missing host elevation evidence must fail instead of assuming elevated.
+    let err =
+        evaluate_runtime_observations(Err("token query failed".into()), &hklm_honored).unwrap_err();
+    assert!(err.contains("host elevation evidence unavailable"), "{err}");
 }
