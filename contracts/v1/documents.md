@@ -1,10 +1,10 @@
 # Workspace and document revision contract (FD1.1)
 
-Status: **FD1.1 candidate, pending coordinator acceptance.** This contract defines the workspace that holds Apollo-managed documents and the revision model shared by Files and Knowledge. FD1.2 implements the store, service routes and CLI against it, and D2.4b builds the Desktop workspace screens on it. W1, F1 and K1 use this revision, evidence and authorship model and do not define their own.
+Status: **Accepted for FD1.1 at `5f38070`.** This contract defines the workspace that holds Apollo-managed documents and the revision model shared by Files and Knowledge. FD1.2 implements the store, service routes and CLI against it, and D2.4b builds the Desktop workspace screens on it. W1, F1 and K1 use this revision, evidence and authorship model and do not define their own.
 
 Wire schemas live in [documents.schema.json](documents.schema.json) and the accepted and rejected examples in [documents.examples.json](documents.examples.json). `python scripts/verify_core_contracts.py` validates them with the Core v1 examples and applies the semantic rules in [section 9](#9-verification). `cargo test -p apollo-core --test documents_contract` round-trips every accepted example through the Rust types in `apollo_core::documents` and applies the same semantic rules.
 
-The keywords **must**, **must not** and **may** are normative. Policy choices that still need an owner decision are listed in [section 10](#10-policy-choices). Each one has a recommended default, and this contract is written to that default.
+The keywords **must**, **must not** and **may** are normative. The accepted policy choices are listed in [section 10](#10-policy-choices).
 
 ## 1. Scope and non-goals
 
@@ -482,9 +482,9 @@ FD1.2 adds the service, CLI and disposable-profile verifiers listed in PLAN.
 
 ## 10. Policy choices
 
-The recommended option is the one this contract is written to. The coordinator accepts or changes each choice at FD1.1 acceptance.
+FD1.1 accepts option (a) for P1–P6. These choices apply to FD1.2 and the Desktop flows that consume this contract.
 
-| ID | Choice | Alternatives | Recommendation |
+| ID | Choice | Alternatives | Accepted decision |
 | --- | --- | --- | --- |
 | P1 | Where document metadata lives | (a) Profile `state.sqlite`, with bytes in the workspace. (b) A second SQLite file inside the workspace | (a). One writer and one transaction for runs, grants and revisions. Profile backup already covers it. Adoption by another profile is deferred, so a self-describing workspace is not needed yet. The cost: an external workspace without its profile has bytes but no history, which is why reuse and restore verify objects against the profile |
 | P2 | ACL of an external root | (a) Apollo-created roots get a protected current-user DACL, and existing roots with broad write ACEs are refused. (b) Accept inherited ACLs and rely on digests | (a). Digests protect revision objects. A working file writable by another local user could still become a "user" revision. Folders on secondary drives often inherit `Authenticated Users: Modify`. Desktop explains the refusal and suggests a new folder that Apollo creates |
