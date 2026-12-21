@@ -10,6 +10,7 @@ import { summaries } from "../summaries.js";
 import { errorNotice, loadingView, title } from "./common.js";
 import { composer } from "./composer.js";
 import { stateChip } from "./runs.js";
+import { homeNotice } from "./workspace.js";
 
 function detail(run) {
   const parts = [t("run.attempt", { n: run.attempt_number })];
@@ -100,6 +101,7 @@ export function homeView(actions) {
     store.loadError
       ? errorNotice(store.loadError, { k: "load-error", actions: [h("button", { class: "btn sm", type: "button", "data-k": "load-retry", onclick: actions.reload }, t("action.retry"))] })
       : null,
+    homeNotice(),
     composer(),
     h(
       "div",

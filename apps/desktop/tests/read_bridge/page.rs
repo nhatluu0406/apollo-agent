@@ -177,11 +177,21 @@ fn with_opened(
 
 /// An attach generation on the fixture runner, with the request log empty.
 pub fn attached_to_fixture(dir: &Path) -> (Runtime, PathBuf, ApiFixture, AttachGeneration) {
+    attached_to_fixture_with(dir, |_| {})
+}
+
+/// As `attached_to_fixture`, with `before` run on the fixture before the runner is attached, for
+/// what the attach itself reads, such as the advertised features.
+pub fn attached_to_fixture_with(
+    dir: &Path,
+    before: impl FnOnce(&ApiFixture),
+) -> (Runtime, PathBuf, ApiFixture, AttachGeneration) {
     let runtime = Runtime::new().unwrap();
     let root = dir.join("data");
     let (fixture, generation) = runtime.block_on(async {
         prepare_profile(&root).await;
         let fixture = ApiFixture::start(profile_id_from_root(&root)).await;
+        before(&fixture);
         write_protected_discovery(&root, &fixture.discovery);
         let generation = attach(&root).await;
         (fixture, generation)

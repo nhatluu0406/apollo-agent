@@ -119,7 +119,7 @@ Each table lists data, the owner of the read or operation, and the contract. Fie
 
 ### 4.1 First launch, runner attachment and the first grant (D2.4a)
 
-There is no setup route. A first launch opens Home, with or without a project. Attach states and the Start runner action appear on the runner banner at the top of every route, and Settings, Runner has the details. `#/welcome` and `#/` open Home.
+The runner and the first grant have no setup route. A first launch opens Home, with or without a project, unless the runner offers document folders and the profile is new. Then the one confirmation in [4.8](#48-document-folder-first-use-recovery-and-storage-d24b) comes first. Attach states and the Start runner action appear on the runner banner at the top of every route, and Settings, Runner has the details. `#/welcome` and `#/` open Home.
 
 Purpose: let the owner write a first goal before anything is granted, then ask for exactly the folder and notes that goal needs. Returning profiles are never asked. A profile whose projects have at least one readable note shows the normal composer.
 
@@ -271,6 +271,24 @@ Revoke names the effect: "Apollo will stop reading this note. Reports and eviden
 The `projects` list holds active grants only, so a revoked note leaves it. Revoke asks for confirmation that names the note and starts on Cancel. Revoke is never repeated by Desktop: after an uncertain result the grants are read again, and a repeat needs the owner's Revoke and confirmation after a successful read. A composer selection that held the revoked note shows the denied copy and disables Send until the owner reviews the selection.
 
 Destination approvals and cloud connections appear in their qualified Agents and Cloud settings. They are separate owner actions. Connecting a provider does not approve any transfer. C5.6 qualifies native Rust key entry. The renderer receives only the result and redacted readiness status. Key material stays out of the WebView, renderer IPC, diagnostics and screenshots.
+
+### 4.8 Document folder: first use, recovery and Storage (D2.4b)
+
+Contract: [documents](../contracts/v1/documents.md) sections 3, 4, 5 and 8.2. The renderer shows these surfaces only when the attached runner advertises `features.workspace`. Without it there is no Storage section, no notice and no confirmation, and `#/settings/storage` is not found. FD1.2 serves the routes and the bridge commands and qualifies the native flow. Until then the fixture scenes stand in for the bridge.
+
+| Case | Data | Surface |
+| --- | --- | --- |
+| Fresh profile | `setup: first_use`, `state: unselected` | One confirmation before Home (`data-state="workspace_first_use"`). Home, the sidebar and the composer wait for it. The Apollo folder is offered first and already checked. Choose a folder opens the native dialog, then a check, then the same confirmation. Cancelling the dialog or a rejected check or select keeps the confirmation, with focus back on its button. An unknown send offers Send again and Discard |
+| Existing profile | `setup: existing_profile`, `state: unselected` | Home opens as before and shows a dismissible notice with Set up and Not now. Not now is a renderer preference. A page that needs the folder shows the same confirmation in place of its content (`workspaceGate`). The first goal never needs it |
+| Unavailable | `state: unavailable`, `reason` | Home, Activity, Inbox and runs on registered notes stay usable. A notice on Home opens Settings, Storage, which names the reason and offers Try again, Locate (only for `missing`, `marker_missing`, `marker_mismatch`), Restore from a backup and Start a new folder |
+| Busy | `state: busy`, `operation` | Home notice and Storage progress with Cancel while the service accepts it. Reads continue, saving waits |
+| Operation ended | `operation.state` of `failed`, `cancelled` or `abandoned` | The result with "Nothing changed" and the typed error, until the owner dismisses it |
+| Rejected folder | check `verdict: rejected`, `reason` | The reason in plain words and a safe next step: Choose another folder, Use the Apollo folder, or for `unknown_workspace` Restore from a backup. `acl_unsafe` explains that other accounts can change files there. Nothing offers to use a rejected folder |
+| Reuse | check `verdict: reuse`, `summary` | The counts of documents, revisions and collections and "Reconnect this folder" |
+
+Display rules: the portable default is always "Apollo folder › data › workspace". An external folder shows the `root` that the service returned. The renderer never builds a path, sends a path or shows the profile root. Picks are opaque IDs bound to a purpose (`workspace`, `backup_destination`, `backup_source`).
+
+Settings, Storage holds the location, its state, Move to another folder, Back up, Restore from a backup and the list of earlier locations with Reconnect. Backup shows the plan size first. An external destination needs the owner's review of that size before Create backup is enabled.
 
 ## 5. Acceptance journeys
 

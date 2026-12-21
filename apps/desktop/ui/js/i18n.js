@@ -1,6 +1,8 @@
 // EN and VI operational copy. Quoted user content (folder and file names), IDs and versions are
 // never translated. Permission copy follows docs/desktop-screen-contract.md section 6.
 
+import { WORKSPACE_COPY } from "./copy/workspace.js";
+
 const CATALOG = {
   en: {
     "skip": "Skip to main content",
@@ -839,6 +841,11 @@ const CATALOG = {
     "copy.failed": "Không sao chép được.",
   },
 };
+
+// Screen groups keep their copy beside their module and join the catalog here.
+for (const extra of [WORKSPACE_COPY]) {
+  for (const lang of ["en", "vi"]) Object.assign(CATALOG[lang], extra[lang]);
+}
 
 export const LANGUAGES = ["en", "vi"];
 let current = "en";

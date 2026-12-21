@@ -28,6 +28,8 @@ import { homeView, newGoalView } from "./views/home.js";
 import { inboxView, noteNavigation } from "./views/inbox.js";
 import { evidenceView, reportView, runDetailsView } from "./views/report.js";
 import { resetSupport, settingsTitle, settingsView, supportControls } from "./views/settings.js";
+import { firstUseView } from "./views/workspace.js";
+import { needsFirstUse, readWorkspace, workspace, workspaceSupported } from "./workspace.js";
 
 const ROUTES = {
   home: { bare: false, title: () => t("home.title"), view: homeView },
@@ -188,8 +190,14 @@ function render() {
   let view;
   let bare = true;
   const routeInfo = { name: route.name, title: spec ? spec.title(route) : t("notfound.title") };
+  const waitingForWorkspace = booted && !blocked && workspaceSupported() && workspace.status === null && workspace.readError === null;
   if (!booted) view = loadingView(t("loading.attach"));
-  else if (blocked) view = blockingPanel(state, actions, state === "incompatible" ? supportControls() : []);
+  else if (waitingForWorkspace) view = loadingView(t("loading.generic"));
+  else if (!blocked && needsFirstUse()) {
+    // The one confirmation comes before Home. Nothing else opens until it is answered.
+    view = firstUseView();
+    routeInfo.title = t("workspace.first.title");
+  } else if (blocked) view = blockingPanel(state, actions, state === "incompatible" ? supportControls() : []);
   else if (!spec) {
     view = notFoundView();
     bare = false;
@@ -273,6 +281,7 @@ async function boot() {
     refreshContent();
     if (parse().name === "activity") queueRefresh();
     if (attached()) load({ quiet: true });
+    if (attached()) readWorkspace();
   });
   // A link records itself in the entry it leaves, so Back can return focus to it (section 6).
   document.addEventListener(
@@ -334,6 +343,7 @@ async function boot() {
       reported = "";
       await load();
     }
+    if (attached()) readWorkspace();
     changed();
   }).catch(() => {});
   await listen(SUMMARIES_EVENT, async (event) => {
@@ -353,6 +363,7 @@ async function boot() {
   syncProfile();
   if (attached()) await load();
   else store.projects = store.projects ?? [];
+  if (attached()) await readWorkspace();
   booted = true;
   render();
 }

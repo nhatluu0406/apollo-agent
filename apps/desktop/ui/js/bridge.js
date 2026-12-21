@@ -69,10 +69,16 @@ export const bridge = {
   sourcesList: (projectId) => call("sources_list", { project_id: projectId }),
   /** Revoke the read grant of one note. It carries no key; repeating it is safe. */
   sourceRevoke: (projectId, sourceId) => call("source_revoke", { project_id: projectId, source_id: sourceId }),
-  /** `Pick` or `null` when the owner cancels. */
-  pickFolder: () => call("pick_folder"),
+  /** `Pick` or `null` when the owner cancels. A purpose other than a project folder binds the pick to it. */
+  pickFolder: (purpose) => call("pick_folder", purpose ? { purpose } : {}),
   /** `Pick[]`, empty when the owner cancels. */
   pickSources: (projectId) => call("pick_sources", { project_id: projectId }),
+  /** Workspace commands (documents contract 8.2). Only an attached runner that advertises `features.workspace` receives them. */
+  workspaceGet: () => call("workspace_get"),
+  workspaceCheck: (target) => call("workspace_check", { target }),
+  workspaceBackupPlan: (pickId) => call("workspace_backup_plan", { pick_id: pickId }),
+  workspaceOperationGet: (operationId) => call("workspace_operation_get", { operation_id: operationId }),
+  workspaceOperationCancel: (operationId) => call("workspace_operation_cancel", { operation_id: operationId }),
   intentCreate: (kind, payload) => call("intent_create", { kind, payload }),
   intentSend: (intentId) => call("intent_send", { intent_id: intentId }),
   intentList: () => call("intent_list"),

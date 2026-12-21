@@ -25,6 +25,7 @@ import {
 } from "../submit.js";
 import { errorNotice } from "./common.js";
 import { grantProject, grantSteps } from "./grant.js";
+import { projectItems, projectPicker } from "./project-picker.js";
 
 export function lastPart(path) {
   const parts = (path ?? "").split(/[\\/]/).filter(Boolean);
@@ -270,23 +271,16 @@ export function composer() {
     h("h2", { class: "h2", id: "composer-title" }, h("label", { for: "goal" }, t("composer.title"))),
     goalField(),
     h(
-      "label",
-      { class: "field small muted" },
-      t("composer.project"),
-      h(
-        "select",
-        {
-          "data-k": "composer-project",
-          disabled: submitUi.busy,
-          onchange: (event) => {
-            chooseProject(event.target.value);
-            rerender();
-          },
-        },
-        (store.projects ?? []).map((item) =>
-          h("option", { value: item.project_id, selected: item.project_id === project.project_id }, `${lastPart(item.scope_root)} (${item.project_id})`),
-        ),
-      ),
+      "div",
+      { class: "field small muted", "data-field": "project" },
+      h("label", { id: "composer-project-label", for: "composer-project" }, t("composer.project")),
+      projectPicker({
+        items: projectItems(store.projects ?? [], (item) => lastPart(item.scope_root)),
+        selected: project.project_id,
+        disabled: submitUi.busy,
+        labelId: "composer-project-label",
+        onChoose: (projectId) => chooseProject(projectId),
+      }),
     ),
     staleSelection(project),
     picker(project),

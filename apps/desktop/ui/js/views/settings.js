@@ -5,6 +5,7 @@
 
 import { bridge } from "../bridge.js";
 import { announce, h, icon } from "../dom.js";
+import { sizeText } from "../format.js";
 import { dateTime, language, t } from "../i18n.js";
 import { pref, prefsSaved, setPref, shownTheme, THEMES } from "../prefs.js";
 import { rerender } from "../render.js";
@@ -12,14 +13,23 @@ import { runnerUi, startable, startRunner, stoppable, stopRunner, stopUnresolved
 import { attached, store } from "../state.js";
 import { errorNotice, notFoundView, title, versionText } from "./common.js";
 import { enterProjects, projectsSection } from "./projects.js";
+import { storageSection } from "./workspace.js";
+import { readWorkspace, workspaceSupported } from "../workspace.js";
 
 /** Sections in contract order. */
-export const SECTIONS = [
+const ALL_SECTIONS = [
   { id: "general", label: "settings.general", icon: "gear" },
   { id: "runner", label: "settings.runner", icon: "pulse" },
   { id: "projects", label: "settings.projects", icon: "file" },
+  // Offered only when the attached runner advertises the document folder (documents contract 8.1).
+  { id: "storage", label: "settings.storage", icon: "folder", when: workspaceSupported },
   { id: "about", label: "settings.about", icon: "info" },
 ];
+
+/** The sections that exist for the attached runner. An absent one is not listed and does not open. */
+export function sections() {
+  return ALL_SECTIONS.filter((entry) => !entry.when || entry.when());
+}
 
 const RUNNER_CHIP = { attached: "ok", stopping: "warn", draining: "warn", stale: "warn" };
 
@@ -28,7 +38,7 @@ let status = null;
 let statusPending = null;
 
 export function settingsTitle(section) {
-  const entry = SECTIONS.find((item) => item.id === section);
+  const entry = sections().find((item) => item.id === section);
   return entry ? `${t(entry.label)} · ${t("settings.title")}` : t("settings.title");
 }
 
@@ -283,13 +293,6 @@ async function copySummary() {
   }
 }
 
-function sizeText(bytes) {
-  const locale = language() === "vi" ? "vi-VN" : "en-US";
-  const units = [["byte", 1], ["kilobyte", 1024], ["megabyte", 1024 * 1024]];
-  const [unit, size] = units.findLast(([, step]) => bytes >= step) ?? units[0];
-  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "short", maximumFractionDigits: 1 }).format(bytes / size);
-}
-
 function filesText(files) {
   if (!files?.files) return t("diagnostics.files.none");
   const vars = { n: files.files, size: sizeText(files.bytes), when: files.last_write ? dateTime(files.last_write) : "—" };
@@ -383,7 +386,7 @@ function aboutSection() {
   ];
 }
 
-const BODY = { general: generalSection, runner: runnerSection, projects: projectsSection, about: aboutSection };
+const BODY = { general: generalSection, runner: runnerSection, projects: projectsSection, storage: storageSection, about: aboutSection };
 
 function listPane(section) {
   const heading = t("settings.title");
@@ -394,7 +397,7 @@ function listPane(section) {
     h(
       "nav",
       { class: "lp-b list", "aria-label": t("settings.sections") },
-      SECTIONS.map((entry) =>
+      sections().map((entry) =>
         h(
           "a",
           { class: "li", href: `#/settings/${entry.id}`, "data-k": `set-${entry.id}`, "aria-current": section === entry.id ? "page" : false },
@@ -409,10 +412,11 @@ function listPane(section) {
 
 export function settingsView(actions, route) {
   const section = route.parts[1] ?? null;
-  const entry = SECTIONS.find((item) => item.id === section);
+  const entry = sections().find((item) => item.id === section);
   if (section && !entry) return notFoundView();
   if (entry?.id === "about" && shownSection !== "about") loadDiagnostics();
   if (entry?.id === "projects" && shownSection !== "projects") enterProjects();
+  if (entry?.id === "storage" && shownSection !== "storage") queueMicrotask(() => readWorkspace());
   shownSection = entry?.id ?? null;
   const detail = entry
     ? h(

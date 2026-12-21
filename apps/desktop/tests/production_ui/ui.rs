@@ -27,7 +27,11 @@ impl Ui<'_> {
     pub fn wait_within(&self, condition: &str, timeout: Duration) {
         let deadline = Instant::now() + timeout;
         while self.eval(&format!("!!({condition})")) != true {
-            assert!(Instant::now() < deadline, "timed out: {condition}");
+            if Instant::now() >= deadline {
+                // What the page showed, so a timeout names the state it was in.
+                let page = self.eval("({ hash: location.hash, state: document.getElementById('app')?.dataset.state, text: (document.getElementById('app')?.innerText ?? '').slice(0, 600), fx: (window.__fx?.calls ?? []).map((c) => c.command).slice(-12) })");
+                panic!("timed out: {condition}\npage: {page}");
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
     }

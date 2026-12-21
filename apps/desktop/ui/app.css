@@ -323,3 +323,49 @@ summary { cursor: pointer; font-weight: 600; }
   .wpanel { position: absolute; inset: 0; width: auto; border-left: 0; z-index: 4; }
   .panel-back { display: inline-flex; flex: none; }
 }
+
+/* Project control of the goal composer: a select-only combobox on the design tokens (D2.4b). */
+.field > label { color: var(--text-2); }
+/* The inline size is set by the layout, never by a long name inside it. */
+.pick { position: relative; min-width: 0; max-width: 100%; width: 360px; flex: 0 1 360px; contain: inline-size; }
+.pick-btn { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--ctl); padding: 0 8px 0 10px; border: 1px solid var(--line-control); border-radius: var(--r); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs); text-align: left; cursor: pointer; }
+.pick-btn:hover { background: var(--panel-2); }
+.pick-btn[disabled] { opacity: .5; cursor: not-allowed; }
+.pick.is-open .pick-btn { border-color: var(--focus); }
+.pick-value { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1; }
+.pick-name { min-width: 0; font-weight: 550; }
+.pick-id { min-width: 0; flex: 0 1 auto; color: var(--text-3); font-size: var(--fs-sm); }
+.pick-chev { flex: none; display: inline-flex; color: var(--text-3); transform: rotate(90deg); transition: transform .12s; }
+.pick-chev.open { transform: rotate(-90deg); }
+.pick-list { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; min-width: 100%; max-width: min(520px, calc(100vw - 32px)); max-height: 240px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r); box-shadow: var(--shadow-3); }
+.pick-list.up { top: auto; bottom: calc(100% + 4px); }
+.pick-opt { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; border-radius: 6px; color: var(--text); cursor: pointer; }
+.pick-opt .pick-name { flex: 0 1 auto; }
+.pick-opt .pick-id { flex: 1 1 0; }
+.pick-opt svg { flex: none; margin-left: auto; color: var(--accent); }
+.pick-opt.active { background: var(--panel-3); }
+.pick-opt[aria-selected="true"] .pick-name { font-weight: 650; }
+.pick-opt:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+@media (forced-colors: active) { .pick-opt.active { outline: 2px solid Highlight; } .pick-btn { border-color: ButtonText; } }
+
+/* Document folder: first use, recovery and Storage (D2.4b). */
+.page > .notice, .page > .banner { margin-bottom: 14px; }
+.ws-flow { display: grid; gap: 14px; }
+.ws-flow > .h2 { margin: 0; }
+.ws-flow > p { margin: 0; }
+.ws-place { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel-2); min-width: 0; }
+.ws-place > svg { flex: none; width: 20px; height: 20px; color: var(--text-2); margin-top: 2px; }
+.ws-offer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ws-offer > .ws-place { flex: 1 1 320px; }
+.ws-layout-list { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; }
+.ws-layout-list li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ws-layout-list svg { flex: none; color: var(--text-3); }
+.ws-choices { display: flex; gap: 8px; flex-wrap: wrap; }
+.ws-op { display: grid; gap: 8px; }
+.bar { height: 8px; border-radius: 999px; background: var(--panel-3); overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .3s; }
+.check { display: flex; align-items: flex-start; gap: 8px; }
+.check input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--accent); }
+.gap-16 { gap: 16px; }
+.stack.gap-16 { display: grid; }
+.ws-previous > .h2 { margin: 0; }

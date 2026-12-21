@@ -45,7 +45,7 @@ Tauri embeds the UI into `apollo.exe` compressed, so the executable scan cannot 
 
 ## Fixture scenes
 
-`apps/desktop/tests/native_fixture.rs` opens the production window on the TLS fixture runner (`tests/common/api_fixture.rs`) and answers each scene from a table. Scenes cover Home with no project and the first-grant prompt, Home with empty sections, a settled attempt in Recent results with its exact attempt link, and a failed summaries read. D2.3–D2.7 add scenes here for the remaining screen states.
+`apps/desktop/tests/native_fixture.rs` opens the production window on the TLS fixture runner (`tests/common/api_fixture.rs`) and answers each scene from a table. Scenes cover Home with no project and the first-grant prompt, Home with empty sections, a settled attempt in Recent results with its exact attempt link, and a failed summaries read. D2.3–D2.7 add scenes here for the remaining screen states. Workspace scenes (D2.4b) install `tests/fixture/workspace_bridge.js`, which replaces the matching methods of the renderer's `bridge` module until FD1.2 serves the commands.
 
 ## Other native checks
 

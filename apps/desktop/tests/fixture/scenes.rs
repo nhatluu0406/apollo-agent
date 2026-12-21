@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::common::api_fixture::{ApiFixture, Reply};
-use crate::page::{attached_to_fixture, with_bridge, Scenario};
+use crate::page::{attached_to_fixture_with, with_bridge, Scenario};
 use crate::ui::{english, Ui};
 
 pub const ALL: &[Scenario] = &[
@@ -20,7 +20,25 @@ pub const ALL: &[Scenario] = &[
     ("fixture_settings_palette", fixture_settings_palette),
     ("fixture_panel_tabs", fixture_panel_tabs),
     ("fixture_panel_revoked", fixture_panel_revoked),
+    ("fixture_workspace_first_use", workspace::first_use),
+    ("fixture_workspace_first_use_portable", workspace::first_use_portable),
+    ("fixture_workspace_existing_profile", workspace::existing_profile),
+    ("fixture_workspace_recovery_missing", workspace::recovery_missing),
+    ("fixture_workspace_recovery_start_new", workspace::recovery_start_new),
+    ("fixture_workspace_rejections", workspace::rejections),
+    ("fixture_workspace_acl_unsafe", workspace::acl_unsafe_status),
+    ("fixture_workspace_relocate_cancel", workspace::relocate_cancel),
+    ("fixture_workspace_abandoned", workspace::operation_abandoned),
+    ("fixture_workspace_busy", workspace::busy),
+    ("fixture_workspace_backup", workspace::backup),
+    ("fixture_workspace_restore", workspace::restore),
+    ("fixture_workspace_unknown_send", workspace::unknown_send),
+    ("fixture_workspace_unsupported", workspace::unsupported),
+    ("fixture_project_picker", workspace::project_picker),
 ];
+
+#[path = "workspace.rs"]
+mod workspace;
 
 /// Test-only marker. `scripts/frontend_verify.py` requires that it never appears in the shipped UI
 /// or in `apollo.exe`.
@@ -138,6 +156,11 @@ fn show(ui: &Ui, lang: &str, theme: &str) {
 /// cells, and a PNG per cell when `APOLLO_FRONTEND_CAPTURES` names a folder. The page ends in
 /// English with the theme it had.
 fn matrix(ui: &Ui, name: &str) {
+    matrix_in(ui, name, true);
+}
+
+/// `framed` is false for a page without the sidebar, such as the first-use confirmation.
+fn matrix_in(ui: &Ui, name: &str, framed: bool) {
     let folder = std::env::var_os("APOLLO_FRONTEND_CAPTURES").map(std::path::PathBuf::from);
     if let Some(folder) = &folder {
         std::fs::create_dir_all(folder).unwrap();
@@ -148,7 +171,9 @@ fn matrix(ui: &Ui, name: &str) {
             show(ui, lang, theme);
             for width in WIDTHS {
                 ui.fits(width);
-                activity_entry(ui, lang);
+                if framed {
+                    activity_entry(ui, lang);
+                }
                 if let Some(folder) = &folder {
                     ui.0.window.set_size(tauri::LogicalSize::new(width, 760.0)).unwrap();
                     std::thread::sleep(std::time::Duration::from_millis(250));
@@ -180,7 +205,17 @@ fn activity_entry(ui: &Ui, lang: &str) {
 
 /// Open the shipping renderer on the prepared fixture and run `scene` against it.
 fn scene(dir: &Path, prepare: impl FnOnce(&ApiFixture), scene: impl FnOnce(&Ui) + Send + 'static) {
-    let (runtime, root, fixture, generation) = attached_to_fixture(dir);
+    scene_with(dir, |_| {}, prepare, scene);
+}
+
+/// As `scene`, with `before` run before the runner attaches, for the features it advertises.
+fn scene_with(
+    dir: &Path,
+    before: impl FnOnce(&ApiFixture),
+    prepare: impl FnOnce(&ApiFixture),
+    scene: impl FnOnce(&Ui) + Send + 'static,
+) {
+    let (runtime, root, fixture, generation) = attached_to_fixture_with(dir, before);
     prepare(&fixture);
     let discovery = fixture.discovery.clone();
     with_bridge(

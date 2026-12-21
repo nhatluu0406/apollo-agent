@@ -439,7 +439,8 @@ D2.4b adds these commands to the [bridge command table](../../docs/desktop-bridg
 | `workspace_get` | — | `GET /v1/workspace` | WorkspaceStatus |
 | `workspace_check` | `target`: `{kind: "portable_default"}` or `{kind: "external", pick_id}` | `POST /v1/workspace/check` | WorkspaceCandidate |
 | `pick_folder` | `purpose`: `project` (default), `workspace`, `backup_destination` or `backup_source` | Native dialog | `Pick` bound to that purpose |
-| `intent_create` | kinds `workspace_select`, `workspace_locate`, `workspace_relocate`, `workspace_backup`, `workspace_restore`. Payloads use `pick_id` in place of every path | — | `Intent` |
+| `intent_create` | kinds `workspace_select`, `workspace_locate`, `workspace_relocate`, `workspace_backup`, `workspace_restore`. Payloads use `pick_id` in place of every path. A backup intent carries the `plan_id` of a plan that `workspace_backup_plan` returned, and `reviewed_bytes` when the plan requires review. Payload fields are in the [bridge contract](../../docs/desktop-bridge-contract.md#48-workspace-commands-fd11-d24b-implemented-by-fd12) | — | `Intent` |
+| `workspace_backup_plan` | `pick_id` of a `backup_destination` pick | `POST /v1/workspace/backup-plans` | BackupPlan |
 | `workspace_operation_get`, `workspace_operation_cancel` | `operation_id` | operation routes | WorkspaceOperation |
 
 A pick serves only its purpose. The bridge resolves `pick_id` to the path when it builds the request, as for grants. The renderer never sends a path. The renderer shows `root` for an external workspace. For the portable default it shows "Apollo folder › data › workspace", or the bridge's profile root display field. It never shows the raw profile root. Support copies omit workspace paths under the diagnostics policy.

@@ -216,7 +216,7 @@ Names are bridge command names owned here. Each command validates arguments into
 | `projects_list`, `project_get` | `project_id` | `list_projects`, `get_project` | ProjectList, ProjectRecord | First grant, Home, Settings |
 | `sources_list`, `source_get` | `project_id`, `source_id` | `list_sources`, `get_source` | SourceList, SourceRecord | Home picker, Inbox options |
 | `project_revoke`, `source_revoke` | IDs | `revoke_project`, `revoke_source` | GrantRevocation | Settings Projects |
-| `pick_folder` | — | Native dialog (4.3) | `Pick` | First grant, Settings |
+| `pick_folder` | `purpose?` (4.8) | Native dialog (4.3) | `Pick` | First grant, Settings |
 | `pick_sources` | `project_id` | Native dialog (4.3) | `Pick[]` | First grant, Settings |
 | `intent_create` | `kind`, `payload` (4.4) | — | `Intent` in state `ready` | Home, Chat, first grant |
 | `intent_send` | `intent_id` | `submit_task`, `retry_run`, `register_project`, `register_source` | `IntentResult` | Same |
@@ -262,6 +262,32 @@ The dialogs run from Rust through `tauri_plugin_dialog::DialogExt` ([dialog](htt
 - The path is fixed when `intent_create` succeeds. A later replay needs the same payload, so the expiry does not apply to an existing intent.
 - A dialog that was opened for one profile and answered after a switch to another gives `pick_expired`.
 - Every grant therefore follows a native gesture by the owner. The service remains authoritative for the Windows boundary, containment and Markdown limits ([provisioning](../contracts/v1/api-cli.md#project-and-source-provisioning)).
+
+### 4.8 Workspace commands (FD1.1, D2.4b; implemented by FD1.2)
+
+The commands and shapes of [documents 8.2](../contracts/v1/documents.md#82-desktop-bridge-for-d24b) join the command table when FD1.2 serves the routes. The renderer calls them only when `AttachView.features.workspace` is true, so a runner without them is never asked.
+
+| Command | Arguments | Service call | Result |
+| --- | --- | --- | --- |
+| `workspace_get` | — | `GET /v1/workspace` | WorkspaceStatus |
+| `workspace_check` | `target`: `{kind: "portable_default"}` or `{kind: "external", pick_id}` | `POST /v1/workspace/check` | WorkspaceCandidate |
+| `workspace_backup_plan` | `pick_id` of a `backup_destination` pick | `POST /v1/workspace/backup-plans` | BackupPlan |
+| `workspace_operation_get`, `workspace_operation_cancel` | `operation_id` | operation routes | WorkspaceOperation |
+| `pick_folder` | `purpose`: `project` (default), `workspace`, `backup_destination`, `backup_source` | Native dialog | `Pick` bound to that purpose |
+
+Intent kinds (4.4) and their payloads. Each `pick_id` is replaced by its path when the bridge builds the request, as for grants, and a pick serves only its own purpose.
+
+| `kind` | `payload` | Request |
+| --- | --- | --- |
+| `workspace_select` | `target`, `mode` (`create` or `reuse`), `expected_binding_rev` | `POST /v1/workspace/select` |
+| `workspace_locate` | `pick_id` (`workspace`), `expected_binding_rev` | `POST /v1/workspace/locate` |
+| `workspace_relocate` | `target`, `expected_binding_rev` | `POST /v1/workspace/relocate` |
+| `workspace_restore` | `backup_pick_id` (`backup_source`), `target`, `expected_binding_rev` | `POST /v1/workspace/restore` |
+| `workspace_backup` | `plan_id`, and `reviewed_bytes` when the plan `requires_review` | `POST /v1/workspace/backups` |
+
+`target` is `{kind: "portable_default"}` or `{kind: "external", pick_id}` with a `workspace` pick. A rejected result removes the intent. An uncertain result keeps it for Send again and Discard, and the bridge never sends it again by itself. Relocate, restore and backup settle with the `WorkspaceOperation`, which the renderer follows with `workspace_operation_get` while it runs.
+
+Until FD1.2, the fixture scenes in `apps/desktop/tests/fixture/` replace the matching methods of the renderer's `bridge` module in the test page. Tauri freezes `__TAURI_INTERNALS__.invoke`, so the module object is the seam. No fixture code ships.
 
 ### 4.4 Intent custody (G10)
 
