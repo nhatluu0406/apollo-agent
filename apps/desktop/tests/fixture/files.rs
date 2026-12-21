@@ -157,6 +157,17 @@ pub(crate) fn revisions(dir: &Path) {
         assert_eq!(fz_calls(ui, "revision_content_get"), before);
         assert_eq!(ui.eval("!!document.querySelector('[data-content=\"ready\"]')"), false);
 
+        // An exact link to a revision on a later history page: its digest is checked against the record
+        // first, so a wrong digest never asks for content, and the right one opens that revision.
+        ui.eval("window.__fz.cfg.revPage = 2, true");
+        ui.0.settle(&format!("import('./js/files.js').then((m) => {{ delete m.files.docsById['{RETENTION}']; return 'cleared'; }})"));
+        goto(ui, "#/files");
+        let before = fz_calls(ui, "revision_content_get");
+        ui.eval(&format!("location.hash = '#/files/doc/{RETENTION}/1?sha={}', true", "e".repeat(64)));
+        ui.wait("document.querySelector('[data-error=\"revision_mismatch\"]')");
+        assert_eq!(fz_calls(ui, "revision_content_get"), before, "a wrong digest asked for content");
+        assert!(fz_calls(ui, "revisions_list") >= 2, "the history was paged to find the record");
+        ui.eval("window.__fz.cfg.revPage = null, true");
         // Restore revision 1 as a new revision on the current one.
         goto(ui, &format!("#/files/doc/{RETENTION}"));
         ui.wait("document.querySelector('[data-k=\"rev-restore-1\"]')");
@@ -195,12 +206,16 @@ pub(crate) fn conflict(dir: &Path) {
         let write = ui.eval("window.__fz.calls.filter((c) => c.command === 'intent_create').at(-1).args");
         assert_eq!(write["payload"]["expected_parent"], 4);
         matrix(ui, "files-conflict");
-        // Keep both: the text becomes a document beside the original.
+        // Keep both: one new write on the head that won, with the current text and then the owner's.
         ui.click("conflict-both");
-        ui.wait("location.hash.startsWith('#/files/doc/d0000000-0000-4000-8000-0000000010')");
-        let created = ui.eval("window.__fz.calls.filter((c) => c.command === 'intent_create').at(-1).args");
-        assert_eq!(created["kind"], "document_create");
-        assert!(created["payload"]["path"].as_str().unwrap().contains("(mine)"), "{created}");
+        ui.wait("location.hash.startsWith('#/files/doc/d0000000-0000-4000-8000-000000000001/6')");
+        let written = ui.eval("window.__fz.calls.filter((c) => c.command === 'intent_create').at(-1).args");
+        assert_eq!(written["kind"], "document_write");
+        assert_eq!(written["payload"]["expected_parent"], 5);
+        let text = written["payload"]["text"].as_str().unwrap();
+        assert!(text.starts_with("# Retention\n\nSomeone else saved this first."), "{text}");
+        assert!(text.ends_with("## Your version\n\n# Retention\n\nMy careful rewrite.\n"), "{text}");
+        assert_eq!(ui.eval("window.__fz.calls.filter((c) => c.command === 'intent_create' && c.args.kind === 'document_create').length"), 0);
         ui.wait("document.querySelector('[data-content=\"ready\"]')");
         assert!(visible_text(ui).contains("My careful rewrite."));
     });

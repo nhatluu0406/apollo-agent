@@ -104,6 +104,17 @@ export async function moreRevisions(documentId) {
   rerender();
 }
 
+/** Page through the history until `revision` is in it, or the history ends. An exact link needs its record first. */
+export async function ensureRevision(documentId, revision) {
+  const slot = files.docsById[documentId];
+  if (!slot || slot.resolving) return;
+  slot.resolving = true;
+  slot.revisionsError = null;
+  while (!slot.revisions.some((entry) => entry.revision === revision) && slot.moreRevisions && !slot.revisionsError) await moreRevisions(documentId);
+  slot.resolving = false;
+  rerender();
+}
+
 const keyOf = (documentId, revision) => `${documentId}@${revision}`;
 
 export function contentOf(documentId, revision) {
@@ -122,6 +133,8 @@ export async function loadContent(documentId, revision, sha256) {
   files.content[key] = { state: "loading" };
   try {
     const data = (await bridge.revisionContent(documentId, revision, sha256)).data;
+    // The service answers for the digest that was asked for. Anything else is not shown.
+    if (sha256 && data.sha256 !== sha256) throw new BridgeError({ code: "revision_mismatch" });
     files.content[key] = { state: "ready", text: decode(data.bytes), sha256: data.sha256 };
   } catch (error) {
     files.content[key] = { state: "error", error: asError(error) };

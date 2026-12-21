@@ -93,12 +93,16 @@ import("./js/bridge.js").then((module) => {
     const e = entry(documentId);
     return e ? reading(e.document) : fail({ code: "not_found" });
   };
-  bridge.revisionsList = (documentId) => {
-    log("revisions_list", { document_id: documentId });
+  bridge.revisionsList = (documentId, cursor) => {
+    log("revisions_list", { document_id: documentId, cursor: cursor ?? null });
     const e = entry(documentId);
     if (!e) return fail({ code: "not_found" });
-    const items = [...e.revisions].reverse();
-    return reading({ items, next_cursor: null, has_more: false });
+    const all = [...e.revisions].reverse();
+    const size = fz.cfg.revPage ?? all.length;
+    const from = cursor ? Number(cursor) : 0;
+    const items = all.slice(from, from + size);
+    const more = from + size < all.length;
+    return reading({ items, next_cursor: more ? String(from + size) : null, has_more: more });
   };
   bridge.revisionContent = (documentId, revision, sha256) => {
     log("revision_content_get", { document_id: documentId, revision, sha256 });

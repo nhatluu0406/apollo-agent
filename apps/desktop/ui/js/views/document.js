@@ -7,7 +7,7 @@ import { confirmDialog } from "../dialog.js";
 import { announce, h, icon } from "../dom.js";
 import { dateTime, t } from "../i18n.js";
 import { sizeText } from "../format.js";
-import { contentOf, collectionById, discardIntent, files, filesSupported, forgetFileContent, loadCollections, loadContent, loadDocument, moreRevisions, runIntent, sendIntent } from "../files.js";
+import { contentOf, collectionById, discardIntent, ensureRevision, files, filesSupported, forgetFileContent, loadCollections, loadContent, loadDocument, moreRevisions, runIntent, sendIntent } from "../files.js";
 import { renderMarkdown } from "../markdown.js";
 import { focusAfterRender, rerender } from "../render.js";
 import { workspace } from "../workspace.js";
@@ -168,13 +168,13 @@ function canWrite(document) {
   return Boolean(collection) && collection.kind !== "knowledge" && document.state === "active" && !document.redacted && workspace.status?.state === "ready";
 }
 
-async function save(document, head) {
+async function save(document, head, text = edit.text) {
   if (edit.saving) return;
   edit.saving = true;
   edit.error = null;
   edit.unknown = null;
   rerender();
-  const result = await runIntent("document_write", { document_id: document.document_id, expected_parent: head.revision, text: edit.text });
+  const result = await runIntent("document_write", { document_id: document.document_id, expected_parent: head.revision, text });
   edit.saving = false;
   if (result.error) {
     edit.error = result.error;
@@ -204,21 +204,16 @@ async function finished(document, receipt) {
   rerender();
 }
 
+/** Keep both: one new write on the head that won, holding the current text and then the owner's text under a marker. */
 async function keepBoth(document) {
-  edit.saving = true;
-  rerender();
-  const base = docName(document).replace(/\.md$/i, "");
-  const path = `${(document.path ?? "").split("/").slice(0, -1).concat(`${base} (${t("files.mine")}).md`).join("/")}`;
-  const result = await runIntent("document_create", { collection_id: document.collection_id, path, text: edit.text });
-  edit.saving = false;
-  if (result.error) edit.error = result.error;
-  else if (result.data) {
-    const created = result.data;
-    resetEdit();
-    announce(t("files.kept_both"));
-    location.hash = documentHref({ document_id: created.document_id }, created.revision, created.sha256);
-  } else edit.unknown = result;
-  rerender();
+  const head = edit.conflict?.head;
+  const theirs = head ? contentOf(document.document_id, head.revision) : null;
+  if (!head || theirs?.state !== "ready") return;
+  const combined = `${theirs.text.trimEnd()}\n\n${t("files.mine_marker")}\n\n${edit.text}`;
+  edit.conflict = null;
+  const fresh = files.docsById[document.document_id].document;
+  await save(fresh, head, combined);
+  if (!edit.error && !edit.unknown) announce(t("files.kept_both"));
 }
 
 async function useMine(document) {
@@ -256,7 +251,7 @@ function conflictPanel(document) {
       "div",
       { class: "actions" },
       // Equal weight and nothing chosen for the owner.
-      h("button", { class: "btn", type: "button", "data-k": "conflict-both", disabled: edit.saving, onclick: () => keepBoth(document) }, t("files.conflict.both")),
+      h("button", { class: "btn", type: "button", "data-k": "conflict-both", disabled: edit.saving || theirs?.state !== "ready", onclick: () => keepBoth(document) }, t("files.conflict.both")),
       h("button", { class: "btn", type: "button", "data-k": "conflict-mine", disabled: edit.saving, onclick: () => useMine(document) }, t("files.conflict.use_mine")),
       h("button", { class: "btn", type: "button", "data-k": "conflict-current", disabled: edit.saving, onclick: () => keepCurrent(document) }, t("files.conflict.keep_current")),
     ),
@@ -307,6 +302,12 @@ export function documentView(route) {
   const head = document.head;
   const number = revisionParam ? Number(revisionParam) : head.revision;
   const record = slot.revisions.find((revision) => revision.revision === number) ?? null;
+  // An exact link needs its recorded digest before any content is asked for, wherever it sits in the history.
+  if (revisionParam && !record) {
+    if (slot.moreRevisions && !slot.resolving && !slot.revisionsError) queueMicrotask(() => ensureRevision(id, number));
+    if (slot.moreRevisions && !slot.revisionsError) return loadingView(t("loading.generic"));
+    return h("div", { class: "page narrow", "data-state": "error", "data-error": "revision_unavailable" }, h("a", { class: "btn sm ghost backlink", href: documentHref(document), "data-k": "files-back", "aria-label": t("files.back") }, icon("back", "xs")), title(docName(document)), refusal({ code: "revision_unavailable" }, "doc-error"));
+  }
   const expected = sha ?? (number === head.revision ? head.sha256 : record?.sha256);
   const older = number !== head.revision;
   const collection = collectionById(document.collection_id);
