@@ -21,14 +21,32 @@ pub const ALL: &[Scenario] = &[
     ("fixture_panel_tabs", fixture_panel_tabs),
     ("fixture_panel_revoked", fixture_panel_revoked),
     ("fixture_workspace_first_use", workspace::first_use),
-    ("fixture_workspace_first_use_portable", workspace::first_use_portable),
-    ("fixture_workspace_existing_profile", workspace::existing_profile),
-    ("fixture_workspace_recovery_missing", workspace::recovery_missing),
-    ("fixture_workspace_recovery_start_new", workspace::recovery_start_new),
+    (
+        "fixture_workspace_first_use_portable",
+        workspace::first_use_portable,
+    ),
+    (
+        "fixture_workspace_existing_profile",
+        workspace::existing_profile,
+    ),
+    (
+        "fixture_workspace_recovery_missing",
+        workspace::recovery_missing,
+    ),
+    (
+        "fixture_workspace_recovery_start_new",
+        workspace::recovery_start_new,
+    ),
     ("fixture_workspace_rejections", workspace::rejections),
     ("fixture_workspace_acl_unsafe", workspace::acl_unsafe_status),
-    ("fixture_workspace_relocate_cancel", workspace::relocate_cancel),
-    ("fixture_workspace_abandoned", workspace::operation_abandoned),
+    (
+        "fixture_workspace_relocate_cancel",
+        workspace::relocate_cancel,
+    ),
+    (
+        "fixture_workspace_abandoned",
+        workspace::operation_abandoned,
+    ),
     ("fixture_workspace_busy", workspace::busy),
     ("fixture_workspace_backup", workspace::backup),
     ("fixture_workspace_restore", workspace::restore),
@@ -47,19 +65,25 @@ pub const ALL: &[Scenario] = &[
     ("fixture_space_knowledge", space::knowledge),
     ("fixture_space_graphs", space::graphs),
     ("fixture_space_agents", space::agents),
-    ("fixture_space_usage_notifications", space::usage_notifications),
+    (
+        "fixture_space_usage_notifications",
+        space::usage_notifications,
+    ),
     ("fixture_space_states", space::states),
     ("fixture_space_schedules", space::schedules),
     ("fixture_space_skills_mcp", space::skills_mcp),
     ("fixture_space_labs", space::labs),
-    ("fixture_space_documents_settings", space::documents_settings),
+    (
+        "fixture_space_documents_settings",
+        space::documents_settings,
+    ),
     ("fixture_space_states_later", space::states_later),
 ];
 
-#[path = "workspace.rs"]
-mod workspace;
 #[path = "space.rs"]
 mod space;
+#[path = "workspace.rs"]
+mod workspace;
 
 /// Test-only marker. `scripts/frontend_verify.py` requires that it never appears in the shipped UI
 /// or in `apollo.exe`.
@@ -109,7 +133,11 @@ fn surfaces(fixture: &ApiFixture, inbox: Vec<Value>, running: Vec<Value>, recent
     for (path, items) in [(INBOX, inbox), (RUNNING, running), (RECENT, recent)] {
         summaries_at(fixture, path, json!(items));
     }
-    summaries_at(fixture, ACTIVE, json!(first.into_iter().collect::<Vec<_>>()));
+    summaries_at(
+        fixture,
+        ACTIVE,
+        json!(first.into_iter().collect::<Vec<_>>()),
+    );
     summaries_at(fixture, "/v1/run-summaries", json!([]));
 }
 
@@ -170,7 +198,9 @@ fn show(ui: &Ui, lang: &str, theme: &str) {
             ui.click("pref-theme");
         }
     }
-    ui.wait(&format!("document.documentElement.dataset.theme === '{theme}'"));
+    ui.wait(&format!(
+        "document.documentElement.dataset.theme === '{theme}'"
+    ));
 }
 
 /// The screen in EN/VI, Light/Dark and at 720/1024/1180/1280 CSS px: no overflow in any of the 16
@@ -196,10 +226,16 @@ fn matrix_in(ui: &Ui, name: &str, framed: bool) {
                     activity_entry(ui, lang);
                 }
                 if let Some(folder) = &folder {
-                    ui.0.window.set_size(tauri::LogicalSize::new(width, 760.0)).unwrap();
+                    ui.0.window
+                        .set_size(tauri::LogicalSize::new(width, 760.0))
+                        .unwrap();
                     std::thread::sleep(std::time::Duration::from_millis(250));
                     let png = crate::cdp::screenshot(&ui.0.window);
-                    std::fs::write(folder.join(format!("{name}-{width}-{theme}-{lang}.png")), png).unwrap();
+                    std::fs::write(
+                        folder.join(format!("{name}-{width}-{theme}-{lang}.png")),
+                        png,
+                    )
+                    .unwrap();
                 }
             }
         }
@@ -210,17 +246,39 @@ fn matrix_in(ui: &Ui, name: &str, framed: bool) {
 /// The Activity entry in every cell: the pulse icon, the localized name, and a visible label only in
 /// the wide sidebar (the rail keeps the name for assistive technology and the tooltip).
 fn activity_entry(ui: &Ui, lang: &str) {
-    let name = if lang == "vi" { "Hoạt động" } else { "Activity" };
+    let name = if lang == "vi" {
+        "Hoạt động"
+    } else {
+        "Activity"
+    };
     let entry = "document.querySelector('.side-scroll [data-k=\"nav-activity\"]')";
-    assert_eq!(ui.text(&format!("{entry}.getAttribute('href')")), "#/activity");
-    assert_eq!(ui.text(&format!("{entry}.querySelector('use').getAttribute('href')")), "#i-pulse");
+    assert_eq!(
+        ui.text(&format!("{entry}.getAttribute('href')")),
+        "#/activity"
+    );
+    assert_eq!(
+        ui.text(&format!(
+            "{entry}.querySelector('use').getAttribute('href')"
+        )),
+        "#i-pulse"
+    );
     assert_eq!(ui.text(&format!("{entry}.getAttribute('title')")), name);
-    assert_eq!(ui.eval(&format!("{entry}.querySelector('svg').getBoundingClientRect().width > 0")), true);
+    assert_eq!(
+        ui.eval(&format!(
+            "{entry}.querySelector('svg').getBoundingClientRect().width > 0"
+        )),
+        true
+    );
     let mini = ui.eval("document.querySelector('.app').classList.contains('mini')") == true;
-    let shown = ui.eval(&format!("{entry}.querySelector('.label').getBoundingClientRect().width > 0")) == true;
+    let shown = ui.eval(&format!(
+        "{entry}.querySelector('.label').getBoundingClientRect().width > 0"
+    )) == true;
     assert_eq!(shown, !mini, "label {lang}");
     if !mini {
-        assert_eq!(ui.text(&format!("{entry}.querySelector('.label').textContent")), name);
+        assert_eq!(
+            ui.text(&format!("{entry}.querySelector('.label').textContent")),
+            name
+        );
     }
 }
 
@@ -263,13 +321,19 @@ fn fixture_home_no_project(dir: &Path) {
             english(ui);
             assert_eq!(ui.text("location.hash"), "#/home");
             assert_eq!(ui.eval("!!document.querySelector('[data-step]')"), false);
-            assert_eq!(ui.eval("document.querySelector('[data-k=\"send\"]').disabled"), true);
+            assert_eq!(
+                ui.eval("document.querySelector('[data-k=\"send\"]').disabled"),
+                true
+            );
             ui.eval("(() => { const g = document.querySelector('[data-k=\"goal\"]'); g.value = 'First goal'; g.dispatchEvent(new Event('input', { bubbles: true })); })()");
             ui.click("send");
             ui.wait_focus("folder-choose");
             assert_eq!(ui.step_state("folder"), "todo");
             assert_eq!(ui.step_state("notes"), "locked");
-            assert_eq!(ui.text("document.querySelector('[data-k=\"goal\"]').value"), "First goal");
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+                "First goal"
+            );
             // The retired Welcome route opens Home.
             ui.eval("location.hash = '#/welcome', true");
             ui.wait("location.hash === '#/home'");
@@ -314,7 +378,10 @@ fn fixture_home_recent(dir: &Path) {
             english(ui);
             // The other surfaces answer their own queries: only Recent results lists it.
             ui.wait("document.querySelector('[data-section=\"recent\"] [data-run]')");
-            assert_eq!(ui.eval("document.querySelectorAll('[data-section] [data-run]').length"), 1);
+            assert_eq!(
+                ui.eval("document.querySelectorAll('[data-section] [data-run]').length"),
+                1
+            );
             let row = format!(
                 "document.querySelector('[data-section=\"recent\"] [data-run=\"{run_id}\"]')"
             );
@@ -371,7 +438,11 @@ fn fixture_shell_nav(dir: &Path) {
             english(ui);
             ui.wait("document.querySelector('[data-section=\"recent\"] [data-run]')");
             // Placement: each attempt appears only under its own surface.
-            for (section, goal) in [("inbox", "Waiting goal"), ("running", "Running goal"), ("recent", "Settled goal")] {
+            for (section, goal) in [
+                ("inbox", "Waiting goal"),
+                ("running", "Running goal"),
+                ("recent", "Settled goal"),
+            ] {
                 let rows = format!(
                     "[...document.querySelectorAll('[data-section=\"{section}\"] .run-row .t')].map((e) => e.textContent).join()"
                 );
@@ -380,8 +451,14 @@ fn fixture_shell_nav(dir: &Path) {
             matrix(ui, "home-running");
             let ids = "[...document.querySelectorAll('.side-scroll .nav:not(.recent) a')].map((a) => a.dataset.k).join()";
             assert_eq!(ui.text(ids), "nav-home,nav-chat,nav-inbox,nav-activity");
-            assert_eq!(ui.text("document.querySelector('.side-scroll .nav-h').textContent"), "Work");
-            assert_eq!(ui.text("document.querySelector('[data-k=\"nav-new\"]').getAttribute('href')"), "#/chat");
+            assert_eq!(
+                ui.text("document.querySelector('.side-scroll .nav-h').textContent"),
+                "Work"
+            );
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"nav-new\"]').getAttribute('href')"),
+                "#/chat"
+            );
             // Recent: newest first, exact run routes, apart from the numbered destinations.
             let recent = "[...document.querySelectorAll('.nav.recent a')].map((a) => a.textContent.split(' (')[0] + '=' + a.getAttribute('href')).join()";
             assert_eq!(
@@ -395,9 +472,17 @@ fn fixture_shell_nav(dir: &Path) {
             ui.fits(720.0);
             let unnamed = "[...document.querySelectorAll('.side a, .topbar button')].filter((e) => !(e.getAttribute('aria-label') || e.getAttribute('title') || (e.offsetParent && e.innerText.trim()))).map((e) => e.dataset.k)";
             assert_eq!(ui.eval(unnamed), json!([]));
-            assert_eq!(ui.eval("getComputedStyle(document.querySelector('.nav.recent')).display"), "none");
+            assert_eq!(
+                ui.eval("getComputedStyle(document.querySelector('.nav.recent')).display"),
+                "none"
+            );
             // The icon-only search control is named by its hidden text, not only by a tooltip.
-            assert_eq!(ui.text("document.querySelector('[data-k=\"palette-open\"] .search-text').textContent"), "Search or run a command");
+            assert_eq!(
+                ui.text(
+                    "document.querySelector('[data-k=\"palette-open\"] .search-text').textContent"
+                ),
+                "Search or run a command"
+            );
             assert_eq!(ui.eval("document.querySelector('[data-k=\"palette-open\"]').getBoundingClientRect().width >= 24"), true);
             ui.fits(1280.0);
             // The running attempt marks Chat.
@@ -424,10 +509,16 @@ fn fixture_shell_nav(dir: &Path) {
             key("n", "ctrlKey: true");
             ui.wait("location.hash === '#/chat'");
             ui.wait_focus("goal");
-            assert_eq!(ui.text("document.querySelector('[data-k=\"goal\"]').value"), "draft kept");
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+                "draft kept"
+            );
             key("n", "ctrlKey: true");
             ui.wait_focus("goal");
-            assert_eq!(ui.text("document.querySelector('[data-k=\"goal\"]').value"), "draft kept");
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+                "draft kept"
+            );
         },
     );
 }
@@ -437,9 +528,21 @@ fn fixture_shell_nav(dir: &Path) {
 fn fixture_shell_recent(dir: &Path) {
     // More than six distinct attempts across the surfaces: Recent keeps the newest six.
     let many = |state: &str, n: usize, day: usize| -> Vec<Value> {
-        (0..n).map(|i| run_in(state, &format!("{state} {i}"), &format!("2026-01-0{}T03:04:05Z", day + i))).collect()
+        (0..n)
+            .map(|i| {
+                run_in(
+                    state,
+                    &format!("{state} {i}"),
+                    &format!("2026-01-0{}T03:04:05Z", day + i),
+                )
+            })
+            .collect()
     };
-    let (waiting, running, settled) = (many("waiting_for_input", 3, 1), many("running", 3, 4), many("succeeded", 3, 7));
+    let (waiting, running, settled) = (
+        many("waiting_for_input", 3, 1),
+        many("running", 3, 4),
+        many("succeeded", 3, 7),
+    );
     scene(
         dir,
         move |fixture| {
@@ -451,9 +554,14 @@ fn fixture_shell_recent(dir: &Path) {
             english(ui);
             ui.wait("document.querySelectorAll('.nav.recent a').length > 0");
             std::thread::sleep(std::time::Duration::from_millis(400));
-            assert_eq!(ui.eval("document.querySelectorAll('.nav.recent a').length"), 6);
+            assert_eq!(
+                ui.eval("document.querySelectorAll('.nav.recent a').length"),
+                6
+            );
             // Newest first: the settled attempts admitted last.
-            assert!(ui.text("document.querySelector('.nav.recent a').textContent").starts_with("succeeded 2"));
+            assert!(ui
+                .text("document.querySelector('.nav.recent a').textContent")
+                .starts_with("succeeded 2"));
         },
     );
     let mut hidden = run_in("succeeded", "Secret goal", "2026-01-02T03:04:05Z");
@@ -469,7 +577,10 @@ fn fixture_shell_recent(dir: &Path) {
             ui.wait("location.hash === '#/home'");
             english(ui);
             ui.wait("document.querySelector('[data-empty=\"recent\"]')");
-            assert_eq!(ui.eval("!!document.querySelector('.nav.recent, .recent-h')"), false);
+            assert_eq!(
+                ui.eval("!!document.querySelector('.nav.recent, .recent-h')"),
+                false
+            );
         },
     );
     scene(
@@ -483,13 +594,21 @@ fn fixture_shell_recent(dir: &Path) {
             english(ui);
             let row = format!("document.querySelector('.nav.recent [data-run=\"{hidden_id}\"]')");
             ui.wait(&row);
-            assert_eq!(ui.eval(&format!("{row}.textContent.includes('Secret')")), false);
-            assert!(ui.text(&format!("{row}.textContent")).contains("Goal hidden"));
+            assert_eq!(
+                ui.eval(&format!("{row}.textContent.includes('Secret')")),
+                false
+            );
+            assert!(ui
+                .text(&format!("{row}.textContent"))
+                .contains("Goal hidden"));
             // A refresh while the owner is on the row keeps focus there.
             ui.eval(&format!("{row}.focus()"));
             ui.eval("window.dispatchEvent(new Event('focus')), true");
             std::thread::sleep(std::time::Duration::from_millis(600));
-            assert_eq!(ui.text("document.activeElement.dataset.k"), format!("recent-{hidden_id}"));
+            assert_eq!(
+                ui.text("document.activeElement.dataset.k"),
+                format!("recent-{hidden_id}")
+            );
         },
     );
 }
@@ -539,8 +658,14 @@ fn fixture_attempt_result(dir: &Path) {
                 &format!("/v1/run-summaries/{id}"),
                 Reply::Json(200, json!({ "data": run })),
             );
-            fixture.reply(&format!("/v1/runs/{id}/artifacts/{report_id}"), Reply::Json(200, report));
-            fixture.reply(&format!("/v1/runs/{id}/evidence/{evidence_id}"), Reply::Json(200, evidence));
+            fixture.reply(
+                &format!("/v1/runs/{id}/artifacts/{report_id}"),
+                Reply::Json(200, report),
+            );
+            fixture.reply(
+                &format!("/v1/runs/{id}/evidence/{evidence_id}"),
+                Reply::Json(200, evidence),
+            );
         },
         move |ui| {
             ui.wait("location.hash === '#/home'");
@@ -548,7 +673,10 @@ fn fixture_attempt_result(dir: &Path) {
             let go = |hash: &str| ui.eval(&format!("location.hash = '{hash}', true"));
             go(&format!("#/chat/{id}"));
             ui.wait("document.querySelector('[data-section=\"preview\"][data-preview-state=\"ready\"]')");
-            assert_eq!(ui.eval("document.querySelector('[data-section=\"outcome\"]').dataset.verified"), "true");
+            assert_eq!(
+                ui.eval("document.querySelector('[data-section=\"outcome\"]').dataset.verified"),
+                "true"
+            );
             matrix(ui, "attempt-result");
             go(&format!("#/runs/{id}"));
             ui.wait("document.querySelector('[data-view=\"run\"], [data-view=\"runs\"]') || document.querySelector('.view h1')");
@@ -565,19 +693,40 @@ fn fixture_attempt_result(dir: &Path) {
 
 /// Inbox and Activity lists, matched at each width.
 fn fixture_inbox_activity(dir: &Path) {
-    let waiting = run_in("waiting_for_input", "Which retention note is current?", "2026-01-02T03:04:07Z");
+    let waiting = run_in(
+        "waiting_for_input",
+        "Which retention note is current?",
+        "2026-01-02T03:04:07Z",
+    );
     let failed = {
-        let mut run = run_in("failed", "Compare the access policies", "2026-01-02T03:04:06Z");
+        let mut run = run_in(
+            "failed",
+            "Compare the access policies",
+            "2026-01-02T03:04:06Z",
+        );
         run["outcome_reason"] = json!("check_failed");
         run
     };
-    let settled = run_in("succeeded", "Compare the two retention notes", "2026-01-02T03:04:05Z");
+    let settled = run_in(
+        "succeeded",
+        "Compare the two retention notes",
+        "2026-01-02T03:04:05Z",
+    );
     scene(
         dir,
         move |fixture| {
             project_with_source(fixture);
-            surfaces(fixture, vec![waiting.clone()], vec![], vec![settled.clone(), failed.clone()]);
-            summaries_at(fixture, "/v1/run-summaries", json!([waiting, failed, settled]));
+            surfaces(
+                fixture,
+                vec![waiting.clone()],
+                vec![],
+                vec![settled.clone(), failed.clone()],
+            );
+            summaries_at(
+                fixture,
+                "/v1/run-summaries",
+                json!([waiting, failed, settled]),
+            );
         },
         |ui| {
             ui.wait("location.hash === '#/home'");
@@ -646,7 +795,8 @@ fn fixture_panel_tabs(dir: &Path) {
     run["goal"] = json!("Compare the two retention notes");
     run["report"] = json!({ "ref_id": report_id, "sha256": report_sha, "kind": "report" });
     run["evidence"] = json!(refs);
-    run["checks"] = json!([{ "code": "pinned_revisions_valid", "status": "passed", "evidence": [] }]);
+    run["checks"] =
+        json!([{ "code": "pinned_revisions_valid", "status": "passed", "evidence": [] }]);
     run.as_object_mut().unwrap().remove("outcome_reason");
     let report_path = format!("/v1/runs/{run_id}/artifacts/{report_id}");
     scene(
@@ -654,7 +804,10 @@ fn fixture_panel_tabs(dir: &Path) {
         move |fixture| {
             project_with_source(fixture);
             surfaces(fixture, vec![], vec![], vec![run.clone()]);
-            fixture.reply(&format!("/v1/run-summaries/{run_id}"), Reply::Json(200, json!({ "data": run })));
+            fixture.reply(
+                &format!("/v1/run-summaries/{run_id}"),
+                Reply::Json(200, json!({ "data": run })),
+            );
             fixture.reply(&report_path, Reply::Json(200, report));
             for (path, body) in replies {
                 fixture.reply(&path, Reply::Json(200, body));
@@ -681,54 +834,104 @@ fn fixture_panel_tabs(dir: &Path) {
 
             // `+` lists the report and each evidence. Picking the report opens its tab, focused.
             ui.click("panel-add");
-            ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-pick-{report_id}'"));
-            assert_eq!(ui.eval("document.querySelectorAll('[role=menuitem]').length"), 7);
+            ui.wait(&format!(
+                "document.activeElement?.dataset?.k === 'panel-pick-{report_id}'"
+            ));
+            assert_eq!(
+                ui.eval("document.querySelectorAll('[role=menuitem]').length"),
+                7
+            );
             key("[data-k=\"panel-menu\"]", "ArrowDown");
-            ui.eval(&format!("document.querySelector('[data-k=\"panel-pick-{report_id}\"]').focus()"));
+            ui.eval(&format!(
+                "document.querySelector('[data-k=\"panel-pick-{report_id}\"]').focus()"
+            ));
             ui.click(&format!("panel-pick-{report_id}"));
-            ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-tab-{report_id}'"));
+            ui.wait(&format!(
+                "document.activeElement?.dataset?.k === 'panel-tab-{report_id}'"
+            ));
             ui.wait("document.querySelector('.wpanel [data-panel-tab] .md')");
-            assert_eq!(ui.text("location.hash"), format!("#/chat/{run_id}?tab=run:{run_id}/{report_id}"));
+            assert_eq!(
+                ui.text("location.hash"),
+                format!("#/chat/{run_id}?tab=run:{run_id}/{report_id}")
+            );
             // The preview and the report tab render the same Markdown: no key repeats.
             assert_eq!(ui.eval("(() => { const k = [...document.querySelectorAll('[data-k]')].map((e) => e.dataset.k); return k.length - new Set(k).size; })()"), 0);
 
             // A citation in the preview opens the exact line, marked, and keeps the draft route.
             ui.eval("document.querySelector('.chat-main .md-cite').click(), true");
             ui.wait(&format!("document.querySelector('.wpanel [data-panel-tab=\"{first}\"][data-panel-line=\"2\"] .lines li.target')"));
-            assert_eq!(ui.text("location.hash"), format!("#/chat/{run_id}?tab=run:{run_id}/{first}:2"));
-            assert_eq!(ui.text("document.querySelector('.wpanel .lines li.target .lt').textContent"), "> Backups are kept for 30 days.");
+            assert_eq!(
+                ui.text("location.hash"),
+                format!("#/chat/{run_id}?tab=run:{run_id}/{first}:2")
+            );
+            assert_eq!(
+                ui.text("document.querySelector('.wpanel .lines li.target .lt').textContent"),
+                "> Backups are kept for 30 days."
+            );
             matrix(ui, "panel-cite");
 
             // Crowded tabs: every evidence opens, and `+` stays inside the panel, outside the list.
             for id in &evidence[1..] {
                 ui.click("panel-add");
                 ui.click(&format!("panel-pick-{id}"));
-                ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-tab-{id}'"));
+                ui.wait(&format!(
+                    "document.activeElement?.dataset?.k === 'panel-tab-{id}'"
+                ));
             }
-            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 7);
+            assert_eq!(
+                ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"),
+                7
+            );
             let visible = "(() => { const p = document.querySelector('.wpanel').getBoundingClientRect(); const a = document.querySelector('[data-k=\"panel-add\"]').getBoundingClientRect(); return a.left >= p.left && a.right <= p.right && !document.querySelector('.tabs').contains(document.querySelector('[data-k=\"panel-add\"]')); })()";
             assert_eq!(ui.eval(visible), true);
             matrix(ui, "panel-crowded");
 
             // Keyboard: arrows move and activate, Home and End jump.
-            ui.eval(&format!("document.querySelector('[data-k=\"panel-tab-{}\"]').focus()", evidence[5]));
+            ui.eval(&format!(
+                "document.querySelector('[data-k=\"panel-tab-{}\"]').focus()",
+                evidence[5]
+            ));
             key(&format!("[data-k=\"panel-tab-{}\"]", evidence[5]), "Home");
-            ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-tab-{report_id}'"));
+            ui.wait(&format!(
+                "document.activeElement?.dataset?.k === 'panel-tab-{report_id}'"
+            ));
             key(&format!("[data-k=\"panel-tab-{report_id}\"]"), "ArrowRight");
-            ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-tab-{first}'"));
-            assert_eq!(ui.text("document.querySelector('.wpanel [data-panel-line]').dataset.panelLine"), "2");
+            ui.wait(&format!(
+                "document.activeElement?.dataset?.k === 'panel-tab-{first}'"
+            ));
+            assert_eq!(
+                ui.text("document.querySelector('.wpanel [data-panel-line]').dataset.panelLine"),
+                "2"
+            );
 
             // Closing an inactive tab keeps the active tab and its cited line, and focus moves to it.
             ui.click(&format!("panel-close-{}", evidence[3]));
-            ui.wait(&format!("!document.querySelector('[data-tab=\"{}\"]')", evidence[3]));
-            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 6);
-            assert_eq!(ui.text("document.querySelector('.tab.active .tab-main').dataset.k"), format!("panel-tab-{first}"));
-            assert_eq!(ui.text("document.querySelector('.wpanel [data-panel-line]').dataset.panelLine"), "2");
+            ui.wait(&format!(
+                "!document.querySelector('[data-tab=\"{}\"]')",
+                evidence[3]
+            ));
+            assert_eq!(
+                ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"),
+                6
+            );
+            assert_eq!(
+                ui.text("document.querySelector('.tab.active .tab-main').dataset.k"),
+                format!("panel-tab-{first}")
+            );
+            assert_eq!(
+                ui.text("document.querySelector('.wpanel [data-panel-line]').dataset.panelLine"),
+                "2"
+            );
             assert!(ui.text("location.hash").ends_with(&format!("{first}:2")));
             // Delete closes the active tab and the next one is read.
-            ui.eval(&format!("document.querySelector('[data-k=\"panel-tab-{first}\"]').focus()"));
+            ui.eval(&format!(
+                "document.querySelector('[data-k=\"panel-tab-{first}\"]').focus()"
+            ));
             key(&format!("[data-k=\"panel-tab-{first}\"]"), "Delete");
-            ui.wait(&format!("document.activeElement?.dataset?.k === 'panel-tab-{}'", evidence[1]));
+            ui.wait(&format!(
+                "document.activeElement?.dataset?.k === 'panel-tab-{}'",
+                evidence[1]
+            ));
 
             // Reload restores the tabs and the active one from the link and the session.
             let before = ui.text("[...document.querySelectorAll('.wpanel [role=tab]')].map((e) => e.dataset.k).join()");
@@ -782,16 +985,23 @@ fn fixture_panel_revoked(dir: &Path) {
         move |fixture| {
             project_with_source(fixture);
             surfaces(fixture, vec![], vec![], vec![run.clone()]);
-            fixture.reply(&format!("/v1/run-summaries/{run_id}"), Reply::Json(200, json!({ "data": run })));
+            fixture.reply(
+                &format!("/v1/run-summaries/{run_id}"),
+                Reply::Json(200, json!({ "data": run })),
+            );
             fixture.reply(&evidence_path, Reply::Json(200, body));
             *keep.lock().unwrap() = Some(fixture.clone());
         },
         move |ui| {
             ui.wait("location.hash === '#/home'");
             english(ui);
-            ui.eval(&format!("location.hash = '#/chat/{run_id}?tab=run:{run_id}/{evidence_id}:2', true"));
+            ui.eval(&format!(
+                "location.hash = '#/chat/{run_id}?tab=run:{run_id}/{evidence_id}:2', true"
+            ));
             ui.wait("document.querySelector('.wpanel .lines li.target')");
-            assert!(ui.text("document.querySelector('.wpanel').textContent").contains("secret cited line"));
+            assert!(ui
+                .text("document.querySelector('.wpanel').textContent")
+                .contains("secret cited line"));
             let fixture = shared.lock().unwrap().clone().unwrap();
             let denied = json!({ "error": { "code": "grant_revoked", "message": "revoked", "details": {} } });
             fixture.reply(&path, Reply::Json(403, denied));
@@ -801,7 +1011,10 @@ fn fixture_panel_revoked(dir: &Path) {
             let panel = ui.text("document.querySelector('.wpanel').textContent");
             assert!(!panel.contains("secret"), "{panel}");
             assert_eq!(ui.eval("!!document.querySelector('.wpanel .lines')"), false);
-            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 1);
+            assert_eq!(
+                ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"),
+                1
+            );
             matrix(ui, "panel-revoked");
         },
     );

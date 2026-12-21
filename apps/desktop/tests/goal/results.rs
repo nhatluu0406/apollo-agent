@@ -805,10 +805,23 @@ fn panel(dir: &Path) {
             english(&ui);
             let run = succeed(&ui, "Panel after restart");
             let before = show(&sent, &client, &run);
-            let report = before["outcome"]["report"]["ref_id"].as_str().unwrap().to_string();
-            let evidence = before["outcome"]["evidence"][0]["ref_id"].as_str().unwrap().to_string();
+            let report = before["outcome"]["report"]["ref_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let evidence = before["outcome"]["evidence"][0]["ref_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
             let (_, bytes) = cli_content(&sent, &client, &run, true, &report).unwrap();
-            let heading = String::from_utf8(bytes).unwrap().lines().next().unwrap().trim_start_matches('#').trim().to_string();
+            let heading = String::from_utf8(bytes)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .trim_start_matches('#')
+                .trim()
+                .to_string();
 
             go(&ui, &format!("#/chat/{run}"));
             ui.wait("document.querySelector('[data-section=\"preview\"][data-preview-state=\"ready\"]')");
@@ -819,42 +832,67 @@ fn panel(dir: &Path) {
             ui.click("open-report");
             ui.wait("document.querySelector('.wpanel [data-panel-tab] .md')");
             ui.wait_focus(&format!("panel-tab-{report}"));
-            assert!(ui.text("document.querySelector('.wpanel .md').textContent").contains(&heading));
-            assert_eq!(ui.text("location.hash"), format!("#/chat/{run}?tab=run:{run}/{report}"));
+            assert!(ui
+                .text("document.querySelector('.wpanel .md').textContent")
+                .contains(&heading));
+            assert_eq!(
+                ui.text("location.hash"),
+                format!("#/chat/{run}?tab=run:{run}/{report}")
+            );
             // The evidence opens from the menu, and the draft composer route stays Chat.
             ui.click("panel-add");
             ui.click(&format!("panel-pick-{evidence}"));
             ui.wait("document.querySelector('.wpanel [data-panel-tab] .lines')");
-            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 2);
+            assert_eq!(
+                ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"),
+                2
+            );
             let lines = ui.values(".wpanel [data-line]", "line");
 
             // The runner stops: tabs and what was read stay, marked as last seen.
             let service = held.lock().unwrap().take().unwrap();
             sent.handle.block_on(service.shutdown()).unwrap();
             ui.wait("document.querySelector('[data-connection=\"disconnected\"]')");
-            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 2);
+            assert_eq!(
+                ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"),
+                2
+            );
             assert_eq!(ui.values(".wpanel [data-line]", "line"), lines);
 
             // It starts again with the same profile: the active tab reads the same bytes.
-            let service = sent.handle.block_on(start_service_with_metrics(&root, restart)).unwrap();
+            let service = sent
+                .handle
+                .block_on(start_service_with_metrics(&root, restart))
+                .unwrap();
             *held.lock().unwrap() = Some(service);
             ui.wait("!document.querySelector('[data-connection]')");
             ui.wait("document.querySelector('.wpanel [data-content-state=\"ready\"]')");
             assert_eq!(ui.values(".wpanel [data-line]", "line"), lines);
             page.reload();
             ui.wait("document.querySelector('.wpanel [data-content-state=\"ready\"]')");
-            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 2);
+            assert_eq!(
+                ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"),
+                2
+            );
             assert_eq!(ui.values(".wpanel [data-line]", "line"), lines);
 
             // A revoked note: the runner refuses the bytes, they go, and the tabs stay.
             let fresh = sent.handle.block_on(attach(&root)).client;
             for note in ["old", "new"] {
-                sent.handle.block_on(fresh.revoke_source("policies", note)).unwrap();
+                sent.handle
+                    .block_on(fresh.revoke_source("policies", note))
+                    .unwrap();
             }
             ui.eval("window.dispatchEvent(new Event('focus'))");
             ui.wait("document.querySelector('.wpanel [data-content-state=\"denied\"]')");
-            assert_eq!(ui.eval("!!document.querySelector('.wpanel .lines, .wpanel .md')"), false);
-            assert_eq!(ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"), 2);
+            assert_eq!(
+                ui.eval("!!document.querySelector('.wpanel .lines, .wpanel .md')"),
+                false
+            );
+            assert_eq!(
+                ui.eval("document.querySelectorAll('.wpanel [role=tab]').length"),
+                2
+            );
         },
     );
     let service = runner.lock().unwrap().take().unwrap();

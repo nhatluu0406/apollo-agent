@@ -65,7 +65,10 @@ fn welcome_first_project(dir: &Path) {
             ui.wait("document.getElementById('app').dataset.state === 'empty'");
             assert_eq!(ui.text("location.hash"), "#/home");
             assert!(ui.eval("!document.querySelector('[data-step]')") == true);
-            assert_eq!(ui.eval("document.querySelectorAll('[data-composer=\"grant\"]').length"), 1);
+            assert_eq!(
+                ui.eval("document.querySelectorAll('[data-composer=\"grant\"]').length"),
+                1
+            );
             ui.wait_focus("page-title");
             english(&ui);
             // The attach behind Home is the bridge's generation, the runner's own profile and instance.
@@ -73,7 +76,10 @@ fn welcome_first_project(dir: &Path) {
             assert_eq!(view["profile_id"], ids.0.to_string());
             assert_eq!(view["instance_id"], ids.1.to_string());
             // Send stays off until there is a goal, then asks for the grant instead of submitting.
-            assert_eq!(ui.eval("document.querySelector('[data-k=\"send\"]').disabled"), true);
+            assert_eq!(
+                ui.eval("document.querySelector('[data-k=\"send\"]').disabled"),
+                true
+            );
             ui.eval("(() => { const g = document.querySelector('[data-k=\"goal\"]'); g.value = 'Compare the two policies'; g.dispatchEvent(new Event('input', { bubbles: true })); })()");
             ui.click("send");
             ui.wait_focus("folder-choose");
@@ -109,7 +115,10 @@ fn welcome_first_project(dir: &Path) {
             // The composer returns with the goal that asked for the grant, focused.
             ui.wait("document.getElementById('app').dataset.state === 'ready'");
             ui.wait_focus("goal");
-            assert_eq!(ui.text("document.querySelector('[data-k=\"goal\"]').value"), "Compare the two policies");
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+                "Compare the two policies"
+            );
             let mut shown = ui.values(".composer [data-source]", "source");
             shown.sort();
             assert_eq!(shown, ["new", "old"]);

@@ -246,7 +246,7 @@ pub(super) fn graphs(dir: &Path) {
             // Map: the same nodes, each a link in the tab order.
             ui.click(&format!("{key}-mode-map"));
             ui.wait("document.querySelector('[data-graph=\"map\"]')");
-            assert_eq!(count(ui, ".gmap a.gnode") as u64, nodes);
+            assert_eq!(count(ui, ".gmap a.gnode"), nodes);
             assert_eq!(ui.eval("[...document.querySelectorAll('.gmap a.gnode')].every((a) => a.getAttribute('href') && a.getAttribute('aria-label'))"), true);
             assert_eq!(ui.eval("(() => { const a = document.querySelector('.gmap a.gnode'); a.focus(); return document.activeElement === a || a.contains(document.activeElement); })()"), true);
             // Every node sits inside the canvas.

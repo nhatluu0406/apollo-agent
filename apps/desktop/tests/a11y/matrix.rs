@@ -199,7 +199,9 @@ pub fn welcome(dir: &Path) {
         Bridge::new(generation),
         move |page| {
             let ui = Ui(&page);
-            ui.wait("location.hash === '#/home' && document.querySelector('[data-composer=\"grant\"]')");
+            ui.wait(
+                "location.hash === '#/home' && document.querySelector('[data-composer=\"grant\"]')",
+            );
             let mut findings = BTreeSet::new();
             for lang in ["en", "vi"] {
                 for theme in ["light", "dark"] {

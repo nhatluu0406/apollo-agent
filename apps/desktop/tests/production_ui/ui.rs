@@ -93,7 +93,11 @@ impl Ui<'_> {
                      .slice(0, 6).map((e) => e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right - r) + ' w=' + Math.round(e.getBoundingClientRect().width) + ' view=' + v.clientWidth + '/' + v.scrollWidth + ' lang=' + document.documentElement.lang + ' theme=' + document.documentElement.dataset.theme + ' main=' + Math.round(document.querySelector('.chat-main')?.getBoundingClientRect().width ?? -1)); })()",
             )
         };
-        assert_eq!(overflow, json!([]), "overflow at {width} CSS px, past the edge: {culprits}");
+        assert_eq!(
+            overflow,
+            json!([]),
+            "overflow at {width} CSS px, past the edge: {culprits}"
+        );
     }
 }
 

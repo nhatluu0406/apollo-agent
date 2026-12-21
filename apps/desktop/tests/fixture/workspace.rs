@@ -94,11 +94,6 @@ fn selection(rev: u32) -> Value {
     json!({ "workspace_id": WS_ID, "copy_id": COPY_A, "kind": "portable_default", "root": PORTABLE_ROOT, "binding_rev": rev, "created": true, "unavailable_revisions": 0, "replayed": false })
 }
 
-/// The runner advertises the workspace operations, as FD1.2 will.
-fn advertise(fixture: &ApiFixture) {
-    advertise_with(fixture, false);
-}
-
 /// `documents` also advertises the document routes of F1.3.
 fn advertise_with(fixture: &ApiFixture, documents: bool) {
     let capabilities = json!({ "data": {
@@ -115,7 +110,13 @@ fn ws_scene(dir: &Path, cfg: Value, with_project: bool, body: impl FnOnce(&Ui) +
     ws_scene_with(dir, cfg, with_project, false, body);
 }
 
-fn ws_scene_with(dir: &Path, cfg: Value, with_project: bool, documents: bool, body: impl FnOnce(&Ui) + Send + 'static) {
+fn ws_scene_with(
+    dir: &Path,
+    cfg: Value,
+    with_project: bool,
+    documents: bool,
+    body: impl FnOnce(&Ui) + Send + 'static,
+) {
     scene_with(
         dir,
         move |fixture| advertise_with(fixture, documents),
@@ -136,10 +137,17 @@ fn ws_scene_with(dir: &Path, cfg: Value, with_project: bool, documents: bool, bo
 
 /// Install the bridge stand-in and make the renderer read the status again.
 fn install(ui: &Ui, cfg: &Value) {
-    let source: Vec<&str> = BRIDGE.lines().filter(|line| !line.trim_start().starts_with("//")).collect();
+    let source: Vec<&str> = BRIDGE
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect();
     let expression = source.join("\n");
     let installed = ui.0.settle(expression.trim().trim_end_matches(';'));
-    assert_eq!(installed, json!({ "ok": "installed" }), "the bridge stand-in did not install");
+    assert_eq!(
+        installed,
+        json!({ "ok": "installed" }),
+        "the bridge stand-in did not install"
+    );
     ui.eval(&format!("Object.assign(window.__fx.cfg, {cfg}), true"));
     ui.eval("window.dispatchEvent(new Event('focus')), true");
 }
@@ -149,11 +157,17 @@ fn set(ui: &Ui, path: &str, value: Value) {
 }
 
 fn calls(ui: &Ui, command: &str) -> u64 {
-    ui.eval(&format!("window.__fx.calls.filter((c) => c.command === '{command}').length")).as_u64().unwrap()
+    ui.eval(&format!(
+        "window.__fx.calls.filter((c) => c.command === '{command}').length"
+    ))
+    .as_u64()
+    .unwrap()
 }
 
 fn last_args(ui: &Ui, command: &str) -> Value {
-    ui.eval(&format!("window.__fx.calls.filter((c) => c.command === '{command}').at(-1)?.args ?? null"))
+    ui.eval(&format!(
+        "window.__fx.calls.filter((c) => c.command === '{command}').at(-1)?.args ?? null"
+    ))
 }
 
 fn visible_text(ui: &Ui) -> String {
@@ -186,7 +200,11 @@ fn first_use_cfg(picks: Value, send: Value) -> Value {
 pub(super) fn first_use(dir: &Path) {
     let ready = status("ready", "complete", 1, Value::Null, json!([]));
     let cfg = first_use_cfg(
-        json!([null, pick("pk-acl", "Shared", "G:\\Shared"), pick("pk-ok", "Apollo", "D:\\Documents\\Apollo")]),
+        json!([
+            null,
+            pick("pk-acl", "Shared", "G:\\Shared"),
+            pick("pk-ok", "Apollo", "D:\\Documents\\Apollo")
+        ]),
         json!({ "workspace_select": [
             { "state": "rejected", "error": { "code": "binding_conflict", "details": { "binding_rev": 0 } } },
             { "state": "settled", "data": selection(1), "status": ready },
@@ -195,13 +213,28 @@ pub(super) fn first_use(dir: &Path) {
     ws_scene(dir, cfg, true, |ui| {
         ui.wait("document.querySelector('[data-state=\"workspace_first_use\"]')");
         // Nothing of Home shows before the answer.
-        assert_eq!(ui.eval("!!document.querySelector('[data-section], [data-composer], .composer')"), false);
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-section], [data-composer], .composer')"),
+            false
+        );
         ui.wait("document.querySelector('[data-verdict=\"create\"]')");
         // The portable default reads as a place in the Apollo folder, never as a raw path.
-        assert_eq!(ui.text("document.querySelector('[data-field=\"root\"]').textContent"), "Apollo folder › data › workspace");
-        assert!(!visible_text(ui).contains("C:\\fixture"), "the raw root leaked");
-        assert_eq!(ui.eval("document.querySelector('[data-k=\"ws-confirm\"]').disabled"), false);
-        assert_eq!(ui.eval("!!document.querySelector('[data-k=\"ws-cancel\"]')"), false);
+        assert_eq!(
+            ui.text("document.querySelector('[data-field=\"root\"]').textContent"),
+            "Apollo folder › data › workspace"
+        );
+        assert!(
+            !visible_text(ui).contains("C:\\fixture"),
+            "the raw root leaked"
+        );
+        assert_eq!(
+            ui.eval("document.querySelector('[data-k=\"ws-confirm\"]').disabled"),
+            false
+        );
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-k=\"ws-cancel\"]')"),
+            false
+        );
         matrix_in(ui, "workspace-first-use", false);
 
         // A cancelled dialog: no request, the confirmation stays, focus returns to the button.
@@ -210,15 +243,29 @@ pub(super) fn first_use(dir: &Path) {
         ui.wait_focus("ws-choose");
         assert_eq!(calls(ui, "workspace_check"), 1);
         assert_eq!(calls(ui, "intent_create"), 0);
-        assert_eq!(ui.eval("!!document.querySelector('[data-verdict=\"create\"]')"), true);
-        assert_eq!(last_args(ui, "pick_folder"), json!({ "purpose": "workspace" }));
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-verdict=\"create\"]')"),
+            true
+        );
+        assert_eq!(
+            last_args(ui, "pick_folder"),
+            json!({ "purpose": "workspace" })
+        );
 
         // A folder that other accounts can write: refused with the reason, confirmation retained.
         ui.click("ws-choose");
-        ui.wait("document.querySelector('[data-verdict=\"rejected\"][data-reason=\"acl_unsafe\"]')");
-        assert_eq!(ui.eval("!!document.querySelector('[data-k=\"ws-confirm\"]')"), false);
+        ui.wait(
+            "document.querySelector('[data-verdict=\"rejected\"][data-reason=\"acl_unsafe\"]')",
+        );
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-k=\"ws-confirm\"]')"),
+            false
+        );
         let text = visible_text(ui);
-        assert!(text.contains("Other accounts on this computer can change files in this folder"), "{text}");
+        assert!(
+            text.contains("Other accounts on this computer can change files in this folder"),
+            "{text}"
+        );
         assert!(text.contains("Use the Apollo folder"), "{text}");
         matrix_in(ui, "workspace-acl-unsafe", false);
 
@@ -227,13 +274,22 @@ pub(super) fn first_use(dir: &Path) {
         ui.wait("document.querySelector('[data-verdict=\"create\"]') && document.querySelector('[data-field=\"root\"]').textContent === 'D:\\\\Documents\\\\Apollo'");
         ui.click("ws-confirm");
         ui.wait("document.querySelector('[data-error=\"binding_conflict\"]')");
-        assert_eq!(ui.eval("!!document.querySelector('[data-state=\"workspace_first_use\"]')"), true);
-        assert_eq!(ui.eval("!!document.querySelector('[data-k=\"ws-confirm\"]')"), true);
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-state=\"workspace_first_use\"]')"),
+            true
+        );
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-k=\"ws-confirm\"]')"),
+            true
+        );
         let created = last_args(ui, "intent_create");
         assert_eq!(created["kind"], "workspace_select");
         assert_eq!(created["payload"]["mode"], "create");
         assert_eq!(created["payload"]["expected_binding_rev"], 0);
-        assert_eq!(created["payload"]["target"], json!({ "kind": "external", "pick_id": "pk-ok" }));
+        assert_eq!(
+            created["payload"]["target"],
+            json!({ "kind": "external", "pick_id": "pk-ok" })
+        );
         // The renderer never sends a path.
         assert!(!created.to_string().contains("D:\\\\"), "{created}");
 
@@ -247,13 +303,19 @@ pub(super) fn first_use(dir: &Path) {
 /// The portable default confirmed straight away.
 pub(super) fn first_use_portable(dir: &Path) {
     let ready = status("ready", "complete", 1, Value::Null, json!([]));
-    let cfg = first_use_cfg(json!([]), json!({ "workspace_select": [{ "state": "settled", "data": selection(1), "status": ready }] }));
+    let cfg = first_use_cfg(
+        json!([]),
+        json!({ "workspace_select": [{ "state": "settled", "data": selection(1), "status": ready }] }),
+    );
     ws_scene(dir, cfg, false, |ui| {
         ui.wait("document.querySelector('[data-verdict=\"create\"]')");
         ui.click("ws-confirm");
         ui.wait("document.querySelector('[data-view=\"home\"]') && !document.querySelector('[data-state=\"workspace_first_use\"]')");
         let created = last_args(ui, "intent_create");
-        assert_eq!(created["payload"]["target"], json!({ "kind": "portable_default" }));
+        assert_eq!(
+            created["payload"]["target"],
+            json!({ "kind": "portable_default" })
+        );
         assert_eq!(created["payload"]["mode"], "create");
         // Home has no project yet, and it is the first-goal composer that asks for the folder.
         ui.wait("document.getElementById('app').dataset.state === 'empty'");
@@ -263,21 +325,32 @@ pub(super) fn first_use_portable(dir: &Path) {
 /// An existing profile: Home works at once with a dismissible action. The dismissal lasts.
 pub(super) fn existing_profile(dir: &Path) {
     let ready = status("ready", "complete", 1, Value::Null, json!([]));
-    let mut cfg = first_use_cfg(json!([]), json!({ "workspace_select": [{ "state": "settled", "data": selection(1), "status": ready }] }));
+    let mut cfg = first_use_cfg(
+        json!([]),
+        json!({ "workspace_select": [{ "state": "settled", "data": selection(1), "status": ready }] }),
+    );
     cfg["status"] = status("unselected", "existing_profile", 0, Value::Null, json!([]));
     ws_scene(dir, cfg, true, |ui| {
         ui.wait("document.querySelector('[data-workspace=\"setup\"]')");
         // Home is usable: the composer and the sections are there.
         assert_eq!(ui.eval("!!document.querySelector('.composer') && !!document.querySelector('[data-section=\"recent\"]')"), true);
-        assert_eq!(ui.eval("!!document.querySelector('[data-state=\"workspace_first_use\"]')"), false);
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-state=\"workspace_first_use\"]')"),
+            false
+        );
         matrix(ui, "workspace-home-action");
         ui.click("ws-dismiss");
         ui.wait("!document.querySelector('[data-workspace=\"setup\"]')");
-        assert!(ui.text("localStorage.getItem('apollo.workspace')").contains("\"dismissed\":true"));
+        assert!(ui
+            .text("localStorage.getItem('apollo.workspace')")
+            .contains("\"dismissed\":true"));
         // Reading the status again does not bring it back.
         ui.eval("window.dispatchEvent(new Event('focus')), true");
         std::thread::sleep(std::time::Duration::from_millis(300));
-        assert_eq!(ui.eval("!!document.querySelector('[data-workspace=\"setup\"]')"), false);
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-workspace=\"setup\"]')"),
+            false
+        );
         // Storage still offers the choice, and Set up confirms it there.
         ui.eval("location.hash = '#/settings/storage', true");
         ui.wait("document.querySelector('[data-workspace-state=\"unselected\"]')");
@@ -286,7 +359,10 @@ pub(super) fn existing_profile(dir: &Path) {
         matrix(ui, "workspace-storage-setup");
         ui.click("ws-confirm");
         ui.wait("document.querySelector('[data-workspace-state=\"ready\"]')");
-        assert_eq!(last_args(ui, "intent_create")["payload"]["expected_binding_rev"], 0);
+        assert_eq!(
+            last_args(ui, "intent_create")["payload"]["expected_binding_rev"],
+            0
+        );
     });
 }
 
@@ -313,24 +389,45 @@ fn missing_cfg() -> Value {
 /// Try again, Locate, Restore from a backup and Start new. Locate refuses another copy.
 pub(super) fn recovery_missing(dir: &Path) {
     ws_scene(dir, missing_cfg(), true, |ui| {
-        ui.wait("document.querySelector('[data-workspace=\"unavailable\"][data-reason=\"missing\"]')");
+        ui.wait(
+            "document.querySelector('[data-workspace=\"unavailable\"][data-reason=\"missing\"]')",
+        );
         // Independent work stays usable.
         ui.wait("document.querySelector('.composer') && document.querySelector('[data-section=\"recent\"] [data-run]')");
         ui.eval("location.hash = '#/activity', true");
-        ui.wait("document.querySelector('[data-view=\"activity\"]') && location.hash === '#/activity'");
-        assert_eq!(ui.eval("!!document.querySelector('[data-state=\"workspace_first_use\"]')"), false);
+        ui.wait(
+            "document.querySelector('[data-view=\"activity\"]') && location.hash === '#/activity'",
+        );
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-state=\"workspace_first_use\"]')"),
+            false
+        );
         ui.eval("location.hash = '#/settings/storage', true");
         ui.wait("document.querySelector('[data-workspace-state=\"unavailable\"]')");
         let text = visible_text(ui);
         assert!(text.contains("The folder cannot be found"), "{text}");
         for key in ["ws-retry", "ws-locate", "ws-restore-open", "ws-start-new"] {
-            assert_eq!(ui.eval(&format!("!!document.querySelector('[data-k=\"{key}\"]')")), true, "{key}");
+            assert_eq!(
+                ui.eval(&format!("!!document.querySelector('[data-k=\"{key}\"]')")),
+                true,
+                "{key}"
+            );
         }
         matrix(ui, "workspace-missing");
 
         // Try again reads the state again and shows the new reason.
         let before = calls(ui, "workspace_get");
-        set(ui, "status", status("unavailable", "complete", 2, json!("marker_mismatch"), json!([previous_entry()])));
+        set(
+            ui,
+            "status",
+            status(
+                "unavailable",
+                "complete",
+                2,
+                json!("marker_mismatch"),
+                json!([previous_entry()]),
+            ),
+        );
         ui.click("ws-retry");
         ui.wait("document.querySelector('[data-workspace-state=\"unavailable\"][data-reason=\"marker_mismatch\"]')");
         assert!(calls(ui, "workspace_get") > before);
@@ -340,7 +437,10 @@ pub(super) fn recovery_missing(dir: &Path) {
         ui.wait("document.querySelector('[data-flow=\"locate\"]')");
         ui.click("ws-choose");
         ui.wait("document.querySelector('[data-k=\"ws-confirm\"]')");
-        assert_eq!(last_args(ui, "pick_folder"), json!({ "purpose": "workspace" }));
+        assert_eq!(
+            last_args(ui, "pick_folder"),
+            json!({ "purpose": "workspace" })
+        );
         ui.click("ws-confirm");
         ui.wait("document.querySelector('[data-error=\"workspace_mismatch\"][data-found=\"other_copy\"]')");
         assert!(visible_text(ui).contains("another copy of the same documents"));
@@ -356,7 +456,10 @@ pub(super) fn recovery_missing(dir: &Path) {
         ui.click("ws-choose");
         ui.wait("document.querySelector('[data-verdict=\"reuse\"]')");
         let text = visible_text(ui);
-        assert!(text.contains("12 documents and 31 revisions in 4 collections"), "{text}");
+        assert!(
+            text.contains("12 documents and 31 revisions in 4 collections"),
+            "{text}"
+        );
         assert!(text.contains("Reconnect this folder"), "{text}");
         ui.click("ws-confirm");
         ui.wait("document.querySelector('[data-workspace-state=\"ready\"]')");
@@ -378,19 +481,42 @@ pub(super) fn recovery_start_new(dir: &Path) {
         ui.click("ws-confirm");
         ui.wait("document.querySelector('[data-workspace-state=\"ready\"]')");
         assert_eq!(last_args(ui, "intent_create")["payload"]["mode"], "create");
-        assert_eq!(ui.eval("document.querySelectorAll('[data-previous-copy]').length"), 1);
+        assert_eq!(
+            ui.eval("document.querySelectorAll('[data-previous-copy]').length"),
+            1
+        );
     });
 }
 
 /// Every rejection of a chosen folder names its reason and offers a safe next step.
 pub(super) fn rejections(dir: &Path) {
     let reasons = [
-        ("foreign_profile", "foreign", "belongs to another Apollo profile"),
-        ("not_empty", "unrecognized", "does not mix its files into other content"),
-        ("overlaps_project", "unrecognized", "overlaps a project folder"),
+        (
+            "foreign_profile",
+            "foreign",
+            "belongs to another Apollo profile",
+        ),
+        (
+            "not_empty",
+            "unrecognized",
+            "does not mix its files into other content",
+        ),
+        (
+            "overlaps_project",
+            "unrecognized",
+            "overlaps a project folder",
+        ),
         ("unwritable", "unrecognized", "cannot write to this folder"),
-        ("acl_unsafe", "unrecognized", "Other accounts on this computer can change files"),
-        ("unknown_workspace", "own", "Restore it from a backup instead"),
+        (
+            "acl_unsafe",
+            "unrecognized",
+            "Other accounts on this computer can change files",
+        ),
+        (
+            "unknown_workspace",
+            "own",
+            "Restore it from a backup instead",
+        ),
         ("not_local", "unrecognized", "not on a local drive"),
         ("drive_root", "unrecognized", "A whole drive cannot be used"),
     ];
@@ -398,10 +524,28 @@ pub(super) fn rejections(dir: &Path) {
     let mut picks = Vec::new();
     for (reason, existing, _) in reasons {
         let id = format!("pk-{reason}");
-        checks.insert(id.clone(), candidate(external("G:\\Folder"), "G:\\Folder", "rejected", existing, json!(reason)));
+        checks.insert(
+            id.clone(),
+            candidate(
+                external("G:\\Folder"),
+                "G:\\Folder",
+                "rejected",
+                existing,
+                json!(reason),
+            ),
+        );
         picks.push(pick(&id, "Folder", "G:\\Folder"));
     }
-    checks.insert("portable_default".into(), candidate(json!({ "kind": "portable_default" }), PORTABLE_ROOT, "create", "none", Value::Null));
+    checks.insert(
+        "portable_default".into(),
+        candidate(
+            json!({ "kind": "portable_default" }),
+            PORTABLE_ROOT,
+            "create",
+            "none",
+            Value::Null,
+        ),
+    );
     let cfg = json!({
         "status": status("unselected", "existing_profile", 0, Value::Null, json!([])),
         "checks": checks,
@@ -415,15 +559,32 @@ pub(super) fn rejections(dir: &Path) {
         ui.wait("document.querySelector('[data-verdict=\"create\"]')");
         for (reason, _, copy) in reasons {
             ui.click("ws-choose");
-            ui.wait(&format!("document.querySelector('[data-verdict=\"rejected\"][data-reason=\"{reason}\"]')"));
+            ui.wait(&format!(
+                "document.querySelector('[data-verdict=\"rejected\"][data-reason=\"{reason}\"]')"
+            ));
             let text = visible_text(ui);
             assert!(text.contains(copy), "{reason}: {text}");
             // A rejected folder never offers to use it. The Apollo folder stays one step away.
-            assert_eq!(ui.eval("!!document.querySelector('[data-k=\"ws-confirm\"]')"), false, "{reason}");
-            assert_eq!(ui.eval("!!document.querySelector('[data-k=\"ws-default\"]')"), true, "{reason}");
-            assert_eq!(ui.eval("!!document.querySelector('[data-k=\"ws-choose\"]')"), true, "{reason}");
+            assert_eq!(
+                ui.eval("!!document.querySelector('[data-k=\"ws-confirm\"]')"),
+                false,
+                "{reason}"
+            );
+            assert_eq!(
+                ui.eval("!!document.querySelector('[data-k=\"ws-default\"]')"),
+                true,
+                "{reason}"
+            );
+            assert_eq!(
+                ui.eval("!!document.querySelector('[data-k=\"ws-choose\"]')"),
+                true,
+                "{reason}"
+            );
             if reason == "unknown_workspace" {
-                assert_eq!(ui.eval("!!document.querySelector('[data-k=\"ws-restore\"]')"), true);
+                assert_eq!(
+                    ui.eval("!!document.querySelector('[data-k=\"ws-restore\"]')"),
+                    true
+                );
             }
             if reason == "acl_unsafe" {
                 matrix(ui, "workspace-acl-unsafe-storage");
@@ -446,9 +607,15 @@ pub(super) fn acl_unsafe_status(dir: &Path) {
         ui.eval("location.hash = '#/settings/storage', true");
         ui.wait("document.querySelector('[data-workspace-state=\"unavailable\"][data-reason=\"acl_unsafe\"]')");
         let text = visible_text(ui);
-        assert!(text.contains("Other accounts on this computer can now change files in this folder"), "{text}");
+        assert!(
+            text.contains("Other accounts on this computer can now change files in this folder"),
+            "{text}"
+        );
         // Locate cannot repair a permission problem. A new folder or a restore can.
-        assert_eq!(ui.eval("!!document.querySelector('[data-k=\"ws-locate\"]')"), false);
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-k=\"ws-locate\"]')"),
+            false
+        );
         assert_eq!(ui.eval("!!document.querySelector('[data-k=\"ws-start-new\"]') && !!document.querySelector('[data-k=\"ws-restore-open\"]')"), true);
         matrix(ui, "workspace-acl-unsafe-status");
     });
@@ -473,13 +640,27 @@ pub(super) fn relocate_cancel(dir: &Path) {
         ui.click("ws-choose");
         ui.wait("document.querySelector('[data-verdict=\"create\"]')");
         ui.click("ws-confirm");
-        ui.wait("document.querySelector('[data-operation=\"relocate\"][data-op-state=\"running\"]')");
+        ui.wait(
+            "document.querySelector('[data-operation=\"relocate\"][data-op-state=\"running\"]')",
+        );
         assert_eq!(last_args(ui, "intent_create")["kind"], "workspace_relocate");
-        assert_eq!(last_args(ui, "intent_create")["payload"]["expected_binding_rev"], 1);
-        assert_eq!(ui.text("document.querySelector('[role=\"progressbar\"]').getAttribute('aria-valuenow')"), "40");
+        assert_eq!(
+            last_args(ui, "intent_create")["payload"]["expected_binding_rev"],
+            1
+        );
+        assert_eq!(
+            ui.text(
+                "document.querySelector('[role=\"progressbar\"]').getAttribute('aria-valuenow')"
+            ),
+            "40"
+        );
         matrix(ui, "workspace-relocating");
         // The runner reports progress: the bar follows.
-        set(ui, "operation", operation("relocate", "running", "verifying", 800_000));
+        set(
+            ui,
+            "operation",
+            operation("relocate", "running", "verifying", 800_000),
+        );
         ui.wait("document.querySelector('[role=\"progressbar\"]')?.getAttribute('aria-valuenow') === '80'");
         // The service accepts Cancel before the switch. The binding is unchanged.
         press(ui, "ws-op-cancel");
@@ -487,7 +668,10 @@ pub(super) fn relocate_cancel(dir: &Path) {
         assert!(visible_text(ui).contains("Nothing changed"));
         ui.click("ws-cancel");
         ui.wait("document.querySelector('[data-workspace-state=\"ready\"]')");
-        assert_eq!(ui.text("document.querySelector('[data-field=\"root\"]').textContent"), "D:\\Documents\\Apollo");
+        assert_eq!(
+            ui.text("document.querySelector('[data-field=\"root\"]').textContent"),
+            "D:\\Documents\\Apollo"
+        );
     });
 }
 
@@ -497,10 +681,14 @@ pub(super) fn operation_abandoned(dir: &Path) {
     ready["operation"] = operation("relocate", "abandoned", "copying", 300_000);
     let cfg = json!({ "status": ready, "checks": {}, "picks": [], "send": {} });
     ws_scene(dir, cfg, true, |ui| {
-        ui.wait("document.querySelector('[data-workspace=\"operation\"][data-op-state=\"abandoned\"]')");
+        ui.wait(
+            "document.querySelector('[data-workspace=\"operation\"][data-op-state=\"abandoned\"]')",
+        );
         assert!(visible_text(ui).contains("Interrupted before it finished. Nothing changed."));
         ui.eval("location.hash = '#/settings/storage', true");
-        ui.wait("document.querySelector('[data-operation=\"relocate\"][data-op-state=\"abandoned\"]')");
+        ui.wait(
+            "document.querySelector('[data-operation=\"relocate\"][data-op-state=\"abandoned\"]')",
+        );
         press(ui, "ws-op-dismiss");
         ui.wait("!document.querySelector('[data-operation]')");
     });
@@ -516,7 +704,10 @@ pub(super) fn busy(dir: &Path) {
         assert_eq!(ui.eval("!!document.querySelector('.composer')"), true);
         ui.eval("location.hash = '#/settings/storage', true");
         ui.wait("document.querySelector('[data-workspace-state=\"busy\"]') && document.querySelector('[data-operation=\"restore\"]')");
-        assert_eq!(ui.eval("!!document.querySelector('[data-k=\"ws-relocate\"], [data-k=\"ws-backup\"]')"), false);
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-k=\"ws-relocate\"], [data-k=\"ws-backup\"]')"),
+            false
+        );
         matrix(ui, "workspace-busy");
     });
 }
@@ -541,12 +732,21 @@ pub(super) fn backup(dir: &Path) {
         ui.click("ws-backup");
         ui.wait("document.querySelector('[data-flow=\"backup\"]')");
         ui.click("ws-choose");
-        assert_eq!(last_args(ui, "pick_folder"), json!({ "purpose": "backup_destination" }));
+        assert_eq!(
+            last_args(ui, "pick_folder"),
+            json!({ "purpose": "backup_destination" })
+        );
         ui.wait("document.querySelector('[data-plan=\"external\"]')");
         let text = visible_text(ui);
-        assert!(text.contains("12 documents · 31 revisions · 50 MB"), "{text}");
+        assert!(
+            text.contains("12 documents · 31 revisions · 50 MB"),
+            "{text}"
+        );
         // The review comes first. Nothing can be created until it is confirmed.
-        assert_eq!(ui.eval("document.querySelector('[data-k=\"ws-confirm\"]')?.disabled ?? true"), true);
+        assert_eq!(
+            ui.eval("document.querySelector('[data-k=\"ws-confirm\"]')?.disabled ?? true"),
+            true
+        );
         ui.eval("(() => { const c = document.querySelector('[data-k=\"ws-reviewed\"]'); c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); })()");
         ui.wait("document.querySelector('[data-k=\"ws-confirm\"]') && !document.querySelector('[data-k=\"ws-confirm\"]').disabled");
         matrix(ui, "workspace-backup-review");
@@ -554,7 +754,10 @@ pub(super) fn backup(dir: &Path) {
         ui.wait("document.querySelector('[data-operation=\"backup\"][data-op-state=\"running\"]')");
         let created = last_args(ui, "intent_create");
         assert_eq!(created["kind"], "workspace_backup");
-        assert_eq!(created["payload"], json!({ "plan_id": "d4444444-4444-4444-8444-444444444444", "reviewed_bytes": 52_428_800u64 }));
+        assert_eq!(
+            created["payload"],
+            json!({ "plan_id": "d4444444-4444-4444-8444-444444444444", "reviewed_bytes": 52_428_800u64 })
+        );
     });
 }
 
@@ -571,10 +774,16 @@ pub(super) fn restore(dir: &Path) {
         ui.wait("document.querySelector('[data-workspace-state=\"ready\"]')");
         ui.click("ws-restore-open");
         ui.wait("document.querySelector('[data-flow=\"restore\"][data-step=\"choose\"]')");
-        assert_eq!(ui.eval("!!document.querySelector('[data-k=\"ws-confirm\"]')"), false);
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-k=\"ws-confirm\"]')"),
+            false
+        );
         ui.click("ws-choose");
         ui.wait("document.querySelector('[data-k=\"ws-restore-default\"]')");
-        assert_eq!(last_args(ui, "pick_folder"), json!({ "purpose": "backup_source" }));
+        assert_eq!(
+            last_args(ui, "pick_folder"),
+            json!({ "purpose": "backup_source" })
+        );
         ui.click("ws-restore-default");
         ui.wait("document.querySelector('[data-verdict=\"create\"]') && document.querySelector('[data-k=\"ws-confirm\"]')");
         matrix(ui, "workspace-restore");
@@ -583,7 +792,10 @@ pub(super) fn restore(dir: &Path) {
         let created = last_args(ui, "intent_create");
         assert_eq!(created["kind"], "workspace_restore");
         assert_eq!(created["payload"]["backup_pick_id"], "pk-bk");
-        assert_eq!(created["payload"]["target"], json!({ "kind": "portable_default" }));
+        assert_eq!(
+            created["payload"]["target"],
+            json!({ "kind": "portable_default" })
+        );
         assert_eq!(created["payload"]["expected_binding_rev"], 1);
     });
 }
@@ -627,7 +839,10 @@ pub(super) fn unsupported(dir: &Path) {
             assert_eq!(ui.eval("!!document.querySelector('[data-workspace], [data-state=\"workspace_first_use\"]')"), false);
             ui.eval("location.hash = '#/settings/general', true");
             ui.wait("document.querySelector('[data-k=\"set-projects\"]')");
-            assert_eq!(ui.eval("!!document.querySelector('[data-k=\"set-storage\"]')"), false);
+            assert_eq!(
+                ui.eval("!!document.querySelector('[data-k=\"set-storage\"]')"),
+                false
+            );
             ui.eval("location.hash = '#/settings/storage', true");
             ui.wait("document.querySelector('[data-state=\"not_found\"]')");
         },
@@ -639,14 +854,20 @@ fn projects_fixture(fixture: &ApiFixture, names: &[(&str, &str)]) {
         .iter()
         .map(|(id, root)| json!({ "project_id": id, "scope_root": root, "grant_active": true, "created_at": STAMP, "updated_at": STAMP }))
         .collect();
-    fixture.reply("/v1/projects", Reply::Json(200, json!({ "data": { "projects": projects } })));
+    fixture.reply(
+        "/v1/projects",
+        Reply::Json(200, json!({ "data": { "projects": projects } })),
+    );
     for (id, root) in names {
         let source = json!({
             "project_id": id, "source_id": format!("{id}-note"), "path": format!("{root}\\policy.md"),
             "grant_active": true, "registration_rev": 1, "created_at": STAMP, "updated_at": STAMP,
         });
         let sources = json!({ "data": { "project_id": id, "sources": [source] } });
-        fixture.reply(&format!("/v1/projects/{id}/sources"), Reply::Json(200, sources));
+        fixture.reply(
+            &format!("/v1/projects/{id}/sources"),
+            Reply::Json(200, sources),
+        );
     }
 }
 
@@ -655,7 +876,11 @@ fn projects_fixture(fixture: &ApiFixture, names: &[(&str, &str)]) {
 /// Escape with focus kept on the button, and the draft and notes kept by a switch of project.
 pub(super) fn project_picker(dir: &Path) {
     let long = "C:\\Work\\A very long project folder name that keeps going past the end of the control and the window";
-    let names = [("notes", "C:\\fixture\\notes"), ("team-wiki", "C:\\fixture\\Team Wiki"), ("long-project", long)];
+    let names = [
+        ("notes", "C:\\fixture\\notes"),
+        ("team-wiki", "C:\\fixture\\Team Wiki"),
+        ("long-project", long),
+    ];
     scene(
         dir,
         move |fixture| {
@@ -667,11 +892,22 @@ pub(super) fn project_picker(dir: &Path) {
             english(ui);
             ui.wait("document.querySelector('[data-k=\"composer-project\"]')");
             // A native select would draw a light list over the Dark theme: this one is ours.
-            assert_eq!(ui.text("document.querySelector('[data-k=\"composer-project\"]').tagName"), "BUTTON");
-            assert_eq!(ui.text("document.querySelector('[data-k=\"composer-project\"]').getAttribute('role')"), "combobox");
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"composer-project\"]').tagName"),
+                "BUTTON"
+            );
+            assert_eq!(
+                ui.text(
+                    "document.querySelector('[data-k=\"composer-project\"]').getAttribute('role')"
+                ),
+                "combobox"
+            );
             // Label and ID equal: one name. Different: the label, then the ID.
             assert_eq!(ui.text("document.querySelector('[data-k=\"composer-project\"] .pick-name').textContent"), "notes");
-            assert_eq!(ui.eval("!!document.querySelector('[data-k=\"composer-project\"] .pick-id')"), false);
+            assert_eq!(
+                ui.eval("!!document.querySelector('[data-k=\"composer-project\"] .pick-id')"),
+                false
+            );
             ui.eval("(() => { const g = document.querySelector('[data-k=\"goal\"]'); g.value = 'Keep this draft'; g.dispatchEvent(new Event('input', { bubbles: true })); })()");
             matrix(ui, "project-picker-closed");
 
@@ -679,7 +915,10 @@ pub(super) fn project_picker(dir: &Path) {
             ui.click("composer-project");
             ui.wait("document.querySelector('[role=\"listbox\"]')");
             assert_eq!(ui.text("document.querySelector('[data-k=\"composer-project\"]').getAttribute('aria-expanded')"), "true");
-            assert_eq!(ui.eval("document.querySelectorAll('[role=\"option\"]').length"), 3);
+            assert_eq!(
+                ui.eval("document.querySelectorAll('[role=\"option\"]').length"),
+                3
+            );
             let ids = ui.text("[...document.querySelectorAll('[role=\"option\"]')].map((o) => o.dataset.value).join('|')");
             assert_eq!(ids, "notes|team-wiki|long-project");
             let names = ui.text("[...document.querySelectorAll('[role=\"option\"] .pick-name')].map((o) => o.textContent).slice(0, 2).join('|')");
@@ -693,9 +932,17 @@ pub(super) fn project_picker(dir: &Path) {
             ui.click("composer-project-opt-team-wiki");
             ui.wait("!document.querySelector('[role=\"listbox\"]')");
             assert_eq!(ui.text("document.querySelector('[data-k=\"composer-project\"] .pick-name').textContent"), "Team Wiki");
-            assert_eq!(ui.text("document.querySelector('[data-k=\"composer-project\"] .pick-id').textContent"), "team-wiki");
+            assert_eq!(
+                ui.text(
+                    "document.querySelector('[data-k=\"composer-project\"] .pick-id').textContent"
+                ),
+                "team-wiki"
+            );
             // The draft stays when the project changes.
-            assert_eq!(ui.text("document.querySelector('[data-k=\"goal\"]').value"), "Keep this draft");
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+                "Keep this draft"
+            );
             ui.wait_focus("composer-project");
 
             // Keyboard: ArrowDown opens, arrows move, Escape closes and keeps focus on the button.
@@ -744,7 +991,9 @@ fn matrix_open(ui: &Ui, name: &str) {
         for theme in ["light", "dark"] {
             show(ui, lang, theme);
             for width in WIDTHS {
-                ui.0.window.set_size(tauri::LogicalSize::new(width, 760.0)).unwrap();
+                ui.0.window
+                    .set_size(tauri::LogicalSize::new(width, 760.0))
+                    .unwrap();
                 ui.wait(&format!("window.innerWidth === {width}"));
                 if ui.eval("!!document.querySelector('[role=\"listbox\"]')") != true {
                     ui.click("composer-project");
@@ -752,15 +1001,26 @@ fn matrix_open(ui: &Ui, name: &str) {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(250));
                 let inside = ui.eval("(() => { const l = document.querySelector('[role=\"listbox\"]').getBoundingClientRect(); return l.left >= 0 && l.right <= innerWidth && l.top >= 0 && l.bottom <= innerHeight; })()");
-                assert_eq!(inside, true, "open list clipped at {width} px ({lang}, {theme})");
+                assert_eq!(
+                    inside, true,
+                    "open list clipped at {width} px ({lang}, {theme})"
+                );
                 let colors = ui.text("(() => { const l = document.querySelector('[role=\"listbox\"]'); return getComputedStyle(l).backgroundColor; })()");
                 // The list uses the panel colour of the theme: dark in Dark, light in Light.
                 let luminance = ui.eval("(() => { const m = getComputedStyle(document.querySelector('[role=\"listbox\"]')).backgroundColor.match(/\\d+/g).map(Number); return (m[0] * 299 + m[1] * 587 + m[2] * 114) / 1000; })()").as_f64().unwrap();
-                assert_eq!(luminance < 128.0, theme == "dark", "list colour {colors} in {theme}");
+                assert_eq!(
+                    luminance < 128.0,
+                    theme == "dark",
+                    "list colour {colors} in {theme}"
+                );
                 if let Some(folder) = &folder {
                     std::fs::create_dir_all(folder).unwrap();
                     let png = crate::cdp::screenshot(&ui.0.window);
-                    std::fs::write(folder.join(format!("{name}-{width}-{theme}-{lang}.png")), png).unwrap();
+                    std::fs::write(
+                        folder.join(format!("{name}-{width}-{theme}-{lang}.png")),
+                        png,
+                    )
+                    .unwrap();
                 }
             }
         }
