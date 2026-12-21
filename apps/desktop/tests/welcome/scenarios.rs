@@ -144,6 +144,21 @@ fn welcome_first_project(dir: &Path) {
                 .iter()
                 .all(|s| s["grant_active"] == true));
 
+            // The goal that asked for the grant sends as it stands: both notes, and the
+            // first comparison is verified on the existing service.
+            ui.click("send");
+            ui.wait("location.hash.startsWith('#/chat/')");
+            ui.wait_within(
+                "document.querySelector('[data-section=\"outcome\"][data-verified=\"true\"]')",
+                Duration::from_secs(60),
+            );
+            let run = ui.text("location.hash.slice('#/chat/'.length)");
+            let mut attempt = ui.values("[data-attempt-source]", "attemptSource");
+            attempt.sort();
+            assert_eq!(attempt, ["new", "old"], "run {run}");
+            ui.click("nav-home");
+            ui.wait("location.hash === '#/home' && document.getElementById('app').dataset.state === 'ready'");
+
             // Language and theme change in place and keep focus on their buttons.
             ui.click("pref-lang");
             ui.wait("document.documentElement.lang === 'vi'");
@@ -164,7 +179,7 @@ fn welcome_first_project(dir: &Path) {
             ui.click("pref-lang");
             ui.wait("document.documentElement.lang === 'en'");
             assert_eq!(
-                ui.values(".nav a", "k"),
+                ui.values(".nav:not(.recent) a", "k"),
                 [
                     "nav-home",
                     "nav-chat",
