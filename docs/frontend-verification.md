@@ -60,6 +60,6 @@ These D1 suites remain separate gates. Run them as focused checks when a change 
 | Accessibility matrix | `cargo test -p apollo-desktop --features interactive --test native_a11y` | Keyboard, focus, Vietnamese input and visual matrix. Same desktop requirement |
 | Launcher and WebView2 | `python scripts/windows_verify.py --mode focused --slices desktop_launcher,desktop_webview2` | Windows verifier slices |
 
-D2.8 adds Telex/VNI, NVDA, DPI and side-by-side visual review for the broader screens on the exact portable candidate.
+D2.8 establishes the clickable full-product review session on the shipping renderer with test-only data. D2.9–D2.11 close the screen groups with focused checks and paired captures. D2.12 combines the independent visual review, Telex/VNI, NVDA, DPI, and service-backed checks on the exact portable candidate. Keep the fixture session's verdict separate from the runnable preview's enabled behavior.
 
 D2.7 scenes (`tests/fixture/space.rs`) register view-model sources from `tests/fixture/space_bridge.js` in the renderer's `surfaces` registry. The first scene proves production registers none, so the screens have no entry point there.
