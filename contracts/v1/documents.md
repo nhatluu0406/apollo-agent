@@ -110,7 +110,7 @@ The profile store holds at most one current binding: `workspace_id`, `copy_id`, 
 - its state is `bound`;
 - its `workspace_id`, `profile_id` and `copy_id` equal the binding.
 
-An absent or unreadable marker is `marker_missing`. Any other marker is `marker_mismatch`, including an older copy of the same workspace, or a `pending`, `staging` or `retired` marker. A mismatch is never `ready`. The bound root is never created by a status call. Every operation that reads or writes the workspace applies the same match on the opened root before it starts.
+An absent or unreadable marker is `marker_missing`. Any other marker is `marker_mismatch`, including an older copy of the same workspace, or a `pending`, `staging` or `retired` marker. A mismatch is never `ready`. The bound root is never created by a status call. Document reads and writes, backup, and the source side of relocate apply the same match on the opened bound root before they start. Operations that open a different root instead follow their own marker rules: reuse (4.2), locate (4.4), relocate and restore targets (2.5 rule 8, 4.5, 5.3), and a restore source (5.3). None of them ever makes a root `ready` without writing a matching `bound` marker and committing the binding.
 
 | `state` | Meaning | Fields |
 | --- | --- | --- |
@@ -372,7 +372,7 @@ An evidence reference records the grant at capture. Reading it always checks cur
 
 ### 6.9 Link edges
 
-`LinkEdge` goes from a `(document_id, revision)` to a document (`document_id`, with an exact `revision` or null for the current head) or to an `unresolved` slug. `edge` is `link`, `citation`, `derived_from`, `contradicts` or `promoted_from`. The service derives edges from each committed revision and stores them with it. Indexes and graphs are rebuilt from revisions and edges, so an edge never outlives the revision that holds it. A slug that later resolves becomes a document edge on the next revision of the source or on a rebuild. It never rewrites an old revision.
+`LinkEdge` goes from a `(document_id, revision)` to a document or to an `unresolved` slug. A document target is `document_id` with `revision` and `sha256`. Both are set for an exact revision, or both null for the current head (`EdgeTarget`, section 6.2). `edge` is `link`, `citation`, `derived_from`, `contradicts` or `promoted_from`. The service derives edges from each committed revision and stores them with it. Indexes and graphs are rebuilt from revisions and edges, so an edge never outlives the revision that holds it. A slug that later resolves becomes a document edge on the next revision of the source or on a rebuild. It never rewrites an old revision.
 
 ## 7. Errors
 
