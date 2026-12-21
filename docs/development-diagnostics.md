@@ -32,7 +32,7 @@ Use ignored `state/dev/<session>/` for reproducible Windows development sessions
 
 Interactive verification uses a Windows desktop reserved for the test. Keep Cargo output under `target/`, agent handoffs under `state/reports/`, and the packaged preview profile under the preview's sibling `data/`. Use a disposable fixture sentinel under `state/dev/` when checking that staging leaves unrelated trees untouched.
 
-Before O1.2a, reproduce a runner issue with synthetic data by launching the staged `apollo --data-dir <absolute-session-data> serve` in a terminal and capturing stderr under that session's `captures/`. Start the staged Desktop on the same data root so it attaches to that runner. Pair the CLI or bridge error code and incident time with the runner output. Keep raw captures local pending the redaction gate. If a run exists, inspect its exact record through the normal CLI rather than copying profile files into a support report.
+Before O1.2a, reproduce a runner issue with synthetic data by launching the staged `apollo-runner --data-dir <absolute-session-data> serve` in a terminal and capturing stderr under that session's `captures/`. Start the staged Desktop on the same data root so it attaches to that runner. Pair the CLI or bridge error code and incident time with the runner output. Keep raw captures local pending the redaction gate. If a run exists, inspect its exact record through the normal CLI rather than copying profile files into a support report.
 
 ## Minimum diagnostic trail
 

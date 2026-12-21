@@ -1,6 +1,6 @@
 # Shared Execution Contract (v1.1 — X1.1)
 
-Status: **Accepted for X1.1**. The X1.3a/X1.4a batch amends §4.1(4), adds §4.3 and dates §5 without changing a schema, reason code, CLI exit or the database schema. This specification is the implementation baseline for C6.2. C6.2 implements it through `apollo serve`, the shared client and the CLI at protocol 1.1 (`features.execution_selection`, `features.execution_readiness`); omitted selection and 1.0 callers keep the deterministic path and v1.0 projection. The service database schema is 7.
+Status: **Accepted for X1.1**. The X1.3a/X1.4a batch amends §4.1(4), adds §4.3 and dates §5 without changing a schema, reason code, CLI exit or the database schema. This specification is the implementation baseline for C6.2. C6.2 implements it through `apollo-runner serve`, the shared client and the CLI at protocol 1.1 (`features.execution_selection`, `features.execution_readiness`); omitted selection and 1.0 callers keep the deterministic path and v1.0 projection. The service database schema is 7.
 
 This contract defines one service-owned execution boundary for installed CLI agents (`cli:codex`, `cli:agy`, `cli:claude`) and cloud API adapters (`cloud:openai`, `cloud:gemini`, `cloud:deepseek`), while preserving full backward compatibility with the frozen Core v1.0 deterministic workflow ([api-cli.md](api-cli.md), [runs.md](runs.md), [outcomes.md](outcomes.md)).
 
@@ -116,7 +116,7 @@ Exact request/response transport payloads, credential-store integration, rate-ta
 Apollo enforces three strictly separated boundaries:
 
 1. **Authorized Readiness Refresh (Explicit Probe)**:
-   - Triggered separately from run submission (`POST /v1/execution/profiles/{profile_id}/probe` / `apollo execution probe PROFILE`).
+   - Triggered separately from run submission (`POST /v1/execution/profiles/{profile_id}/probe` / `apollo-runner execution probe PROFILE`).
    - Takes **zero** project IDs, **zero** source IDs, and **zero** user inputs.
    - Records a durable `ReadinessRecord` bound to `{ profile_id, executable_path_hash, executable_version, config_fingerprint, account_identity, capability_state, sign_in_state, required_controls, checked_at, expires_at }`. Cloud probes check local private credential presence only (zero live provider calls).
 2. **Admission (`POST /v1/tasks` / `POST /v1/runs/{run_id}/retry`)**:

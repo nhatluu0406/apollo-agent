@@ -120,7 +120,7 @@ Purpose: attach to one profile, then give the owner a first project with two Mar
 | Step | Fields | Operation | Owner | Contract |
 | --- | --- | --- | --- | --- |
 | Attach | Profile root (read-only display), runner state, versions | Discover, validate path and ACL, pinned TLS, [`GET /v1/status`](../contracts/v1/api-cli.md#operations), [`GET /v1/capabilities`](../contracts/v1/api-cli.md#operations), version negotiation | Bridge | [Bootstrap](../contracts/v1/runtime-bootstrap.md#bootstrap-status-and-protocol-negotiation) |
-| Start runner | "Start Apollo runner" when discovery is absent | Launcher passes the absolute sibling `data/` path and starts `apollo serve` | Bridge, launcher (D1.1) | [STACK](../STACK.md#windows-data-location) |
+| Start runner | "Start Apollo runner" when discovery is absent | Launcher passes the absolute sibling `data/` path and starts `apollo-runner serve` | Bridge, launcher (D1.1) | [STACK](../STACK.md#windows-data-location) |
 | Choose folder | Folder name and path, "Apollo can read Markdown files in this folder. It cannot change them." | Native folder dialog, then `POST /v1/projects` with `grant_read: true` and a bridge-held key | Bridge dialog, service | [Provisioning](../contracts/v1/api-cli.md#project-and-source-provisioning) |
 | Choose notes | List of files chosen by native file dialog inside the folder | `POST /v1/projects/{id}/sources` once per file | Bridge dialog, service | Same |
 | Done | Grants summary: folder, files, read-only, internal report store | `GET /v1/projects`, `GET /v1/projects/{id}/sources` | Service | Same |
@@ -275,7 +275,7 @@ Check: `project list` and `source list` in the CLI return the same IDs.
 3. Open the report. Its link is `#/runs/:runId/report/:refId`. Open a citation. It lands on evidence with the highlighted line.
 4. Reload, direct entry and Back each show the same attempt, report digest and citation target.
 
-Check: `apollo show RUN`, `apollo artifact RUN REF` and the Desktop show the same IDs and SHA-256.
+Check: `apollo-runner show RUN`, `apollo-runner artifact RUN REF` and the Desktop show the same IDs and SHA-256.
 
 ### J2. One decision shared by Chat and Inbox
 

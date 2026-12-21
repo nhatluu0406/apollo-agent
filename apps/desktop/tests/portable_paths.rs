@@ -10,7 +10,8 @@ use std::time::Duration;
 use apollo_client::connect::ApiClient;
 use apollo_desktop::{launch, AttachState, BundlePaths, LaunchOptions};
 use common::{
-    shutdown_root, stage_portable_bundle, vietnamese_bundle_parent, wait_for_discovery, TestDir,
+    prepare_profile, profile_id_from_root, shutdown_root, stage_portable_bundle,
+    vietnamese_bundle_parent, wait_for_discovery, TestDir,
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -117,6 +118,45 @@ async fn explicit_data_dir_absolute_vietnamese() {
     wait_for_discovery(&root, Duration::from_secs(5));
     let _ = result.detach_runner();
     shutdown_root(&root).await;
+}
+
+/// R1.0n replacement: sibling `data/` created under the legacy layout is preserved when only
+/// `apollo.exe` and `apollo-runner.exe` are present; `apollo-desktop.exe` does not return.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portable_binary_replacement_preserves_sibling_profile() {
+    let dir = TestDir::new();
+    let bundle = dir.path().join("apollo-v1.0.0");
+    fs::create_dir_all(&bundle).unwrap();
+    let data = apollo_client::profile::portable_data_root(&bundle);
+    prepare_profile(&data).await;
+    let profile_id = profile_id_from_root(&data);
+
+    stage_portable_bundle(&bundle);
+    assert!(
+        !bundle.join("apollo-desktop.exe").exists(),
+        "retired desktop filename must not appear in the portable bundle"
+    );
+
+    let result = launch(LaunchOptions {
+        data_dir: None,
+        launcher_exe: Some(bundle.join("apollo.exe")),
+        skip_webview2_check: false,
+        startup_deadline: None,
+    })
+    .await
+    .expect("launch after binary replacement");
+    assert_eq!(result.observation.state, AttachState::Attached);
+    assert_eq!(profile_id_from_root(&result.profile_root), profile_id);
+    wait_for_discovery(&result.profile_root, Duration::from_secs(10));
+    let client = ApiClient::connect(&result.profile_root)
+        .await
+        .expect("attach after replacement");
+    let status = client.status().await.expect("status");
+    assert_eq!(status.data.profile_id, profile_id);
+
+    let profile_root = result.profile_root.clone();
+    let _ = result.detach_runner();
+    shutdown_root(&profile_root).await;
 }
 
 /// Desktop `apollo.exe` has no runner commands, so a runner invocation aimed at it fails at once.

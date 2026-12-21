@@ -6,33 +6,35 @@ Run `python scripts/verify_core_contracts.py` with Python's `jsonschema` package
 
 ## Operations
 
+Service lifecycle and the operations below ship on `apollo-runner.exe`. The Desktop ships as `apollo.exe` and does not expose runner subcommands such as `serve`.
+
 | HTTP operation | CLI operation | Successful data schema |
 | --- | --- | --- |
-| Service lifecycle is local to the service process | `apollo serve --data-dir PATH` | — |
-| `GET /v1/status` | `apollo status` | Status |
-| `GET /v1/capabilities` | `apollo capabilities` | Capabilities |
-| `POST /v1/service/shutdown` | `apollo shutdown [--timeout-secs N]` | ShutdownAck |
-| `POST /v1/tasks` | `apollo submit --project ID --goal TEXT [--source ID]... --key KEY [--profile ID [--profile-revision N]]` | Admission |
-| `PUT /v1/execution/profiles/{profile_id}` (1.1) | `apollo execution profile put PROFILE --adapter KIND [--display-name TEXT] [--role TEXT] [--connection ID] [--model ID] [--budget-scope ID] [--timeout-ms N] [--disabled]` | ExecutionProfile |
-| `POST /v1/execution/profiles/{profile_id}/probe` (1.1) | `apollo execution probe PROFILE` | ProfileStatus |
-| `PUT /v1/projects/{project_id}/destinations/{destination_id}` (1.1) | `apollo execution destination set --project ID --destination ID (--approve \| --revoke) [--note TEXT]` | DestinationApproval |
-| `GET /v1/runs/{run_id}` | `apollo show RUN`; `apollo wait RUN` also uses watch | Snapshot |
-| `GET /v1/run-summaries` | `apollo run list [--state STATE]... [--task-id UUID] [--pending-decisions] [--terminal-only] [--limit N] [--cursor CURSOR]` | RunSummaryPage |
-| `GET /v1/run-summaries/{run_id}` | `apollo run summary RUN` | RunSummary |
-| `GET /v1/runs/{run_id}/events?after=N` | `apollo watch RUN [--after N]` | Event (SSE data) |
-| `POST /v1/runs/{run_id}/stop` | `apollo stop RUN` | Snapshot |
-| `POST /v1/runs/{run_id}/retry` | `apollo retry RUN --key KEY` | Admission |
-| `POST /v1/runs/{run_id}/decisions/{decision_id}` | `apollo decide RUN DECISION (--option ID | --deny)` | DecisionReceipt |
-| `GET /v1/runs/{run_id}/artifacts/{ref_id}` | `apollo artifact RUN REF` | Content |
-| `GET /v1/runs/{run_id}/evidence/{ref_id}` | `apollo evidence RUN REF` | Content |
-| `POST /v1/projects` | `apollo project register --project ID --scope-root PATH --grant-read --key KEY` | ProjectRegistration |
-| `GET /v1/projects` | `apollo project list` | ProjectList |
-| `GET /v1/projects/{project_id}` | `apollo project show PROJECT` | ProjectRecord |
-| `POST /v1/projects/{project_id}/revoke` | `apollo project revoke PROJECT` | GrantRevocation |
-| `POST /v1/projects/{project_id}/sources` | `apollo source register --project ID --source ID --path PATH --grant-read --key KEY` | SourceRegistration |
-| `GET /v1/projects/{project_id}/sources` | `apollo source list --project ID` | SourceList |
-| `GET /v1/projects/{project_id}/sources/{source_id}` | `apollo source show --project ID SOURCE` | SourceRecord |
-| `POST /v1/projects/{project_id}/sources/{source_id}/revoke` | `apollo source revoke --project ID SOURCE` | GrantRevocation |
+| Service lifecycle is local to the service process | `apollo-runner serve --data-dir PATH` | — |
+| `GET /v1/status` | `apollo-runner status` | Status |
+| `GET /v1/capabilities` | `apollo-runner capabilities` | Capabilities |
+| `POST /v1/service/shutdown` | `apollo-runner shutdown [--timeout-secs N]` | ShutdownAck |
+| `POST /v1/tasks` | `apollo-runner submit --project ID --goal TEXT [--source ID]... --key KEY [--profile ID [--profile-revision N]]` | Admission |
+| `PUT /v1/execution/profiles/{profile_id}` (1.1) | `apollo-runner execution profile put PROFILE --adapter KIND [--display-name TEXT] [--role TEXT] [--connection ID] [--model ID] [--budget-scope ID] [--timeout-ms N] [--disabled]` | ExecutionProfile |
+| `POST /v1/execution/profiles/{profile_id}/probe` (1.1) | `apollo-runner execution probe PROFILE` | ProfileStatus |
+| `PUT /v1/projects/{project_id}/destinations/{destination_id}` (1.1) | `apollo-runner execution destination set --project ID --destination ID (--approve \| --revoke) [--note TEXT]` | DestinationApproval |
+| `GET /v1/runs/{run_id}` | `apollo-runner show RUN`; `apollo-runner wait RUN` also uses watch | Snapshot |
+| `GET /v1/run-summaries` | `apollo-runner run list [--state STATE]... [--task-id UUID] [--pending-decisions] [--terminal-only] [--limit N] [--cursor CURSOR]` | RunSummaryPage |
+| `GET /v1/run-summaries/{run_id}` | `apollo-runner run summary RUN` | RunSummary |
+| `GET /v1/runs/{run_id}/events?after=N` | `apollo-runner watch RUN [--after N]` | Event (SSE data) |
+| `POST /v1/runs/{run_id}/stop` | `apollo-runner stop RUN` | Snapshot |
+| `POST /v1/runs/{run_id}/retry` | `apollo-runner retry RUN --key KEY` | Admission |
+| `POST /v1/runs/{run_id}/decisions/{decision_id}` | `apollo-runner decide RUN DECISION (--option ID | --deny)` | DecisionReceipt |
+| `GET /v1/runs/{run_id}/artifacts/{ref_id}` | `apollo-runner artifact RUN REF` | Content |
+| `GET /v1/runs/{run_id}/evidence/{ref_id}` | `apollo-runner evidence RUN REF` | Content |
+| `POST /v1/projects` | `apollo-runner project register --project ID --scope-root PATH --grant-read --key KEY` | ProjectRegistration |
+| `GET /v1/projects` | `apollo-runner project list` | ProjectList |
+| `GET /v1/projects/{project_id}` | `apollo-runner project show PROJECT` | ProjectRecord |
+| `POST /v1/projects/{project_id}/revoke` | `apollo-runner project revoke PROJECT` | GrantRevocation |
+| `POST /v1/projects/{project_id}/sources` | `apollo-runner source register --project ID --source ID --path PATH --grant-read --key KEY` | SourceRegistration |
+| `GET /v1/projects/{project_id}/sources` | `apollo-runner source list --project ID` | SourceList |
+| `GET /v1/projects/{project_id}/sources/{source_id}` | `apollo-runner source show --project ID SOURCE` | SourceRecord |
+| `POST /v1/projects/{project_id}/sources/{source_id}/revoke` | `apollo-runner source revoke --project ID SOURCE` | GrantRevocation |
 
 All CLI operations accept the same explicit absolute `--data-dir PATH`. The service startup and CLI failures follow the bootstrap contract. The CLI emits one JSON envelope to stdout per request or one line per applied event during watch. `serve` runs in the foreground and sends diagnostics to stderr. Diagnostics redact credentials. A failed CLI operation writes one stderr line `<code>: <fixed message>`, where the code is the typed error code and the message comes from a fixed table; it never includes paths, raw error text or request content (O1.3). Stdout envelopes and exit codes are unchanged. CLI `wait` reads the snapshot and watches from its cursor, then returns the terminal snapshot or the waiting snapshot when a decision requires input. A caller may invoke it again after deciding. CLI reads never submit a replacement task.
 

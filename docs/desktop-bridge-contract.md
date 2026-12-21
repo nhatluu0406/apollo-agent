@@ -108,7 +108,7 @@ At D1.2a.2b, the incompatible panel shows the typed code and Reconnect. D1.3a.1 
    - stdin and stderr set to null. stdout is a pipe used only as the startup channel (step 3).
 2. Keep the child process handle. Poll discovery every 100 ms for up to 15 s, attaching (2.5) when `endpoint.json` names a new `instance_id`.
 3. If the child exits before attach, read its stdout. The runner gate (section 6, G-S5) makes `serve` write exactly one JSON error envelope to stdout on startup failure, and nothing to stdout after readiness. Map the code to the attach states above. Close the pipe after attach or exit.
-4. If the child exits with `profile_locked`, another runner owns the profile, for example a concurrent launcher or a console `apollo serve`. Continue polling discovery until the deadline and attach to whichever instance publishes. If none publishes, show `profile_error` with `profile_locked` and "Another Apollo runner holds this data folder." Never kill a process the Desktop did not start or confirm (3.3).
+4. If the child exits with `profile_locked`, another runner owns the profile, for example a concurrent launcher or a console `apollo-runner serve`. Continue polling discovery until the deadline and attach to whichever instance publishes. If none publishes, show `profile_error` with `profile_locked` and "Another Apollo runner holds this data folder." Never kill a process the Desktop did not start or confirm (3.3).
 5. Deadline without discovery and without exit: show `disconnected` with "The runner has not started yet" and Retry attach. Do not spawn a second runner.
 
 The runner survives the Desktop window closing. Closing the window exits the Desktop process and never calls shutdown. The runner process is detached, has no console and has broken away from the job where permitted. Verifier V7.
@@ -120,7 +120,7 @@ The runner survives the Desktop window closing. Closing the window exits the Des
 | | Stop run | Stop runner |
 | --- | --- | --- |
 | Target | One `run_id` | One runner instance (`instance_id`) |
-| Operation | `POST /v1/runs/{run_id}/stop`, `apollo stop RUN` | `POST /v1/service/shutdown`, `apollo shutdown` (3.2) |
+| Operation | `POST /v1/runs/{run_id}/stop`, `apollo-runner stop RUN` | `POST /v1/service/shutdown`, `apollo-runner shutdown` (3.2) |
 | Effect | Cancels that attempt per the [run contract](../contracts/v1/runs.md#lifecycle-and-stop) | Drains and exits the process. Runs are not cancelled. Restart recovery settles them |
 | Where in Desktop | Chat, Inbox, palette "Stop current run" | Settings, Runner only. Not in the palette |
 | Copy | "Stop" | "Stop Apollo runner" |
@@ -133,7 +133,7 @@ Desktop confirmation: before sending, read `GET /v1/run-summaries?state=queued,r
 
 | HTTP | CLI | Data |
 | --- | --- | --- |
-| `POST /v1/service/shutdown` | `apollo shutdown [--timeout-secs N]` | `ShutdownAck` |
+| `POST /v1/service/shutdown` | `apollo-runner shutdown [--timeout-secs N]` | `ShutdownAck` |
 
 `ShutdownAck`: `{"profile_id": uuid, "instance_id": uuid, "pid": integer, "state": "draining", "already_draining": boolean}`. All fields required, additional properties allowed as in `Status`.
 
@@ -148,7 +148,7 @@ Rules:
 - Errors: `400 invalid_request`, `400 protocol_*`, `401 invalid_credential`, `401 instance_mismatch`, `403 invalid_host`, `403 origin_not_allowed`, `409 capability_unavailable` if the feature is disabled. No new HTTP error code.
 - The shared client sends shutdown through the mutation path. It never resends, including after its single rediscovery (see the [rediscovery rules](../contracts/v1/runtime-bootstrap.md#bounded-reconnect-rediscovery)).
 
-CLI `apollo shutdown`:
+CLI `apollo-runner shutdown`:
 
 1. Read discovery and open the runner process by `pid` with `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` ([process access rights](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights)) **before** sending. Then send the request.
 2. On a 200 ack whose `instance_id` and `pid` match discovery, the handle is known to refer to the runner. The runner answered after the handle was opened, so the handle cannot belong to a later process that reused the PID. Wait on the handle for `--timeout-secs` (default 30).
@@ -309,7 +309,7 @@ Cadence:
 ### 4.6 Per-run watch and cursor recovery
 
 - `watch_open(run_id)` reads the snapshot, emits it, then watches after `cursor_seq`. Duplicate opens share one watch.
-- A run that is already terminal when a watch first reads it is replayed from sequence 0, so a settled attempt shows its retained events. This is the read that `apollo watch RUN` performs, through the same command and channel. An expired cursor leaves the snapshot alone.
+- A run that is already terminal when a watch first reads it is replayed from sequence 0, so a settled attempt shows its retained events. This is the read that `apollo-runner watch RUN` performs, through the same command and channel. An expired cursor leaves the snapshot alone.
 - The bridge keeps `last_applied_seq` per run across attach generations. Events are emitted in order and deduplicated by `(run_id, seq)`. A terminal event closes the watch after prior events ([watch and reconnect](../contracts/v1/runs.md#snapshot-watch-and-reconnect)).
 - On stream loss the watch state is `recovering`. On the next generation the bridge resumes with `open_watch(run_id, last_applied_seq)`.
 - `cursor_expired` or `invalid_cursor` triggers a fresh snapshot, emitted with `stale: true`, and a watch from its cursor.
@@ -356,21 +356,21 @@ Cadence:
 | G-S2 | Route and handler with full authentication, instance binding, idempotent ack, exemption from the draining gate, and no body |
 | G-S3 | `serve_foreground` waits on Ctrl+C or the shutdown request and runs the unchanged `RunningService::shutdown` |
 | G-S4 | `ApiClient::shutdown` on the mutation path, with no resend, plus the Windows open-then-confirm process wait in the client crate |
-| G-S5 | `apollo serve` startup failure writes exactly one JSON error envelope to stdout. Diagnostics go to stderr: today `tracing_subscriber::fmt::init()` writes to stdout, contrary to [api-cli](../contracts/v1/api-cli.md#operations). Nothing is written to stdout after readiness |
-| G-S6 | `apollo shutdown [--timeout-secs N]` with the output and exits of 3.2 |
+| G-S5 | `apollo-runner serve` startup failure writes exactly one JSON error envelope to stdout. Diagnostics go to stderr: today `tracing_subscriber::fmt::init()` writes to stdout, contrary to [api-cli](../contracts/v1/api-cli.md#operations). Nothing is written to stdout after readiness |
+| G-S6 | `apollo-runner shutdown [--timeout-secs N]` with the output and exits of 3.2 |
 
 ### 6.2 Verifiers
 
 | ID | Verifier | Expected | Gate |
 | --- | --- | --- | --- |
 | V1 | `cargo test -p apollo-service --test runtime_shutdown` (new) | Ack fields match status. A wrong instance gets `instance_mismatch` and the service still serves. A missing bearer, wrong Host or an Origin is rejected and the service keeps running. A repeat that reaches the handler during drain gets `already_draining: true`; verify with controlled overlap. Mutations during drain get `service_draining`. Discovery is removed before the lock is released, and a second `start_service` on the root then succeeds with the same `profile_id` and a new `instance_id`. A running deterministic attempt with no committed publication is recovered as `interrupted` with `service_restarted` when no effect remains unresolved | G-S |
-| V2 | `cargo test -p apollo-cli --test runner_shutdown_cli` (new) | Spawn real `apollo serve` from another cwd at `<tmp>\Dữ liệu thử nghiệm\data`. `apollo shutdown` exits 0 after the process exits 0. `apollo serve` restarts on the same profile. `apollo shutdown` with no runner exits 3. A fixture that drops the response gives exit 3 `transport_interrupted` with exactly one request observed, then `apollo status` resolves the state. `--timeout-secs 0` on a delayed drain gives `shutdown_unconfirmed` | G-S |
+| V2 | `cargo test -p apollo-cli --test runner_shutdown_cli` (new) | Spawn real `apollo-runner serve` from another cwd at `<tmp>\Dữ liệu thử nghiệm\data`. `apollo-runner shutdown` exits 0 after the process exits 0. `apollo-runner serve` restarts on the same profile. `apollo-runner shutdown` with no runner exits 3. A fixture that drops the response gives exit 3 `transport_interrupted` with exactly one request observed, then `apollo-runner status` resolves the state. `--timeout-secs 0` on a delayed drain gives `shutdown_unconfirmed` | G-S |
 | V3 | Bridge parity test in `apps/desktop/tests/native_read_bridge.rs` | For status, projects, sources, run, run summary, summary page, artifact and evidence, the bridge result `data` equals CLI `data` as JSON values for the same IDs. Invalid arguments are rejected before any request | D1.1 bridge slice |
 | V4 | Attach and version mismatch | Disjoint minor, different major and newer `schema_version` fixtures give `incompatible` with no mutation request sent. A different `profile_id` in discovery gives `profile_error`. Stale discovery with no listener gives `stale` and Start | D1.1 |
 | V5 | Same-profile restart and cursor recovery | With a watch open on an active run, shut down and restart. The bridge creates a new generation with the same `profile_id`. The watch resumes from `last_applied_seq` with no duplicate or missing `seq`. A forced `cursor_expired` produces a fresh snapshot. An unknown submit intent is not resent until `intent_send` is called | D1.1 |
 | V6 | Intent and pick custody in `apps/desktop/tests/native_mutation_bridge.rs` | The renderer cannot supply an idempotency key or path. An unknown intent survives renderer reload. Concurrent sends of one intent make one request. A lost submit is sent again only by `intent_send`, with the same key and payload, and returns the original receipt. An expired pick gives `pick_expired`. Another profile sees none of it | D1.1 |
-| V7 | Runner survives window close | Launch the Desktop inside a test job with `KILL_ON_JOB_CLOSE \| BREAKAWAY_OK`. Close the window by `WM_CLOSE` and close the job. The runner PID stays alive and `apollo status` succeeds. Repeat in a job without `BREAKAWAY_OK`: the warning `runner_job_bound` is recorded | D1.1 |
-| V8 | Explicit Stop runner from Desktop | The confirmation shows the active counts. The process exits, `owner.lock` can be acquired by a new `apollo serve`, and Start reattaches | D1.1 after G-S |
+| V7 | Runner survives window close | Launch the Desktop inside a test job with `KILL_ON_JOB_CLOSE \| BREAKAWAY_OK`. Close the window by `WM_CLOSE` and close the job. The runner PID stays alive and `apollo-runner status` succeeds. Repeat in a job without `BREAKAWAY_OK`: the warning `runner_job_bound` is recorded | D1.1 |
+| V8 | Explicit Stop runner from Desktop | The confirmation shows the active counts. The process exits, `owner.lock` can be acquired by a new `apollo-runner serve`, and Start reattaches | D1.1 after G-S |
 | V9 | Paths | Launch `apollo.exe` from another cwd in a bundle at `<tmp>\Apollo thử nghiệm\apollo-v1.0.0`. Runner, CLI and Desktop report the same root. Verify the effective WebView2 UDF is `data/webview/`. A conflicting UDF and every refused WebView2 setting (2.2) fail with a typed code before the runner or a browser process starts, with no write outside the root. No `%LOCALAPPDATA%` or `%APPDATA%` entry exists for the app identifier. `webview/` and `desktop.lock` exist under `data/` with owner-only DACLs. An inaccessible explicit root gives the same typed code at CLI and Desktop without partial writes | D1.1 |
 | V10 | Competing starts | Two Desktop launches on one fresh root give one runner and one Desktop. The second Desktop shows `desktop_already_open`, and the losing spawn's `profile_locked` attaches to the winner | D1.1 |
 | V11 | IPC containment in `native_read_bridge.rs` and `native_mutation_bridge.rs`, and the staged release executable through `scripts/desktop_release_qualify.ps1` | From the renderer, a command missing from the allowlist and a command from a non-`main` label are rejected. Navigation to an external URL is cancelled. No renderer-visible value contains the bearer, CA or port. TCP and host resolution are observed separately, each with a positive control on a local fixture: a listener counts connections, and the Chromium network log records resolver requests. The release executable accepts no outside script, so its check drives the production UI and native pickers, reads the effective browser command line, samples the TCP and UDP endpoints of its process tree, and confirms refusal of a debugging override. Repeat both when the WebView2 Runtime changes | D1.1, renderer test plus native check in D1.3. Release check D1.3a.2 |
@@ -406,7 +406,7 @@ Later slices, in order:
 
 | ID | Decision | Baseline |
 | --- | --- | --- |
-| U1 | Names `POST /v1/service/shutdown` and `apollo shutdown` | Accept as proposed. They differ from Stop run in both verb and scope |
+| U1 | Names `POST /v1/service/shutdown` and `apollo-runner shutdown` | Accept as proposed. They differ from Stop run in both verb and scope |
 | U2 | Intents do not survive Desktop exit | Keep intents in memory. History helps locate an admitted run; it does not prove whether an ambiguous request committed |
 | U3 | Second Desktop on the same root exits with a message instead of focusing the first window | Accept for v1.0.0. A per-root focus handoff needs a profile-scoped channel. The single-instance plugin is keyed by app identifier |
 | U4 | Tauri isolation pattern | Enable explicitly in slice 2. Bring any required deviation to contract review |

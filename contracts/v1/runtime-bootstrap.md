@@ -94,7 +94,7 @@ Clients repeat equivalent checks before parsing discovery so a trojan path or AC
 
 ## Startup and lock ordering
 
-Only one `apollo serve` instance may own a profile at a time. `apollo serve` executes strictly in order:
+Only one `apollo-runner serve` instance may own a profile at a time. `apollo-runner serve` executes strictly in order:
 
 1. **Validate or create data root** — verify existing ancestors before creating the root with a protected user-SID DACL. Verify the opened root before writing beneath it.
 2. **Validate or create `runtime/`** — reject reparse points; verify ACL on the opened directory handle.
@@ -108,7 +108,7 @@ Only one `apollo serve` instance may own a profile at a time. `apollo serve` exe
 
 Clean shutdown (order): mark draining → stop accepting and drain in-flight → remove discovery → close listener → close SQLite → release owner lock.
 
-The authenticated trigger for that order is `POST /v1/service/shutdown` (`apollo shutdown`). The first accepted request marks draining, signals the instance-local shutdown latch, and returns `ShutdownAck` before drain completes. `serve_foreground` then runs the same `RunningService::shutdown` path used for console stop when available. Shutdown is exempt from the `service_draining` mutation gate and does not use `Idempotency-Key`.
+The authenticated trigger for that order is `POST /v1/service/shutdown` (`apollo-runner shutdown`). The first accepted request marks draining, signals the instance-local shutdown latch, and returns `ShutdownAck` before drain completes. `serve_foreground` then runs the same `RunningService::shutdown` path used for console stop when available. Shutdown is exempt from the `service_draining` mutation gate and does not use `Idempotency-Key`.
 
 Crash: the OS releases the owner lock; the next start acquires the lock and publishes fresh discovery, superseding stale files.
 
@@ -208,7 +208,7 @@ C1 automates or documents manual runs of these scenarios. Expected observations 
 
 | # | Scenario | Setup | Action | Expected observation |
 | --- | --- | --- | --- | --- |
-| 1 | Concurrent first startup | Absent synthetic profile under a verified parent | Start two `apollo serve` processes against the same root and hold the winning service open | Exactly one initializes metadata and SQLite and publishes discovery. The other returns `profile_locked` |
+| 1 | Concurrent first startup | Absent synthetic profile under a verified parent | Start two `apollo-runner serve` processes against the same root and hold the winning service open | Exactly one initializes metadata and SQLite and publishes discovery. The other returns `profile_locked` |
 | 2 | Path aliases and junctions | Running service and an alias or junction pointing into its profile path | Start a service via a case alias, leaf junction or ancestor junction | Case alias hits the same lock. Both junction paths return `profile_path_reparse_point` |
 | 3 | ACL drift | Add an unsafe ACE to the root or runtime directory, or alter the discovery file ACL | Start the service or resolve discovery as a client | `profile_acl_unsafe`; no ACL rewrite, discovery trust or service publication |
 | 4a | Discovery access | Live service publishes `endpoint.json` on NTFS | Evaluate its live security descriptor with Windows Authz using the owner token and a modeled non-owner SID with ordinary user groups. Exercise an in-memory grant as a positive control | Owner-only protected DACL. Owner read allowed, non-owner read denied, and the same non-owner probe allowed by the in-memory grant |
