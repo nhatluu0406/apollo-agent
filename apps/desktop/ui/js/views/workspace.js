@@ -314,7 +314,7 @@ export function operationCard(operation, { inFlow = false } = {}) {
   const chip = running ? "warn" : operation.state === "committed" ? "ok" : failed ? "err" : "off";
   const stateText = t(`workspace.op.state.${operation.state}`);
   const bytesTotal = progress?.bytes_total ?? 0;
-  const percent = bytesTotal ? Math.min(100, Math.round((progress.bytes_done / bytesTotal) * 100)) : 0;
+  const percent = bytesTotal ? Math.max(0, Math.min(100, Math.round((progress.bytes_done / bytesTotal) * 100))) : 0;
   return h(
     "div",
     { class: inFlow ? "ws-op" : "card pad ws-op", "data-operation": operation.kind, "data-op-state": operation.state, "data-phase": operation.phase },
