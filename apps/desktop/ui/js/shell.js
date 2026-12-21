@@ -28,6 +28,10 @@ export const NAV = [
   { id: "knowledge", href: "#/knowledge", label: "nav.knowledge", icon: "book", ready: true, when: () => surfaceOn("knowledge") },
   { id: "agents", href: "#/agents", label: "nav.agents", icon: "users", ready: true, when: () => surfaceOn("agents") },
   { id: "usage", href: "#/usage", label: "nav.usage", icon: "gauge", ready: true, when: () => surfaceOn("usage") },
+  { id: "schedules", href: "#/schedules", label: "nav.schedules", icon: "cal", ready: true, when: () => surfaceOn("schedules") },
+  { id: "skills", href: "#/skills", label: "nav.skills", icon: "bolt", ready: true, when: () => surfaceOn("skills") },
+  { id: "mcp", href: "#/mcp", label: "nav.mcp", icon: "plug", ready: true, when: () => surfaceOn("mcp") },
+  { id: "labs", href: "#/labs", label: "nav.labs", icon: "box", ready: true, when: () => surfaceOn("labs") },
 ];
 /** Visible destinations in sidebar order. Alt+1…9 follow this list, so a hidden entry has no key. */
 export function destinations() {

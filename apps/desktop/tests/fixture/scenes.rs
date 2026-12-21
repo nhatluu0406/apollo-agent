@@ -49,6 +49,11 @@ pub const ALL: &[Scenario] = &[
     ("fixture_space_agents", space::agents),
     ("fixture_space_usage_notifications", space::usage_notifications),
     ("fixture_space_states", space::states),
+    ("fixture_space_schedules", space::schedules),
+    ("fixture_space_skills_mcp", space::skills_mcp),
+    ("fixture_space_labs", space::labs),
+    ("fixture_space_documents_settings", space::documents_settings),
+    ("fixture_space_states_later", space::states_later),
 ];
 
 #[path = "workspace.rs"]

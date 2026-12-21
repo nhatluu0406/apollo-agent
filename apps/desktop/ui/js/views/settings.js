@@ -15,6 +15,7 @@ import { errorNotice, notFoundView, title, versionText } from "./common.js";
 import { enterProjects, projectsSection } from "./projects.js";
 import { storageSection } from "./workspace.js";
 import { readWorkspace, workspaceSupported } from "../workspace.js";
+import { formatsOn, formatsSection } from "./formats.js";
 
 /** Sections in contract order. */
 const ALL_SECTIONS = [
@@ -23,6 +24,8 @@ const ALL_SECTIONS = [
   { id: "projects", label: "settings.projects", icon: "file" },
   // Offered only when the attached runner advertises the document folder (documents contract 8.1).
   { id: "storage", label: "settings.storage", icon: "folder", when: workspaceSupported },
+  // Offered only while the document format source exists; production has none.
+  { id: "documents", label: "settings.documents", icon: "file", when: formatsOn },
   { id: "about", label: "settings.about", icon: "info" },
 ];
 
@@ -386,7 +389,7 @@ function aboutSection() {
   ];
 }
 
-const BODY = { general: generalSection, runner: runnerSection, projects: projectsSection, storage: storageSection, about: aboutSection };
+const BODY = { general: generalSection, runner: runnerSection, projects: projectsSection, storage: storageSection, documents: formatsSection, about: aboutSection };
 
 function listPane(section) {
   const heading = t("settings.title");

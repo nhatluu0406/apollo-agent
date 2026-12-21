@@ -34,6 +34,9 @@ import { documentView } from "./views/document.js";
 import { agentsView } from "./views/agents.js";
 import { filesGraphView, knowledgeView } from "./views/knowledge.js";
 import { notificationsView, usageView } from "./views/usage.js";
+import { schedulesView } from "./views/schedules.js";
+import { mcpView, skillsView } from "./views/skills.js";
+import { labsView } from "./views/labs.js";
 import { explorerView, filesOverview, trashView } from "./views/files.js";
 import { needsFirstUse, readWorkspace, workspace, workspaceSupported } from "./workspace.js";
 
@@ -54,6 +57,10 @@ const ROUTES = {
   agents: { bare: false, title: () => t("nav.agents"), view: (actions, route) => agentsView(route) },
   usage: { bare: false, title: () => t("nav.usage"), view: () => usageView() },
   notifications: { bare: false, title: () => t("nav.notifications"), view: () => notificationsView() },
+  schedules: { bare: false, title: () => t("nav.schedules"), view: (actions, route) => schedulesView(route) },
+  skills: { bare: false, title: () => t("nav.skills"), view: (actions, route) => skillsView(route) },
+  mcp: { bare: false, title: () => t("nav.mcp"), view: (actions, route) => mcpView(route) },
+  labs: { bare: false, title: () => t("nav.labs"), view: (actions, route) => labsView(route) },
 };
 
 /** `#/files`, `#/files/c/:collection`, `#/files/doc/:document[/:revision]` and `#/files/trash`. */

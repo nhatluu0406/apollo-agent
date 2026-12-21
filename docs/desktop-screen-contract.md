@@ -317,6 +317,20 @@ These screens exist in the renderer so their presentation and local interaction 
 
 **Computed styles.** The page policy blocks `style` attributes. `h()` accepts a `style` object and sets each property through CSSOM. Values come from bounded geometry: meter and progress widths are clamped to 0–100, and virtual rows use `index * 44`. The CSP is unchanged.
 
+### 4.11 D2.7 screens: Schedules, Skills, MCP, Labs and Settings › Documents
+
+These screens follow the same source registry as 4.10: no production source, no production entry point (the sidebar, palette, shortcuts and `#/settings/documents` all skip them, and a direct link opens the unavailable or not-found view). Models are renderer shapes, not wire DTOs, and every data-changing control is disabled without its action.
+
+| Screen and route | Fixture coverage | Unresolved behavior | Integration gate |
+| --- | --- | --- | --- |
+| Schedules `#/schedules[/<id>]` | Agenda and Week forms, one schedule with catch-up policy (three choices, none implied), standing grant and expiry, Pause or Resume, Run now, per-occurrence Stop with the Pause versus Stop distinction, expired grant blocking every control, read-only without the action, loading, denied, error, offline, empty | Month view, quota-reset markers, quota wait and handoff state, Home catch-up and the F8 drawer return are not drawn: no accepted expected state yet | S1.1 to S1.3, S1.5 |
+| Skills `#/skills[/<id>]` | Source, provenance, pinned revision, Off, Auto, Always or Block per agent as a radio group, the block note, read-only | Install or update actions and revision pin changes: no accepted state | SK1.1, SK1.2 |
+| MCP `#/mcp[/<id>]` | Health, destination, data policy, per-tool policy with the reason a tool is denied, read-only note, a server with no tools | Tool identity proof and scoped invocation views | MCP1.1, MCP1.2 |
+| Labs `#/labs[/<id>[/<tab>]]` | Prerequisites (Docker missing, isolation failed, ready), Terminal, Tests, Changes with a per-file promotion conflict, Preview ready or failed, Config, Start blocked without Docker | Reviewed promotion result states and cleanup flows. The terminal is read-only | L1.1, L1.2, F1.4 |
+| Settings › Documents `#/settings/documents` | Each format ready, preview only or unavailable with its reason, the Office add-on off or on through the action | Add-on installation progress and licence notices (ST1) | F1.4, ST1.1 |
+
+**Not delivered, with the gap.** Settings › Agents and accounts, Channels and Voice are in the v0.0.1 prototype but have no accepted state in the coverage map (X1.5 and C5 for accounts, voice and channels are listed as follow-on work). Agents › Skills, MCP, Budget and Activity tabs, Home catch-up and Knowledge editing, URL ingestion and Add to Wiki likewise have no expected state. No policy is invented for them.
+
 ## 5. Acceptance journeys
 
 All journeys use synthetic Markdown notes in a disposable profile. Each step names what must be verifiable by ID. D1.2 verifies them with renderer tests and the service. D1.3 repeats them natively.
