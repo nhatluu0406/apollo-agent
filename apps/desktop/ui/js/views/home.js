@@ -99,7 +99,9 @@ function summaryLine() {
   const needs = summaries.inbox?.page?.items;
   const running = summaries.running?.page?.items;
   if (!needs || !running) return null;
-  return h("p", { class: "sub", "data-home-summary": "" }, t("home.summary", { needs: needs.length, running: running.length }));
+  // A page cut at its limit is not the whole count, as in the section and sidebar badges.
+  const count = (slot) => `${slot.page.items.length}${slot.page.next_cursor ? "+" : ""}`;
+  return h("p", { class: "sub", "data-home-summary": "" }, t("home.summary", { needs: count(summaries.inbox), running: count(summaries.running) }));
 }
 
 export function homeView(actions) {

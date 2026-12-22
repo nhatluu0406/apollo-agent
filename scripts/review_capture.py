@@ -18,11 +18,12 @@ THEMES = ("light", "dark")
 WIDTHS = (720, 1024, 1180, 1280)
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 # Proposed budgets (D2.8b), pending Codex acceptance. Each is about 2.3 times the worst value seen in
-# two full runs on the development machine (route draw 65.4 ms, large Explorer search 15.6 ms, 370 nodes).
+# two full runs on the development machine (route draw 73.2 ms, large Explorer search 13.7 ms, 370 nodes).
 # The draws run against in-page stand-ins with no service latency, so they bound renderer work only.
 BUDGETS = {"route_draw_max_ms": 150.0, "explorer_big_search_ms": 40.0, "cell_nodes_max": 850}
-# Tolerances (D2.8b), from the same-build noise floor (mean abs difference p95 0.14, max 0.78 of 255;
-# over 16 levels p95 0.2%, max 0.7%) and the shell geometry measured against v0.0.1 (at most 2 CSS px).
+# Tolerances (D2.8b), from the same-build noise floor (mean abs difference p95 0.17, max 0.83 of 255;
+# over 16 levels p95 0.2%, max 0.8%) and the shell geometry measured against v0.0.1 (0 CSS px for the
+# sidebar, top bar, main and view; the limit leaves 2).
 TOLERANCES = {"same_build_mean_abs": 1.5, "same_build_over16": 0.015, "shell_geometry_px": 2}
 LANDMARKS = ("side", "topbar", "main", "view", "panel", "composer")
 
@@ -82,6 +83,8 @@ def budget_verdict(first_visit: dict, explorer_ms, capture: dict) -> dict:
     if first_visit.get("count"):
         checks["route_draw_max_ms"] = (first_visit["max_ms"], BUDGETS["route_draw_max_ms"])
     if isinstance(explorer_ms, (int, float)):
+        if explorer_ms < 0:
+            return {"status": "failed", "over": ["explorer_big_search_ms"], "checks": {}, "problem": "explorer search did not settle"}
         checks["explorer_big_search_ms"] = (explorer_ms, BUDGETS["explorer_big_search_ms"])
     cell = capture.get("draw_ms") if isinstance(capture, dict) else None
     if cell and cell.get("count"):
@@ -131,9 +134,12 @@ def summarize(folder: Path, scene_capture: dict | None, route_names: list[str]) 
         geometry[stem] = metrics.get("landmarks", {})
     cells = scene_capture.get("cells", [])
     expected_count = len(want)
+    timed_out = [c.get("name") for c in cells if not isinstance(c.get("draw_ms"), (int, float)) or c["draw_ms"] < 0]
+    if timed_out:
+        bad.append(f"{len(timed_out)} cells did not settle: {timed_out[:3]}")
     complete = not missing and not bad and len(cells) == expected_count and len(files) == 2 * expected_count
     return {
-        "status": "captured" if complete else "failed",
+        "status": "captured" if complete and not timed_out else "failed",
         "cells_expected": expected_count,
         "cells_reported": len(cells),
         "cells_intact": len(files) // 2,

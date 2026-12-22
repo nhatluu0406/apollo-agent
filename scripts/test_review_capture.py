@@ -70,6 +70,13 @@ class Summarize(unittest.TestCase):
         self.assertEqual(out["status"], "failed")
         self.assertEqual(out["missing"], [stem])
 
+    def test_unsettled_cell_is_not_captured(self):
+        cells = write_cells(self.dir, self.names)
+        cells[0] = {**cells[0], "draw_ms": -1.0}
+        out = self.run_summary(cells)
+        self.assertEqual(out["status"], "failed")
+        self.assertTrue(any("did not settle" in problem for problem in out["problems"]))
+
     def test_short_png_is_rejected(self):
         cells = write_cells(self.dir, self.names)
         (self.dir / f"{rc.cell_stem('home', 720, 'light', 'en')}.png").write_bytes(b"x")
@@ -104,6 +111,11 @@ class Budget(unittest.TestCase):
         out = rc.budget_verdict({"count": 3, "max_ms": 400.0}, 15.0, {"static_checks": {"max_nodes": 2000}})
         self.assertEqual(out["status"], "over_budget")
         self.assertEqual(out["over"], ["cell_nodes_max", "route_draw_max_ms"])
+
+    def test_unsettled_explorer_search_is_not_within_budget(self):
+        out = rc.budget_verdict({"count": 3, "max_ms": 60.0}, -1.0, {})
+        self.assertEqual(out["status"], "failed")
+        self.assertEqual(out["over"], ["explorer_big_search_ms"])
 
     def test_nothing_measured_is_not_a_pass_by_omission(self):
         self.assertEqual(rc.budget_verdict({"count": 0}, None, {})["checks"], {})

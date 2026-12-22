@@ -511,6 +511,15 @@ fn fixture_shell_rail(dir: &Path) {
             ui.fits(1280.0);
             ui.wait("!document.querySelector('.app.mini')");
             assert_eq!(ui.eval(side), 236);
+            // The owner closes it, then Ctrl+B at the compact width has no toggle to act on, so it
+            // must not rewrite the stored choice.
+            ui.eval(ctrl_b);
+            ui.wait("document.querySelector('.app.mini')");
+            ui.fits(720.0);
+            ui.eval(ctrl_b);
+            ui.fits(1280.0);
+            ui.wait("document.querySelector('.app.mini')");
+            assert_eq!(ui.eval(side), 60);
         },
     );
 }

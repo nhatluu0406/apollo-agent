@@ -117,7 +117,9 @@ const actions = {
   },
   reload: () => load(),
   toggleSidebar() {
-    // The render keeps the focus where it is, on the toggle too.
+    // The render keeps the focus where it is, on the toggle too. Under the compact width the rail is
+    // forced and the stored choice stays as it is, so Ctrl+B there must not rewrite it.
+    if (isCompact()) return;
     setPref("sidebarCollapsed", !sidebarCollapsed());
   },
   openPalette,

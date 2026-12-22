@@ -96,11 +96,11 @@ These come from two full captures of the unchanged renderer and the v0.0.1 refer
 | Quantity | Measured | Proposed limit |
 | --- | --- | --- |
 | Same-build pixel noise, full frame (416 cells) | mean difference median 0, p95 0.17, max 0.83 of 255. Share of pixels off by more than 16 levels: p95 0.2%, max 0.8% | Regression against a baseline: mean ≤ 1.5 and share ≤ 1.5% |
-| Shell geometry against v0.0.1 (sidebar, top bar, main, view, 432 cells) | at most 2 CSS px in position and size | 2 CSS px |
+| Shell geometry against v0.0.1 (sidebar, top bar, main, view, 432 cells) | 0 CSS px in position and size in every cell. The composer differs by design (v0.0.1 hero) and is not limited | 2 CSS px |
 | Sidebar pixels against v0.0.1 (108 cells per width) | mean difference median 10.4 to 10.6, 10% of pixels off by more than 16 | No limit yet. D2.9 reports the change from this baseline |
-| Route draw, hash change to settled frame (37 routes, 2 runs) | median 10 ms, max 65 ms | 150 ms |
-| Capture-cell draw (592 cells, 2 runs) | median 6 ms, p95 26 ms, max 46 ms | 150 ms |
-| Large Explorer, search matching 1,444 files | 11.5 and 15.6 ms | 40 ms |
+| Route draw, hash change to settled frame (37 routes, 2 runs) | median 10.2 and 10.6 ms, max 73.2 ms | 150 ms |
+| Capture-cell draw (592 cells, 2 runs) | median 6 ms, p95 26 ms, max 47.4 ms | 150 ms |
+| Large Explorer, search matching 1,444 files | 10.9 and 13.7 ms | 40 ms |
 | DOM nodes in one cell | max 370 | 850 |
 
 Route and Explorer times are measured in the page against in-page stand-ins, so they bound renderer work and say nothing about service latency. Real-service timing belongs to FD1.2 and D2.12. The report records the budget verdict (`within_budget`, `over_budget`) and names each value over its limit.
