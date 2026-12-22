@@ -583,17 +583,24 @@ fn fixture_shell_recent(dir: &Path) {
             );
         },
     );
+    let shared: std::sync::Arc<std::sync::Mutex<Option<ApiFixture>>> = Default::default();
+    let keep = shared.clone();
     scene(
         dir,
         move |fixture| {
             project_with_source(fixture);
             surfaces(fixture, vec![], vec![], vec![hidden]);
+            *keep.lock().unwrap() = Some(fixture.clone());
         },
         move |ui| {
             ui.wait("location.hash === '#/home'");
             english(ui);
+            // Expand past the compact rail threshold (1180 CSS px) so `.nav.recent` is visible and
+            // focusable even on narrower hosts (e.g. 1024x768 CI displays).
+            ui.fits(1280.0);
             let row = format!("document.querySelector('.nav.recent [data-run=\"{hidden_id}\"]')");
             ui.wait(&row);
+            ui.wait("getComputedStyle(document.querySelector('.nav.recent')).display !== 'none'");
             assert_eq!(
                 ui.eval(&format!("{row}.textContent.includes('Secret')")),
                 false
@@ -601,14 +608,71 @@ fn fixture_shell_recent(dir: &Path) {
             assert!(ui
                 .text(&format!("{row}.textContent"))
                 .contains("Goal hidden"));
-            // A refresh while the owner is on the row keeps focus there.
-            ui.eval(&format!("{row}.focus()"));
-            ui.eval("window.dispatchEvent(new Event('focus')), true");
-            std::thread::sleep(std::time::Duration::from_millis(600));
+            // Acquire DOM focus on the visible row before triggering the window focus refresh.
+            ui.eval(&format!(
+                "window.__recentBefore = {row}; {row}.focus(); true"
+            ));
+            let expected_key = format!("recent-{hidden_id}");
             assert_eq!(
-                ui.text("document.activeElement.dataset.k"),
-                format!("recent-{hidden_id}")
+                ui.text("document.activeElement?.dataset?.k ?? ''"),
+                expected_key,
+                "row must acquire DOM focus before refresh"
             );
+            // Mutate the source revision so the quiet focus refresh observes a state change and
+            // performs a full DOM render while keeping the hidden-goal row in Recent.
+            let fixture = shared.lock().unwrap().clone().unwrap();
+            let refreshed_sources = json!({ "data": {
+                "project_id": PROJECT,
+                "sources": [{
+                    "project_id": PROJECT,
+                    "source_id": "policy",
+                    "path": "C:\\fixture\\notes\\policy.md",
+                    "grant_active": true,
+                    "registration_rev": 2,
+                    "created_at": STAMP,
+                    "updated_at": STAMP,
+                }],
+            }});
+            let sources_path = format!("/v1/projects/{PROJECT}/sources");
+            fixture.reply(&sources_path, Reply::Json(200, refreshed_sources));
+            fixture.take_requests();
+            ui.eval("window.dispatchEvent(new Event('focus')), true");
+            // Wait for the refresh reply to hit the fixture and for render() to replace the row.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let mut saw_refresh = false;
+            while !saw_refresh {
+                saw_refresh = fixture
+                    .take_requests()
+                    .iter()
+                    .any(|r| r == &format!("GET {sources_path}"));
+                if !saw_refresh {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "timed out waiting for focus refresh request to {sources_path}"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+            ui.wait(&format!(
+                "(() => {{ const r = {row}; return !!r && r !== window.__recentBefore; }})()"
+            ));
+            assert_eq!(
+                ui.text("document.activeElement?.dataset?.k ?? ''"),
+                expected_key,
+                "refresh must preserve focus on the hidden-goal recent row"
+            );
+            assert_eq!(
+                ui.eval(&format!("document.activeElement === {row}")),
+                true,
+                "focus must land on the newly rendered recent row"
+            );
+            assert_eq!(
+                ui.eval(&format!("{row}.textContent.includes('Secret')")),
+                false
+            );
+            assert!(ui
+                .text(&format!("{row}.textContent"))
+                .contains("Goal hidden"));
         },
     );
 }
