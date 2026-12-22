@@ -204,7 +204,9 @@ fn queued_stale_epoch_dropped_without_rewrite() {
 
 #[test]
 fn same_process_reenable_after_off_without_backfill() {
-    use apollo_client::diagnostics::{try_update_pref_once, ExclusiveUpdateResult};
+    use apollo_client::diagnostics::{
+        try_update_pref_once, update_pref_exclusive, ExclusiveUpdateResult,
+    };
     use apollo_core::diagnostics::{PrefRecord, PrefState, PrefWriter};
 
     let _stall_read = APPEND_STALL_LOCK.read().unwrap_or_else(|e| e.into_inner());
@@ -230,8 +232,9 @@ fn same_process_reenable_after_off_without_backfill() {
         updated_utc_secs: epoch_on.updated_utc_secs + 1,
         generation: epoch_on.generation,
     };
+    // The bytes can become visible before the writer releases its preference read gate.
     assert!(matches!(
-        try_update_pref_once(&pref_path(dir.path()), off, off.updated_utc_secs),
+        update_pref_exclusive(&pref_path(dir.path()), off, off.updated_utc_secs),
         ExclusiveUpdateResult::Confirmed(_)
     ));
     thread::sleep(Duration::from_millis(250));
