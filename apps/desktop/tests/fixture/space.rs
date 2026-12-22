@@ -470,8 +470,13 @@ pub(super) fn states(dir: &Path) {
                     }
                     sf(
                         ui,
-                        &format!("const m = window.__sf.models.{model}; m.state = 'ready';"),
+                        &format!("const m = window.__sf.models.{model}; m.state = 'ready'; delete m.error;"),
                     );
+                    // The screen recovers on its own when the source does.
+                    ui.wait(&format!(
+                        "document.querySelector('[data-state=\"ready\"]') && !document.querySelector('{}')",
+                        selector.replace('\'', "\\'")
+                    ));
                 }
                 // Empty.
                 let clear = match model {
@@ -707,6 +712,85 @@ pub(super) fn documents_settings(dir: &Path) {
     });
 }
 
+/// Each screen of the second group opens from the sidebar and Back returns to where it was left with
+/// focus on the entry that opened it. Settings lists its sections, each opens on its own page, and the
+/// back link returns to the list with focus on the section.
+pub(super) fn entry_exit(dir: &Path) {
+    space_scene(
+        dir,
+        &[
+            "agents",
+            "usage",
+            "notifications",
+            "schedules",
+            "skills",
+            "mcp",
+            "labs",
+            "documentFormats",
+        ],
+        |ui| {
+            for id in ["agents", "usage", "schedules", "skills", "mcp", "labs"] {
+                go(ui, "#/home");
+                ui.click(&format!("nav-{id}"));
+                ui.wait(&format!("location.hash === '#/{id}'"));
+                ui.wait("document.querySelector('main h1, main .page-head h1, .page h1, h1')");
+                assert_eq!(
+                    ui.eval(&format!("document.querySelector('[data-k=\"nav-{id}\"]').getAttribute('aria-current')")),
+                    "page",
+                    "{id}: the sidebar marks the open screen"
+                );
+                ui.eval("history.back(), true");
+                ui.wait("location.hash === '#/home'");
+                ui.wait_focus(&format!("nav-{id}"));
+            }
+            // The bell opens Notifications and Back returns focus to it.
+            go(ui, "#/home");
+            ui.click("bell");
+            ui.wait("location.hash === '#/notifications'");
+            ui.eval("history.back(), true");
+            ui.wait("location.hash === '#/home'");
+            ui.wait_focus("bell");
+            // Settings: the list, then each section on its own page.
+            go(ui, "#/home");
+            ui.click("nav-settings");
+            ui.wait("document.querySelector('[data-section=\"general\"]')");
+            for id in ["general", "runner", "projects", "about", "documents"] {
+                go(ui, "#/settings");
+                ui.wait("document.querySelector('[data-detail=\"false\"]')");
+                ui.click(&format!("set-{id}"));
+                ui.wait(&format!(
+                    "document.querySelector('[data-section=\"{id}\"]') && location.hash === '#/settings/{id}'"
+                ));
+                assert_eq!(
+                    ui.eval(&format!("document.querySelector('[data-k=\"set-{id}\"]').getAttribute('aria-current')")),
+                    "page"
+                );
+                assert!(
+                    ui.eval(&format!(
+                        "document.querySelector('[data-section=\"{id}\"]').innerText.trim().length"
+                    ))
+                    .as_u64()
+                    .unwrap()
+                        > 20,
+                    "{id} is empty"
+                );
+                match id {
+                    "general" => matrix(ui, "settings-general"),
+                    "runner" => matrix(ui, "settings-runner"),
+                    "projects" => matrix(ui, "settings-projects"),
+                    "about" => matrix(ui, "settings-about"),
+                    _ => matrix(ui, "settings-documents"),
+                }
+                ui.click("set-back");
+                ui.wait("document.querySelector('[data-detail=\"false\"]')");
+            }
+            // A section that does not exist is not found, and the list stays reachable.
+            go(ui, "#/settings/nope");
+            ui.wait("document.querySelector('[data-state=\"not_found\"]')");
+        },
+    );
+}
+
 /// The states of the second group: loading, denied, error, offline and empty.
 pub(super) fn states_later(dir: &Path) {
     space_scene(
@@ -749,8 +833,13 @@ pub(super) fn states_later(dir: &Path) {
                     }
                     sf(
                         ui,
-                        &format!("const m = window.__sf.models.{model}; m.state = 'ready';"),
+                        &format!("const m = window.__sf.models.{model}; m.state = 'ready'; delete m.error;"),
                     );
+                    // The screen recovers on its own when the source does.
+                    ui.wait(&format!(
+                        "document.querySelector('[data-state=\"ready\"]') && !document.querySelector('{}')",
+                        selector.replace('\'', "\\'")
+                    ));
                 }
                 sf(
                     ui,

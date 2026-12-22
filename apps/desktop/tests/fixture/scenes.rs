@@ -80,6 +80,7 @@ pub const ALL: &[Scenario] = &[
         space::documents_settings,
     ),
     ("fixture_space_states_later", space::states_later),
+    ("fixture_space_entry_exit", space::entry_exit),
 ];
 
 // Only `native_review_host` registers this scene; `native_fixture` compiles it unused.
