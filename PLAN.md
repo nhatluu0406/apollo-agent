@@ -127,6 +127,8 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
+**Frontend first.** Finish and accept D2.8b–D2.12 before starting new backend feature implementation. Use fixtures for unqualified actions and the real bridge for qualified actions. After D2.12, implement the backend and wire each capability to the finished frontend in verifiable workflow slices. Hosted qualification and independent read-only planning can proceed while frontend work continues.
+
 1. Keep **O1.6 + O1.7** open for hosted qualification. Run `desktop_v11` and `desktop_webview2` together on the hosted diagnostic workflow if further evidence is needed to distinguish V11 capture from WebView2 override observations. Require a green full hosted gate for R1.2. Hosted verification can continue while D2 works on separate files.
 2. **D2.3 → D2.4a → D2.5** delivered Core parity and the early portable preview over the qualified service at `e5985aa`.
 3. **FD1.1 → D2.4b → D2.6 → D2.7 → D2.8a** delivered the workspace contract, initial renderer coverage and local review host proof. Complete **D2.8b → D2.9 → D2.10 → D2.11 → D2.12** for full design review, polish and frontend qualification. Use the real bridge for qualified operations and the disposable synthetic fixture session for pending integrations.
