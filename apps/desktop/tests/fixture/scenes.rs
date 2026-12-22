@@ -80,6 +80,10 @@ pub const ALL: &[Scenario] = &[
     ("fixture_space_states_later", space::states_later),
 ];
 
+// Only `native_review_host` registers this scene; `native_fixture` compiles it unused.
+#[allow(dead_code)]
+#[path = "review.rs"]
+pub mod review;
 #[path = "space.rs"]
 mod space;
 #[path = "workspace.rs"]
@@ -92,7 +96,7 @@ pub const SENTINEL: &str = "apollo-fixture-scene-sentinel";
 const PROJECT: &str = "fixture-notes";
 const STAMP: &str = "2026-01-02T03:04:05Z";
 
-fn project_with_source(fixture: &ApiFixture) {
+pub(crate) fn project_with_source(fixture: &ApiFixture) {
     let project = json!({
         "project_id": PROJECT,
         "scope_root": "C:\\fixture\\notes",
@@ -128,7 +132,12 @@ const ACTIVE: &str = "/v1/run-summaries?state=queued,running,waiting_for_input,v
 
 /// Each Home surface answers its own query, as the service does: the waiting attempt under Needs
 /// you, the running one under Running and the settled one under Recent results.
-fn surfaces(fixture: &ApiFixture, inbox: Vec<Value>, running: Vec<Value>, recent: Vec<Value>) {
+pub(crate) fn surfaces(
+    fixture: &ApiFixture,
+    inbox: Vec<Value>,
+    running: Vec<Value>,
+    recent: Vec<Value>,
+) {
     let first = running.first().or(inbox.first()).cloned();
     for (path, items) in [(INBOX, inbox), (RUNNING, running), (RECENT, recent)] {
         summaries_at(fixture, path, json!(items));
@@ -165,7 +174,7 @@ fn run_in(state: &str, goal: &str, admitted: &str) -> Value {
     run
 }
 
-fn settled_run(run_id: Uuid) -> Value {
+pub(crate) fn settled_run(run_id: Uuid) -> Value {
     json!({
         "run_id": run_id,
         "task_id": Uuid::new_v4(),

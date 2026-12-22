@@ -8,6 +8,9 @@ mod cdp;
 #[cfg(windows)]
 mod common;
 #[cfg(windows)]
+#[path = "read_bridge/netlog.rs"]
+mod netlog;
+#[cfg(windows)]
 #[path = "read_bridge/page.rs"]
 mod page;
 #[cfg(windows)]

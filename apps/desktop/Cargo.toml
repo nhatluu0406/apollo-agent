@@ -71,6 +71,12 @@ harness = false
 name = "native_fixture"
 harness = false
 
+# D2.8a review host: the workspace, Files and surface stand-ins together in one window of the
+# production renderer. No foreground input. Run directly with APOLLO_REVIEW_HOLD=1 for a person.
+[[test]]
+name = "native_review_host"
+harness = false
+
 # Sends real keys to the foreground window, so it needs an unlocked desktop reserved for the run.
 # Run it as its own gate: `cargo test -p apollo-desktop --features interactive --test native_keyboard`.
 [[test]]

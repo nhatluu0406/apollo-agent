@@ -18,7 +18,7 @@ const COPY_A: &str = "a1111111-1111-4111-8111-111111111111";
 const COPY_B: &str = "b2222222-2222-4222-8222-222222222222";
 const PORTABLE_ROOT: &str = "C:\\fixture\\Apollo\\data\\workspace";
 
-fn status(state: &str, setup: &str, rev: u32, reason: Value, previous: Value) -> Value {
+pub(super) fn status(state: &str, setup: &str, rev: u32, reason: Value, previous: Value) -> Value {
     let bound = state != "unselected";
     json!({
         "state": state,
@@ -95,7 +95,7 @@ fn selection(rev: u32) -> Value {
 }
 
 /// `documents` also advertises the document routes of F1.3.
-fn advertise_with(fixture: &ApiFixture, documents: bool) {
+pub(super) fn advertise_with(fixture: &ApiFixture, documents: bool) {
     let capabilities = json!({ "data": {
         "protocol_version": { "major": 1, "minor": 0 },
         "features": { "projects": true, "run_summaries": true, "workspace": true, "documents": documents },
