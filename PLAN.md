@@ -4,7 +4,7 @@ Status on `dev/v1.0.0`: R0.1, Desktop Core, offline CLI adapter coverage, the D2
 
 ## Scope and non-goals
 
-The first workflow runs on Windows without a GUI. A person submits one goal, Apollo compares two registered Markdown revisions, and the runtime produces a versioned internal report with independent checks. The normal case has zero decisions. An incomplete case asks once for a required source from existing grants. Apollo supports two execution modes: installed CLI agents and configured cloud APIs. The R1 portable Core preview targets Desktop Core, the three CLI agents in X1, and at least one qualified cloud API. OpenAI is the first cloud target, with Gemini and DeepSeek explicitly planned. v1.0.0 stable covers the full accepted product design through the [release milestones](#release-milestones). The [coverage map](docs/v1-design-coverage.md#remaining-product-decisions) records release decisions for the additional providers and features, and the [open options](#open-options-and-superseded-design) below stay outside the commitment until the owner decides.
+The first accepted workflow compares two registered Markdown revisions and produces a versioned internal report with independent checks. WF1 adds a cited report from multiple authorized sources, written and reviewed by two agent profiles and filed in Files. The R1 portable preview qualifies Desktop Core and WF1 on at least one live CLI or cloud adapter. Each additional adapter enables after its own gate. OpenAI is the first cloud target, with Gemini and DeepSeek explicitly planned. v1.0.0 stable covers the full accepted product design through the [release milestones](#release-milestones). The [coverage map](docs/v1-design-coverage.md#remaining-product-decisions) records release decisions for the additional providers and features, and the [open options](#open-options-and-superseded-design) below stay outside the commitment until the owner decides.
 
 ### Binding product decisions
 
@@ -43,12 +43,12 @@ Track regressions and added scope as new items in the owning workstream, with a 
 
 ### Delivery snapshot
 
-Updated after D2.8a local fixture acceptance at `9808cb3`. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. R1 counts the preparation, Core and delivery items required through R1.2. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. The ratios show verified checklist coverage. Milestone exits are the release-readiness measure.
+Updated after D2.8a local fixture acceptance at `9808cb3` and the R1 scope decision. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. Report R1 by its exit conditions because the adapter path is conditional. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. Milestone exits are the release-readiness measure.
 
 | Scope | Accepted | State |
 | --- | --- | --- |
-| R1 checklist | 39 / 68 (57%) | Includes the D2.8a local fixture proof. Full visual parity, interactive qualification and the R1 integration gates remain open |
-| v1.0.0 checklist | 39 / 123 (32%) | Includes the later R2–R11 capabilities and stable gates |
+| R1 preview | Open | D2.12, FD1.2, WF1 on a live adapter and the exact portable candidate gates remain open |
+| v1.0.0 checklist | 39 / 126 (31%) | Includes WF1, later R2–R11 capabilities and stable gates |
 | R1–R11 exit gates | 0 / 11 | R0.1 baseline accepted separately |
 | Local development preview | `f461a1d` | Clean frontend gate and exact-pair portable smoke passed on WebView2 `159.0.4402.72`. Open `apollo.exe`. The existing `data/` was preserved. D2.8–D2.12 qualification remains open |
 
@@ -100,7 +100,7 @@ Core stages are high risk and sequential. `apollo-service` and `apollo-cli` are 
 
 After C4. High risk, sequential by provider. The service owns cloud calls and credentials, and the runtime verifies and publishes the result. An explicit selection determines the adapter, model and destination for the run. Provider availability and credentials are scoped to their respective connections.
 
-C5.6 exposes the qualified OpenAI connection at R1. C5.4 and C5.5 follow in R6 for the broader provider milestone, subject to their per-provider qualification.
+C5.6 exposes the qualified OpenAI connection when its gate passes. R1 can use another qualified adapter for WF1 while OpenAI qualification continues. C5.4 and C5.5 follow in R6 for the broader provider milestone, subject to their per-provider qualification.
 
 Reuse one cloud execution path for scoped input, credentials, timeouts, cancellation, diagnostics, usage and verified outcomes. When the second provider lands, extract proven shared behavior from the OpenAI path. Reuse protocol code where the actual API contract is compatible. Add a focused adapter only for demonstrated request, response, authentication or capability differences. Provider-specific gates apply the same contract verifier with the provider's fixtures and live evidence.
 
@@ -132,8 +132,8 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 1. Keep **O1.6 + O1.7** open for hosted qualification. Run `desktop_v11` and `desktop_webview2` together on the hosted diagnostic workflow if further evidence is needed to distinguish V11 capture from WebView2 override observations. Require a green full hosted gate for R1.2. Hosted verification can continue while D2 works on separate files.
 2. **D2.3 → D2.4a → D2.5** delivered Core parity and the early portable preview over the qualified service at `e5985aa`.
 3. **FD1.1 → D2.4b → D2.6 → D2.7 → D2.8a** delivered the workspace contract, initial renderer coverage and local review host proof. Complete **D2.8b → D2.9 → D2.10 → D2.11 → D2.12** for full design review, polish and frontend qualification. Use the real bridge for qualified operations and the disposable synthetic fixture session for pending integrations.
-4. The backend contract and store work has no renderer dependency. Keep implementation sequential and schedule **W1.1 → S1.1 → FD1.2a → W1.2a–b → S1.2a–b → S1.3** after the frontend batch. Prepare contract reviews and live approvals ahead of their slots. **FD1.2b** requires FD1.2a and D2.12, and must pass before R1.1a.
-5. Qualify **X1.2 Live, X1.3c and X1.4c** on their own approvals, then **X1.5a → X1.5b**. Propose the lowest-cost supported model per provider, verify checked output and latency, and obtain approval for the model, call count and expected spend or quota before a live check or a more costly retry. Qualify **C5.3 → C5.6a → C5.6b** as a separate sequence. Once both native prerequisites pass, give Claude Code Sonnet **X1.5b + C5.6b** together. A delayed account holds its own gate. Prepare one approval brief per provider early. Each brief names the destination, synthetic input, model, call count and spend or quota ceiling. Execute an eligible live check only in its approved slot.
+4. After D2.12, deliver **FD1.2a–b → WF1.0 → WF1.1 → WF1.2**. Finish FD1.2b before R1.1a. Qualify W1 with its native consumer in R3 and S1 with its native consumer in R5.
+5. Qualify the first eligible live adapter for WF1 on its own approval. Preserve individual gates for **X1.2 Live, X1.3c, X1.4c, X1.5a–b** and **C5.3 → C5.6a → C5.6b**. A delayed account holds its own capability. Each live approval names the destination, synthetic input, model, call count and spend or quota ceiling. Propose the lowest-cost supported model that meets the checked output and latency criteria. Batch the native Agents and OpenAI Settings work when its prerequisites pass.
 6. **R1.0a → R1.0b + R1.1a–b → R1.2** qualify profile recovery, then packaging and rehearsal against one extracted candidate. **R2 → R11** integrate the remaining capabilities in the order of the [release milestones](#release-milestones). The [v1.0.0 stable release gate](#v100-stable-release-gate) follows R11.
 
 Run the deferred C5.3 smoke when the owner approves the destination, synthetic inputs and spend and the credential is available. Finish X1.2 live qualification when its independent prerequisites are met. These checks gate their provider surfaces and release eligibility.
@@ -141,8 +141,8 @@ Codex grants one writer slot per shared surface. Each brief records the accepted
 
 | Shared surface | Write order |
 | --- | --- |
-| Shared API, schemas and examples | Start from the accepted D1.2 Retry contract. Before R1: FD1.1 → W1.1 → S1.1 in dependency order. Reserve conditional slots for X1.5a after its live prerequisites, then C5.6a when C5.3 passes. After R1: F1.2 → CV1.1 → FD1.3 → K1.1 → N1.1 → N1.3 → S1.5 → C5.4a → C5.5a → M1.0 → AM1.1 → TC1.1 → SK1.1 → MCP1.1 → L1.1 → F1.4 → ST1.1. Optional O1.2b stays outside the default queue |
-| Runtime store and migrations | Before R1: X1.3b → X1.4b → FD1.2a → W1.2 → S1.2. Reserve conditional slots before R1 for X1.5a and C5.6a after their live prerequisites. After R1: F1.2 → CV1.2 → FD1.3 → FD1.4 → K1.1 → N1.1 → N1.3 → S1.5 → C5.4a → C5.5a → M1.1 → AM1.2 → TC1.2 → SK1.2 → MCP1.2 → L1.2 → F1.4 → ST1.2. R1.0a verifies the release store layout. The stable gate verifies the full migration chain from the R1 preview |
+| Shared API, schemas and examples | Before R1: FD1.1 → WF1.0. Schedule X1.5a and C5.6a after their live prerequisites. After R1: F1.2 → CV1.1 → FD1.3 → W1.1 → K1.1 → S1.1 → N1.1 → N1.3 → S1.5 → C5.4a → C5.5a → M1.0 → AM1.1 → TC1.1 → SK1.1 → MCP1.1 → L1.1 → F1.4 → ST1.1. Optional O1.2b stays outside the default queue |
+| Runtime store and migrations | Before R1: X1.3b → X1.4b → FD1.2a → WF1.1. Schedule X1.5a and C5.6a after their live prerequisites. After R1: F1.2 → CV1.2 → FD1.3 → FD1.4 → W1.2 → K1.1 → S1.2 → N1.1 → N1.3 → S1.5 → C5.4a → C5.5a → M1.1 → AM1.2 → TC1.2 → SK1.2 → MCP1.2 → L1.2 → F1.4 → ST1.2. R1.0a verifies the release store layout. The stable gate verifies the full migration chain from the R1 preview |
 | Profile layout and diagnostics preference | Start from the accepted O1.2a/O1.3 layout and preference behavior. R1.0a verifies preference preservation in backup and restore. FD1.2, K1.1 and ST1.1 add their roots beneath the profile root and extend the same verifier |
 | Desktop shared components | D2.5 owns the workspace side panel, D2.6 owns the revision and restore views, and D2.7 owns shared graph and notification presentation. F1.3, W1.4 and N1.2 qualify the applicable service-backed behavior |
 
@@ -164,10 +164,10 @@ Use Claude Code Sonnet for bounded implementation against accepted contracts, na
 | X1.5a and eligible O1.4 | Claude Code Sonnet | Keep quota/readiness observations read-only. Prioritize X1.5a and add the optional developer helper in the same batch only if it can reuse the qualified probes without delaying R1 |
 | C5.6a and eligible OpenAI live verification | Claude Code Sonnet | Batch with C5.3 when its owner approval and account are available. Pause for acceptance of live evidence before exposing setup. Opus resolves new custody or approval boundaries |
 | X1.5b + C5.6b | Claude Code Sonnet | One Agents and OpenAI Settings batch once the service gates pass. Require native parity evidence |
-| W1.1 + S1.1 | Claude Code Opus | Review scoped Knowledge and unattended authority together after frontend parity |
+| WF1.0 | Claude Code Opus | Define the fixed pipeline, evidence checks and narrow report publication path |
+| WF1.1–WF1.2 | Claude Code Sonnet | Qualify the fixture pipeline, exact Files revision and first approved live run |
 | FD1.2a | Claude Code Opus | Own workspace and recovery invariants and qualify the service and CLI |
 | FD1.2b | Claude Code Sonnet | Wire the qualified service to Desktop after D2.12 and submit the combined candidate for review |
-| W1.2a–b + S1.2a–b + S1.3 | Claude Code Sonnet | Start after FD1.2a and the applicable contracts. Use deterministic fixtures and the assigned migration order. Combine the Wiki and schedule review |
 | R1.0a | Claude Code Opus | Qualify backup and recovery after the portable-root default is accepted |
 | R1.0b + R1.1a–b | Claude Code Sonnet | Use the same extracted build for packaging, standard-user rehearsal and binary replacement |
 | R1.2 | Codex | Exact preview candidate and release evidence |
@@ -177,6 +177,7 @@ Group later work within each milestone using the same rules. Finalize the batch 
 | Later subtasks | Difficulty and principal risk | Proposed lead |
 | --- | --- | --- |
 | M1.0 | R6 product decision. Delegated authority and spend | Codex with the owner. A scoped implementation brief follows the recorded decision |
+| W1.1–W1.4 and S1.1–S1.5 | R3 Knowledge and R5 Schedules. Scoped evidence and unattended authority | Opus owns the contract decisions. Sonnet batches implementation within each milestone |
 | C5.4a + C5.5a, C5.4b + C5.5b | Medium to high. Provider semantics, spend and credential custody | Sonnet qualifies service and CLI, then batches the native surfaces. Opus resolves new authentication, authority or accounting boundaries |
 | M1.1, F1.2 | High. Delegation, file writes and durable effects | Claude Code Opus takes shared invariants and unresolved failure paths. Sonnet implements bounded follow-up slices |
 | FD1.3, K1.1, AM1.1, N1.3, MCP1.2, L1.3 | High. Shared revision and evidence invariants, new outbound or tool authority, containment and decision semantics | Claude Code Opus owns the boundary and its failure cases. Sonnet implements bounded follow-up slices |
@@ -277,9 +278,17 @@ Sequence with D1 as listed above. The [development and diagnostics proposal](doc
 
 In the O1.6–O1.7 batch, audit unused Cargo manifest declarations against actual consumers. Keep any substantiated cleanup separate from the test fix. Agree the actual Rust minimum before inheriting a workspace `rust-version`. Track the V11 marker match and settle-window limits if Runtime requalification exposes ambiguity.
 
+### WF1. Reviewed reports from authorized sources
+
+R1 work after D2.12 and FD1.2. Use a fixed Writer and Reviewer pipeline with two configured profiles, which may use the same qualified adapter. Publish only a new project report at r1. Keep report updates and collection maintenance in their existing slices. Qualify a bounded admission queue separately if adopted. Preserve the typed over-cap response until that contract changes.
+
+- [ ] **WF1.0** Define an additive report workflow selection with existing comparison behavior as the default. Specify bounded pinned sources, inherited grants, receipt chaining, independent citation and structure checks, a Reviewer verdict on claim support, and a checked write of the exact report revision with `derived_from` evidence. Pin the approved destinations and bound spend across both steps.
+- [ ] **WF1.1** Qualify the fixed pipeline through service and CLI with fixture adapters. On success publish one r1. Reject invalid citations and unsupported claims without publication, and verify Stop, revocation and restart leave no duplicate revision. Use the FD1 store and extend its backup and restore checks for the filed result.
+- [ ] **WF1.2** Wire the report request and exact result link in Desktop. With at least one independently qualified live adapter and prior owner approval, verify on a disposable profile that two configured profiles write and review one cited report, and that the exact Files revision and approved sources reopen after restart.
+
 ### M1. Manager and delegation
 
-R6 work after X1 and FD1.3. High risk. Claude's default proposal is DeepSeek for Manager and Writer. Qualify a bounded delegation path before considering concurrency or fallback. Parallel fan-out and file leases remain open options. Manager routing may later select the FD1.3 collection maintainer without changing its outcome checks.
+R6 work after X1, WF1 and FD1.3. High risk. WF1 supplies fixed delegation first. M1 adds Manager planning and routing; choose its provider in M1.0. Parallel fan-out and file leases remain open options. Manager routing may later select the FD1.3 collection maintainer without changing its outcome checks.
 
 - [ ] **M1.0** Review the bounded Manager scope with the owner. Draft an executable fixture for one goal with two ordered agent steps, inherited grants, bounded spend, cancellation and one checked outcome with linked receipts. Verify that the proposed plan cannot widen scope or change destination. Record the selected adapter and destination. Record the Q1 research decision before this gate. Require a small labeled usefulness evaluation for the chosen Manager fixture. Q1 remains optional.
 - [ ] **M1.1** After M1.0 approval, qualify the two-step Manager fixture through service and CLI. Verify direct selection, one durable exception decision and Stop/restart without duplicate effects. Assert that both agent steps make a necessary contribution to the expected outcome, that the second step consumes the exact first-step receipt, and that independent checks reject an unsupported or incomplete result before publication. Show the estimated spend before plan acceptance and trim or ask once when it exceeds the budget. Stop with a partial result and a reason after three replans, a per-step tool-call cap or three identical calls in a row.
@@ -311,7 +320,7 @@ R2 and R10 work after D1.0 and FD1.2. Sequential ownership of scoped file reads 
 
 - [ ] **F1.1** Qualify the authorized project tree, reads and scoped Explorer search through service and CLI with exact revision references. Verify folder-scoped and whole-project search across pages, including a deep match and a denied source, on the R2 corpus. FD1.4 qualifies larger per-collection indexes and edge queries in R3. Qualify authorized plain-text and code reads for a bounded read-only preview.
 - [ ] **F1.2** Qualify Markdown edits as FD1 revisions, optimistic conflicts, external-edit detection, preservation of originals and explicit export. Qualify managed-folder creation, document and folder rename and move, and recoverable deletion with restore. Verify name collisions, write authority, preserved history and exact revision links. Verify a follow-up uses the selected revision and creates a new checked output version. Qualify persisted project location pins and authorized recent changes for Files Overview. Record the explicit user-edit notification choice for M1.2.
-- [ ] **F1.3** After the corresponding service gates, connect the D2.5 panel and D2.6 Files, revision and restore views to qualified service operations. From a run result, open its exact saved revision in Files and return to the originating attempt. Qualify native browsing, editing, restore, revision-aware follow-up and Explorer search against at least 1,000 synthetic files. Verify project reports are organized under their originating project. Deliver pinned locations, recent changes and read-only text/code previews. Show actionable unresolved project file conflicts in Needs attention in R2. W1.3 supplies Knowledge audit items after R3. Verify revoked items are excluded and actions open the exact record. Qualify general Files tabs beside Chat with exact revision identity, a file picker and keyboard focus return.
+- [ ] **F1.3** After the corresponding service gates, extend the exact report opening from WF1.2 to general Files use. Connect the D2.5 panel and D2.6 Files, revision and restore views to qualified operations. Qualify native browsing, editing, restore, revision-aware follow-up and Explorer search against at least 1,000 synthetic files. Verify project report organization and return to the originating attempt. Deliver pinned locations, recent changes and read-only text/code previews. Show actionable unresolved project file conflicts in Needs attention in R2. W1.3 supplies Knowledge audit items after R3. Verify revoked items are excluded and actions open the exact record. Qualify general Files tabs beside Chat with exact revision identity, a file picker and keyboard focus return.
 - [ ] **F1.4** Qualify document attachments, isolated Office/PDF preview and Office output through format-specific gates. Start with DOCX, then cover XLSX, PPTX and PDF preview. Verify unsupported, corrupt and large inputs, read-only preview and exact artifact links. Qualify optional OnlyOffice editing separately from embedded preview and agent-created output, including its licence and the Settings › Documents section. Accept the format and revision contract before implementation, including attachment and artifact media types, immutable identifiers, DOCX section identity and the revision diff form. Verify R10 with exact DOCX r1 and r2 bytes and reopen the intended revision after restart.
 
 ### K1. Personal Wiki
@@ -325,7 +334,7 @@ R4 work. Apollo-managed Wiki and digest collections in Files on FD1, after FD1.3
 
 ### W1. Shared Knowledge
 
-Headless design can start after O1.0 and builds on FD1.1. W1.2 takes its store slot after FD1.2a and uses deterministic fixtures. High risk, sequential wire/migration ownership. W1.1–W1.2 are R1 requirements. W1.3–W1.4 are R3 work.
+R3 work. The contract builds on FD1.1. W1.2 takes its store slot after FD1.2a and uses deterministic fixtures. High risk, sequential wire and migration ownership.
 
 - [ ] **W1.1** Define Knowledge on the FD1 contract: project and read scope, the read rule for topics that cite collections outside a run's grants, the revocation effect on dependent topics, source and evidence retention pins, and scoped retrieval for all eligible agents. Define the explicit reference from Knowledge evidence to a Files revision and grant.
 - **W1.2** Qualify headless Wiki after W1.1 and FD1.2a.
@@ -345,7 +354,7 @@ R7 work after W1.2 and X1.5. Private memory per agent profile, exposed under Age
 
 ### S1. Schedules
 
-Design after W1.1. S1.2 takes its store slot after W1.2. High risk, sequential wire/migration ownership. Qualify a deterministic scheduled goal first, then enable scheduled Wiki audit against the accepted W1.2 operations. S1.1–S1.3 are R1 requirements. S1.4–S1.5 are R5 work. Automatic Windows wake and sign-in start are superseded by the portable distribution decision.
+R5 work. Design after W1.1 and take the S1.2 store slot after W1.2. High risk, sequential wire and migration ownership. Qualify a deterministic scheduled goal first, then enable scheduled Wiki audit against the accepted W1.2 operations. Automatic Windows wake and sign-in start are superseded by the portable distribution decision.
 
 - [ ] **S1.1** Define versioned standing policies and durable occurrences with stable submit keys and unattended decision behavior.
 - **S1.2** Qualify deterministic scheduling after S1.1.
@@ -421,7 +430,7 @@ R1–R11 are delivery IDs for independently verifiable increments on `dev/v1.0.0
 
 ### R1. Portable Core qualification
 
-After D1, the D2.12 frontend gate, X1, live OpenAI acceptance (C5.3), C5.6, headless Wiki and schedules (with their FD1.1–FD1.2 prerequisite), and the [R0.1 scope](docs/v1-design-coverage.md#remaining-product-decisions). High risk. Deliver one portable ZIP for the selected Windows target with runnable binaries and an explicit launch entry point. First launch initializes the profile in the sibling `data/` directory. Document supported external CLI versions, sign-in prerequisites and cloud connection setup.
+After D1, D2.12, FD1.1–FD1.2 and WF1 on at least one qualified live adapter. High risk. **Exit gate:** from a fresh extracted portable profile, one request produces a cited report written and reviewed by two configured profiles and filed as r1 in Files with exact links that reopen after restart. Deliver one portable ZIP for the selected Windows target with runnable binaries and an explicit launch entry point. First launch initializes the profile in sibling `data/`. Document prerequisite setup for each enabled adapter.
 
 - **R1.0** Prepare portable packaging and recovery.
   - [x] **R1.0n** Accepted the `apollo.exe` Desktop and `apollo-runner.exe` runner and CLI at `ccb3ab2`. Verified embedded icons, stale-launch refusal, clean replacement with profile preservation and native launch of the staged debug pair. R1.0b checks the extracted ZIP and R1.1b qualifies update and rollback.
@@ -432,7 +441,7 @@ After D1, the D2.12 frontend gate, X1, live OpenAI acceptance (C5.3), C5.6, head
 - **R1.1** Rehearse the extracted release candidate as a standard Windows user.
   - [ ] **R1.1a** Verify clean launch from another cwd, the shared sibling `data/` root, default workspace confirmation on a fresh profile, direct Home entry on a returning profile, and a first verified result. Verify missing WebView2 and absence of Installed Apps registration, startup entries, Windows service or separate profile. Verify local diagnostics and redaction in the portable bundle (O1.3). On a disposable Windows host, exercise actual HKCU/HKLM WebView2 policy against the packaged executable and verify typed refusal with no runner start or writes outside the profile.
   - [ ] **R1.1b** Verify binary replacement, backup/restore and rollback across schema versions. Compare exact evidence and diagnostics and confirm restored schedules stay paused.
-- [ ] **R1.2** Qualify the exact portable Core preview with green hosted Windows checks, `frontend_verify.py gate`, both contract verifiers, compile-only keyboard lint, the [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate), and license review for its redistributed dependencies, fonts and assets. Refresh `artifacts/apollo-v1.0.0/` from the exact candidate and preserve its `data/` root. Label comparison evidence as transport, scope and exact evidence integrity; usefulness evidence belongs to FD1.3 and the M1 evaluation.
+- [ ] **R1.2** Qualify the exact portable Core preview with the WF1 exit journey, green hosted Windows checks, `frontend_verify.py gate`, both contract verifiers, compile-only keyboard lint, the [interactive keyboard gate](docs/desktop-bridge-contract.md#interactive-windows-keyboard-gate), and license review for its redistributed dependencies, fonts and assets. Refresh `artifacts/apollo-v1.0.0/` from the exact candidate and preserve its `data/` root. Record adapter eligibility, WF1 outcome evidence and existing comparison regression coverage.
 
 ### R2. Project Files and follow-ups
 
@@ -440,7 +449,7 @@ F1.1–F1.3 and CV1.1–CV1.3, after R1. **Exit gate:** in native Files, the use
 
 ### R3. Shared Knowledge and upkeep
 
-FD1.3–FD1.4, W1.3–W1.4, after R2. **Exit gate:** a run adds supplemental evidence; the Knowledge maintainer updates only the affected topic with exact citations and leaves a user-authored section unchanged; a second eligible agent retrieves the new revision; the Knowledge graph opens that exact revision.
+FD1.3–FD1.4 and W1.1–W1.4, after R2. **Exit gate:** a run supplies supplemental evidence, the Knowledge maintainer updates only the affected topic with exact citations and preserves a user-authored section, a second eligible agent retrieves the revision, and the Knowledge graph opens it.
 
 ### R4. Personal Wiki
 
@@ -448,7 +457,7 @@ K1.1–K1.4, after R3. **Exit gate:** a local document and an approved URL becom
 
 ### R5. Schedules, catch-up and notifications
 
-S1.4–S1.5 and N1.0–N1.3, after R3. **Exit gate:** with the GUI closed and the runner active, a scheduled Wiki audit runs; on the next launch Home shows one catch-up summary; a pending decision appears in the drawer (and as a toast if qualified) and expires to its recorded default.
+S1.1–S1.5 and N1.0–N1.3, after R3. **Exit gate:** with the GUI closed and the runner active, a scheduled Wiki audit runs. On the next launch Home shows one catch-up summary. A pending decision appears in the drawer (and as a toast if qualified) and expires to its recorded default.
 
 ### R6. Providers and delegation
 
@@ -478,7 +487,7 @@ ST1.1–ST1.3, after R5. **Exit gate:** from Settings, the user sees storage siz
 
 After R1–R11. Codex verifies, the owner approves.
 
-- [ ] **VS.1** Reconcile the accepted feature inventory and the [coverage map](docs/v1-design-coverage.md) against qualified R1–R11 evidence. Every accepted capability has a passing verifier; open options are absent from navigation and the palette.
+- [ ] **VS.1** Reconcile the full accepted v0.0.1 feature inventory and the [coverage map](docs/v1-design-coverage.md) against qualified R1–R11 evidence. Require the three X1 CLI adapters and the accepted cloud providers to pass their individual gates regardless of R1 adapter selection. Every accepted capability has a passing verifier. Open options are absent from navigation and the palette.
 - [ ] **VS.2** Build the exact versioned `v1.0.0` portable ZIP. Verify contents, version consistency across binaries and About, absence of profile data, and the licence inventory including document preview libraries and any OnlyOffice components actually redistributed.
 - [ ] **VS.3** On the exact candidate: green hosted Windows checks, both contract verifiers, `frontend_verify.py gate`, native journeys on a fresh profile including the composite Manager, Files, Knowledge and Labs journey, the interactive keyboard gate, and accessibility across all shipped routes (keyboard, focus, NVDA, contrast, reduced motion, EN/VI, Light/Dark at four widths). Run the composite fixture defined in M1.2 and extended in R8 and L1.5. From one request, verify authorized project inputs, linked child and tool receipts, isolated lab checks, explicit local promotion, the exact Files revision and the cited Knowledge revision, then reopen the checked result after restart.
 - [ ] **VS.4** Upgrade the R1 preview profile through the full migration chain to the final schema. Exact reports, evidence, revisions and citations reopen. Verify backup and restore, restored schedules paused, rollback by restoring the previous binary and its matching profile snapshot, and refusal of a newer schema.

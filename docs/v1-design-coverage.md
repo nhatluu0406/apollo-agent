@@ -4,10 +4,10 @@ The [delivery plan](../PLAN.md) tracks implementation and release gates. This ma
 
 ## Release scope and sequence
 
-- The first accepted workflow is the headless, scoped Markdown comparison. The portable release also requires Desktop Core and three runnable CLI profiles with a real Agents screen. X1 uses Codex CLI, Antigravity (`agy`) and Claude Code. Gemini CLI remains a distinct candidate.
+- The first accepted workflow is the headless, scoped Markdown comparison. The R1 preview requires Desktop Core and WF1, an independently checked report filed in Files after Writer and Reviewer steps on at least one qualified live adapter. The stable release requires all accepted profiles and provider capabilities. X1 uses Codex CLI, Antigravity (`agy`) and Claude Code. Gemini CLI remains a distinct candidate.
 - The shared worker contract comes before the first CLI adapter. Prove one real Codex run through service and CLI, then build the desktop shell around completed Core contracts. The deterministic Core can support Desktop Core if Codex is waiting on a live prerequisite. Qualify `agy` and Claude Code individually before enabling their profiles in the native client. The plan defines the sequence.
-- C5 owns cloud connections and their service, CLI and native acceptance. The R1 portable preview targets OpenAI alongside the three CLI agents. Gemini and DeepSeek are assigned to R6 for their own qualification. Claude proposed DeepSeek for Manager and Writer. M1 records the Manager scope and binds its selected provider and destination. Provider fallback, parallel dispatch, automatic skill activation and remote publication each require further evidence.
-- Headless Knowledge and schedules are R1 gates. R2 delivers editable project Files and follow-ups, R3 delivers native Knowledge, R4 delivers personal Files, and R5 delivers native Schedules and notifications.
+- C5 owns cloud connections and their service, CLI and native acceptance. Each adapter enables after its own gate. OpenAI is the first cloud target. Gemini and DeepSeek are assigned to R6 for their own qualification. M1 records the Manager scope and binds its selected provider and destination. Provider fallback, parallel dispatch, automatic skill activation and remote publication each require further evidence.
+- R2 delivers editable project Files and follow-ups beyond WF1 report filing. R3 delivers headless and native Knowledge, R4 delivers personal Files, and R5 delivers headless and native Schedules and notifications.
 - The [binding product decisions](../PLAN.md#binding-product-decisions) define Files, shared Knowledge and private Agent Memory. The [release milestones](../PLAN.md#release-milestones) assign delivery increments before the [v1.0.0 stable gate](../PLAN.md#v100-stable-release-gate).
 
 ## Whole-product UX baseline
@@ -88,10 +88,10 @@ R0.1 accepted the following Core and navigation baseline after the pre-Desktop W
 | Area | R1 preview scope and gate |
 | --- | --- |
 | Desktop Core | Welcome and runner attachment, Home, Chat, Inbox, Activity, report and evidence views, and Settings. D1 qualifies these on the deterministic workflow. |
-| Agents and usage | Codex CLI, Antigravity and Claude Code qualify individually on the scoped comparison. Agents, direct selection and usage follow X1.5. Dedicated role workflows are follow-on work. |
-| Cloud | OpenAI is the selected R1 cloud provider. Cloud connection settings depend on C5.3 and C5.6. Gemini and DeepSeek have separate qualification in R6. |
-| Wiki and schedules | W1.1–W1.2 and S1.1–S1.3 remain headless release requirements. Native Knowledge, Schedules and Home catch-up are follow-on work. |
-| Manager and Files | Manager, editable Files and revision-aware follow-ups are follow-on work. Keep the Core source picker and exact verified result views. |
+| Agents and usage | Require at least one live adapter for WF1. Codex CLI, Antigravity and Claude Code qualify individually. Agents, direct selection and usage follow X1.5. |
+| Cloud | OpenAI is the first cloud option and its connection settings depend on C5.3 and C5.6. Gemini and DeepSeek have separate qualification in R6. |
+| Wiki and schedules | Headless and native Knowledge land in R3. Schedules and Home catch-up land in R5. |
+| Manager and Files | WF1 files a checked report as r1. Manager planning, editable Files and revision-aware follow-ups arrive in later increments. |
 | Other surfaces | Advanced team configuration, Labs, Skills/MCP, voice and channels are follow-on work. Release navigation and the command palette expose qualified capabilities. |
 
 The portable ZIP and accepted Core contracts govern D1. The [open options and superseded design](../PLAN.md#open-options-and-superseded-design) records remaining decisions and behavior replaced by the portable and run contracts.
