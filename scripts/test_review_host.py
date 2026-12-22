@@ -71,11 +71,16 @@ class SceneReport(unittest.TestCase):
         self.apollo = self.tmp / "apollo.exe"
         self.path = self.tmp / "host.json"
         egress = {"captured": True, "connect_attempts": [], "resolution_work": []}
+        fixed, dynamic = rh.ledger_routes()
+        dyn = [f"#/dynamic/{n}" for n in range(dynamic)]
         self.report = {
             "scene": rh.SCENE, "nonce": "n1", "harness_exe": str(self.harness), "apollo_exe_env": str(self.apollo),
             "boundary": {"enforced": True, "unexpected_names": [], "synthetic_marker_names": [], "roots_outside_sandbox": [],
                          "path_entries": [r"C:\s\decoy-bin", r"C:\Windows\System32", r"C:\Windows"]},
-            "seams": {}, "sidebar": [], "routes": [], "navigation_clicks": [],
+            "seams": {}, "sidebar": [], "navigation_clicks": [],
+            "routes": [{"route": h, "draw_ms": 12.5} for h in fixed + dyn],
+            "ledger": {"fixed_routes": fixed, "dynamic_routes": dyn, "file": "review_ledger.json"},
+            "observed_checks": list(rh.rl.HOST_CHECKS), "performance": {"explorer_big_search_ms": 40.0}, "capture": None,
             "negative_controls": {k: "x" for k in rh.NEGATIVE_KEYS}, "actions": {k: 1 for k in rh.ACTION_KEYS},
             "proof_egress": egress, "lifetime_egress": egress, "lifetime_egress_complete": True,
             "profile_under_disposable_dir": True,
@@ -93,6 +98,31 @@ class SceneReport(unittest.TestCase):
 
     def test_missing(self):
         self.assertIn("scene report missing", self.check())
+
+    def test_route_the_ledger_lists_was_not_opened(self):
+        self.report["ledger"]["fixed_routes"].pop()
+        self.write()
+        self.assertTrue(any("different set of fixed routes" in f for f in self.check()))
+
+    def test_route_opened_that_the_ledger_lacks(self):
+        self.report["ledger"]["fixed_routes"].append("#/extra")
+        self.write()
+        self.assertTrue(any("different set of fixed routes" in f for f in self.check()))
+
+    def test_report_routes_do_not_match_claim(self):
+        self.report["routes"].pop()
+        self.write()
+        self.assertTrue(any("routes in the report" in f for f in self.check()))
+
+    def test_unobserved_host_check(self):
+        self.report["observed_checks"].pop()
+        self.write()
+        self.assertTrue(any("observed checks" in f for f in self.check()))
+
+    def test_route_without_draw_time(self):
+        self.report["routes"][0]["draw_ms"] = -1
+        self.write()
+        self.assertTrue(any("draw time" in f for f in self.check()))
 
     def test_malformed(self):
         self.path.write_text("{not json", encoding="utf-8")
@@ -765,7 +795,9 @@ class GuestExport(unittest.TestCase):
 
     def test_host_validator_still_requires_the_host_paths(self):
         path = self.export.parent / "host.json"
-        path.write_text(json.dumps(self.scene), encoding="utf-8")
+        # The guest scene predates the D2.8b keys; the host validator needs them present to reach the path checks.
+        scene = {**self.scene, **{key: None for key in rh.HOST_SCENE_KEYS if key not in self.scene}}
+        path.write_text(json.dumps(scene), encoding="utf-8")
         failures = rh.validate_scene_report(path, NONCE, Path(r"C:\host\native_review_host.exe"), Path(r"C:\host\apollo.exe"))[1]
         self.assertTrue(any("different harness" in f for f in failures))
         self.assertTrue(any("different apollo.exe" in f for f in failures))

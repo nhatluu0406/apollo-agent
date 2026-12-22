@@ -26,6 +26,15 @@ use crate::common::{prepare_profile, profile_id_from_root, write_protected_disco
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 const SCENARIO_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// A scenario's lifetime. The review host's capture matrix runs longer than any other scene, so its
+/// launcher names a longer bound in `APOLLO_REVIEW_TIMEOUT` (seconds). No other suite sets it.
+fn scenario_timeout() -> Duration {
+    std::env::var("APOLLO_REVIEW_TIMEOUT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map_or(SCENARIO_TIMEOUT, Duration::from_secs)
+}
+
 pub type Scenario = (&'static str, fn(&Path));
 
 /// The production window configuration with an inert page instead of the Desktop UI.
@@ -95,7 +104,7 @@ fn run_child(name: &str) -> Result<(), String> {
         .unwrap();
     let job = Job::kill_on_close(true);
     job.assign(&mut child);
-    let deadline = Instant::now() + SCENARIO_TIMEOUT;
+    let deadline = Instant::now() + scenario_timeout();
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break Some(status);

@@ -101,6 +101,33 @@ impl Ui<'_> {
     }
 }
 
+impl Ui<'_> {
+    /// What one capture cell measures, for the D2.8b baseline: the viewport, the shell landmarks
+    /// that v0.0.1 shares by class name (`null` where a screen has none), the node count and the
+    /// controls that carry neither a visible label nor an accessible name. Reading it changes
+    /// nothing on the page.
+    pub fn cell_metrics(&self) -> Value {
+        self.eval(
+            "(() => {
+               const box = (sel) => { const e = document.querySelector(sel); if (!e) return null;
+                 const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; };
+               const named = (e) => (e.getAttribute('aria-label') || e.getAttribute('aria-labelledby') || e.title || e.innerText || e.value || e.placeholder || '').trim() !== '';
+               const controls = [...document.querySelectorAll('#app button, #app a[href], #app input, #app select, #app textarea, #app [role=button], #app [role=tab]')];
+               return { viewport: { w: innerWidth, h: innerHeight },
+                        lang: document.documentElement.lang, theme: document.documentElement.dataset.theme,
+                        route: document.body.dataset.route ?? null,
+                        landmarks: { side: box('.side'), topbar: box('.topbar'), main: box('.main'), view: box('.view'),
+                                     panel: box('.wpanel'), composer: box('.view textarea') },
+                        nodes: document.querySelectorAll('#app *').length,
+                        controls: controls.length,
+                        unnamed_controls: controls.filter((e) => !named(e)).length,
+                        overflow: [document.documentElement, ...document.querySelectorAll('.view, .topbar, .bare-head, .chat-main, .wpanel, .panel-body')]
+                          .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName) };
+             })()",
+        )
+    }
+}
+
 /// The default follows the Windows display language. The assertions below read English copy.
 pub fn english(ui: &Ui) {
     if ui.text("document.documentElement.lang") == "vi" {

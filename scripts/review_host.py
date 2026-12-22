@@ -32,6 +32,8 @@ from xml.sax.saxutils import escape as xml_escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import frontend_verify as fv  # noqa: E402
+import review_capture as rc  # noqa: E402
+import review_ledger as rl  # noqa: E402
 from windows_verify import TEST_CLI, bin_artifact, common_env  # noqa: E402
 
 ROOT = fv.ROOT
@@ -40,8 +42,10 @@ FEATURE = "review-host"
 SCENE = "review_host"
 REPORT_DIR = ROOT / "state" / "reports" / "review-host"
 RUN_TIMEOUT = 300
+# The capture matrix is far longer than any other scene. The scene lifetime and this process bound agree.
+CAPTURE_TIMEOUT = 840
 # Strings of the review entry point. None may appear in the distributed executable or the UI.
-ENTRY_TOKENS = ("APOLLO_REVIEW_HOLD", "APOLLO_REVIEW_REPORT", "APOLLO_REVIEW_NONCE", "APOLLO_REVIEW_SANDBOX", "review_host", "apollo-review-end")
+ENTRY_TOKENS = ("APOLLO_REVIEW_HOLD", "APOLLO_REVIEW_REPORT", "APOLLO_REVIEW_NONCE", "APOLLO_REVIEW_SANDBOX", "review_host", "apollo-review-end", "APOLLO_REVIEW_CAPTURES", "APOLLO_REVIEW_TIMEOUT")
 # What the harness is given from this process. Everything else is dropped, not scrubbed.
 PASS_THROUGH = (
     "SystemRoot", "windir", "SystemDrive", "ComSpec", "PATHEXT", "ProgramData", "ProgramFiles",
@@ -59,6 +63,8 @@ SCENE_KEYS = (
     "navigation_clicks", "negative_controls", "actions", "proof_egress", "lifetime_egress",
     "lifetime_egress_complete", "profile_under_disposable_dir",
 )
+# D2.8b additions. The retired guest export validator keeps the keys it was written for.
+HOST_SCENE_KEYS = SCENE_KEYS + ("ledger", "observed_checks", "performance", "capture")
 NEGATIVE_KEYS = (
     "missing_destination", "wrong_view", "stale_view", "unknown_route_as_shown",
     "unknown_route_as_unavailable", "unavailable_as_not_found", "unavailable_as_shown",
@@ -247,7 +253,7 @@ class Sandbox:
                 out[str(path.relative_to(self.root))] = sha256(path) if path.is_file() else "<dir>"
         return out
 
-    def environment(self, nonce: str, report: Path, hold_seconds: int | None) -> dict[str, str]:
+    def environment(self, nonce: str, report: Path, hold_seconds: int | None, captures: Path | None = None) -> dict[str, str]:
         system = os.environ.get("SystemRoot", r"C:\Windows")
         env = {name: os.environ[name] for name in PASS_THROUGH if name in os.environ}
         env.update(
@@ -258,6 +264,9 @@ class Sandbox:
         )
         if hold_seconds is not None:
             env["APOLLO_REVIEW_HOLD"] = str(hold_seconds)
+        if captures is not None:
+            env["APOLLO_REVIEW_CAPTURES"] = str(captures)
+            env["APOLLO_REVIEW_TIMEOUT"] = str(CAPTURE_TIMEOUT)
         return env
 
     def cleanup(self) -> None:
@@ -313,10 +322,10 @@ def classify_processes(seen: set[str], harness: Path) -> dict:
 # --- The run and its checks -----------------------------------------------------------------------
 
 
-def run_harness(harness: Path, env: dict[str, str], log: Path, hold_seconds: int | None) -> dict:
+def run_harness(harness: Path, env: dict[str, str], log: Path, hold_seconds: int | None, capture: bool = False) -> dict:
     cmd = (str(harness),)
     started = time.perf_counter()
-    timeout = RUN_TIMEOUT + (hold_seconds or 0)
+    timeout = (CAPTURE_TIMEOUT + 60 if capture else RUN_TIMEOUT) + (hold_seconds or 0)
     with log.open("w", encoding="utf-8") as sink:
         proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=sink, stderr=subprocess.STDOUT, text=True)
         watch = ProcessWatch(proc.pid)
@@ -373,6 +382,41 @@ def scene_problems(report: dict, nonce: str) -> list[str]:
     return bad
 
 
+def ledger_routes() -> tuple[list[str], int]:
+    """Fixed routes of the ledger in order, each once, and how many identifier routes it lists."""
+    fixed: list[str] = []
+    dynamic = 0
+    for screen in rl.load()["screens"]:
+        for route in screen["routes"]:
+            if route.get("dynamic"):
+                dynamic += 1
+            elif route["hash"] not in fixed:
+                fixed.append(route["hash"])
+    return fixed, dynamic
+
+
+def ledger_problems(report: dict) -> list[str]:
+    """The host opened exactly the routes the ledger lists and observed every check it names."""
+    bad: list[str] = []
+    fixed, dynamic = ledger_routes()
+    ledger = report.get("ledger")
+    if not isinstance(ledger, dict) or ledger.get("fixed_routes") != fixed:
+        bad.append("the host opened a different set of fixed routes than the ledger lists")
+    elif len(ledger.get("dynamic_routes") or []) != dynamic:
+        bad.append("the host opened a different number of identifier routes than the ledger lists")
+    routes = report.get("routes") if isinstance(report.get("routes"), list) else []
+    visited = [r.get("route") for r in routes if isinstance(r, dict)]
+    if isinstance(ledger, dict) and visited != (ledger.get("fixed_routes") or []) + (ledger.get("dynamic_routes") or []):
+        bad.append("the routes in the report are not the routes the host says it opened")
+    observed = report.get("observed_checks") if isinstance(report.get("observed_checks"), list) else []
+    if sorted(observed) != sorted(rl.HOST_CHECKS):
+        bad.append(f"observed checks {observed} differ from the ledger's host checks {list(rl.HOST_CHECKS)}")
+    timing = [r.get("draw_ms") for r in routes if isinstance(r, dict)]
+    if any(not isinstance(v, (int, float)) or v < 0 for v in timing):
+        bad.append("a route has no draw time or timed out")
+    return bad
+
+
 def validate_scene_report(path: Path, nonce: str, harness: Path, apollo: Path) -> tuple[dict | None, list[str]]:
     """The report this invocation's scene wrote, or the reasons it cannot be trusted."""
     if not path.is_file():
@@ -383,10 +427,10 @@ def validate_scene_report(path: Path, nonce: str, harness: Path, apollo: Path) -
         return None, [f"scene report malformed: {error}"]
     if not isinstance(report, dict):
         return None, ["scene report is not an object"]
-    bad = [f"scene report lacks {key}" for key in SCENE_KEYS if key not in report]
+    bad = [f"scene report lacks {key}" for key in HOST_SCENE_KEYS if key not in report]
     if bad:
         return report, bad
-    bad += scene_problems(report, nonce)
+    bad += scene_problems(report, nonce) + ledger_problems(report)
     if not same_path(report["harness_exe"], harness):
         bad.append("scene ran from a different harness executable than the pinned one")
     if not same_path(report["apollo_exe_env"], apollo):
@@ -402,6 +446,35 @@ def recheck(pins: dict[str, Path], digests: dict[str, str]) -> dict:
         except OSError:
             now[name] = "<unreadable>"
     return {"status": "passed" if now == digests else "failed", "before": digests, "after": now}
+
+
+def capture_evidence(scene: dict | None, folder: Path | None) -> dict:
+    """The capture folder against the host's own report. Geometry goes beside the PNGs, not into the report."""
+    if scene is None or folder is None or scene.get("capture") is None:
+        return {"status": "not_run", "reason": "no capture was requested"}
+    names = [rc.route_slug(h) for h in scene["ledger"]["fixed_routes"] + scene["ledger"]["dynamic_routes"]]
+    summary = rc.summarize(folder, scene["capture"], names)
+    geometry = summary.pop("geometry", {})
+    if folder.is_dir():
+        (folder / "geometry.json").write_text(json.dumps(geometry, indent=1), encoding="utf-8")
+    return summary
+
+
+def performance_evidence(scene: dict | None, capture: dict) -> dict:
+    """Draw times the page measured for itself, with no budget applied until the budgets are accepted."""
+    if scene is None:
+        return {"status": "not_run"}
+    routes = [r["draw_ms"] for r in scene.get("routes", []) if isinstance(r, dict) and isinstance(r.get("draw_ms"), (int, float))]
+    first = rc.timing_stats(routes)
+    explorer = scene.get("performance", {}).get("explorer_big_search_ms")
+    return {
+        "status": "measured",
+        "first_visit": first,
+        "explorer_big_search_ms": explorer,
+        "capture_cells": capture.get("draw_ms") if capture.get("status") != "not_run" else None,
+        "budget": rc.budget_verdict(first, explorer, capture),
+        "budget_note": "proposed budgets awaiting acceptance; in-page stand-ins without service latency",
+    }
 
 
 def fixture_status(parts: dict[str, str], failures: list[str]) -> str:
@@ -1045,6 +1118,7 @@ def guest_main(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--hold-seconds", type=int, default=None, help="keep the window open this long after the proof")
+    parser.add_argument("--capture", action="store_true", help="capture every ledger route in each language, theme and width (about 5 minutes)")
     parser.add_argument("--guest-report", metavar="EXPORT_DIR", help="validate a Windows Sandbox guest export instead of running the host proof")
     parser.add_argument("--guest-manifest", metavar="FILE", help="host-written manifest for --guest-report")
     parser.add_argument("--stage-dir", metavar="DIR", help="with --guest-report: re-hash the host stage folder against the manifest")
@@ -1076,13 +1150,14 @@ def main() -> int:
     entry = entry_point_exclusion(apollo, ROOT / renderer["frontend_dist"])
 
     host_report = REPORT_DIR / f"host-{stamp}-{nonce[:8]}.json"
+    capture_dir = REPORT_DIR / f"captures-{stamp}" if args.capture else None
     if host_report.exists():
         raise SystemExit(f"{host_report} exists before the run")
     sandbox = Sandbox()
     planted = plant_synthetic_markers()
     decoy_before = sandbox.decoy_tree()
     try:
-        run = run_harness(harness, sandbox.environment(nonce, host_report, args.hold_seconds), REPORT_DIR / f"run-{stamp}-{nonce[:8]}.log", args.hold_seconds)
+        run = run_harness(harness, sandbox.environment(nonce, host_report, args.hold_seconds, capture_dir), REPORT_DIR / f"run-{stamp}-{nonce[:8]}.log", args.hold_seconds, capture_dir is not None)
         decoy_after = sandbox.decoy_tree()
         invoked = sorted(p.name for p in sandbox.markers.iterdir())
     finally:
@@ -1099,6 +1174,9 @@ def main() -> int:
     if invoked or decoy_before != decoy_after or run["processes"]["unexpected"]:
         failures.append(f"boundary observation failed: {boundary_obs}")
     check = recheck(pins, digests)
+    capture = capture_evidence(scene, capture_dir)
+    if capture["status"] == "failed":
+        failures.append(f"capture evidence is incomplete: {capture.get('problems') or capture.get('missing', [])[:5]}")
     parts = {
         "build": "passed", "opt_in": opt_in["status"], "run": run["status"], "bundle_exclusion": exclusion["status"],
         "entry_point_exclusion": entry["status"], "recheck": check["status"],
@@ -1140,10 +1218,13 @@ def main() -> int:
         "parts": parts,
         "evidence": {
             "fixture": fixture_status(parts, failures),
-            "visual_parity": "not_run",
+            "visual_parity": capture["status"] if capture["status"] != "not_run" else "not_run",
+            "static_accessibility": "measured" if capture["status"] == "captured" else "not_run",
             "interactive_accessibility": "not_run",
             "service_integration": "not_run",
         },
+        "capture": capture,
+        "performance": performance_evidence(scene, capture),
     }
     path = REPORT_DIR / f"review-host-{stamp}.json"
     path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")

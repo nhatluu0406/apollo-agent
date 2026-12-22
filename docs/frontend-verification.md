@@ -64,6 +64,49 @@ D2.8a proves the review-host boundary and D2.8b automates the clickable full-pro
 
 D2.7 scenes (`tests/fixture/space.rs`) register view-model sources from `tests/fixture/space_bridge.js` in the renderer's `surfaces` registry. The first scene proves production registers none, so the screens have no entry point there.
 
+## Review session
+
+`python scripts/review_host.py` opens one window on the shipping renderer with the four test seams (D2.8a). `--hold-seconds N` (1–60) keeps the window open for a person to click through. `--capture` adds the D2.8b capture matrix: every route of the [review ledger](frontend-review-ledger.md) in EN and VI, Light and Dark, at 720, 1024, 1180 and 1280 CSS px, about 600 cells in two minutes after the build. Each cell is a PNG and a measurement file of the same page state, written to `state/reports/review-host/captures-<stamp>/`. The report keeps five verdicts apart:
+
+| Evidence | Value | Meaning |
+| --- | --- | --- |
+| `fixture` | `passed` | Provenance, boundary, ledger routes opened with the expected title and state, negative controls, one action per seam, zero egress |
+| `visual_parity` | `captured` or `not_run` | Every cell exists and is intact. Parity itself is judged with the paired comparison and by reviewers |
+| `static_accessibility` | `measured` or `not_run` | Overflow and controls with no accessible name per cell. Not an assistive-technology result |
+| `interactive_accessibility` | `not_run` | Keyboard, NVDA, Telex/VNI and DPI pass belong to D2.12 |
+| `service_integration` | `not_run` | The host runs on stand-ins. Service journeys stay in `native_goal` and the owning gates |
+
+The ledger is `apps/desktop/tests/fixture/review_ledger.json`. The host opens exactly the routes it lists, and `python scripts/review_ledger.py --check` verifies that every scene, capture, v0.0.1 reference scene, suite and PLAN subtask it names exists and that the generated page is current. An action without a fixture must be explained by the screen's `missing` list.
+
+Native scenes write the same cell pair when `APOLLO_FRONTEND_CAPTURES` names a folder (`cargo test -p apollo-desktop --test native_fixture`), so state captures such as an open picker or a conflict use the same measurements.
+
+### Paired comparison
+
+```powershell
+node scripts/review_reference.mjs --out <dir> --scale 1.25      # v0.0.1 frame alone, headless Edge, loopback only
+node scripts/review_compare.mjs --desktop <captures> --reference <dir> --noise <second capture> --out <file>
+```
+
+Use the Desktop capture's device pixel ratio as `--scale` (PNG width over viewport width: 1.25 on the development machine). The comparison measures and does not judge. It reports the difference in CSS px of each shell landmark both pages expose and the pixel difference of the sidebar, the one region both designs fill with the same navigation. `--noise` takes a second capture of the same build.
+
+### Measured tolerances and budgets (D2.8b baseline at `8d3f989`)
+
+These come from two full captures of the unchanged renderer and the v0.0.1 reference at the same sizes. They are proposals until Codex accepts them.
+
+| Quantity | Measured | Proposed limit |
+| --- | --- | --- |
+| Same-build pixel noise, full frame (416 cells) | mean difference median 0, p95 0.14, max 0.78 of 255. Share of pixels off by more than 16 levels: p95 0.2%, max 0.7% | Regression against a baseline: mean ≤ 1.5 and share ≤ 1.5% |
+| Shell geometry against v0.0.1 (sidebar, top bar, main, view, 432 cells) | at most 2 CSS px in position and size | 2 CSS px |
+| Sidebar pixels against v0.0.1 (108 cells per width) | mean difference median 10.4 to 10.6, 10% of pixels off by more than 16 | No limit yet. D2.9 reports the change from this baseline |
+| Route draw, hash change to settled frame (37 routes, 2 runs) | median 10 ms, max 65 ms | 150 ms |
+| Capture-cell draw (592 cells, 2 runs) | median 6 ms, p95 26 ms, max 46 ms | 150 ms |
+| Large Explorer, search matching 1,444 files | 11.5 and 15.6 ms | 40 ms |
+| DOM nodes in one cell | max 370 | 850 |
+
+Route and Explorer times are measured in the page against in-page stand-ins, so they bound renderer work and say nothing about service latency. Real-service timing belongs to FD1.2 and D2.12. The report records the budget verdict (`within_budget`, `over_budget`) and names each value over its limit.
+
+Not yet measured: cold start of the production window, memory, and scroll smoothness of the windowed list.
+
 ## Shared renderer handoff
 
 Keep the shipping renderer and its CSP in the review host. Use the style object in `h()` for computed geometry through CSSOM. Keep the shared surface registry capability-gated and fixture data outside `apps/desktop/ui`. Run bundle exclusion for fixture sentinels, test paths and names. Check EN/VI keys and accessible names when changing common components. Record fixture, visual, interactive accessibility and service-backed results separately.

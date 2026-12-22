@@ -239,17 +239,32 @@ fn matrix_in(ui: &Ui, name: &str, framed: bool) {
                         .set_size(tauri::LogicalSize::new(width, 760.0))
                         .unwrap();
                     std::thread::sleep(std::time::Duration::from_millis(250));
-                    let png = crate::cdp::screenshot(&ui.0.window);
-                    std::fs::write(
-                        folder.join(format!("{name}-{width}-{theme}-{lang}.png")),
-                        png,
-                    )
-                    .unwrap();
+                    write_cell(ui, folder, name, width, theme, lang);
                 }
             }
         }
     }
     show(ui, "en", &was);
+}
+
+/// One capture cell: the PNG and, beside it, the measurements of the same page state.
+pub(crate) fn write_cell(
+    ui: &Ui,
+    folder: &std::path::Path,
+    name: &str,
+    width: f64,
+    theme: &str,
+    lang: &str,
+) {
+    let stem = format!("{name}-{width}-{theme}-{lang}");
+    let png = crate::cdp::screenshot(&ui.0.window);
+    std::fs::write(folder.join(format!("{stem}.png")), png).unwrap();
+    let metrics = ui.cell_metrics();
+    std::fs::write(
+        folder.join(format!("{stem}.json")),
+        serde_json::to_vec_pretty(&metrics).unwrap(),
+    )
+    .unwrap();
 }
 
 /// The Activity entry in every cell: the pulse icon, the localized name, and a visible label only in

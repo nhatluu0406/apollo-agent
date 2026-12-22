@@ -1,0 +1,471 @@
+{
+  "schema": "apollo-review-ledger/1",
+  "design": "v0.0.1",
+  "evidence_values": {
+    "fixture": "scene:<native_fixture scene>, host:<review-host check> or missing",
+    "visual": "capture:<desktop capture name> or not_run",
+    "accessibility": "not_run until D2.12, or static:<capture metrics> for name and overflow checks only",
+    "service": "suite:<native suite>, gate:<owning subtask> or n/a"
+  },
+  "screens": [
+    {
+      "id": "first-use",
+      "pair_routes": false,
+      "title": "First use and workspace selection",
+      "status": "shipped",
+      "routes": [{ "hash": "#/home", "title": "Home" }],
+      "reference": "welcome",
+      "frontend": "D2.9",
+      "backend": "FD1.2b",
+      "milestone": "R1",
+      "actions": [
+        { "id": "confirm-default", "label": "Confirm the default workspace", "fixture": "scene:fixture_workspace_first_use", "visual": "capture:workspace-first-use", "accessibility": "not_run", "service": "gate:FD1.2b" },
+        { "id": "choose-existing", "label": "Return to an existing profile", "fixture": "scene:fixture_workspace_existing_profile", "visual": "not_run", "accessibility": "not_run", "service": "gate:FD1.2b" },
+        { "id": "recover-missing", "label": "Recover a missing workspace", "fixture": "scene:fixture_workspace_recovery_missing", "visual": "capture:workspace-missing", "accessibility": "not_run", "service": "gate:FD1.2b" }
+      ],
+      "states": ["first-use", "existing-profile", "missing-workspace", "acl-unsafe", "busy", "unsupported"],
+      "missing": []
+    },
+    {
+      "id": "home",
+      "title": "Home",
+      "status": "shipped",
+      "nav": "home",
+      "routes": [{ "hash": "#/home", "title": "Home" }],
+      "reference": "home",
+      "frontend": "D2.9",
+      "backend": "D1.2",
+      "milestone": "R1",
+      "actions": [
+        { "id": "submit-goal", "label": "Submit a goal from the composer", "fixture": "scene:fixture_home_ready", "visual": "capture:home-no-project", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "grant-first-source", "label": "Grant a project folder with the first goal", "fixture": "scene:fixture_home_no_project", "visual": "capture:home-no-project", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "open-recent-result", "label": "Open a recent result by its exact attempt link", "fixture": "scene:fixture_home_recent", "visual": "capture:home-recent", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "open-running", "label": "Open the running attempt", "fixture": "scene:fixture_shell_recent", "visual": "capture:home-running", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "catch-up", "label": "Catch up on scheduled work", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "gate:S1" }
+      ],
+      "states": ["no-project", "ready", "recent-results", "running", "summaries-error", "runner-offline"],
+      "missing": ["Scheduled catch-up and team availability have no source until S1 and X1.5."]
+    },
+    {
+      "id": "chat-new",
+      "pair_routes": false,
+      "title": "New goal",
+      "status": "shipped",
+      "nav": ["new", "chat"],
+      "routes": [{ "hash": "#/chat", "title": "New goal" }],
+      "reference": "home",
+      "frontend": "D2.9",
+      "backend": "D1.2",
+      "milestone": "R1",
+      "actions": [
+        { "id": "scope-sources", "label": "Pick the scoped Markdown sources with @", "fixture": "scene:fixture_project_picker", "visual": "capture:project-picker-closed", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "keep-draft", "label": "Keep the draft across routes and disconnects", "fixture": "scene:fixture_shell_nav", "visual": "not_run", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "direct-agent", "label": "Select an agent directly with !", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "gate:X1.5" },
+        { "id": "workflow-picker", "label": "Pick a workflow with # and a skill with /", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "gate:CV1" }
+      ],
+      "states": ["empty-composer", "project-picker-open", "grant-required"],
+      "missing": ["The ! # and / pickers have no source until X1.5, CV1 and SK1."]
+    },
+    {
+      "id": "chat-attempt",
+      "title": "Attempt and result",
+      "status": "shipped",
+      "routes": [{ "hash": "#/chat/:attempt", "title": "Attempt", "dynamic": true }],
+      "reference": "result",
+      "frontend": "D2.9",
+      "backend": "D1.2",
+      "milestone": "R1",
+      "actions": [
+        { "id": "read-outcome", "label": "Read the verified outcome before the details", "fixture": "scene:fixture_attempt_result", "visual": "capture:attempt-result", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "answer-decision", "label": "Answer the one necessary decision", "fixture": "scene:fixture_inbox_activity", "visual": "capture:inbox", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "stop-retry", "label": "Stop an attempt and retry explicitly", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "follow-up", "label": "Ask a follow-up on the exact revision", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "gate:CV1" }
+      ],
+      "states": ["verified", "staged", "partial", "failed", "stopped", "disconnected"],
+      "missing": ["Follow-ups and multi-turn Chat have no source until CV1."]
+    },
+    {
+      "id": "inbox",
+      "title": "Inbox",
+      "status": "shipped",
+      "nav": "inbox",
+      "routes": [{ "hash": "#/inbox", "title": "Inbox" }],
+      "reference": "inbox",
+      "frontend": "D2.9",
+      "backend": "D1.2",
+      "milestone": "R1",
+      "actions": [
+        { "id": "answer", "label": "Answer one pending decision", "fixture": "scene:fixture_inbox_activity", "visual": "capture:inbox", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "open-attempt", "label": "Open the attempt behind a decision", "fixture": "scene:fixture_inbox_activity", "visual": "capture:inbox", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "stale-decision", "label": "Show a stale or expired decision", "fixture": "scene:fixture_shell_recent", "visual": "not_run", "accessibility": "not_run", "service": "suite:native_goal" }
+      ],
+      "states": ["empty", "pending", "stale", "answered"],
+      "missing": []
+    },
+    {
+      "id": "activity",
+      "title": "Activity",
+      "status": "shipped",
+      "nav": "activity",
+      "routes": [{ "hash": "#/activity", "title": "Activity" }],
+      "reference": "inbox",
+      "frontend": "D2.9",
+      "backend": "D1.2",
+      "milestone": "R1",
+      "actions": [
+        { "id": "open-run", "label": "Open a run by its exact link", "fixture": "scene:fixture_inbox_activity", "visual": "capture:activity", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "search-history", "label": "Search the available scoped history", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "paginate", "label": "Load more history", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "suite:native_goal" }
+      ],
+      "states": ["empty", "list", "revoked", "stopped", "interrupted"],
+      "missing": ["Search and pagination have no fixture scene. The service journey covers them."]
+    },
+    {
+      "id": "run-details",
+      "title": "Run details, report and evidence",
+      "status": "shipped",
+      "routes": [
+        { "hash": "#/runs/:run", "title": "Attempt details", "dynamic": true },
+        { "hash": "#/runs/:run/report/:ref", "title": "Report", "dynamic": true },
+        { "hash": "#/runs/:run/evidence/:ref", "title": "Evidence", "dynamic": true }
+      ],
+      "reference": "report",
+      "frontend": "D2.9",
+      "backend": "D1.2",
+      "milestone": "R1",
+      "actions": [
+        { "id": "open-report", "label": "Open the exact report", "fixture": "scene:fixture_attempt_result", "visual": "capture:run-report", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "open-evidence", "label": "Open the exact evidence", "fixture": "scene:fixture_attempt_result", "visual": "capture:run-evidence", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "expired-content", "label": "Explain missing or expired content", "fixture": "scene:fixture_panel_revoked", "visual": "capture:panel-revoked", "accessibility": "not_run", "service": "suite:native_goal" }
+      ],
+      "states": ["ready", "revoked", "expired", "disconnected"],
+      "missing": []
+    },
+    {
+      "id": "panel",
+      "pair_routes": false,
+      "title": "Report and evidence panel beside Chat",
+      "status": "shipped",
+      "routes": [{ "hash": "#/chat", "title": "New goal" }],
+      "reference": "panel-tabs",
+      "frontend": "D2.9",
+      "backend": "D1.2",
+      "milestone": "R1",
+      "actions": [
+        { "id": "open-citation", "label": "Open a citation in a tab", "fixture": "scene:fixture_panel_tabs", "visual": "capture:panel-cite", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "tab-strip", "label": "Move between crowded tabs", "fixture": "scene:fixture_panel_tabs", "visual": "capture:panel-crowded", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "return-to-chat", "label": "Return to Chat from the narrow overlay", "fixture": "scene:fixture_panel_tabs", "visual": "capture:panel-empty", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "general-files-tabs", "label": "Open general Files in tabs", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "gate:F1.3" }
+      ],
+      "states": ["empty", "citation", "crowded", "revoked"],
+      "missing": ["General Files tabs have no source until F1.3."]
+    },
+    {
+      "id": "files-overview",
+      "title": "Files Overview and Explorer",
+      "status": "fixture_only",
+      "nav": "files",
+      "routes": [
+        { "hash": "#/files", "title": "Files" },
+        { "hash": "#/files/c/c0000000-0000-4000-8000-000000000004", "title": "Files" },
+        { "hash": "#/files/c/c0000000-0000-4000-8000-000000000004?q=file-&scope=all", "title": "Files" }
+      ],
+      "reference": "files",
+      "frontend": "D2.10",
+      "backend": "FD1.2a",
+      "milestone": "R2",
+      "actions": [
+        { "id": "browse-folder", "label": "Browse and search a large folder", "fixture": "scene:fixture_files_explorer_big", "visual": "capture:files-explorer-big", "accessibility": "not_run", "service": "gate:FD1.2a" },
+        { "id": "preview", "label": "Preview a file", "fixture": "scene:fixture_files_explorer_big", "visual": "capture:files-explorer-preview", "accessibility": "not_run", "service": "gate:FD1.2a" },
+        { "id": "create-rename-move", "label": "Create, rename and move a managed file", "fixture": "scene:fixture_files_conflict", "visual": "capture:files-conflict", "accessibility": "not_run", "service": "gate:F1.2" },
+        { "id": "trash-restore", "label": "Trash and restore", "fixture": "scene:fixture_files_trash", "visual": "capture:files-trash", "accessibility": "not_run", "service": "gate:F1.2" }
+      ],
+      "states": ["overview", "big-folder", "denied", "unavailable", "gate", "unsupported"],
+      "missing": []
+    },
+    {
+      "id": "files-document",
+      "title": "Document, exact revision and conflict",
+      "status": "fixture_only",
+      "routes": [
+        { "hash": "#/files/doc/d0000000-0000-4000-8000-000000000001", "title": "Files" },
+        { "hash": "#/files/trash", "title": "Files" }
+      ],
+      "reference": "report",
+      "frontend": "D2.10",
+      "backend": "FD1.2a",
+      "milestone": "R2",
+      "actions": [
+        { "id": "read-revision", "label": "Open an exact revision link", "fixture": "scene:fixture_files_revisions", "visual": "capture:files-revision-exact", "accessibility": "not_run", "service": "gate:FD1.2a" },
+        { "id": "resolve-conflict", "label": "Keep both versions after a conflict", "fixture": "scene:fixture_files_conflict", "visual": "capture:files-conflict", "accessibility": "not_run", "service": "gate:F1.2" },
+        { "id": "edit-write", "label": "Save an edit with an expected parent", "fixture": "host:files-write-intent", "visual": "capture:files-document", "accessibility": "not_run", "service": "gate:F1.2" }
+      ],
+      "states": ["ready", "conflict", "denied", "moved-link", "unavailable"],
+      "missing": []
+    },
+    {
+      "id": "files-graph",
+      "title": "Files graph",
+      "status": "fixture_only",
+      "routes": [{ "hash": "#/files/graph", "title": "Files" }],
+      "reference": "fgraph",
+      "frontend": "D2.10",
+      "backend": "K1.4",
+      "milestone": "R4",
+      "actions": [
+        { "id": "list-alternative", "label": "Use the list alternative", "fixture": "scene:fixture_space_graphs", "visual": "capture:graph-empty", "accessibility": "not_run", "service": "gate:K1.4" },
+        { "id": "open-node", "label": "Open a node's document", "fixture": "scene:fixture_space_graphs", "visual": "not_run", "accessibility": "not_run", "service": "gate:K1.4" }
+      ],
+      "states": ["graph", "list", "empty"],
+      "missing": []
+    },
+    {
+      "id": "knowledge",
+      "title": "Knowledge, audit and graph",
+      "status": "fixture_only",
+      "nav": "knowledge",
+      "routes": [
+        { "hash": "#/knowledge", "title": "Knowledge" },
+        { "hash": "#/knowledge/notes/t/t0", "title": "Knowledge" },
+        { "hash": "#/knowledge/notes/audit", "title": "Knowledge" },
+        { "hash": "#/knowledge/notes/graph", "title": "Knowledge" }
+      ],
+      "reference": "knowledge",
+      "frontend": "D2.10",
+      "backend": "W1.1",
+      "milestone": "R3",
+      "actions": [
+        { "id": "read-topic", "label": "Read a topic with its cited sources", "fixture": "scene:fixture_space_knowledge", "visual": "capture:knowledge-topics", "accessibility": "not_run", "service": "gate:W1.1" },
+        { "id": "staged-refresh", "label": "Review a staged refresh", "fixture": "scene:fixture_space_knowledge", "visual": "capture:knowledge-staged", "accessibility": "not_run", "service": "gate:W1.3" },
+        { "id": "audit", "label": "Inspect the audit", "fixture": "scene:fixture_space_knowledge", "visual": "capture:knowledge-audit", "accessibility": "not_run", "service": "gate:W1.3" },
+        { "id": "knowledge-graph", "label": "Use the Knowledge graph and its list", "fixture": "scene:fixture_space_graphs", "visual": "capture:graph-empty", "accessibility": "not_run", "service": "gate:W1.4" }
+      ],
+      "states": ["topics", "staged", "audit", "hidden-from-runs", "empty"],
+      "missing": []
+    },
+    {
+      "id": "agents",
+      "title": "Agents and private Memory",
+      "status": "fixture_only",
+      "nav": "agents",
+      "routes": [
+        { "hash": "#/agents", "title": "Agents" },
+        { "hash": "#/agents/manager/memory", "title": "Agents" }
+      ],
+      "reference": "agents",
+      "frontend": "D2.11",
+      "backend": "X1.5",
+      "milestone": "R6",
+      "actions": [
+        { "id": "readiness", "label": "Read each profile's readiness", "fixture": "scene:fixture_space_agents", "visual": "capture:agents", "accessibility": "not_run", "service": "gate:X1.5" },
+        { "id": "agent-detail", "label": "Open a profile", "fixture": "scene:fixture_space_agents", "visual": "capture:agent-overview", "accessibility": "not_run", "service": "gate:X1.5" },
+        { "id": "memory-promote", "label": "Promote a memory item with its citation", "fixture": "scene:fixture_space_agents", "visual": "capture:agent-promote", "accessibility": "not_run", "service": "gate:AM1.3" },
+        { "id": "edit-profile", "label": "Author or edit a profile", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "gate:TC1.1" }
+      ],
+      "states": ["list", "overview", "memory", "memory-denied", "promote"],
+      "missing": ["Profile authoring has no source until TC1."]
+    },
+    {
+      "id": "usage",
+      "title": "Usage",
+      "status": "fixture_only",
+      "nav": "usage",
+      "routes": [{ "hash": "#/usage", "title": "Usage" }],
+      "reference": null,
+      "frontend": "D2.11",
+      "backend": "X1.5",
+      "milestone": "R6",
+      "actions": [
+        { "id": "read-usage", "label": "Read actual, estimated and unknown usage", "fixture": "scene:fixture_space_usage_notifications", "visual": "capture:usage", "accessibility": "not_run", "service": "gate:X1.5" },
+        { "id": "ledger", "label": "Open the full ledger and calibrate quota", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "gate:TC1.3" }
+      ],
+      "states": ["actual", "estimated", "unknown"],
+      "missing": ["The ledger view and quota calibration have no source until TC1.3."]
+    },
+    {
+      "id": "notifications",
+      "title": "Notifications",
+      "status": "fixture_only",
+      "routes": [{ "hash": "#/notifications", "title": "Notifications" }],
+      "reference": null,
+      "frontend": "D2.11",
+      "backend": "N1.1",
+      "milestone": "R5",
+      "actions": [
+        { "id": "mark-read", "label": "Mark a notification read", "fixture": "host:notifications-read", "visual": "capture:notifications", "accessibility": "not_run", "service": "gate:N1.1" },
+        { "id": "quiet-hours", "label": "Set quiet hours and digests", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "gate:N1.2" }
+      ],
+      "states": ["list", "empty"],
+      "missing": ["Quiet hours, digests and Windows toasts have no source until N1."]
+    },
+    {
+      "id": "schedules",
+      "title": "Schedules",
+      "status": "fixture_only",
+      "nav": "schedules",
+      "routes": [
+        { "hash": "#/schedules", "title": "Schedules" },
+        { "hash": "#/schedules/s1", "title": "Schedules" }
+      ],
+      "reference": "schedules",
+      "frontend": "D2.11",
+      "backend": "S1.1",
+      "milestone": "R5",
+      "actions": [
+        { "id": "agenda", "label": "Read the Agenda", "fixture": "scene:fixture_space_schedules", "visual": "capture:schedules-agenda", "accessibility": "not_run", "service": "gate:S1.1" },
+        { "id": "week", "label": "Read the Week view", "fixture": "scene:fixture_space_schedules", "visual": "capture:schedules-week", "accessibility": "not_run", "service": "gate:S1.5" },
+        { "id": "pause-resume", "label": "Pause and resume a policy", "fixture": "host:schedules-pause", "visual": "capture:schedule-detail", "accessibility": "not_run", "service": "gate:S1.1" },
+        { "id": "stop-occurrence", "label": "Stop one occurrence", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "gate:S1.3" }
+      ],
+      "states": ["agenda", "week", "detail", "expired"],
+      "missing": ["Run now and per-occurrence Stop have no fixture scene."]
+    },
+    {
+      "id": "skills",
+      "title": "Skills",
+      "status": "fixture_only",
+      "nav": "skills",
+      "routes": [
+        { "hash": "#/skills", "title": "Skills" },
+        { "hash": "#/skills/review", "title": "Skills" }
+      ],
+      "reference": null,
+      "frontend": "D2.11",
+      "backend": "SK1.1",
+      "milestone": "R8",
+      "actions": [
+        { "id": "list-skills", "label": "Read provenance and revision pins", "fixture": "scene:fixture_space_skills_mcp", "visual": "capture:skills", "accessibility": "not_run", "service": "gate:SK1.1" },
+        { "id": "set-mode", "label": "Set Off, Auto, Always or Block", "fixture": "missing", "visual": "capture:skill-detail", "accessibility": "not_run", "service": "gate:SK1.2" }
+      ],
+      "states": ["list", "detail"],
+      "missing": ["Activation has no source until SK1."]
+    },
+    {
+      "id": "mcp",
+      "title": "MCP tools",
+      "status": "fixture_only",
+      "nav": "mcp",
+      "routes": [
+        { "hash": "#/mcp", "title": "MCP" },
+        { "hash": "#/mcp/web", "title": "MCP" }
+      ],
+      "reference": null,
+      "frontend": "D2.11",
+      "backend": "MCP1.1",
+      "milestone": "R8",
+      "actions": [
+        { "id": "list-servers", "label": "Read tool identity, policy and health", "fixture": "scene:fixture_space_skills_mcp", "visual": "capture:mcp", "accessibility": "not_run", "service": "gate:MCP1.1" },
+        { "id": "register-server", "label": "Register a server", "fixture": "missing", "visual": "capture:mcp-detail", "accessibility": "not_run", "service": "gate:MCP1.1" }
+      ],
+      "states": ["list", "detail"],
+      "missing": ["Registration and scoped invocation have no source until MCP1."]
+    },
+    {
+      "id": "labs",
+      "title": "Labs",
+      "status": "fixture_only",
+      "nav": "labs",
+      "routes": [
+        { "hash": "#/labs", "title": "Labs" },
+        { "hash": "#/labs/site", "title": "Labs" },
+        { "hash": "#/labs/site/changes", "title": "Labs" }
+      ],
+      "reference": "lab",
+      "frontend": "D2.11",
+      "backend": "L1.1",
+      "milestone": "R9",
+      "actions": [
+        { "id": "list-labs", "label": "Read each Lab's environment", "fixture": "scene:fixture_space_labs", "visual": "capture:labs", "accessibility": "not_run", "service": "gate:L1.1" },
+        { "id": "review-changes", "label": "Review changes before promotion", "fixture": "scene:fixture_space_labs", "visual": "capture:lab-changes", "accessibility": "not_run", "service": "gate:L1.1" },
+        { "id": "docker-missing", "label": "Explain a missing prerequisite", "fixture": "scene:fixture_space_labs", "visual": "capture:lab-docker-missing", "accessibility": "not_run", "service": "gate:L1.1" },
+        { "id": "promote", "label": "Promote one file", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "gate:L1.1" }
+      ],
+      "states": ["list", "terminal", "changes", "preview-failed", "docker-missing", "empty"],
+      "missing": ["Promotion and the terminal have no source until L1."]
+    },
+    {
+      "id": "settings",
+      "title": "Settings",
+      "status": "shipped",
+      "nav": "settings",
+      "routes": [
+        { "hash": "#/settings/general", "title": "General · Settings" },
+        { "hash": "#/settings/runner", "title": "Runner · Settings" },
+        { "hash": "#/settings/projects", "title": "Projects · Settings" },
+        { "hash": "#/settings/storage", "title": "Storage · Settings" },
+        { "hash": "#/settings/documents", "title": "Documents · Settings" },
+        { "hash": "#/settings/about", "title": "About · Settings" }
+      ],
+      "reference": "storage",
+      "frontend": "D2.11",
+      "backend": "R1.0a",
+      "milestone": "R1",
+      "actions": [
+        { "id": "language-theme", "label": "Change language and theme", "fixture": "scene:fixture_settings_palette", "visual": "capture:palette", "accessibility": "not_run", "service": "suite:native_settings" },
+        { "id": "revoke-project", "label": "Revoke a project grant", "fixture": "scene:fixture_shell_nav", "visual": "not_run", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "relocate-backup", "label": "Relocate, back up and restore the workspace", "fixture": "scene:fixture_workspace_backup", "visual": "capture:workspace-backup-review", "accessibility": "not_run", "service": "gate:FD1.2b" },
+        { "id": "retention-density", "label": "Set retention, density and read notices", "fixture": "missing", "visual": "not_run", "accessibility": "not_run", "service": "gate:ST1.1" }
+      ],
+      "states": ["general", "runner", "projects", "storage", "documents", "about", "acl-unsafe"],
+      "missing": ["Retention, density and notices have no source until ST1."]
+    },
+    {
+      "id": "palette",
+      "pair_routes": false,
+      "title": "Command palette",
+      "status": "shipped",
+      "routes": [{ "hash": "#/home", "title": "Home" }],
+      "reference": null,
+      "frontend": "D2.9",
+      "backend": "D1.2",
+      "milestone": "R1",
+      "actions": [
+        { "id": "open-palette", "label": "Open the palette and run a visible destination", "fixture": "scene:fixture_settings_palette", "visual": "capture:palette", "accessibility": "not_run", "service": "suite:native_goal" }
+      ],
+      "states": ["open", "filtered"],
+      "missing": []
+    },
+    {
+      "id": "welcome-route",
+      "title": "Old Welcome route",
+      "status": "superseded",
+      "routes": [],
+      "reference": "welcome",
+      "frontend": "D2.9",
+      "backend": "n/a",
+      "milestone": "R1",
+      "actions": [],
+      "states": [],
+      "missing": [],
+      "note": "The route opens Home. First use is part of Home and the workspace confirmation."
+    },
+    {
+      "id": "states-harness",
+      "title": "Prototype state harness",
+      "status": "superseded",
+      "routes": [],
+      "reference": null,
+      "frontend": "n/a",
+      "backend": "n/a",
+      "milestone": "n/a",
+      "actions": [],
+      "states": [],
+      "missing": [],
+      "note": "Scenario coverage lives in the native fixture scenes and the design reference."
+    },
+    {
+      "id": "voice-channels",
+      "title": "Voice and channels",
+      "status": "optional",
+      "routes": [],
+      "reference": null,
+      "frontend": "open option",
+      "backend": "open option",
+      "milestone": "n/a",
+      "actions": [],
+      "states": [],
+      "missing": [],
+      "note": "Open product options with no accepted screen."
+    }
+  ]
+}

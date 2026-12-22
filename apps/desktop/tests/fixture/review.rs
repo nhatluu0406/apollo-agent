@@ -8,7 +8,9 @@
 //! evidence file, `APOLLO_REVIEW_NONCE` ties the report to one invocation, `APOLLO_REVIEW_SANDBOX`
 //! names the disposable root that every profile location must be under, and `APOLLO_REVIEW_HOLD`
 //! keeps the window open after the proof: a number of seconds, or any other value until the window
-//! is closed. The proof evaluates nothing in the page while it holds.
+//! is closed. `APOLLO_REVIEW_CAPTURES` names a folder: after the proof every ledger route is captured
+//! in each language, theme and width with the page's own measurements (D2.8b). The proof evaluates
+//! nothing in the page while it holds.
 
 use std::net::TcpListener;
 use std::path::Path;
@@ -169,11 +171,92 @@ fn view(ui: &Ui) -> Value {
 }
 
 fn visit(ui: &Ui, hash: &str) -> Value {
-    ui.eval(&format!("location.hash = '{hash}', true"));
-    ui.wait(&format!("location.hash === '{hash}'"));
-    ui.wait("document.getElementById('app').dataset.state !== 'loading'");
-    std::thread::sleep(Duration::from_millis(150));
-    view(ui)
+    visit_timed(ui, hash).0
+}
+
+/// Open `hash` and measure in the page how long the router takes to draw it: from the hash change to
+/// the route drawn, out of `loading`, and two animation frames later. Measured in the page, so the
+/// bridge round trips of this harness are not part of it.
+fn visit_timed(ui: &Ui, hash: &str) -> (Value, f64) {
+    let drawn = ui.0.settle(&format!(
+        "(async () => {{ const app = document.getElementById('app'); const t0 = performance.now();
+           location.hash = '{hash}';
+           while (performance.now() - t0 < 15000) {{
+             if (document.body.dataset.route === '{hash}' && app.dataset.state && app.dataset.state !== 'loading') break;
+             await new Promise((r) => setTimeout(r, 0));
+           }}
+           await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+           return performance.now() - t0; }})()"
+    ));
+    let ms = drawn["ok"].as_f64().unwrap_or(-1.0);
+    (view(ui), (ms * 10.0).round() / 10.0)
+}
+
+/// Open `hash` and measure until `ready` holds, for a view that finishes after the router drew it.
+fn visit_until(ui: &Ui, hash: &str, ready: &str) -> f64 {
+    let drawn = ui.0.settle(&format!(
+        "(async () => {{ const t0 = performance.now(); location.hash = '{hash}';
+           while (performance.now() - t0 < 20000) {{ if ({ready}) break; await new Promise((r) => setTimeout(r, 0)); }}
+           await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+           return performance.now() - t0; }})()"
+    ));
+    (drawn["ok"].as_f64().unwrap_or(-1.0) * 10.0).round() / 10.0
+}
+
+/// The file name of a route in a capture: `#/files/graph` is `files_graph`. An identifier (UUID) is
+/// written `id`, because identifiers are generated per run and a capture is named by the route's shape.
+fn route_slug(hash: &str) -> String {
+    let is_uuid = |part: &str| {
+        part.len() == 36
+            && part.char_indices().all(|(i, c)| {
+                if matches!(i, 8 | 13 | 18 | 23) {
+                    c == '-'
+                } else {
+                    c.is_ascii_hexdigit()
+                }
+            })
+    };
+    hash.trim_start_matches("#/")
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|part| !part.is_empty())
+        .map(|part| if is_uuid(part) { "id" } else { part })
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
+/// D2.8b capture matrix: every route in every language, theme and width, each with the page's own
+/// measurements beside its PNG. The matrix records overflow and unnamed controls and judges nothing:
+/// the verdicts belong to the launcher and to the reviewers.
+fn capture_matrix(ui: &Ui, folder: &Path, routes: &[(String, String)]) -> Value {
+    std::fs::create_dir_all(folder).unwrap();
+    let was = ui.text("document.documentElement.dataset.theme");
+    let mut cells = Vec::new();
+    for lang in ["en", "vi"] {
+        for theme in ["light", "dark"] {
+            show(ui, lang, theme);
+            for width in WIDTHS {
+                ui.0.window
+                    .set_size(tauri::LogicalSize::new(width, 760.0))
+                    .unwrap();
+                ui.wait(&format!("window.innerWidth === {width}"));
+                for (hash, _) in routes {
+                    let (_, ms) = visit_timed(ui, hash);
+                    ui.wait(&format!(
+                        "(() => {{ const a = document.getElementById('app'); return a.classList.contains('bare') || a.classList.contains('mini') === ({width} < 1180); }})()"
+                    ));
+                    std::thread::sleep(Duration::from_millis(120));
+                    let name = route_slug(hash);
+                    write_cell(ui, folder, &name, width, theme, lang);
+                    cells.push(json!({
+                        "route": hash, "name": name, "lang": lang, "theme": theme,
+                        "width": width, "draw_ms": ms,
+                    }));
+                }
+            }
+        }
+    }
+    show(ui, "en", &was);
+    json!({ "folder": folder.file_name().map(|n| n.to_string_lossy().into_owned()), "cells": cells })
 }
 
 /// What a route is expected to show. `Unavailable` is a screen whose source is not registered;
@@ -254,35 +337,57 @@ const DESTINATIONS: [(&str, &str, &str); 13] = [
     ("labs", "#/labs", "Labs"),
     ("settings", "#/settings/general", "General · Settings"),
 ];
-/// Direct links in the same session and the title each one shows.
-const ROUTES: [(&str, &str); 26] = [
-    ("#/home", "Home"),
-    ("#/chat", "New goal"),
-    ("#/inbox", "Inbox"),
-    ("#/activity", "Activity"),
-    ("#/files", "Files"),
-    ("#/files/graph", "Files"),
-    ("#/files/doc/d0000000-0000-4000-8000-000000000001", "Files"),
-    ("#/knowledge", "Knowledge"),
-    ("#/knowledge/notes/t/t0", "Knowledge"),
-    ("#/knowledge/notes/audit", "Knowledge"),
-    ("#/knowledge/notes/graph", "Knowledge"),
-    ("#/agents", "Agents"),
-    ("#/agents/manager/memory", "Agents"),
-    ("#/usage", "Usage"),
-    ("#/notifications", "Notifications"),
-    ("#/schedules", "Schedules"),
-    ("#/schedules/s1", "Schedules"),
-    ("#/skills", "Skills"),
-    ("#/skills/review", "Skills"),
-    ("#/mcp", "MCP"),
-    ("#/mcp/web", "MCP"),
-    ("#/labs", "Labs"),
-    ("#/labs/site", "Labs"),
-    ("#/labs/site/changes", "Labs"),
-    ("#/settings/general", "General · Settings"),
-    ("#/settings/documents", "Documents · Settings"),
-];
+/// The route and state ledger (D2.8b). The same file feeds `scripts/review_ledger.py`, which checks
+/// every name in it, so a route cannot be listed without being opened here.
+const LEDGER: &str = include_str!("review_ledger.json");
+const LEDGER_NAME: &str = "review_ledger.json";
+
+/// Direct links in the same session and the title each one shows: the ledger's fixed routes, in
+/// order, each once. Routes with an identifier (`dynamic`) are opened separately against seeded runs.
+fn ledger_routes() -> Vec<(String, String)> {
+    let ledger: Value = serde_json::from_str(LEDGER).expect("review ledger is not JSON");
+    let mut out: Vec<(String, String)> = Vec::new();
+    for screen in ledger["screens"].as_array().unwrap() {
+        for route in screen["routes"].as_array().unwrap() {
+            if route["dynamic"] == true {
+                continue;
+            }
+            let pair = (
+                route["hash"].as_str().unwrap().to_string(),
+                route["title"].as_str().unwrap().to_string(),
+            );
+            if !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+    }
+    out
+}
+
+/// The ledger's identifier routes with the placeholders filled from the seeded run.
+fn ledger_dynamic(run: Uuid, report: Uuid, evidence: Uuid) -> Vec<(String, String)> {
+    let ledger: Value = serde_json::from_str(LEDGER).expect("review ledger is not JSON");
+    let mut out = Vec::new();
+    for screen in ledger["screens"].as_array().unwrap() {
+        for route in screen["routes"].as_array().unwrap() {
+            if route["dynamic"] != true {
+                continue;
+            }
+            let hash = route["hash"].as_str().unwrap();
+            let target = if hash.contains("/evidence/") {
+                evidence
+            } else {
+                report
+            };
+            let hash = hash
+                .replace(":attempt", &run.to_string())
+                .replace(":run", &run.to_string())
+                .replace(":ref", &target.to_string());
+            out.push((hash, route["title"].as_str().unwrap().to_string()));
+        }
+    }
+    out
+}
 
 /// Expected destinations that the sidebar lacks, and sidebar entries nobody expected.
 fn sidebar_diff(dom: &[String]) -> (Vec<String>, Vec<String>) {
@@ -370,6 +475,7 @@ fn hold_limit(value: &str) -> Option<Duration> {
 fn host(dir: &Path) {
     let hold = std::env::var("APOLLO_REVIEW_HOLD").ok();
     let report_path = std::env::var_os("APOLLO_REVIEW_REPORT").map(std::path::PathBuf::from);
+    let capture_folder = std::env::var_os("APOLLO_REVIEW_CAPTURES").map(std::path::PathBuf::from);
     let nonce = std::env::var("APOLLO_REVIEW_NONCE").ok();
     let boundary = boundary();
     let netlog = dir.join("review-netlog.json");
@@ -379,7 +485,32 @@ fn host(dir: &Path) {
     let (runtime, root, fixture, generation) =
         attached_to_fixture_with(dir, |fixture| workspace::advertise_with(fixture, true));
     project_with_source(&fixture);
-    surfaces(&fixture, vec![], vec![], vec![settled_run(Uuid::new_v4())]);
+    let run_id = Uuid::new_v4();
+    let (report_id, evidence_id) = (Uuid::new_v4(), Uuid::new_v4());
+    let (report, report_sha) = content(run_id, report_id, REPORT);
+    let (evidence, evidence_sha) = content(run_id, evidence_id, EVIDENCE);
+    let mut run = settled_run(run_id);
+    run["goal"] = json!("Compare the two retention notes");
+    run["report"] = json!({ "ref_id": report_id, "sha256": report_sha, "kind": "report" });
+    run["evidence"] = json!([{ "ref_id": evidence_id, "sha256": evidence_sha, "kind": "quote" }]);
+    run["checks"] = json!([
+        { "code": "pinned_revisions_valid", "status": "passed", "evidence": [] },
+        { "code": "citation_resolves", "status": "passed", "evidence": [{ "ref_id": evidence_id, "sha256": evidence_sha, "kind": "quote" }] },
+        { "code": "report_structure_valid", "status": "passed", "evidence": [] },
+    ]);
+    surfaces(&fixture, vec![], vec![], vec![run.clone()]);
+    fixture.reply(
+        &format!("/v1/run-summaries/{run_id}"),
+        Reply::Json(200, json!({ "data": run })),
+    );
+    fixture.reply(
+        &format!("/v1/runs/{run_id}/artifacts/{report_id}"),
+        Reply::Json(200, report),
+    );
+    fixture.reply(
+        &format!("/v1/runs/{run_id}/evidence/{evidence_id}"),
+        Reply::Json(200, evidence),
+    );
     let discovery = fixture.discovery.clone();
     let profile_root = root.clone();
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -388,6 +519,7 @@ fn host(dir: &Path) {
         let hold = hold.clone();
         let profile_root = profile_root.clone();
         let report_path = report_path.clone();
+        let capture_folder = capture_folder.clone();
         let dir = dir.to_path_buf();
         move |page| {
             let ui = Ui(&page);
@@ -459,13 +591,22 @@ fn host(dir: &Path) {
 
             // Direct links in the same session.
             let mut routes = Vec::new();
-            for (hash, title) in ROUTES {
-                let seen = visit(&ui, hash);
+            let fixed = ledger_routes();
+            let dynamic = ledger_dynamic(run_id, report_id, evidence_id);
+            for (hash, title) in fixed.iter().chain(dynamic.iter()) {
+                let (seen, draw_ms) = visit_timed(&ui, hash);
                 if let Err(why) = check(&seen, hash, title, Kind::Shown) {
                     failures.push(format!("visit {why}"));
                 }
-                routes.push(json!({ "route": hash, "view": seen }));
+                routes.push(json!({ "route": hash, "view": seen, "draw_ms": draw_ms }));
             }
+            // The large Explorer: 1,444 files, searched in every folder. Measured until the list
+            // holds every match.
+            let explorer_ms = visit_until(
+                &ui,
+                "#/files/c/c0000000-0000-4000-8000-000000000004?q=file-&scope=all",
+                "document.querySelector('.wlist')?.dataset.rows === '1444'",
+            );
             assert!(
                 failures.is_empty(),
                 "navigation did not reach the expected views: {failures:#?}"
@@ -584,6 +725,13 @@ fn host(dir: &Path) {
                 );
             }
 
+            // The capture matrix, when the launcher asks for one. It runs in the same window after
+            // every check above, and its network use is part of the lifetime capture below.
+            let capture = capture_folder.as_deref().map(|folder| {
+                let all: Vec<(String, String)> =
+                    fixed.iter().chain(dynamic.iter()).cloned().collect();
+                capture_matrix(&ui, folder, &all)
+            });
             // Egress of the proof: the window's own resolver rules and its network log up to a marker.
             let size = ui.eval("({ w: innerWidth, h: innerHeight, lang: document.documentElement.lang, theme: document.documentElement.dataset.theme })");
             end_marker(&page, end_port);
@@ -613,6 +761,14 @@ fn host(dir: &Path) {
                     "receivers": receivers,
                 },
                 "calls": { "workspace": workspace_calls, "files": files_calls },
+                "ledger": {
+                    "fixed_routes": fixed.iter().map(|(h, _)| h).collect::<Vec<_>>(),
+                    "dynamic_routes": dynamic.iter().map(|(h, _)| h).collect::<Vec<_>>(),
+                    "file": LEDGER_NAME,
+                },
+                "observed_checks": ["files-write-intent", "notifications-read", "schedules-pause", "workspace-relocate-intent"],
+                "performance": { "explorer_big_search_ms": explorer_ms },
+                "capture": capture,
                 "window": size,
                 "profile_under_disposable_dir": profile_root.starts_with(dir),
                 "proof_egress": proof_egress,

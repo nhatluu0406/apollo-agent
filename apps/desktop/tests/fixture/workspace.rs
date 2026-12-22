@@ -1015,12 +1015,7 @@ fn matrix_open(ui: &Ui, name: &str) {
                 );
                 if let Some(folder) = &folder {
                     std::fs::create_dir_all(folder).unwrap();
-                    let png = crate::cdp::screenshot(&ui.0.window);
-                    std::fs::write(
-                        folder.join(format!("{name}-{width}-{theme}-{lang}.png")),
-                        png,
-                    )
-                    .unwrap();
+                    write_cell(ui, folder, name, width, theme, lang);
                 }
             }
         }
