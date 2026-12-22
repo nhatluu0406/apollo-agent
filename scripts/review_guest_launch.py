@@ -21,6 +21,7 @@ import datetime as dt
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -43,7 +44,7 @@ SANDBOX_EXTRA = ("vmmemwindowssandbox",)
 
 PROCESS_LIST_SCRIPT = (
     "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ ProcessId = $_.ProcessId; "
-    "CreationDate = $_.CreationDate.ToString('o'); Name = $_.Name; ExecutablePath = $_.ExecutablePath; "
+    "CreationDate = $(if ($_.CreationDate) { $_.CreationDate.ToString('o') } else { '' }); Name = $_.Name; ExecutablePath = $_.ExecutablePath; "
     "ParentProcessId = $_.ParentProcessId; SessionId = $_.SessionId } } | ConvertTo-Json -Compress"
 )
 
@@ -75,7 +76,7 @@ def parse_process_json(text: str) -> list[Proc]:
         if not isinstance(row, dict):
             raise ValueError("process row is not an object")
         try:
-            procs.append(Proc(int(row["ProcessId"]), str(row["CreationDate"]), str(row["Name"]), str(row.get("ExecutablePath") or ""), int(row.get("ParentProcessId") or 0), int(row.get("SessionId") or 0)))
+            procs.append(Proc(int(row["ProcessId"]), "" if row.get("CreationDate") is None else str(row["CreationDate"]), str(row["Name"]), str(row.get("ExecutablePath") or ""), int(row.get("ParentProcessId") or 0), int(row.get("SessionId") or 0)))
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError(f"process row is malformed: {error}") from error
     return procs
@@ -95,12 +96,16 @@ def attribute_sandbox(before: list[Proc], after: list[Proc], launcher: Proc | No
         reasons.append("the launcher process was not recorded")
     known = {(p.pid, p.created) for p in before}
     new = [p for p in after if sandbox_related(p) and (p.pid, p.created) not in known]
-    system32 = os.path.normcase(os.path.join(system_root, "System32")) + os.sep
+    system32 = os.path.normcase(os.path.normpath(os.path.join(system_root, "System32"))) + os.sep
+    if any(not p.created for p in after if sandbox_related(p)):
+        reasons.append("a Sandbox-related process has no creation time, so its identity cannot be proven")
     chosen = []
     for proc in new:
         if proc.name.lower() in SANDBOX_EXTRA or proc.session == 0:
             continue      # SYSTEM-owned: observed, never closed
-        if not os.path.normcase(proc.image).startswith(system32):
+        if not proc.created:
+            continue
+        if not os.path.normcase(os.path.normpath(proc.image)).startswith(system32) or ".." in Path(proc.image).parts:
             reasons.append(f"{proc.name} (pid {proc.pid}) runs from outside System32")
         else:
             chosen.append(proc)
@@ -221,7 +226,7 @@ class RealHost(Host):
     def terminate(self, proc: Proc) -> None:
         # Re-read the identity at the moment of the kill: a reused pid has another creation time.
         for current in self.processes():
-            if current.pid == proc.pid and current.created == proc.created:
+            if proc.created and current.pid == proc.pid and current.created == proc.created:
                 subprocess.run(["taskkill.exe", "/PID", str(proc.pid)], capture_output=True, timeout=30, check=False)
                 return
 
@@ -325,15 +330,39 @@ def wait_for_guest(host: Host, paths: RunPaths, before: list[Proc], budget: floa
     return "timeout", after
 
 
+def wait_until_gone(host: Host, procs: list[Proc], budget: float = 60.0) -> bool:
+    """True once none of `procs` (pid and creation time) is in the process table, within the budget."""
+    identity = {(p.pid, p.created) for p in procs}
+    deadline = host.now() + budget
+    while True:
+        if not any((q.pid, q.created) in identity for q in host.processes()):
+            return True
+        if host.now() >= deadline:
+            return False
+        host.sleep(POLL_SECONDS)
+
+
+def is_reparse(path: Path) -> bool:
+    """A symlink or an NTFS junction (any reparse point). Unreadable counts as one."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return True
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+
 def cleanup_run(paths: RunPaths) -> dict:
     """Delete the run folder only if it holds exactly the entries this launcher creates."""
     if not paths.root.is_dir():
         return {"deleted": False, "reason": "no run folder", "entries": []}
+    if is_reparse(paths.root):
+        return {"deleted": False, "reason": "the run folder is a link or junction", "entries": [], "unexpected": [str(paths.root)]}
     entries = sorted(e.name for e in os.scandir(paths.root))
     unexpected = [e for e in entries if e not in EXPECTED_RUN_ENTRIES]
+    unexpected += [f"{e} is a link or junction" for e in entries if e in EXPECTED_RUN_ENTRIES and is_reparse(paths.root / e)]
     for name in ("stage", "export"):
         child = paths.root / name
-        if child.is_symlink() or (child.exists() and not child.is_dir()):
+        if child.exists() and not child.is_dir():
             unexpected.append(f"{name} is not a plain folder")
     if unexpected:
         return {"deleted": False, "reason": "unexpected entries left in place", "entries": entries, "unexpected": unexpected}
@@ -385,7 +414,8 @@ def orchestrate(host: Host, report: dict, parent: Path, hold: int | None, absent
             if chosen:
                 for proc in chosen:
                     host.terminate(proc)
-                log["closure"] = {"closed": [{"pid": p.pid, "created": p.created} for p in chosen]}
+                gone = wait_until_gone(host, chosen)
+                log["closure"] = {"closed": [{"pid": p.pid, "created": p.created} for p in chosen], "confirmed_exited": gone}
             else:
                 log["closure"] = {"closed": [], "operator_action": "close the Sandbox window; nothing was terminated", "reasons": reasons}
         else:
@@ -400,10 +430,13 @@ def orchestrate(host: Host, report: dict, parent: Path, hold: int | None, absent
         listener.stop()
     observation = canary_observation(listeners, nonce)
     paths.observation.write_text(json.dumps(observation, indent=2), encoding="utf-8")
-    if log.get("wait") == "settled" or not log["closure"].get("operator_action"):
-        result = rh.validate_guest_export(paths.export, manifest, paths.stage, observation)
-    else:
+    if log["closure"].get("operator_action"):
         result = {"status": "incomplete", "failures": ["the Sandbox could not be attributed; close it and validate with --guest-report"]}
+    else:
+        result = rh.validate_guest_export(paths.export, manifest, paths.stage, observation)
+        if log["wait"] == "timeout" and result["status"] == "passed":
+            # A guest that did not shut itself down within the wait is never a clean pass.
+            result = {**result, "status": "incomplete", "failures": ["the guest did not shut itself down within the wait; the run was closed by the host"]}
     # Only a passing run is deleted. A failed or incomplete one keeps its folder for review.
     log["cleanup"] = cleanup_run(paths) if result.get("status") == "passed" else {"deleted": False, "reason": f"status {result.get('status')}: the run folder is kept for review"}
     return {"started_utc": stamp, "source_sha": report["source_sha"], "launcher": log, **result}

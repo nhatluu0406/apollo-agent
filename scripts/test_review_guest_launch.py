@@ -62,6 +62,7 @@ class FakeHost(gl.Host):
         self.parent, self.preexisting, self.guest, self.hits = parent, list(preexisting), guest, hits
         self.local, self.available, self.launch_proc, self.hold = local, available, launch_proc, hold
         self.clock, self.launched, self.terminated, self.socks, self.calls = 0.0, False, [], [], []
+        self.stubborn = False
         self.alive_after_launch = [LAUNCHER, CLIENT, VMMEM]
 
     def now(self):
@@ -84,7 +85,7 @@ class FakeHost(gl.Host):
     def processes(self):
         procs = [UNRELATED, *self.preexisting]
         if self.launched and not self.guest_exited():
-            procs += self.alive_after_launch
+            procs += [p for p in self.alive_after_launch if self.stubborn or p not in self.terminated]
         return procs
 
     def guest_exited(self):
@@ -101,7 +102,7 @@ class FakeHost(gl.Host):
         # Count hits on the canary sockets as the guest would produce them.
         for sock in self.socks:
             sock.incoming = self.hits
-        if self.guest in ("ok", "bad-export"):
+        if self.guest in ("ok", "bad-export", "export-then-hang"):
             write_guest_export(run / "export", manifest, self.hold, bad=self.guest == "bad-export")
         return self.launch_proc
 
@@ -199,6 +200,27 @@ class Processes(unittest.TestCase):
                 chosen, reasons = gl.attribute_sandbox(before, after, launcher, SYSROOT)
                 self.assertEqual(chosen, [])
                 self.assertTrue(reasons)
+
+
+class ProcessIdentity(unittest.TestCase):
+    def test_missing_creation_time_is_empty_not_the_text_none(self):
+        row = {"ProcessId": 0, "CreationDate": None, "Name": "System Idle Process", "ExecutablePath": None, "ParentProcessId": 0, "SessionId": 0}
+        self.assertEqual(gl.parse_process_json(json.dumps(row))[0].created, "")
+
+    def test_sandbox_process_without_a_creation_time_blocks_attribution(self):
+        nameless = gl.Proc(4100, "", "WindowsSandbox.exe", LAUNCHER.image, 900, 1)
+        chosen, reasons = gl.attribute_sandbox([], [nameless, CLIENT], nameless, SYSROOT)
+        self.assertEqual(chosen, [])
+        self.assertTrue(any("no creation time" in r for r in reasons))
+
+    def test_dotdot_and_unnormalized_images_are_not_trusted(self):
+        sneaky = gl.Proc(4200, "t", "WindowsSandboxClient.exe", SYSROOT + r"\System32\..\Temp\WindowsSandboxClient.exe", 4100, 1)
+        chosen, reasons = gl.attribute_sandbox([], [LAUNCHER, sneaky], LAUNCHER, SYSROOT)
+        self.assertEqual(chosen, [])
+        self.assertTrue(any("outside System32" in r for r in reasons))
+
+    def test_listing_script_tolerates_a_missing_creation_date(self):
+        self.assertIn("if ($_.CreationDate)", gl.PROCESS_LIST_SCRIPT)
 
 
 class Canaries(unittest.TestCase):
@@ -316,6 +338,26 @@ class Orchestration(Base):
         self.assertNotEqual(outcome["status"], "passed")
         self.assertTrue(self.run_dir().is_dir())
 
+    def test_timed_out_run_with_a_valid_export_is_never_a_pass(self):
+        # The guest wrote everything, then hung on shutdown: the host closed it; that is not a clean run.
+        host = FakeHost(self.parent, guest="export-then-hang")
+        outcome = self.run_it(host)
+        self.assertEqual(outcome["launcher"]["wait"], "timeout")
+        self.assertEqual(outcome["status"], "incomplete")
+        self.assertTrue(any("did not shut itself down" in f for f in outcome["failures"]))
+        self.assertTrue(outcome["launcher"]["closure"]["confirmed_exited"])
+        self.assertFalse(outcome["launcher"]["cleanup"]["deleted"])
+        self.assertTrue(self.run_dir().is_dir())
+
+    def test_closure_that_does_not_end_the_process_is_reported(self):
+        host = FakeHost(self.parent, guest="export-then-hang")
+        host.stubborn = True
+        outcome = self.run_it(host)
+        self.assertFalse(outcome["launcher"]["closure"]["confirmed_exited"])
+        self.assertEqual(outcome["status"], "incomplete")
+        self.assertTrue(self.run_dir().is_dir())
+        self.assertTrue(all(s.closed for s in host.socks))
+
     def test_timeout_with_unreliable_attribution_terminates_nothing(self):
         host = FakeHost(self.parent, guest="hang", launch_proc=None)
         outcome = self.run_it(host)
@@ -349,6 +391,22 @@ class Cleanup(Base):
         paths.manifest.write_text("{}", encoding="utf-8")
         self.assertTrue(gl.cleanup_run(paths)["deleted"])
         self.assertTrue(self.parent.is_dir())            # the parent is never removed
+
+    def test_a_link_or_junction_is_never_followed_or_deleted(self):
+        paths = gl.RunPaths.for_nonce(self.parent, self.nonce)
+        paths.stage.mkdir(parents=True)
+        paths.export.mkdir()
+        for target in ("stage", "export", "root"):
+            with self.subTest(target=target):
+                chosen = paths.root if target == "root" else paths.root / target
+                with mock.patch.object(gl, "is_reparse", side_effect=lambda p, chosen=chosen: Path(p) == chosen):
+                    outcome = gl.cleanup_run(paths)
+                self.assertFalse(outcome["deleted"])
+                self.assertTrue(paths.stage.is_dir() and paths.export.is_dir())
+
+    def test_is_reparse_treats_an_unreadable_path_as_one(self):
+        self.assertTrue(gl.is_reparse(self.base / "does-not-exist"))
+        self.assertFalse(gl.is_reparse(self.base))
 
     def test_missing_folder_is_not_an_error(self):
         self.assertFalse(gl.cleanup_run(gl.RunPaths.for_nonce(self.parent, self.nonce))["deleted"])
