@@ -712,6 +712,146 @@ pub(super) fn documents_settings(dir: &Path) {
     });
 }
 
+/// Alt+1...9 reach the visible sidebar destinations in the order the sidebar lists them. The keys do
+/// not reach a ninth-plus entry or Settings, and Alt+0 does nothing. Synthetic key events drive the
+/// shipping handler here; the real-key delivery is checked in `native_a11y`.
+pub(super) fn alt_digits(dir: &Path) {
+    space_scene(
+        dir,
+        &[
+            "agents",
+            "usage",
+            "notifications",
+            "schedules",
+            "skills",
+            "mcp",
+            "labs",
+            "documentFormats",
+        ],
+        |ui| {
+            go(ui, "#/home");
+            ui.wait("document.querySelectorAll('.side-scroll nav.nav > a').length >= 8");
+            let order = ui.eval(
+                "[...document.querySelectorAll('.side-scroll nav.nav > a')].map(a => [a.dataset.k, a.getAttribute('href')])",
+            );
+            let order = order.as_array().expect("sidebar order").clone();
+            assert!(
+                order.len() >= 8,
+                "sidebar lists the registered screens: {order:?}"
+            );
+            let key = |n: u32| {
+                format!(
+                    "document.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{n}', altKey: true, bubbles: true, cancelable: true }})), true"
+                )
+            };
+            for (i, entry) in order.iter().enumerate().take(9) {
+                let k = entry[0].as_str().unwrap().to_string();
+                let href = entry[1].as_str().unwrap().to_string();
+                go(ui, "#/settings");
+                ui.wait("location.hash === '#/settings'");
+                ui.eval(&key(i as u32 + 1));
+                if k == "nav-chat" {
+                    ui.wait("location.hash.startsWith('#/chat')");
+                } else {
+                    ui.wait(&format!("location.hash === '{href}'"));
+                }
+            }
+            go(ui, "#/settings");
+            ui.eval(&key(0));
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            assert_eq!(
+                ui.eval("location.hash"),
+                "#/settings",
+                "Alt+0 reaches nothing"
+            );
+            let count = order.len() as u32;
+            if count < 9 {
+                ui.eval(&key(count + 1));
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                assert_eq!(
+                    ui.eval("location.hash"),
+                    "#/settings",
+                    "no key past the last entry"
+                );
+            }
+        },
+    );
+}
+
+/// A maximized Windows window is wider than the 1280 CSS px of the matrix. Every main route draws
+/// without overflow in both languages and themes, then restoring the window returns the narrow layout.
+pub(super) fn maximized(dir: &Path) {
+    space_scene(
+        dir,
+        &[
+            "agents",
+            "usage",
+            "notifications",
+            "schedules",
+            "skills",
+            "mcp",
+            "labs",
+            "documentFormats",
+        ],
+        |ui| {
+            let folder = std::env::var_os("APOLLO_FRONTEND_CAPTURES").map(std::path::PathBuf::from);
+            if let Some(folder) = &folder {
+                std::fs::create_dir_all(folder).unwrap();
+            }
+            ui.0.window.maximize().unwrap();
+            ui.wait("window.innerWidth > 1280");
+            let width = ui.eval("window.innerWidth").as_f64().unwrap();
+            println!("maximized window: {width} CSS px");
+            let was = ui.text("document.documentElement.dataset.theme");
+            for lang in ["en", "vi"] {
+                for theme in ["light", "dark"] {
+                    show(ui, lang, theme);
+                    for route in [
+                        "home",
+                        "chat",
+                        "inbox",
+                        "activity",
+                        "files",
+                        "knowledge",
+                        "agents",
+                        "usage",
+                        "schedules",
+                        "notifications",
+                        "skills",
+                        "mcp",
+                        "labs",
+                        "settings/general",
+                    ] {
+                        go(ui, &format!("#/{route}"));
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        let overflow = ui.eval(
+                            "[document.documentElement, ...document.querySelectorAll('.view, .topbar, .chat-main, .wpanel, .panel-body')]
+                               .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName)",
+                        );
+                        assert_eq!(
+                            overflow,
+                            serde_json::json!([]),
+                            "{route} overflows when maximized ({lang}, {theme}, {width} px)"
+                        );
+                        if let Some(folder) = &folder {
+                            let name = format!("maximized-{}", route.replace('/', "-"));
+                            write_cell(ui, folder, &name, width, theme, lang);
+                        }
+                    }
+                }
+            }
+            show(ui, "en", &was);
+            ui.0.window.unmaximize().unwrap();
+            ui.fits(1024.0);
+            assert_eq!(
+                ui.eval("window.innerWidth"),
+                1024,
+                "restore returns the set width"
+            );
+        },
+    );
+}
+
 /// Each screen of the second group opens from the sidebar and Back returns to where it was left with
 /// focus on the entry that opened it. Settings lists its sections, each opens on its own page, and the
 /// back link returns to the list with focus on the section.

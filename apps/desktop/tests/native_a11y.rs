@@ -45,6 +45,7 @@ fn main() -> std::process::ExitCode {
         ("a11y_matrix_english", matrix::english),
         ("a11y_matrix_vietnamese", matrix::vietnamese),
         ("a11y_keyboard_journey_and_focus_return", keys::journey),
+        ("a11y_alt_digit_targets", keys::alt_digits),
         ("a11y_vietnamese_input", keys::vietnamese),
         (
             "a11y_input_mode_restored_on_failure",

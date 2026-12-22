@@ -205,6 +205,43 @@ pub fn journey(dir: &Path) {
     });
 }
 
+/// Real Alt+digit keys reach the visible sidebar destinations in the order the sidebar lists them.
+pub fn alt_digits(dir: &Path) {
+    on_home(stage(dir), |page, _client, _sent, _| {
+        let k = Keys::of(Ui(page));
+        page.reload();
+        ready(&k.ui);
+        k.ui.wait("document.querySelector('[data-runner=\"attached\"]')");
+        let order = k.ui.eval(
+            "[...document.querySelectorAll('.side-scroll nav.nav > a')].map(a => [a.dataset.k, a.getAttribute('href')])",
+        );
+        let order = order.as_array().expect("sidebar order").clone();
+        assert!(
+            order.len() >= 2,
+            "the sidebar lists destinations: {order:?}"
+        );
+        println!("Alt+digit order: {order:?}");
+        for (i, entry) in order.iter().enumerate().take(9) {
+            let href = entry[1].as_str().unwrap().to_string();
+            let target = if entry[0] == "nav-chat" {
+                "#/chat".to_string()
+            } else {
+                href
+            };
+            k.ui.eval("location.hash = '#/settings/general', 1");
+            k.ui.wait("location.hash === '#/settings/general'");
+            k.press(&[VK_MENU, 0x31 + i as u16]);
+            k.ui.wait(&format!("location.hash.startsWith('{target}')"));
+        }
+        // Alt+0 reaches nothing.
+        k.ui.eval("location.hash = '#/settings/general', 1");
+        k.ui.wait("location.hash === '#/settings/general'");
+        k.press(&[VK_MENU, 0x30]);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(k.ui.text("location.hash"), "#/settings/general");
+    });
+}
+
 /// The input method's mode, switched with its Ctrl+Shift key and switched back when this drops,
 /// also while a failed assertion unwinds.
 struct ModeSwitch(isize);

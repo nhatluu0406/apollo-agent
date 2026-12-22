@@ -81,6 +81,8 @@ pub const ALL: &[Scenario] = &[
     ),
     ("fixture_space_states_later", space::states_later),
     ("fixture_space_entry_exit", space::entry_exit),
+    ("fixture_space_alt_digits", space::alt_digits),
+    ("fixture_space_maximized", space::maximized),
 ];
 
 // Only `native_review_host` registers this scene; `native_fixture` compiles it unused.
