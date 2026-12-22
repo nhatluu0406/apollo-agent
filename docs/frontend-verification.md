@@ -91,9 +91,9 @@ Use the Desktop capture's device pixel ratio as `--scale` (PNG width over viewpo
 
 ### Measured tolerances and budgets (D2.8b baseline at `c951ed2`)
 
-These come from two full captures of the unchanged renderer and the v0.0.1 reference at the same sizes. They are proposals until Codex accepts them.
+These come from two full captures of the unchanged renderer and the v0.0.1 reference at the same sizes. Accepted at `38d9655` for local renderer review. Pixel limits apply to same-build capture stability. Use paired evidence and the ledger for design differences.
 
-| Quantity | Measured | Proposed limit |
+| Quantity | Measured | Accepted limit |
 | --- | --- | --- |
 | Same-build pixel noise, full frame (416 cells) | mean difference median 0, p95 0.17, max 0.83 of 255. Share of pixels off by more than 16 levels: p95 0.2%, max 0.8% | Regression against a baseline: mean ≤ 1.5 and share ≤ 1.5% |
 | Shell geometry against v0.0.1 (sidebar, top bar, main, view, 432 cells) | 0 CSS px in position and size in every cell. The composer differs by design (v0.0.1 hero) and is not limited | 2 CSS px |
