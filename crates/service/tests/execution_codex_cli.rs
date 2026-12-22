@@ -288,6 +288,30 @@ impl HeldJob {
     }
 }
 
+/// A process this test spawned and owns: dropping it kills and reaps it, so a failing assertion
+/// between the join and the explicit reap cannot leave a suspended child behind.
+struct OwnedChild(Child);
+
+impl std::ops::Deref for OwnedChild {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for OwnedChild {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Joins a suspended process to a run's job after teardown terminated it. The test's own job
 /// handle closes before returning, so only the adapter's handle keeps the member's job alive.
 ///
@@ -296,7 +320,7 @@ impl HeldJob {
 /// error is retried within a bounded budget. Any other error, or the exhausted budget, returns
 /// `Err` with the last Win32 code instead of panicking inside the service's teardown thread, and
 /// the spawned child is killed and reaped on every failure path.
-fn join_late_member(run_id: Uuid) -> Result<Child, String> {
+fn join_late_member(run_id: Uuid) -> Result<OwnedChild, String> {
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED};
@@ -324,7 +348,7 @@ fn join_late_member(run_id: Uuid) -> Result<Child, String> {
         // SAFETY: both handles are valid for the duration of the call.
         let assigned = unsafe { AssignProcessToJobObject(held.0, child.as_raw_handle() as _) };
         if assigned != 0 {
-            return Ok(child);
+            return Ok(OwnedChild(child));
         }
         // SAFETY: reads the calling thread's last error immediately after the failed call.
         let code = unsafe { GetLastError() };
@@ -1468,7 +1492,7 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
     };
     rig.ready(profile, timeout_ms).await;
     rig.fixture.scenario("hold");
-    let late: Arc<Mutex<Option<Child>>> = Arc::default();
+    let late: Arc<Mutex<Option<OwnedChild>>> = Arc::default();
     let join_failure: Arc<Mutex<Option<String>>> = Arc::default();
     {
         let late = late.clone();
@@ -1521,7 +1545,7 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
         .lock()
         .unwrap()
         .as_ref()
-        .map(Child::id)
+        .map(|child| child.id())
         .expect("observer ran after termination");
 
     // The test holds no job handle: the adapter's retained handle alone keeps the job and its
