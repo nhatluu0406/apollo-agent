@@ -72,7 +72,7 @@ D2.7 scenes (`tests/fixture/space.rs`) register view-model sources from `tests/f
 | --- | --- | --- |
 | `fixture` | `passed` | Provenance, boundary, ledger routes opened with the expected title and state, negative controls, one action per seam, zero egress |
 | `visual_parity` | `captured` or `not_run` | Every cell exists and is intact. Parity itself is judged with the paired comparison and by reviewers |
-| `static_accessibility` | `measured` or `not_run` | Overflow and controls with no accessible name per cell. Not an assistive-technology result |
+| `static_accessibility` | `measured` or `not_run` | Overflow and controls with no accessible name per cell (the first five are named in the measurement file). Not an assistive-technology result |
 | `interactive_accessibility` | `not_run` | Keyboard, NVDA, Telex/VNI and DPI pass belong to D2.12 |
 | `service_integration` | `not_run` | The host runs on stand-ins. Service journeys stay in `native_goal` and the owning gates |
 
@@ -89,13 +89,13 @@ node scripts/review_compare.mjs --desktop <captures> --reference <dir> --noise <
 
 Use the Desktop capture's device pixel ratio as `--scale` (PNG width over viewport width: 1.25 on the development machine). The comparison measures and does not judge. It reports the difference in CSS px of each shell landmark both pages expose and the pixel difference of the sidebar, the one region both designs fill with the same navigation. `--noise` takes a second capture of the same build.
 
-### Measured tolerances and budgets (D2.8b baseline at `8d3f989`)
+### Measured tolerances and budgets (D2.8b baseline at `c951ed2`)
 
 These come from two full captures of the unchanged renderer and the v0.0.1 reference at the same sizes. They are proposals until Codex accepts them.
 
 | Quantity | Measured | Proposed limit |
 | --- | --- | --- |
-| Same-build pixel noise, full frame (416 cells) | mean difference median 0, p95 0.14, max 0.78 of 255. Share of pixels off by more than 16 levels: p95 0.2%, max 0.7% | Regression against a baseline: mean ≤ 1.5 and share ≤ 1.5% |
+| Same-build pixel noise, full frame (416 cells) | mean difference median 0, p95 0.17, max 0.83 of 255. Share of pixels off by more than 16 levels: p95 0.2%, max 0.8% | Regression against a baseline: mean ≤ 1.5 and share ≤ 1.5% |
 | Shell geometry against v0.0.1 (sidebar, top bar, main, view, 432 cells) | at most 2 CSS px in position and size | 2 CSS px |
 | Sidebar pixels against v0.0.1 (108 cells per width) | mean difference median 10.4 to 10.6, 10% of pixels off by more than 16 | No limit yet. D2.9 reports the change from this baseline |
 | Route draw, hash change to settled frame (37 routes, 2 runs) | median 10 ms, max 65 ms | 150 ms |

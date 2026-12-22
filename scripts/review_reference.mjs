@@ -37,11 +37,12 @@ const MEASURE = `(() => {
   const d = document.getElementById("fb").contentDocument; const w = document.getElementById("fb").contentWindow;
   const box = (sel) => { const e = d.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect();
     return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; };
-  const named = (e) => (e.getAttribute("aria-label") || e.getAttribute("aria-labelledby") || e.title || e.innerText || e.value || e.placeholder || "").trim() !== "";
+  const named = (e) => (e.getAttribute("aria-label") || e.getAttribute("aria-labelledby") || e.title || e.textContent || e.value || e.placeholder || "").trim() !== "";
   const controls = [...d.querySelectorAll("#app button, #app a[href], #app input, #app select, #app textarea, #app [role=button], #app [role=tab]")];
   return { viewport: { w: w.innerWidth, h: w.innerHeight }, lang: d.documentElement.lang, theme: d.documentElement.dataset.theme ?? null,
     route: w.location.hash, landmarks: { side: box(".side"), topbar: box(".topbar"), main: box(".main"), view: box(".view"), panel: box(".wpanel"), composer: box(".view textarea") },
     nodes: d.querySelectorAll("#app *").length, controls: controls.length, unnamed_controls: controls.filter((e) => !named(e)).length,
+    unnamed: controls.filter((e) => !named(e)).slice(0, 5).map((e) => e.tagName.toLowerCase() + "." + (e.className || "") + " " + (e.dataset.k || e.getAttribute("role") || e.type || "")),
     clip: (() => { const r = document.getElementById("fb").getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })() };
 })()`;
 

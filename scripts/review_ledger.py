@@ -37,6 +37,8 @@ MILESTONES = tuple(f"R{n}" for n in range(1, 12)) + ("n/a",)
 NO_OWNER = ("n/a", "open option")
 SCREEN_KEYS = ("id", "title", "status", "routes", "reference", "frontend", "backend", "milestone", "actions", "states", "missing")
 ACTION_KEYS = ("id", "label", *EVIDENCE_KINDS)
+DIFFERENCE_KEYS = ("id", "area", "reference", "desktop", "kind", "decision")
+DIFFERENCE_KINDS = ("intentional", "deferred", "open")
 
 
 def load() -> dict:
@@ -78,6 +80,17 @@ def problems(data: dict) -> list[str]:
     if data.get("schema") != SCHEMA:
         bad.append(f"schema is {data.get('schema')!r}, expected {SCHEMA!r}")
     scenes, captures, refs, side, plan = known_scenes(), known_captures(), reference_scenes(), sidebar(), plan_ids()
+    ids: set[str] = set()
+    for diff in data.get("differences", []):
+        did = diff.get("id", "<no id>")
+        bad += [f"difference {did}: missing {key}" for key in DIFFERENCE_KEYS if key not in diff]
+        if did in ids:
+            bad.append(f"difference {did}: duplicate id")
+        ids.add(did)
+        if diff.get("kind") not in DIFFERENCE_KINDS:
+            bad.append(f"difference {did}: kind {diff.get('kind')!r} is not one of {DIFFERENCE_KINDS}")
+    if not data.get("differences"):
+        bad.append("the ledger records no intentional, deferred or open difference from the design")
     seen_ids: set[str] = set()
     seen_routes: dict[str, str] = {}
     nav_seen: set[str] = set()
@@ -200,6 +213,18 @@ def render(data: dict) -> str:
         "| superseded | Replaced by another screen or by a test harness |",
         "",
     ]
+    lines += [
+        "## Differences from the design",
+        "",
+        "`intentional` differences are decided and labeled. `deferred` ones wait for the named integration. "
+        "`open` ones need a decision before D2.12.",
+        "",
+        "| Area | v0.0.1 | Desktop | Kind | Decision |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for diff in data["differences"]:
+        lines.append("| " + " | ".join(cell(x) for x in (diff["area"], diff["reference"], diff["desktop"], f"`{diff['kind']}`", diff["decision"])) + " |")
+    lines.append("")
     for screen in data["screens"]:
         lines += [f"## {screen['title']}", ""]
         facts = [

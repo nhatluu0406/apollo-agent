@@ -7,6 +7,15 @@
     "accessibility": "not_run until D2.12, or static:<capture metrics> for name and overflow checks only",
     "service": "suite:<native suite>, gate:<owning subtask> or n/a"
   },
+  "differences": [
+    { "id": "sidebar-order", "area": "Shell", "reference": "Schedules sits before Activity, Usage last", "desktop": "Activity before Files, Schedules after Usage, so Alt+digit follows that order", "kind": "open", "decision": "Codex: reordering moves every Alt+digit target and the keyboard suites, which need the reserved desktop to rerun" },
+    { "id": "topbar-chips", "area": "Shell", "reference": "Usage chip, team readiness chip and an account avatar in the top bar and footer", "desktop": "Runner status, search, language, theme and bell only", "kind": "deferred", "decision": "Usage and team availability have no source until X1.5. There is no account concept in v1" },
+    { "id": "home-hero", "area": "Home", "reference": "Greeting with the date, a While you were away catch-up and a team summary above the composer", "desktop": "Title, one count line, then the composer and the three sections", "kind": "deferred", "decision": "Catch-up has no source until S1. The count line is the part both reads support today" },
+    { "id": "chat-thread", "area": "Chat", "reference": "A conversation thread with the verified result, sources, plan and cost footer, and a follow-up composer", "desktop": "One attempt in one reading column: outcome, report preview, progress and details", "kind": "deferred", "decision": "Follow-ups, plan and cost need CV1, M1 and X1.5" },
+    { "id": "inbox-autoselect", "area": "Inbox", "reference": "The first pending decision is open beside the list", "desktop": "The detail pane asks to choose a decision", "kind": "intentional", "decision": "No decision is opened or preselected on the owner's behalf. Codex may accept or reverse this" },
+    { "id": "files-routes", "area": "Files", "reference": "Wiki and Digest collections and the Add to Wiki flow", "desktop": "Project documents, Explorer, revisions and Trash", "kind": "deferred", "decision": "Personal Wiki and ingestion arrive with K1" },
+    { "id": "fixture-only", "area": "All fixture_only screens", "reference": "Live behavior", "desktop": "Test-only stand-ins in the review host. Production shows the unavailable view", "kind": "intentional", "decision": "Each screen enables when its integration gate in the ledger passes" }
+  ],
   "screens": [
     {
       "id": "first-use",
@@ -24,6 +33,26 @@
         { "id": "recover-missing", "label": "Recover a missing workspace", "fixture": "scene:fixture_workspace_recovery_missing", "visual": "capture:workspace-missing", "accessibility": "not_run", "service": "gate:FD1.2b" }
       ],
       "states": ["first-use", "existing-profile", "missing-workspace", "acl-unsafe", "busy", "unsupported"],
+      "missing": []
+    },
+    {
+      "id": "shell",
+      "title": "Shell and navigation",
+      "status": "shipped",
+      "pair_routes": false,
+      "routes": [{ "hash": "#/home", "title": "Home" }],
+      "reference": "home",
+      "frontend": "D2.9",
+      "backend": "D1.2",
+      "milestone": "R1",
+      "actions": [
+        { "id": "destinations", "label": "Reach each delivered destination by pointer and Alt+digit", "fixture": "scene:fixture_shell_nav", "visual": "not_run", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "rail-reopen", "label": "Close and reopen the rail by pointer and Ctrl+B with focus kept", "fixture": "scene:fixture_shell_rail", "visual": "not_run", "accessibility": "not_run", "service": "n/a" },
+        { "id": "compact-rail", "label": "Show the rail at the compact width whatever the stored choice", "fixture": "scene:fixture_shell_rail", "visual": "not_run", "accessibility": "not_run", "service": "n/a" },
+        { "id": "recent-items", "label": "List recent attempts with exact links beside the destinations", "fixture": "scene:fixture_shell_recent", "visual": "not_run", "accessibility": "not_run", "service": "suite:native_goal" },
+        { "id": "composer-keep", "label": "Keep the composer draft across routes with Ctrl+N", "fixture": "scene:fixture_shell_nav", "visual": "not_run", "accessibility": "not_run", "service": "suite:native_goal" }
+      ],
+      "states": ["wide", "rail", "compact", "recent-listed", "inbox-badge"],
       "missing": []
     },
     {

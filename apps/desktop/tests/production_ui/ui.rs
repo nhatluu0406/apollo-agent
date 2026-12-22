@@ -29,7 +29,7 @@ impl Ui<'_> {
         while self.eval(&format!("!!({condition})")) != true {
             if Instant::now() >= deadline {
                 // What the page showed, so a timeout names the state it was in.
-                let page = self.eval("({ hash: location.hash, state: document.getElementById('app')?.dataset.state, text: (document.getElementById('app')?.innerText ?? '').slice(0, 600), fx: (window.__fx?.calls ?? []).map((c) => c.command).slice(-12) })");
+                let page = self.eval("({ hash: location.hash, state: document.getElementById('app')?.dataset.state, shell: document.getElementById('app')?.className, width: innerWidth, text: (document.getElementById('app')?.innerText ?? '').slice(0, 600), fx: (window.__fx?.calls ?? []).map((c) => c.command).slice(-12) })");
                 panic!("timed out: {condition}\npage: {page}");
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -111,7 +111,7 @@ impl Ui<'_> {
             "(() => {
                const box = (sel) => { const e = document.querySelector(sel); if (!e) return null;
                  const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; };
-               const named = (e) => (e.getAttribute('aria-label') || e.getAttribute('aria-labelledby') || e.title || e.innerText || e.value || e.placeholder || '').trim() !== '';
+               const named = (e) => (e.getAttribute('aria-label') || e.getAttribute('aria-labelledby') || e.title || e.textContent || e.value || e.placeholder || '').trim() !== '';
                const controls = [...document.querySelectorAll('#app button, #app a[href], #app input, #app select, #app textarea, #app [role=button], #app [role=tab]')];
                return { viewport: { w: innerWidth, h: innerHeight },
                         lang: document.documentElement.lang, theme: document.documentElement.dataset.theme,
@@ -121,6 +121,7 @@ impl Ui<'_> {
                         nodes: document.querySelectorAll('#app *').length,
                         controls: controls.length,
                         unnamed_controls: controls.filter((e) => !named(e)).length,
+                        unnamed: controls.filter((e) => !named(e)).slice(0, 5).map((e) => e.tagName.toLowerCase() + '.' + (e.className || '') + ' ' + (e.dataset.k || e.getAttribute('role') || e.type || '')),
                         overflow: [document.documentElement, ...document.querySelectorAll('.view, .topbar, .bare-head, .chat-main, .wpanel, .panel-body')]
                           .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName) };
              })()",
