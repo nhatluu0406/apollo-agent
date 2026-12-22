@@ -290,28 +290,54 @@ impl HeldJob {
 
 /// Joins a suspended process to a run's job after teardown terminated it. The test's own job
 /// handle closes before returning, so only the adapter's handle keeps the member's job alive.
-fn join_late_member(run_id: Uuid) -> Child {
+///
+/// Immediately after `TerminateJobObject`, `AssignProcessToJobObject` can fail with Win32 error 5
+/// (`ERROR_ACCESS_DENIED`) for a few milliseconds while the job finishes terminating, so that one
+/// error is retried within a bounded budget. Any other error, or the exhausted budget, returns
+/// `Err` with the last Win32 code instead of panicking inside the service's teardown thread, and
+/// the spawned child is killed and reaped on every failure path.
+fn join_late_member(run_id: Uuid) -> Result<Child, String> {
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED};
     use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
     const CREATE_SUSPENDED: u32 = 0x0000_0004;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const BUDGET: Duration = Duration::from_secs(2);
     // JOB_OBJECT_ASSIGN_PROCESS | JOB_OBJECT_QUERY.
-    let held = HeldJob::open_with(run_id, 0x0001 | 0x0004).expect("run job exists");
-    let system_root = std::env::var_os("SystemRoot").expect("SystemRoot");
-    let child = Command::new(Path::new(&system_root).join(r"System32\cmd.exe"))
+    let held = HeldJob::open_with(run_id, 0x0001 | 0x0004)
+        .ok_or_else(|| "late member: the run job cannot be opened".to_string())?;
+    let system_root = std::env::var_os("SystemRoot")
+        .ok_or_else(|| "late member: SystemRoot unset".to_string())?;
+    let mut child = Command::new(Path::new(&system_root).join(r"System32\cmd.exe"))
         .args(["/d", "/c", "exit"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
         .spawn()
-        .expect("spawn late member");
-    // SAFETY: both handles are valid for the duration of the call.
-    let assigned = unsafe { AssignProcessToJobObject(held.0, child.as_raw_handle() as _) };
-    assert_ne!(assigned, 0, "late member joins the run job");
-    drop(held);
-    child
+        .map_err(|err| format!("late member: spawn failed: {err}"))?;
+    let started = Instant::now();
+    let mut attempts = 0u32;
+    loop {
+        attempts += 1;
+        // SAFETY: both handles are valid for the duration of the call.
+        let assigned = unsafe { AssignProcessToJobObject(held.0, child.as_raw_handle() as _) };
+        if assigned != 0 {
+            return Ok(child);
+        }
+        // SAFETY: reads the calling thread's last error immediately after the failed call.
+        let code = unsafe { GetLastError() };
+        if code != ERROR_ACCESS_DENIED || started.elapsed() >= BUDGET {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "late member: AssignProcessToJobObject failed with Win32 error {code} after {attempts} attempt(s) in {:?}",
+                started.elapsed()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 impl Drop for HeldJob {
@@ -1443,11 +1469,16 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
     rig.ready(profile, timeout_ms).await;
     rig.fixture.scenario("hold");
     let late: Arc<Mutex<Option<Child>>> = Arc::default();
+    let join_failure: Arc<Mutex<Option<String>>> = Arc::default();
     {
         let late = late.clone();
+        let join_failure = join_failure.clone();
         rig.adapter
             .set_teardown_observer(Some(Arc::new(move |run_id| {
-                *late.lock().unwrap() = Some(join_late_member(run_id));
+                match join_late_member(run_id) {
+                    Ok(child) => *late.lock().unwrap() = Some(child),
+                    Err(err) => *join_failure.lock().unwrap() = Some(err),
+                }
             })));
     }
 
@@ -1473,6 +1504,10 @@ async fn unconfirmed_teardown_requires_reconciliation(stop: bool) {
     )
     .await;
     rig.adapter.set_teardown_observer(None);
+    // A failed join reports its Win32 error instead of a state mismatch.
+    if let Some(err) = join_failure.lock().unwrap().take() {
+        panic!("{key}: {err}");
+    }
     assert_eq!(snap.state, RunState::Interrupted, "{key}: {snap:?}");
     assert_eq!(
         outcome_reason(&snap).as_deref(),

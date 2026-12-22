@@ -11,7 +11,6 @@ mod cli_rig;
 mod exec_support;
 
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -30,7 +29,8 @@ use apollo_service::execution::preservation::{
 use apollo_service::execution::{DispatchPoint, ExecutionAdapter, ProbeInput};
 use cli_rig::{
     alive, assert_env_within, entry, join_late_member, plant_ancestor_sentinels, reap_child,
-    reconciliation_required, wait_all_dead, Fixture, HeldJob, Rig, SYNTHETIC_CREDENTIAL,
+    reconciliation_required, wait_all_dead, Fixture, HeldJob, LateMember, Rig,
+    SYNTHETIC_CREDENTIAL,
 };
 use exec_support::{outcome_reason, receipt, wait_until, PROJECT};
 
@@ -751,7 +751,7 @@ async fn xf09_xf18d_unproven_teardown_holds_slot_and_skips_the_check() {
     let rig = qualified().await;
     let cache = config_dir(&rig.base).join("remote-settings.json");
     rig.fixture.conf(&["scenario=hold", &effect(&cache, "{}")]);
-    let late: Arc<Mutex<Option<Child>>> = Arc::default();
+    let late: Arc<Mutex<Option<Result<LateMember, String>>>> = Arc::default();
     {
         let late = late.clone();
         rig.adapter
@@ -765,6 +765,13 @@ async fn xf09_xf18d_unproven_teardown_holds_slot_and_skips_the_check() {
     rig.client.stop_run(adm.run_id).await.unwrap();
     let snap = rig.client.wait_for_run(adm.run_id).await.unwrap();
     rig.adapter.set_teardown_observer(None);
+    // The join result comes first: a failed join reports its Win32 error instead of a state mismatch.
+    let mut child = late
+        .lock()
+        .unwrap()
+        .take()
+        .expect("observer ran")
+        .expect("late member joined the run job");
     assert_eq!(snap.state, RunState::Interrupted, "{snap:?}");
     assert!(reconciliation_required(&snap));
     assert!(snap.outcome.as_ref().unwrap().report.is_none());
@@ -781,7 +788,6 @@ async fn xf09_xf18d_unproven_teardown_holds_slot_and_skips_the_check() {
     rig.assert_rejected("claude.after_unproven", PROFILE, "readiness_stale")
         .await;
 
-    let mut child = late.lock().unwrap().take().expect("observer ran");
     reap_child(&mut child).await;
     std::fs::remove_file(&cache).unwrap();
     rig.fixture.scenario("ok");

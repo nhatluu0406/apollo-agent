@@ -335,17 +335,63 @@ impl Drop for HeldJob {
     }
 }
 
+/// A suspended process this test spawned and owns. Dropping it kills and reaps the process, so
+/// no fixture child outlives its test whatever assertion fails first.
+pub struct LateMember {
+    child: Child,
+    /// Assignment attempts the join needed (1 means the first call succeeded).
+    pub attempts: u32,
+}
+
+impl std::ops::Deref for LateMember {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.child
+    }
+}
+
+impl std::ops::DerefMut for LateMember {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+}
+
+impl Drop for LateMember {
+    fn drop(&mut self) {
+        // Idempotent: `kill` on an exited child is harmless and `wait` returns at once.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// How long a late join keeps retrying an assignment the kernel refuses with
+/// `ERROR_ACCESS_DENIED` while the job's termination is still settling.
+const LATE_JOIN_BUDGET: Duration = Duration::from_secs(2);
+const LATE_JOIN_PAUSE: Duration = Duration::from_millis(5);
+
 /// Assigns a suspended process to a run's job after teardown terminated it, so the run's
 /// whole-tree exit cannot be proven while it lives.
-pub fn join_late_member(run_id: Uuid) -> Child {
+///
+/// Immediately after `TerminateJobObject`, `AssignProcessToJobObject` can fail with Win32 error 5
+/// (`ERROR_ACCESS_DENIED`) for a few milliseconds while the job finishes terminating. The join
+/// therefore retries that one error within a bounded budget and reports any other error, or the
+/// exhausted budget, as `Err` with the last Win32 code. The observer runs synchronously before
+/// the product's own absence check, so waiting here keeps the job from reading empty early.
+/// The owned child is reaped on every failure path and never panics, so a failed join cannot
+/// abort the service thread that called the observer.
+pub fn join_late_member(run_id: Uuid) -> Result<LateMember, String> {
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
+    use std::time::Instant;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED};
     use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
     const CREATE_SUSPENDED: u32 = 0x0000_0004;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     // JOB_OBJECT_ASSIGN_PROCESS | JOB_OBJECT_QUERY.
-    let held = HeldJob::open_with(run_id, 0x0001 | 0x0004).expect("run job exists");
-    let system_root = std::env::var_os("SystemRoot").expect("SystemRoot");
+    let held = HeldJob::open_with(run_id, 0x0001 | 0x0004)
+        .ok_or_else(|| "late member: the run job cannot be opened".to_string())?;
+    let system_root = std::env::var_os("SystemRoot")
+        .ok_or_else(|| "late member: SystemRoot unset".to_string())?;
     let child = Command::new(Path::new(&system_root).join(r"System32\cmd.exe"))
         .args(["/d", "/c", "exit"])
         .stdin(Stdio::null())
@@ -353,12 +399,29 @@ pub fn join_late_member(run_id: Uuid) -> Child {
         .stderr(Stdio::null())
         .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
         .spawn()
-        .expect("spawn late member");
-    // SAFETY: both handles are valid for the duration of the call.
-    let assigned = unsafe { AssignProcessToJobObject(held.0, child.as_raw_handle() as _) };
-    assert_ne!(assigned, 0, "late member joins the run job");
-    drop(held);
-    child
+        .map_err(|err| format!("late member: spawn failed: {err}"))?;
+    // From here the guard owns the child and reaps it on every return.
+    let mut member = LateMember { child, attempts: 0 };
+    let started = Instant::now();
+    loop {
+        member.attempts += 1;
+        // SAFETY: both handles are valid for the duration of the call.
+        let assigned =
+            unsafe { AssignProcessToJobObject(held.0, member.child.as_raw_handle() as _) };
+        if assigned != 0 {
+            return Ok(member);
+        }
+        // SAFETY: reads the calling thread's last error immediately after the failed call.
+        let code = unsafe { GetLastError() };
+        if code != ERROR_ACCESS_DENIED || started.elapsed() >= LATE_JOIN_BUDGET {
+            return Err(format!(
+                "late member: AssignProcessToJobObject failed with Win32 error {code} after {} attempt(s) in {:?}",
+                member.attempts,
+                started.elapsed()
+            ));
+        }
+        std::thread::sleep(LATE_JOIN_PAUSE);
+    }
 }
 
 pub async fn reap_child(child: &mut Child) {
