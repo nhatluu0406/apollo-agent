@@ -184,7 +184,7 @@ class GuestExport(unittest.TestCase):
         egress = {"captured": True, "connect_attempts": [], "resolution_work": [], "events": 3, "resolver_hosts": ["http://~notfound"]}
         self.scene = {
             "scene": rh.SCENE, "nonce": NONCE, "harness_exe": GUEST_HARNESS.lower(),
-            "apollo_exe_env": r"C:\host\only\apollo.exe", "hold": 12,
+            "apollo_exe_env": r"C:\host\only\apollo.exe", "hold": "12",  # the harness writes null or a decimal string
             "boundary": {"enforced": True, "unexpected_names": [], "synthetic_marker_names": [], "roots_outside_sandbox": [],
                          "path_entries": [r"C:\s\decoy-bin", r"C:\Windows\System32", r"C:\Windows"]},
             "seams": {}, "sidebar": [], "routes": [], "navigation_clicks": [],
@@ -201,7 +201,7 @@ class GuestExport(unittest.TestCase):
         self.probe = {
             "schema": rh.GUEST_SCHEMAS["probe"], "nonce": NONCE, "user": "SBX-HOST\\WDAGUtilityAccount", "users_dirs": ["WDAGUtilityAccount", "Public", "Default", "Default User", "All Users"],
             "drive_letters": ["C"], "absent_paths_checked": ["C:\\Workspace", "G:\\", "C:\\other"], "absent_paths_present": [],
-            "provider_commands_resolved": [], "provider_dirs_present": [], "non_loopback_addresses": [],
+            "provider_commands_resolved": [], "provider_dirs_present": [], "addresses_enumerated": True, "non_loopback_addresses": [],
             "external_connects": [{"target": rh.EXTERNAL_TARGET, "connected": False}],
             "host_canary_connects": [{"target": "192.168.0.2:40001", "connected": False}],
             "loopback_tls": {"handshake": True, "protocol": "Tls13"}, "environment_names": ["Path", "TEMP", "USERNAME", "SystemRoot"],
@@ -406,6 +406,27 @@ class GuestExport(unittest.TestCase):
         self.probe["non_loopback_addresses"] = ["10.0.0.5"]
         self.assertIn("non-loopback addresses", self.failures())
 
+    def test_probe_address_enumeration_failed(self):
+        # The runner reports a failed Get-NetIPAddress as an empty list plus a false flag.
+        self.probe["addresses_enumerated"] = False
+        self.assertEqual(self.probe["non_loopback_addresses"], [])
+        failures = self.failures()
+        self.assertIn("did not enumerate its network addresses", failures)
+        self.assertEqual(self.run_check()["status"], "failed")
+
+    def test_probe_successful_empty_enumeration_passes(self):
+        self.probe["addresses_enumerated"] = True
+        self.probe["non_loopback_addresses"] = []
+        self.assertEqual(self.run_check()["failures"], [])
+
+    def test_probe_enumeration_flag_must_be_a_boolean(self):
+        for bad in ("true", 1, None):
+            with self.subTest(bad=bad):
+                self.probe["addresses_enumerated"] = bad
+                self.assertIn("probe", self.failures())
+        del self.probe["addresses_enumerated"]
+        self.assertIn("probe", self.failures())
+
     def test_probe_host_path_present(self):
         self.probe["absent_paths_present"] = ["C:\\Workspace"]
         self.assertIn("host_path_absence: absent_paths_present", self.failures())
@@ -537,6 +558,46 @@ class GuestExport(unittest.TestCase):
         manifest["hold_seconds"] = None
         path.write_text(json.dumps(manifest), encoding="utf-8")
         self.assertEqual(rh.load_manifest(path)[1], [])
+
+    def test_scene_hold_uses_the_real_report_shape(self):
+        # review.rs writes `"hold": hold` from Option<String>: null, or a decimal string.
+        cases = [
+            ("null with no manifest hold", None, None, True),
+            ("string 12 with manifest 12", "12", 12, True),
+            ("string 1", "1", 1, True),
+            ("string 60", "60", 60, True),
+            ("null while the manifest holds", None, 12, False),
+            ("string while the manifest has none", "12", None, False),
+            ("mismatch", "13", 12, False),
+            ("integer instead of string", 12, 12, False),
+            ("boolean", True, 1, False),
+            ("float", 12.0, 12, False),
+            ("list", ["12"], 12, False),
+            ("leading zero", "012", 12, False),
+            ("leading space", " 12", 12, False),
+            ("plus sign", "+12", 12, False),
+            ("trailing newline", "12\n", 12, False),
+            ("non-ascii digits", "\u0661\u0662", 12, False),
+            ("zero", "0", 12, False),
+            ("above the cap", "61", 12, False),
+            ("text", "abc", 12, False),
+            ("empty", "", 12, False),
+        ]
+        for label, scene_hold, manifest_hold, ok in cases:
+            with self.subTest(label):
+                self.scene["hold"] = scene_hold
+                self.manifest["hold_seconds"] = manifest_hold
+                self.done["hold_seconds"] = manifest_hold
+                failures = self.failures()
+                if ok:
+                    self.assertEqual(failures, "", failures)
+                else:
+                    self.assertIn("scene: ", failures)
+                    self.assertIn("hold", failures)
+
+    def test_scene_without_a_hold_key_fails(self):
+        del self.scene["hold"]
+        self.assertIn("the scene report lacks hold", self.failures())
 
     def test_guest_hold_outside_the_bound(self):
         self.done["hold_seconds"] = 61

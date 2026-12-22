@@ -178,11 +178,18 @@ try {
     foreach ($relative in $ProviderDirs) {
         if (Test-Path -LiteralPath (Join-Path $env:USERPROFILE $relative)) { $dirs.Add($relative) }
     }
+    # A failed enumeration is recorded as such: an empty list alone must never read as "no address".
     $addresses = [string[]]@()
+    $addressesEnumerated = $false
     try {
-        $addresses = [string[]]@(Get-NetIPAddress -ErrorAction Stop | Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -ne '::1' } | ForEach-Object { [string]$_.IPAddress })
+        $found = @(Get-NetIPAddress -ErrorAction Stop)
+        $addresses = [string[]]@($found | Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -ne '::1' } | ForEach-Object { [string]$_.IPAddress })
+        $addressesEnumerated = $true
     }
-    catch { $addresses = [string[]]@() }
+    catch {
+        $addresses = [string[]]@()
+        Write-Log ('address enumeration failed: ' + $_.Exception.GetType().Name)
+    }
     $external = @([ordered]@{ target = [string]$config.external_target; connected = [bool](Test-TcpConnect ([string]$config.external_target)) })
     $canaries = @()
     foreach ($target in @($config.host_canaries)) {
@@ -207,6 +214,7 @@ try {
         absent_paths_present = $absentPresent
         provider_commands_resolved = $commands
         provider_dirs_present = [string[]]@($dirs)
+        addresses_enumerated = [bool]$addressesEnumerated
         non_loopback_addresses = $addresses
         external_connects = [object[]]$external
         host_canary_connects = [object[]]$canaries

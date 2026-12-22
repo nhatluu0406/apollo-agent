@@ -581,6 +581,7 @@ PROBE_SHAPE = {
     "absent_paths_present": [str],
     "provider_commands_resolved": [str],
     "provider_dirs_present": [str],
+    "addresses_enumerated": bool,
     "non_loopback_addresses": [str],
     "external_connects": CONNECT_SHAPE,
     "host_canary_connects": CONNECT_SHAPE,
@@ -593,6 +594,29 @@ def digest_map_errors(value, where: str) -> list[str]:
     if not isinstance(value, dict) or len(value) > MAX_LIST:
         return [f"{where} is not an object"]
     return [f"{where}[{k!r}] is not a sha256" for k, v in value.items() if not isinstance(k, str) or not isinstance(v, str) or not HEX64.fullmatch(v)]
+
+
+SCENE_HOLD = re.compile(r"[1-9][0-9]?")
+
+
+def scene_hold_problem(scene: dict, manifest_hold: int | None) -> str | None:
+    """The harness writes `hold` from APOLLO_REVIEW_HOLD as JSON null or a decimal string, never a number.
+
+    Accepted: null when the manifest has no hold, or a canonical decimal string (1..60, no sign, no
+    leading zero or space) equal to the manifest's integer. Anything else is a problem.
+    """
+    if "hold" not in scene:
+        return "the scene report lacks hold"
+    value = scene["hold"]
+    if value is None:
+        return None if manifest_hold is None else f"the scene reports no hold, the manifest says {manifest_hold}"
+    if not isinstance(value, str):
+        return f"the scene's hold is a {type(value).__name__}, not null or a decimal string"
+    if not SCENE_HOLD.fullmatch(value) or not 1 <= int(value) <= MAX_HOLD_SECONDS:
+        return f"the scene's hold {value[:20]!r} is not a canonical decimal in 1..{MAX_HOLD_SECONDS}"
+    if int(value) != manifest_hold:
+        return f"the scene's hold {value} differs from the manifest's {manifest_hold}"
+    return None
 
 
 def hold_ok(value) -> bool:
@@ -901,8 +925,9 @@ def validate_guest_export(export: Path, manifest: dict, stage_dir: Path | None, 
                     areas["manifest_binding"].append("the scene ran from a different executable than the staged harness")
                 if not isinstance(scene["apollo_exe_env"], str):
                     areas["scene"].append("apollo_exe_env is not a string")
-                if "hold" in scene and scene["hold"] != manifest["hold_seconds"]:
-                    areas["scene"].append("the scene's hold differs from the manifest")
+                hold_problem = scene_hold_problem(scene, manifest["hold_seconds"])
+                if hold_problem:
+                    areas["scene"].append(hold_problem)
 
     summary = None
     if "netlog.json" in files:
@@ -939,6 +964,8 @@ def validate_guest_export(export: Path, manifest: dict, stage_dir: Path | None, 
             extra = sorted(n for n in probe["environment_names"] if norm_env(n) not in allowed and n not in markers)
             if extra:
                 inventory.append(f"environment names outside the guest policy: {extra}")
+            if probe["addresses_enumerated"] is not True:
+                areas["external_network_boundary"].append("the guest did not enumerate its network addresses, so an empty list proves nothing")
             if probe["non_loopback_addresses"]:
                 areas["external_network_boundary"].append(f"the guest has non-loopback addresses: {probe['non_loopback_addresses']}")
             targets = [c["target"] for c in probe["external_connects"]]
