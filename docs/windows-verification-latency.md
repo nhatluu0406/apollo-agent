@@ -42,11 +42,13 @@ For shared crates, contracts, migrations or toolchain changes, identify impacted
 
 Keep one warm build directory and reuse artifacts for the same source inputs, toolchain, target, profile and feature set. Cargo can rebuild changed units while reusing unchanged inputs. When staging runtime bundles, resolve and verify the binary pair once and reuse the pair across disposable profiles. Count Cargo test executables separately from staged copies. Avoid starting a second build inside a test when the verified artifact is available.
 
-### Named release serve probe (full gate only)
+### Named release probes (full gate only)
 
 1. `cargo build --locked --release -p apollo-cli`
 2. `python scripts/windows_release_probe.py --write-manifest-for target/release/apollo-runner.exe` → `target/.apollo-release-candidate.json`
 3. `python scripts/windows_release_probe.py --manifest target/.apollo-release-candidate.json`
+
+The probe runs two ignored tests of `runner_shutdown_release_probe` by exact name against the verified executable and fails unless both ran and passed. `release_serve_ignores_shutdown_test_fixture_env` proves release `serve` ignores the shutdown test fixture variables. `release_runner_uses_sibling_data_from_another_cwd` copies the candidate into a disposable bundle, serves it with no `--data-dir` from an unrelated working directory and checks the sibling `data/`, one profile identity for implicit and explicit clients, graceful shutdown with a clean exit and no writes outside the bundle.
 
 The manifest records schema `apollo.release_probe_manifest.v1`, absolute exe path, and SHA-256 from **immediately after** this gate's release build. The probe rejects missing manifest, digest mismatch (stale/replaced exe), or missing `APOLLO_RELEASE_PROBE_MANIFEST` in the ignored Rust test. Passing only `--exe` without a gate manifest is not supported.
 

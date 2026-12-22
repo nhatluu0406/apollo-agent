@@ -216,6 +216,13 @@ fn default_root_is_bundle_sibling_from_any_cwd_and_path() {
     assert_eq!(sandbox.bundle_entries(), ["apollo-runner.exe", "data"]);
 }
 
+/// An explicit `--data-dir` serves and answers from working directories unrelated to the bundle and
+/// leaves the default root alone. This also carries what the retired debug smoke
+/// `portable_smoke_other_cwd_serve_status` asserted: serve with an explicit root from another
+/// working directory, discovery published (`wait_for_discovery`), `profile.json` readable
+/// (`stored_profile_id`) and status from a different working directory succeeding with that
+/// profile. The release build's version of the same layout is
+/// `release_runner_uses_sibling_data_from_another_cwd` in `runner_shutdown_release_probe`.
 #[test]
 fn explicit_data_dir_isolates_from_default_root() {
     let sandbox = Sandbox::new();

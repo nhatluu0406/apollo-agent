@@ -131,3 +131,131 @@ fn release_serve_ignores_shutdown_test_fixture_env() {
         "release serve stderr leaked test fixture: {err_text}"
     );
 }
+
+struct ServeGuard(Child);
+
+impl Drop for ServeGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn status_profile_id(out: &std::process::Output) -> String {
+    assert!(
+        out.status.success(),
+        "status exit={:?} stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("status envelope");
+    json["data"]["profile_id"]
+        .as_str()
+        .expect("profile_id")
+        .to_owned()
+}
+
+/// The portable layout of a release candidate: with no `--data-dir`, the runner keeps its profile in
+/// `data/` beside its own executable whatever the working directory is, every client reaches the
+/// same profile, shutdown is graceful, and nothing is written outside the bundle.
+#[test]
+#[ignore = "named release qualification — run via scripts/windows_release_probe.py"]
+fn release_runner_uses_sibling_data_from_another_cwd() {
+    let release = verified_release_exe();
+    let dir = TempDir::new().expect("tmpdir");
+    let bundle = dir.path().join("Apollo thử nghiệm").join("apollo-v1.0.0");
+    let elsewhere = dir.path().join("elsewhere");
+    let elsewhere_too = dir.path().join("elsewhere too");
+    let local_app_data = dir.path().join("LocalAppData");
+    let app_data = dir.path().join("AppData");
+    for path in [
+        &bundle,
+        &elsewhere,
+        &elsewhere_too,
+        &local_app_data,
+        &app_data,
+    ] {
+        std::fs::create_dir_all(path).expect("create folder");
+    }
+    // The bundle holds a copy of the verified candidate, and the copy is the same bytes.
+    let runner = bundle.join("apollo-runner.exe");
+    std::fs::copy(&release, &runner).expect("copy the candidate into the bundle");
+    assert_eq!(
+        sha256_file(&runner),
+        sha256_file(&release),
+        "the bundle copy differs from the verified candidate"
+    );
+    let data = bundle.join("data");
+    let command = |cwd: &Path| {
+        let mut cmd = Command::new(&runner);
+        cmd.current_dir(cwd)
+            .env("LOCALAPPDATA", &local_app_data)
+            .env("APPDATA", &app_data);
+        cmd
+    };
+
+    let mut serve = ServeGuard(
+        command(&elsewhere)
+            .arg("serve")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn the release runner"),
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline && apollo_client::profile::read_discovery(&data).is_err() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    apollo_client::profile::read_discovery(&data)
+        .expect("the release runner did not publish discovery beside its executable");
+    assert!(data.join("profile.json").is_file());
+
+    // One profile, whichever way and from wherever a client names it.
+    let stored: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(data.join("profile.json")).unwrap()).unwrap();
+    let expected = stored["profile_id"].as_str().expect("stored id").to_owned();
+    let implicit = command(&elsewhere_too).arg("status").output().unwrap();
+    assert_eq!(status_profile_id(&implicit), expected);
+    let explicit = command(&elsewhere)
+        .args(["status", "--data-dir"])
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert_eq!(status_profile_id(&explicit), expected);
+
+    // Shutdown is a request the runner answers, then it exits by itself and cleanly.
+    let stop = command(&elsewhere_too).arg("shutdown").output().unwrap();
+    assert!(
+        stop.status.success(),
+        "shutdown stderr={}",
+        String::from_utf8_lossy(&stop.stderr)
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let exit = loop {
+        if let Some(status) = serve.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the release runner is still alive"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(exit.success(), "the runner exited with {exit:?}");
+
+    // Nothing outside the bundle was written and the bundle gained only `data/`.
+    for path in [&elsewhere, &elsewhere_too, &local_app_data, &app_data] {
+        assert_eq!(
+            std::fs::read_dir(path).unwrap().count(),
+            0,
+            "unexpected writes under {}",
+            path.display()
+        );
+    }
+    let mut entries: Vec<_> = std::fs::read_dir(&bundle)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    entries.sort();
+    assert_eq!(entries, ["apollo-runner.exe", "data"]);
+}

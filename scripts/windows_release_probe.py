@@ -1,4 +1,4 @@
-"""Run the named release serve probe against a manifest from this candidate's release build."""
+"""Run the named release probes against a manifest from this candidate's release build."""
 
 from __future__ import annotations
 
@@ -13,6 +13,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_SCHEMA = "apollo.release_probe_manifest.v1"
+# The ignored tests of `runner_shutdown_release_probe`, each run by exact name against the verified exe.
+PROBE_TESTS = (
+    "release_serve_ignores_shutdown_test_fixture_env",
+    "release_runner_uses_sibling_data_from_another_cwd",
+)
 
 
 def sha256_file(path: Path) -> str:
@@ -73,6 +78,11 @@ def write_manifest(exe: Path) -> Path:
     return manifest_path
 
 
+def all_probes_passed(output: str) -> bool:
+    """Every named test ran and passed: a renamed or filtered-out test must not pass silently."""
+    return all(f"test {name} ... ok" in output for name in PROBE_TESTS) and f"{len(PROBE_TESTS)} passed; 0 failed" in output
+
+
 def run_probe(manifest_path: Path, dry_run: bool) -> int:
     manifest = load_manifest(manifest_path)
     exe = verify_manifest_against_disk(manifest)
@@ -95,16 +105,21 @@ def run_probe(manifest_path: Path, dry_run: bool) -> int:
         "apollo-cli",
         "--test",
         "runner_shutdown_release_probe",
-        "release_serve_ignores_shutdown_test_fixture_env",
         "--",
         "--test-threads=1",
         "--include-ignored",
+        "--exact",
+        *PROBE_TESTS,
     ]
     print(
-        f"release probe: running ignored qualification test "
+        f"release probe: running {len(PROBE_TESTS)} ignored qualification tests "
         f"(exe={exe.name} sha256={digest[:12]}… manifest={manifest_path.name})"
     )
-    completed = subprocess.run(cmd, cwd=ROOT, env=env, check=False)
+    completed = subprocess.run(cmd, cwd=ROOT, env=env, check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    print(completed.stdout, end="")
+    if completed.returncode == 0 and not all_probes_passed(completed.stdout):
+        print("release probe: not every named test ran and passed")
+        return 1
     return int(completed.returncode)
 
 
