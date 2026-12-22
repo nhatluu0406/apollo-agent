@@ -25,8 +25,12 @@ path = "tests/fixtures/startup_deadline_stub.rs"
 [features]
 # Enables the interactive keyboard test target. It changes no library or binary code.
 interactive = []
-# Enables the D2.8a review-host test target. Like `interactive`, it changes no library or binary
-# code: it only keeps the headful review host out of the default test run.
+# Enables the D2.8a review-host test target. No library or binary source is gated on it (there is
+# no `cfg(feature = "review-host")` in `apps/desktop/src` or `crates`), it only keeps the headful
+# review host out of the default test run. Building with it still compiles the package under a
+# different feature set, so `target/debug/apollo.exe` from that build has a different digest than
+# the default build's; `scripts/review_host.py` records the digest of the build it ran with. The
+# harness it runs is `native_review_host`; `apollo.exe` is pinned, not executed.
 review-host = []
 
 # Runs each scenario in its own process, because the native event loop needs the main thread.

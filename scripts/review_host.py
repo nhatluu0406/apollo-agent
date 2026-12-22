@@ -16,9 +16,11 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import ntpath
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -338,6 +340,38 @@ def run_harness(harness: Path, env: dict[str, str], log: Path, hold_seconds: int
     }
 
 
+def scene_problems(report: dict, nonce: str) -> list[str]:
+    """The checks on a scene report that do not depend on where the harness ran from."""
+    bad: list[str] = []
+    if report["scene"] != SCENE:
+        bad.append(f"scene report is for {report['scene']!r}")
+    if report["nonce"] != nonce:
+        bad.append("scene report is from another invocation (nonce differs)")
+    boundary = report["boundary"]
+    if not isinstance(boundary, dict):
+        return bad + ["boundary is not an object"]
+    if boundary.get("enforced") is not True:
+        bad.append("boundary was not enforced")
+    for key in ("unexpected_names", "synthetic_marker_names", "roots_outside_sandbox"):
+        if boundary.get(key):
+            bad.append(f"boundary {key}: {boundary[key]}")
+    path_dirs = [str(p).lower() for p in boundary.get("path_entries", [])]
+    if len(path_dirs) != 3 or not path_dirs[1].endswith(r"\system32") or not path_dirs[0].endswith("decoy-bin"):
+        bad.append(f"PATH is not the decoy directory plus system folders: {path_dirs}")
+    negatives, actions = report["negative_controls"], report["actions"]
+    bad += [f"negative control missing: {k}" for k in NEGATIVE_KEYS if not isinstance(negatives, dict) or k not in negatives]
+    bad += [f"action missing: {k}" for k in ACTION_KEYS if not isinstance(actions, dict) or k not in actions]
+    if report["profile_under_disposable_dir"] is not True:
+        bad.append("profile was outside the disposable directory")
+    for label in ("proof_egress", "lifetime_egress"):
+        egress = report[label]
+        if not isinstance(egress, dict) or egress.get("captured") is not True or egress.get("connect_attempts") != [] or egress.get("resolution_work") != []:
+            bad.append(f"{label} is not a zero-egress capture")
+    if report["lifetime_egress_complete"] is not True:
+        bad.append("lifetime egress was not read after the window closed")
+    return bad
+
+
 def validate_scene_report(path: Path, nonce: str, harness: Path, apollo: Path) -> tuple[dict | None, list[str]]:
     """The report this invocation's scene wrote, or the reasons it cannot be trusted."""
     if not path.is_file():
@@ -351,33 +385,11 @@ def validate_scene_report(path: Path, nonce: str, harness: Path, apollo: Path) -
     bad = [f"scene report lacks {key}" for key in SCENE_KEYS if key not in report]
     if bad:
         return report, bad
-    if report["scene"] != SCENE:
-        bad.append(f"scene report is for {report['scene']!r}")
-    if report["nonce"] != nonce:
-        bad.append("scene report is from another invocation (nonce differs)")
+    bad += scene_problems(report, nonce)
     if not same_path(report["harness_exe"], harness):
         bad.append("scene ran from a different harness executable than the pinned one")
     if not same_path(report["apollo_exe_env"], apollo):
         bad.append("scene was built against a different apollo.exe than the pinned one")
-    boundary = report["boundary"]
-    if boundary.get("enforced") is not True:
-        bad.append("boundary was not enforced")
-    for key in ("unexpected_names", "synthetic_marker_names", "roots_outside_sandbox"):
-        if boundary.get(key):
-            bad.append(f"boundary {key}: {boundary[key]}")
-    path_dirs = [p.lower() for p in boundary.get("path_entries", [])]
-    if len(path_dirs) != 3 or not path_dirs[1].endswith(r"\system32") or not path_dirs[0].endswith("decoy-bin"):
-        bad.append(f"PATH is not the decoy directory plus system folders: {path_dirs}")
-    bad += [f"negative control missing: {k}" for k in NEGATIVE_KEYS if k not in report["negative_controls"]]
-    bad += [f"action missing: {k}" for k in ACTION_KEYS if k not in report["actions"]]
-    if report["profile_under_disposable_dir"] is not True:
-        bad.append("profile was outside the disposable directory")
-    for label in ("proof_egress", "lifetime_egress"):
-        egress = report[label]
-        if egress.get("captured") is not True or egress.get("connect_attempts") != [] or egress.get("resolution_work") != []:
-            bad.append(f"{label} is not a zero-egress capture")
-    if report["lifetime_egress_complete"] is not True:
-        bad.append("lifetime egress was not read after the window closed")
     return report, bad
 
 
@@ -410,10 +422,430 @@ def stage_runner(env: dict[str, str], source: dict) -> tuple[Path, bool | None]:
     return TEST_CLI, fresh
 
 
+# --- Guest report mode ----------------------------------------------------------------------------
+# A Windows Sandbox guest exports a fixed set of files into one folder. That folder is untrusted
+# input: its files are measured and parsed as data, never executed or followed. The host-written
+# manifest, not the export, says what the guest was given.
+
+GUEST_MANIFEST_SCHEMA = "apollo-review-guest-manifest/1"
+GUEST_SCHEMAS = {"done": "apollo-review-guest-done/1", "probe": "apollo-review-guest-probe/1"}
+# Allowed export names and the largest each may be. Anything else in the folder is rejected.
+EXPORT_LIMITS = {
+    "done.json": 64 * 1024,
+    "probe.json": 256 * 1024,
+    "scene-report.json": 4 * 1024 * 1024,
+    "netlog.json": 32 * 1024 * 1024,
+    "guest-run.log": 1024 * 1024,
+}
+EXPORT_REQUIRED = ("done.json", "probe.json", "scene-report.json", "netlog.json")
+EXPORT_TOTAL_LIMIT = 40 * 1024 * 1024
+REPARSE_POINT = 0x400
+EXTERNAL_TARGET = "192.0.2.1:443"
+MAX_STRING = 4096
+MAX_LIST = 2000
+HEX64 = re.compile(r"[0-9a-f]{64}")
+HEX32 = re.compile(r"[0-9a-f]{32}")
+HEX40 = re.compile(r"[0-9a-f]{40}")
+GUEST_AREAS = ("export", "manifest_binding", "scene", "netlog", "external_network_boundary", "host_path_absence", "loopback_tls")
+
+
+class AnyOf:
+    def __init__(self, *shapes) -> None:
+        self.shapes = shapes
+
+
+def shape_errors(value, shape, where: str) -> list[str]:
+    """Exact-shape check: objects must hold exactly the named keys; strings and lists are bounded."""
+    if isinstance(shape, dict):
+        if not isinstance(value, dict):
+            return [f"{where} is not an object"]
+        errors = [f"{where}.{k} missing" for k in shape if k not in value]
+        errors += [f"{where}.{k} unexpected" for k in value if k not in shape]
+        for key, sub in shape.items():
+            if key in value:
+                errors += shape_errors(value[key], sub, f"{where}.{key}")
+        return errors
+    if isinstance(shape, list):
+        if not isinstance(value, list) or len(value) > MAX_LIST:
+            return [f"{where} is not a list of at most {MAX_LIST}"]
+        return [e for i, item in enumerate(value) for e in shape_errors(item, shape[0], f"{where}[{i}]")]
+    if isinstance(shape, AnyOf):
+        return [] if any(not shape_errors(value, s, where) for s in shape.shapes) else [f"{where} has an unexpected type or value"]
+    if shape is None:
+        return [] if value is None else [f"{where} must be null"]
+    if isinstance(shape, re.Pattern):
+        return [] if isinstance(value, str) and shape.fullmatch(value) else [f"{where} has an unexpected value"]
+    if isinstance(shape, str):
+        return [] if value == shape else [f"{where} must be {shape!r}"]
+    if shape is dict:
+        ok = isinstance(value, dict)
+    elif shape is bool:
+        ok = isinstance(value, bool)
+    elif shape is int:
+        ok = isinstance(value, int) and not isinstance(value, bool)
+    elif shape is float:
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+    else:
+        ok = isinstance(value, str) and len(value) <= MAX_STRING
+    return [] if ok else [f"{where} has the wrong type"]
+
+
+def strict_json(data: bytes):
+    """JSON with no duplicate keys, no NaN or Infinity and bounded nesting. A UTF-8 BOM is accepted."""
+    def pairs(items):
+        out: dict = {}
+        for key, value in items:
+            if key in out:
+                raise ValueError(f"duplicate key {key!r}")
+            out[key] = value
+        return out
+
+    def constant(name):
+        raise ValueError(f"non-finite number {name}")
+
+    try:
+        return json.loads(data.decode("utf-8-sig"), object_pairs_hook=pairs, parse_constant=constant)
+    except RecursionError as error:
+        raise ValueError("nesting too deep") from error
+
+
+MANIFEST_SHAPE = {
+    "schema": GUEST_MANIFEST_SCHEMA,
+    "nonce": HEX32,
+    "source_sha": HEX40,
+    "harness": {"name": str, "sha256": HEX64, "guest_path": str},
+    "stage_files": dict,  # name -> sha256, checked by digest_map_errors
+    "pinned_not_executed": dict,  # name -> sha256, informational
+    "absent_paths": [str],
+    "host_canaries": [str],
+    "hold_seconds": AnyOf(None, int),
+    "host_webview2_version": str,
+}
+DONE_SHAPE = {
+    "schema": GUEST_SCHEMAS["done"],
+    "nonce": HEX32,
+    "harness_sha256_before": HEX64,
+    "harness_sha256_after": HEX64,
+    "stage_before": dict,
+    "stage_after": dict,
+    "harness_exit": int,
+    "timed_out": bool,
+    "seconds": float,
+    "hold_seconds": AnyOf(None, int),
+    "webview2": {"version": str, "exe_present": bool},
+}
+CONNECT_SHAPE = [{"target": str, "connected": bool}]
+PROBE_SHAPE = {
+    "schema": GUEST_SCHEMAS["probe"],
+    "nonce": HEX32,
+    "user": str,
+    "users_dirs": [str],
+    "drive_letters": [str],
+    "absent_paths_checked": [str],
+    "absent_paths_present": [str],
+    "provider_commands_resolved": [str],
+    "provider_dirs_present": [str],
+    "non_loopback_addresses": [str],
+    "external_connects": CONNECT_SHAPE,
+    "host_canary_connects": CONNECT_SHAPE,
+    "loopback_tls": {"handshake": bool, "protocol": str},
+    "environment_names": [str],
+}
+
+
+def digest_map_errors(value, where: str) -> list[str]:
+    if not isinstance(value, dict) or len(value) > MAX_LIST:
+        return [f"{where} is not an object"]
+    return [f"{where}[{k!r}] is not a sha256" for k, v in value.items() if not isinstance(k, str) or not isinstance(v, str) or not HEX64.fullmatch(v)]
+
+
+def load_manifest(path: Path) -> tuple[dict | None, list[str]]:
+    try:
+        manifest = strict_json(path.read_bytes())
+    except (OSError, ValueError) as error:
+        return None, [f"manifest unreadable: {error}"]
+    errors = shape_errors(manifest, MANIFEST_SHAPE, "manifest")
+    if errors:
+        return None, errors
+    errors += digest_map_errors(manifest["stage_files"], "manifest.stage_files") + digest_map_errors(manifest["pinned_not_executed"], "manifest.pinned_not_executed")
+    harness = manifest["harness"]
+    if manifest["stage_files"].get(harness["name"]) != harness["sha256"]:
+        errors.append("manifest.stage_files does not list the harness with its digest")
+    if not manifest["absent_paths"]:
+        errors.append("manifest.absent_paths is empty")
+    return (None if errors else manifest), errors
+
+
+def win_norm(path: str) -> str:
+    return ntpath.normcase(ntpath.normpath(path))
+
+
+def read_export(folder: Path) -> tuple[dict[str, bytes], list[str]]:
+    """The allowed files of the export folder, or the reasons it cannot be read as data."""
+    problems: list[str] = []
+    try:
+        info = folder.lstat()
+    except OSError as error:
+        return {}, [f"export folder unreadable: {error}"]
+    if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & REPARSE_POINT:
+        return {}, ["export folder is not a plain directory"]
+    files: dict[str, bytes] = {}
+    total = 0
+    with os.scandir(folder) as scan:
+        entries = sorted(scan, key=lambda e: e.name)
+    for entry in entries:
+        if entry.name not in EXPORT_LIMITS:
+            problems.append(f"unexpected export entry {entry.name!r}")
+            continue
+        limit = EXPORT_LIMITS[entry.name]
+        listed = os.lstat(entry.path)  # DirEntry.stat leaves st_ino empty on Windows
+        if entry.is_symlink() or getattr(listed, "st_file_attributes", 0) & REPARSE_POINT:
+            problems.append(f"{entry.name} is a link or reparse point")
+        elif not stat.S_ISREG(listed.st_mode):
+            problems.append(f"{entry.name} is not a regular file")
+        elif listed.st_nlink > 1:
+            problems.append(f"{entry.name} has more than one hard link")
+        elif listed.st_size > limit:
+            problems.append(f"{entry.name} is larger than {limit} bytes")
+        else:
+            try:
+                with open(entry.path, "rb") as handle:
+                    if not os.path.samestat(listed, os.fstat(handle.fileno())):
+                        problems.append(f"{entry.name} changed while it was opened")
+                        continue
+                    data = handle.read(limit + 1)
+            except OSError as error:
+                problems.append(f"{entry.name} unreadable: {error}")
+                continue
+            if len(data) > limit:
+                problems.append(f"{entry.name} is larger than {limit} bytes")
+                continue
+            total += len(data)
+            files[entry.name] = data
+    if total > EXPORT_TOTAL_LIMIT:
+        problems.append("export is larger than the total limit")
+    problems += [f"export lacks {name}" for name in EXPORT_REQUIRED if name not in files]
+    return files, problems
+
+
+def netlog_summary(data: bytes) -> tuple[dict | None, list[str]]:
+    """Recount the exported NetLog, the way the scene's own parser does, from its raw bytes."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, ["netlog is not UTF-8"]
+    constants = None
+    events: list[dict] = []
+    for line in text.splitlines():
+        line = line.strip().rstrip(",")
+        if line.startswith('{"constants":'):
+            try:
+                constants = strict_json(line[len('{"constants":'):].encode("utf-8"))
+            except ValueError:
+                constants = None
+        elif line.startswith("{"):
+            try:
+                event = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(event, dict) and "type" in event:
+                events.append(event)
+    if not isinstance(constants, dict) or not isinstance(constants.get("logEventTypes"), dict):
+        return None, ["netlog has no parseable constants header"]
+    names = {v: k for k, v in constants["logEventTypes"].items() if isinstance(v, int) and not isinstance(v, bool)}
+    named = [(names.get(e["type"], "") if isinstance(e["type"], int) else "", e) for e in events]
+    hosts = sorted({
+        str(e["params"]["host"]).lower() for n, e in named
+        if n.startswith("HOST_RESOLVER_MANAGER_REQUEST") and isinstance(e.get("params"), dict) and isinstance(e["params"].get("host"), str)
+    })
+    work = sorted({
+        n for n, _ in named
+        if n.startswith("DNS_TRANSACTION") or (n.startswith("HOST_RESOLVER") and ("JOB" in n or "_TASK" in n) and "TASK_SEQUENCE" not in n)
+    })
+    connects = [json.dumps(e.get("params")) for n, e in named if n.startswith("TCP_CONNECT_ATTEMPT") and e.get("params") is not None]
+    client = constants.get("clientInfo")
+    command_line = client.get("command_line", "") if isinstance(client, dict) and isinstance(client.get("command_line"), str) else ""
+    return {
+        "events": len(events), "resolver_hosts": hosts, "resolution_work": work, "connect_attempts": connects,
+        "host_resolver_rules": '--host-resolver-rules="MAP * ~NOTFOUND"' in command_line,
+    }, []
+
+
+def stage_recheck(stage_dir: Path, manifest: dict) -> list[str]:
+    """Host-side digests of the staged folder against the manifest. Extra or missing files fail."""
+    problems: list[str] = []
+    try:
+        present = sorted(p.name for p in stage_dir.iterdir())
+    except OSError as error:
+        return [f"stage folder unreadable: {error}"]
+    expected = sorted(manifest["stage_files"])
+    if present != expected:
+        problems.append(f"stage folder holds {present}, the manifest lists {expected}")
+    for name, digest in manifest["stage_files"].items():
+        try:
+            actual = sha256(stage_dir / name)
+        except OSError:
+            actual = "<unreadable>"
+        if actual != digest:
+            problems.append(f"staged {name} no longer has the manifest digest")
+    return problems
+
+
+def validate_guest_export(export: Path, manifest: dict, stage_dir: Path | None, canary_hits: int | None) -> dict:
+    """Validate an untrusted guest export against the host-written manifest. Nothing in it is run."""
+    areas: dict[str, list[str]] = {name: [] for name in GUEST_AREAS}
+    files, problems = read_export(export)
+    areas["export"] += problems
+    parsed: dict[str, object] = {}
+    for name in ("done.json", "probe.json", "scene-report.json"):
+        if name in files:
+            try:
+                parsed[name] = strict_json(files[name])
+            except ValueError as error:
+                areas["export"].append(f"{name} is not strict JSON: {error}")
+    done, probe, scene = parsed.get("done.json"), parsed.get("probe.json"), parsed.get("scene-report.json")
+    nonce, harness = manifest["nonce"], manifest["harness"]
+
+    if done is not None:
+        errors = shape_errors(done, DONE_SHAPE, "done")
+        if not errors:
+            errors += digest_map_errors(done["stage_before"], "done.stage_before") + digest_map_errors(done["stage_after"], "done.stage_after")
+        areas["export"] += errors
+        if not errors:
+            binding = areas["manifest_binding"]
+            if done["nonce"] != nonce:
+                binding.append("done.json is from another invocation (nonce differs)")
+            if done["harness_sha256_before"] != harness["sha256"] or done["harness_sha256_after"] != harness["sha256"]:
+                binding.append("the staged harness digest in the guest differs from the manifest")
+            if done["stage_before"] != manifest["stage_files"] or done["stage_after"] != manifest["stage_files"]:
+                binding.append("the staged folder as the guest saw it differs from the manifest")
+            if done["harness_exit"] != 0 or done["timed_out"]:
+                binding.append(f"the harness did not finish cleanly (exit {done['harness_exit']}, timed out {done['timed_out']})")
+            if done["hold_seconds"] != manifest["hold_seconds"]:
+                binding.append("the guest ran with a different hold than the manifest")
+            if not done["webview2"]["exe_present"]:
+                areas["loopback_tls"].append("no WebView2 runtime in the guest")
+
+    if scene is not None:
+        if not isinstance(scene, dict):
+            areas["export"].append("scene-report.json is not an object")
+        else:
+            lacking = [f"scene report lacks {key}" for key in SCENE_KEYS if key not in scene]
+            areas["scene"] += lacking
+            if not lacking:
+                areas["scene"] += scene_problems(scene, nonce)
+                if not isinstance(scene["harness_exe"], str) or win_norm(scene["harness_exe"]) != win_norm(harness["guest_path"]):
+                    areas["manifest_binding"].append("the scene ran from a different executable than the staged harness")
+                if not isinstance(scene["apollo_exe_env"], str):
+                    areas["scene"].append("apollo_exe_env is not a string")
+                if "hold" in scene and scene["hold"] != manifest["hold_seconds"]:
+                    areas["scene"].append("the scene's hold differs from the manifest")
+
+    summary = None
+    if "netlog.json" in files:
+        summary, errors = netlog_summary(files["netlog.json"])
+        areas["netlog"] += errors
+    if summary is not None:
+        if not summary["events"]:
+            areas["netlog"].append("netlog holds no events")
+        if summary["connect_attempts"] or summary["resolution_work"]:
+            areas["external_network_boundary"].append(f"netlog shows connects {summary['connect_attempts']} or resolution {summary['resolution_work']}")
+        if not summary["host_resolver_rules"]:
+            areas["netlog"].append("netlog command line lacks the host resolver rule")
+        if any("~notfound" not in h for h in summary["resolver_hosts"]):
+            areas["external_network_boundary"].append(f"netlog resolver hosts: {summary['resolver_hosts']}")
+        egress = scene.get("lifetime_egress") if isinstance(scene, dict) else None
+        if isinstance(egress, dict) and (egress.get("events") != summary["events"] or sorted(egress.get("resolver_hosts") or []) != summary["resolver_hosts"]):
+            areas["netlog"].append("the exported netlog does not match the scene's own lifetime capture")
+
+    if probe is not None:
+        errors = shape_errors(probe, PROBE_SHAPE, "probe")
+        areas["export"] += errors
+        if not errors:
+            if probe["nonce"] != nonce:
+                areas["manifest_binding"].append("probe.json is from another invocation (nonce differs)")
+            if probe["non_loopback_addresses"]:
+                areas["external_network_boundary"].append(f"the guest has non-loopback addresses: {probe['non_loopback_addresses']}")
+            targets = [c["target"] for c in probe["external_connects"]]
+            if EXTERNAL_TARGET not in targets:
+                areas["external_network_boundary"].append(f"no external connect attempt to {EXTERNAL_TARGET} was recorded")
+            areas["external_network_boundary"] += [f"guest connected to {c['target']}" for c in probe["external_connects"] if c["connected"]]
+            canaries = sorted(c["target"] for c in probe["host_canary_connects"])
+            if canaries != sorted(manifest["host_canaries"]):
+                areas["external_network_boundary"].append("the guest did not try exactly the manifest's host canaries")
+            areas["external_network_boundary"] += [f"guest connected to host canary {c['target']}" for c in probe["host_canary_connects"] if c["connected"]]
+            if not set(manifest["absent_paths"]) <= set(probe["absent_paths_checked"]):
+                areas["host_path_absence"].append("the probe did not check every path the manifest lists")
+            for key in ("absent_paths_present", "provider_commands_resolved", "provider_dirs_present"):
+                if probe[key]:
+                    areas["host_path_absence"].append(f"{key}: {probe[key]}")
+            if probe["loopback_tls"]["handshake"] is not True:
+                areas["loopback_tls"].append("the guest's loopback TLS handshake did not complete")
+
+    stage = "not_run"
+    if stage_dir is not None:
+        stage_problems = stage_recheck(stage_dir, manifest)
+        stage = "failed" if stage_problems else "passed"
+        areas["manifest_binding"] += [f"host stage recheck: {p}" for p in stage_problems]
+    canary = "not_collected" if canary_hits is None else ("passed" if canary_hits == 0 else "failed")
+    if canary == "failed":
+        areas["external_network_boundary"].append(f"host canaries received {canary_hits} hits")
+
+    failures = [f"{area}: {msg}" for area in GUEST_AREAS for msg in areas[area]]
+    guest_side = {area: ("failed" if areas[area] else "passed") for area in GUEST_AREAS}
+    host_side = {"canaries": canary, "stage_digests": stage}
+    if failures:
+        status = "failed"
+    elif canary == "passed" and stage == "passed":
+        status = "passed"
+    else:
+        status = "incomplete"
+    run_ok = not any(areas[a] for a in ("export", "manifest_binding", "scene", "netlog"))
+    return {
+        "status": status, "failures": failures, "guest_side": guest_side, "host_side": host_side,
+        "facts": {
+            "executed": harness["name"], "pinned_not_executed": manifest["pinned_not_executed"],
+            "apollo_exe_env_reported": scene.get("apollo_exe_env") if isinstance(scene, dict) else None,
+            "webview2_guest": done.get("webview2") if isinstance(done, dict) else None,
+            "webview2_host": manifest["host_webview2_version"],
+            "netlog": summary,
+        },
+        "evidence": {
+            "fixture": "passed" if run_ok else "failed",
+            "isolation": status,
+            "visual_parity": "not_run", "interactive_accessibility": "not_run", "service_integration": "not_run",
+        },
+    }
+
+
+def guest_main(args: argparse.Namespace) -> int:
+    manifest, errors = load_manifest(Path(args.guest_manifest))
+    if manifest is None:
+        print("guest manifest rejected:\n  " + "\n  ".join(errors))
+        return 1
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    result = validate_guest_export(Path(args.guest_report), manifest, Path(args.stage_dir) if args.stage_dir else None, args.host_canary_hits)
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    path = REPORT_DIR / f"guest-review-{stamp}.json"
+    path.write_text(json.dumps({"started_utc": stamp, "source_sha": manifest["source_sha"], "nonce": manifest["nonce"], **result}, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"\n# guest review: {result['status']}\n  report: {path.relative_to(ROOT)}")
+    for line in result["failures"]:
+        print(f"  FAILED: {line}")
+    return {"passed": 0, "incomplete": 2}.get(result["status"], 1)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--hold-seconds", type=int, default=None, help="keep the window open this long after the proof")
+    parser.add_argument("--guest-report", metavar="EXPORT_DIR", help="validate a Windows Sandbox guest export instead of running the host proof")
+    parser.add_argument("--guest-manifest", metavar="FILE", help="host-written manifest for --guest-report")
+    parser.add_argument("--stage-dir", metavar="DIR", help="with --guest-report: re-hash the host stage folder against the manifest")
+    parser.add_argument("--host-canary-hits", type=int, default=None, help="with --guest-report: hits the host canaries counted")
     args = parser.parse_args()
+    if args.guest_report:
+        if not args.guest_manifest:
+            parser.error("--guest-report needs --guest-manifest")
+        return guest_main(args)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     nonce = uuid.uuid4().hex
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -465,7 +897,8 @@ def main() -> int:
         "started_utc": stamp,
         "nonce": nonce,
         "source": source,
-        "build": {**build, "artifacts": arts, "runner_fresh": runner_fresh},
+        "build": {**build, "artifacts": arts, "runner_fresh": runner_fresh, "feature_set": [FEATURE]},
+        "roles": {"executed": f"{SUITE}.exe", "pinned_not_executed": ["apollo.exe", "apollo-runner.exe"]},
         "pins": {name: {"path": str(path), "sha256": digests[name]} for name, path in pins.items()},
         "pin_recheck": check,
         "renderer": renderer,
