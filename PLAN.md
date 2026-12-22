@@ -410,10 +410,10 @@ R8 work after SK1.1. High risk for tool authority.
 
 ### L1. Labs
 
-R9 work after MCP1.2 and F1.2. Docker Desktop on WSL2 through the Docker Engine API. CLI tokens never enter a container. Remote publication remains an open option.
+R9 work after MCP1.2 and F1.2. Labs give a run or project a separate execution environment for checks, experiments and evaluation reports. Docker Desktop on WSL2 through the Docker Engine API is the first backend. An alternative sandbox may support a project that needs it after equivalent checks for filesystem and network scope, credentials, resource limits, Stop and cleanup. Enable backends independently. Keep CLI credentials on the host and remote publication outside the accepted scope. The retired D2 guest tooling served only frontend review.
 
 - [ ] **L1.1** Detect Docker availability and run the isolation qualification on first use and after Docker updates. Labs report "Docker not running" with a Start Docker action. Steps that need no lab continue. Lab steps wait up to 10 minutes and then ask once.
-- [ ] **L1.2** Qualify lab lifecycle through service and CLI: create from a project folder or worktree, resource and time limits, the default network allow list, logs, test reports and safe cleanup.
+- [ ] **L1.2** Qualify lab lifecycle through service and CLI. Create from an authorized project folder or worktree, verify separate runtime state and configured file and network access, enforce resource and time limits, and retain logs and an evaluation report in the originating project with the input revision and environment identity. Verify Stop, restart recovery and cleanup without affecting another lab or the source project.
 - [ ] **L1.3** Run the CLI agent on the host in an Apollo-owned worktree and expose untrusted execution as the `lab.exec` MCP tool. Answer CLI permission requests by policy and turn an unanswered prompt into one decision within 60 seconds. Verify by environment and filesystem scan that no credential reaches the container.
 - [ ] **L1.4** Promote a reviewed lab diff through the F1.2 checked write. Verify conflict handling and that promotion never pushes to a remote.
 - [ ] **L1.5** Integrate Labs and the Chat side-panel Lab tab: terminal, tests, changes, preview on a random local port, configuration and Promote. Complete the stable composite journey with isolated Labs validation, reviewed local promotion and a scoped Knowledge citation.
@@ -475,7 +475,7 @@ SK1.1–SK1.3 and MCP1.1–MCP1.3, after R7. **Exit gate:** in Agents, a T1 skil
 
 ### R9. Labs
 
-L1.1–L1.5, after R8 and F1.2. **Exit gate:** `!coder` fixes a failing test in a lab, returns a passing test report and a reviewed diff, and Promote applies the diff to the project. Remote push stays out unless the owner commits it.
+L1.1–L1.5, after R8 and F1.2. **Exit gate:** `!coder` fixes a failing test in a separate project environment, files the evaluation report with the input revision, environment identity and a reviewed diff, and Promote applies the checked diff to the project. Verify cleanup leaves the source project and unrelated lab state intact. Remote push stays out unless the owner commits it.
 
 ### R10. Document formats
 
