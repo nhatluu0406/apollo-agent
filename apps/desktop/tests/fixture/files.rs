@@ -12,7 +12,7 @@ const FILES_BRIDGE: &str = include_str!("files_bridge.js");
 const DOCS: &str = "c0000000-0000-4000-8000-000000000004";
 const RETENTION: &str = "d0000000-0000-4000-8000-000000000001";
 
-fn ready_cfg() -> Value {
+pub(crate) fn ready_cfg() -> Value {
     json!({
         "status": status("ready", "complete", 1, Value::Null, json!([])),
         "checks": {}, "picks": [], "send": {},
@@ -38,7 +38,7 @@ fn install_files(ui: &Ui, tweak: &str) {
 }
 
 /// A Files scene: the runner advertises documents, the folder is ready and the stand-ins answer.
-fn files_scene(
+pub(crate) fn files_scene(
     dir: &Path,
     cfg: Value,
     tweak: &'static str,

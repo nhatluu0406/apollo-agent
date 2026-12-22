@@ -53,6 +53,25 @@ fn space_scene(
     );
 }
 
+/// As `space_scene`, with the Files entry too: the runner advertises documents and the folder is
+/// ready, so the sidebar lists every destination the product can show.
+fn full_scene(
+    dir: &Path,
+    sources: &'static [&'static str],
+    body: impl FnOnce(&Ui) + Send + 'static,
+) {
+    super::workspace::files::files_scene(
+        dir,
+        super::workspace::files::ready_cfg(),
+        "",
+        move |ui| {
+            install_space(ui, sources);
+            ui.wait("document.querySelector('[data-k=\"nav-knowledge\"]')");
+            body(ui);
+        },
+    );
+}
+
 fn go(ui: &Ui, hash: &str) {
     ui.eval(&format!("location.hash = '{hash}', true"));
     ui.wait(&format!("location.hash === '{hash}'"));
@@ -716,9 +735,10 @@ pub(super) fn documents_settings(dir: &Path) {
 /// not reach a ninth-plus entry or Settings, and Alt+0 does nothing. Synthetic key events drive the
 /// shipping handler here; the real-key delivery is checked in `native_a11y`.
 pub(super) fn alt_digits(dir: &Path) {
-    space_scene(
+    full_scene(
         dir,
         &[
+            "knowledge",
             "agents",
             "usage",
             "notifications",
@@ -730,9 +750,11 @@ pub(super) fn alt_digits(dir: &Path) {
         ],
         |ui| {
             go(ui, "#/home");
-            ui.wait("document.querySelectorAll('.side-scroll nav.nav > a').length >= 8");
+            ui.wait(
+                "document.querySelectorAll('.side-scroll nav.nav:not(.recent) > a').length >= 11",
+            );
             let order = ui.eval(
-                "[...document.querySelectorAll('.side-scroll nav.nav > a')].map(a => [a.dataset.k, a.getAttribute('href')])",
+                "[...document.querySelectorAll('.side-scroll nav.nav:not(.recent) > a')].map(a => [a.dataset.k, a.getAttribute('href')])",
             );
             let order = order.as_array().expect("sidebar order").clone();
             assert!(
@@ -764,16 +786,6 @@ pub(super) fn alt_digits(dir: &Path) {
                 "#/settings",
                 "Alt+0 reaches nothing"
             );
-            let count = order.len() as u32;
-            if count < 9 {
-                ui.eval(&key(count + 1));
-                std::thread::sleep(std::time::Duration::from_millis(150));
-                assert_eq!(
-                    ui.eval("location.hash"),
-                    "#/settings",
-                    "no key past the last entry"
-                );
-            }
         },
     );
 }
@@ -781,9 +793,10 @@ pub(super) fn alt_digits(dir: &Path) {
 /// A maximized Windows window is wider than the 1280 CSS px of the matrix. Every main route draws
 /// without overflow in both languages and themes, then restoring the window returns the narrow layout.
 pub(super) fn maximized(dir: &Path) {
-    space_scene(
+    full_scene(
         dir,
         &[
+            "knowledge",
             "agents",
             "usage",
             "notifications",
@@ -798,6 +811,7 @@ pub(super) fn maximized(dir: &Path) {
             if let Some(folder) = &folder {
                 std::fs::create_dir_all(folder).unwrap();
             }
+            let before = ui.eval("window.innerWidth").as_f64().unwrap();
             ui.0.window.maximize().unwrap();
             ui.wait("window.innerWidth > 1280");
             let width = ui.eval("window.innerWidth").as_f64().unwrap();
@@ -842,12 +856,7 @@ pub(super) fn maximized(dir: &Path) {
             }
             show(ui, "en", &was);
             ui.0.window.unmaximize().unwrap();
-            ui.fits(1024.0);
-            assert_eq!(
-                ui.eval("window.innerWidth"),
-                1024,
-                "restore returns the set width"
-            );
+            ui.wait(&format!("window.innerWidth === {before}"));
         },
     );
 }
@@ -890,6 +899,21 @@ pub(super) fn entry_exit(dir: &Path) {
             ui.eval("history.back(), true");
             ui.wait("location.hash === '#/home'");
             ui.wait_focus("bell");
+            // With the sidebar collapsed the unread count still sits on the bell, clear of the theme button.
+            ui.fits(1024.0);
+            let clear = ui.eval(
+                "(() => { const r = (k) => document.querySelector(`[data-k=\"${k}\"]`)?.getBoundingClientRect();
+                   const b = r('bell-count'), bell = r('bell'), theme = r('pref-theme');
+                   if (!b || !bell || !theme) return 'missing';
+                   const inside = b.left >= bell.left - 1 && b.right <= bell.right + 1 && b.top >= bell.top - 1 && b.bottom <= bell.bottom + 1;
+                   const apart = b.right <= theme.left || b.left >= theme.right || b.bottom <= theme.top || b.top >= theme.bottom;
+                   return inside && apart ? 'ok' : JSON.stringify([b, bell, theme]); })()",
+            );
+            assert_eq!(
+                clear, "ok",
+                "the bell count leaves its button when collapsed"
+            );
+            ui.fits(1280.0);
             // Settings: the list, then each section on its own page.
             go(ui, "#/home");
             ui.click("nav-settings");

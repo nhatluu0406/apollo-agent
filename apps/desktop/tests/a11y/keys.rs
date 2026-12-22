@@ -213,7 +213,7 @@ pub fn alt_digits(dir: &Path) {
         ready(&k.ui);
         k.ui.wait("document.querySelector('[data-runner=\"attached\"]')");
         let order = k.ui.eval(
-            "[...document.querySelectorAll('.side-scroll nav.nav > a')].map(a => [a.dataset.k, a.getAttribute('href')])",
+            "[...document.querySelectorAll('.side-scroll nav.nav:not(.recent) > a')].map(a => [a.dataset.k, a.getAttribute('href')])",
         );
         let order = order.as_array().expect("sidebar order").clone();
         assert!(
@@ -237,6 +237,15 @@ pub fn alt_digits(dir: &Path) {
         k.ui.eval("location.hash = '#/settings/general', 1");
         k.ui.wait("location.hash === '#/settings/general'");
         k.press(&[VK_MENU, 0x30]);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(k.ui.text("location.hash"), "#/settings/general");
+        // So does the key after the last visible destination.
+        let past = 0x31 + order.len() as u16;
+        assert!(
+            order.len() < 9,
+            "the production sidebar lists fewer than nine entries"
+        );
+        k.press(&[VK_MENU, past]);
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(k.ui.text("location.hash"), "#/settings/general");
     });
