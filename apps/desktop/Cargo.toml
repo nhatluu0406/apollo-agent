@@ -25,6 +25,9 @@ path = "tests/fixtures/startup_deadline_stub.rs"
 [features]
 # Enables the interactive keyboard test target. It changes no library or binary code.
 interactive = []
+# Enables the D2.8a review-host test target. Like `interactive`, it changes no library or binary
+# code: it only keeps the headful review host out of the default test run.
+review-host = []
 
 # Runs each scenario in its own process, because the native event loop needs the main thread.
 [[test]]
@@ -72,10 +75,12 @@ name = "native_fixture"
 harness = false
 
 # D2.8a review host: the workspace, Files and surface stand-ins together in one window of the
-# production renderer. No foreground input. Run directly with APOLLO_REVIEW_HOLD=1 for a person.
+# production renderer. No foreground input. Opt-in: `scripts/review_host.py` builds and runs it with
+# `--features review-host`; a default or workspace test run does not compile or run it.
 [[test]]
 name = "native_review_host"
 harness = false
+required-features = ["review-host"]
 
 # Sends real keys to the foreground window, so it needs an unlocked desktop reserved for the run.
 # Run it as its own gate: `cargo test -p apollo-desktop --features interactive --test native_keyboard`.

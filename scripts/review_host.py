@@ -1,30 +1,184 @@
 #!/usr/bin/env python3
-"""D2.8a review-host proof: provenance, bundle exclusion and the single-session scene.
+"""D2.8a review-host proof: one build, pinned executables, a bounded session and one JSON report.
 
-Builds the exact pair (`apollo.exe`, `apollo-runner.exe`) and the separate `native_review_host`
-harness, records the renderer asset digests, checks that the distributed executable holds neither
-the fixtures nor the review entry point, runs the one-window proof with a network capture and
-writes one JSON report to `state/reports/review-host/`. The report keeps fixture, visual,
+One `cargo test --no-run` builds the desktop binary and the `native_review_host` harness. Their exact
+paths come from that build's compiler-artifact messages (never from file times). The harness runs
+directly, in a clean environment under a disposable sandbox, with a bounded lifetime. No Cargo
+command runs between recording the digests and re-checking them. The report keeps fixture, visual,
 interactive accessibility and service integration evidence apart: this script produces fixture
 evidence only and marks the other three `not_run`.
+
+Usage: python scripts/review_host.py [--hold-seconds N]
 """
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import hashlib
 import json
+import os
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
+import threading
+import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import frontend_verify as fv  # noqa: E402
-from windows_verify import common_env  # noqa: E402
+from windows_verify import TEST_CLI, bin_artifact, common_env  # noqa: E402
 
 ROOT = fv.ROOT
 SUITE = "native_review_host"
+FEATURE = "review-host"
+SCENE = "review_host"
 REPORT_DIR = ROOT / "state" / "reports" / "review-host"
+RUN_TIMEOUT = 300
 # Strings of the review entry point. None may appear in the distributed executable or the UI.
-ENTRY_TOKENS = ("APOLLO_REVIEW_HOLD", "APOLLO_REVIEW_REPORT", "review_host", "apollo-review-end")
+ENTRY_TOKENS = ("APOLLO_REVIEW_HOLD", "APOLLO_REVIEW_REPORT", "APOLLO_REVIEW_NONCE", "APOLLO_REVIEW_SANDBOX", "review_host", "apollo-review-end")
+# What the harness is given from this process. Everything else is dropped, not scrubbed.
+PASS_THROUGH = (
+    "SystemRoot", "windir", "SystemDrive", "ComSpec", "PATHEXT", "ProgramData", "ProgramFiles",
+    "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)",
+    "CommonProgramW6432", "ALLUSERSPROFILE", "PUBLIC", "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE", "OS",
+)
+# Benign planted text under provider-like names. It is not a credential.
+SYNTHETIC_MARKER = "synthetic-marker-not-a-credential"
+SYNTHETIC_ENV = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GH_TOKEN", "CODEX_HOME")
+# Provider CLI names that a decoy answers on PATH. A decoy that ran leaves a marker file.
+DECOY_COMMANDS = ("claude", "codex", "gemini", "agy", "antigravity")
+SCENE_KEYS = (
+    "scene", "nonce", "harness_exe", "apollo_exe_env", "boundary", "seams", "sidebar", "routes",
+    "navigation_clicks", "negative_controls", "actions", "proof_egress", "lifetime_egress",
+    "lifetime_egress_complete", "profile_under_disposable_dir",
+)
+NEGATIVE_KEYS = (
+    "missing_destination", "wrong_view", "stale_view", "unknown_route_as_shown",
+    "unknown_route_as_unavailable", "unavailable_as_not_found", "unavailable_as_shown",
+)
+ACTION_KEYS = ("workspace", "files", "surface_group_1", "surface_group_2", "receivers")
+
+
+class ArtifactError(Exception):
+    """The build did not name exactly one executable for a required target."""
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def same_path(a: str | Path, b: str | Path) -> bool:
+    return os.path.normcase(os.path.realpath(str(a))) == os.path.normcase(os.path.realpath(str(b)))
+
+
+# --- Provenance: exact artifacts from one Cargo build ---------------------------------------------
+
+
+def select_artifacts(lines: list[str]) -> dict:
+    """The desktop binary and the harness from one build's `compiler-artifact` messages.
+
+    A target is identified by package, name and kind. A missing executable, or two different
+    executables for one target, is an error: nothing is chosen by modification time.
+    """
+    found: dict[str, dict[str, dict]] = {"apollo": {}, SUITE: {}}
+    for line in lines:
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if message.get("reason") != "compiler-artifact" or not message.get("executable"):
+            continue
+        target = message.get("target") or {}
+        package = str(message.get("package_id", ""))
+        test = bool((message.get("profile") or {}).get("test"))
+        kinds = target.get("kind", [])
+        if target.get("name") == "apollo" and "bin" in kinds and not test and "apollo-desktop" in package:
+            slot = "apollo"
+        elif target.get("name") == SUITE and "test" in kinds and test and "apollo-desktop" in package:
+            slot = SUITE
+        else:
+            continue
+        executable = message["executable"]
+        found[slot][os.path.normcase(executable)] = {
+            "path": executable,
+            "package_id": package,
+            "kind": kinds,
+            "fresh": bool(message.get("fresh")),
+        }
+    out = {}
+    for slot, entries in found.items():
+        if not entries:
+            raise ArtifactError(f"the build reported no {slot} executable")
+        if len(entries) > 1:
+            raise ArtifactError(f"the build reported {len(entries)} different {slot} executables: {sorted(entries)}")
+        out[slot] = next(iter(entries.values()))
+    return out
+
+
+def build_once(env: dict[str, str]) -> tuple[dict, dict]:
+    """The one Cargo invocation that builds what the proof runs."""
+    cmd = (
+        "cargo", "test", "--locked", "-p", "apollo-desktop", "--features", FEATURE,
+        "--test", SUITE, "--no-run", "--message-format=json-render-diagnostics",
+    )
+    print(f"\n==> Build apollo.exe and {SUITE} in one invocation\n$ {' '.join(cmd)}")
+    started = time.perf_counter()
+    done = subprocess.run(cmd, cwd=ROOT, env=env, check=False, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    command = {"command": " ".join(cmd), "exit": done.returncode, "seconds": round(time.perf_counter() - started, 1)}
+    if done.returncode != 0:
+        raise SystemExit(f"build failed (exit {done.returncode})")
+    arts = select_artifacts(done.stdout.splitlines())
+    for slot in arts:
+        arts[slot]["sha256"] = sha256(Path(arts[slot]["path"]))
+    return arts, command
+
+
+# --- Opt-in: the review host is not part of a default test run -------------------------------------
+
+
+def opt_in_evidence(env: dict[str, str]) -> dict:
+    """Prove from Cargo itself that the target needs the feature, and that nothing keys off it."""
+    meta = subprocess.run(
+        ("cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"),
+        cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+    required = None
+    features = None
+    if meta.returncode == 0:
+        for package in json.loads(meta.stdout)["packages"]:
+            if package["name"] == "apollo-desktop":
+                features = sorted(package["features"])
+                for target in package["targets"]:
+                    if target["name"] == SUITE:
+                        required = target.get("required-features")
+    default = subprocess.run(
+        ("cargo", "test", "--locked", "-p", "apollo-desktop", "--test", SUITE, "--no-run"),
+        cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+    )
+    refused = default.returncode != 0 and "requires the features" in default.stderr and FEATURE in default.stderr
+    gated = subprocess.run(
+        ("git", "grep", "-n", f'feature = "{FEATURE}"', "--", "apps/desktop/src", "crates"),
+        cwd=ROOT, capture_output=True, text=True, check=False,
+    )
+    gate_text = (ROOT / "scripts" / "windows_verify.py").read_text(encoding="utf-8")
+    default_gate_enables = FEATURE in gate_text or "--all-features" in gate_text
+    ok = required == [FEATURE] and refused and not gated.stdout.strip() and FEATURE in (features or []) and not default_gate_enables
+    return {
+        "status": "passed" if ok else "failed",
+        "required_features": required,
+        "package_features": features,
+        "default_features_run": {"exit": default.returncode, "refused_for_missing_feature": refused},
+        "source_cfg_on_feature": gated.stdout.strip() or None,
+        "default_gate_enables_feature": default_gate_enables,
+        "selected_explicitly_by": f"cargo test -p apollo-desktop --features {FEATURE} --test {SUITE}",
+    }
+
+
+# --- Renderer and exclusion -----------------------------------------------------------------------
 
 
 def renderer_digests() -> dict:
@@ -56,43 +210,293 @@ def entry_point_exclusion(desktop: Path, dist: Path) -> dict:
     return {"status": "passed" if ok else "failed", "in_apollo_exe": in_exe, "in_ui": in_ui}
 
 
-def harness_exe() -> dict:
-    found = sorted((ROOT / "target" / "debug").rglob(f"{SUITE}-*.exe"), key=lambda p: p.stat().st_mtime)
-    if not found:
-        return {"path": None, "sha256": None}
-    return {"path": str(found[-1].relative_to(ROOT)), "sha256": fv.sha256(found[-1])}
+# --- Session boundary -----------------------------------------------------------------------------
+
+
+class Sandbox:
+    """A disposable root under the user's temp folder (the profile ACL check rejects `C:/Workspace`).
+
+    Holds the redirected temp and home folders, a PATH of decoy provider CLIs and a decoy of the
+    folders a real profile would use. Benign markers only: the decoys write a file when run.
+    """
+
+    def __init__(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="apollo-review-")).resolve()
+        self.tmp = self.root / "tmp"
+        self.home = self.root / "home"
+        self.markers = self.root / "markers"
+        self.bin = self.root / "decoy-bin"
+        for folder in (self.tmp, self.markers, self.bin, self.home / "AppData" / "Roaming", self.home / "AppData" / "Local"):
+            folder.mkdir(parents=True)
+        for name in DECOY_COMMANDS:
+            (self.bin / f"{name}.cmd").write_text(
+                f'@echo invoked> "{self.markers / (name + ".marker")}"\r\n', encoding="ascii"
+            )
+        for sub in ("Roaming", "Local"):
+            decoy = self.home / "AppData" / sub / "Apollo" / "decoy-profile"
+            decoy.mkdir(parents=True)
+            (decoy / "decoy.marker").write_text("benign decoy of a real profile folder\n", encoding="ascii")
+
+    def decoy_tree(self) -> dict[str, str]:
+        out = {}
+        for base in (self.home / "AppData" / "Roaming" / "Apollo", self.home / "AppData" / "Local" / "Apollo"):
+            for path in sorted(base.rglob("*")):
+                out[str(path.relative_to(self.root))] = sha256(path) if path.is_file() else "<dir>"
+        return out
+
+    def environment(self, nonce: str, report: Path, hold_seconds: int | None) -> dict[str, str]:
+        system = os.environ.get("SystemRoot", r"C:\Windows")
+        env = {name: os.environ[name] for name in PASS_THROUGH if name in os.environ}
+        env.update(
+            TEMP=str(self.tmp), TMP=str(self.tmp), USERPROFILE=str(self.home), HOME=str(self.home),
+            APPDATA=str(self.home / "AppData" / "Roaming"), LOCALAPPDATA=str(self.home / "AppData" / "Local"),
+            PATH=os.pathsep.join((str(self.bin), str(Path(system) / "System32"), system)),
+            APOLLO_REVIEW_REPORT=str(report), APOLLO_REVIEW_NONCE=nonce, APOLLO_REVIEW_SANDBOX=str(self.root),
+        )
+        if hold_seconds is not None:
+            env["APOLLO_REVIEW_HOLD"] = str(hold_seconds)
+        return env
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self.root, ignore_errors=True)
+
+
+def plant_synthetic_markers() -> list[str]:
+    """Put benign provider-like variables in THIS process so the clean environment has something to drop."""
+    for name in SYNTHETIC_ENV:
+        os.environ[name] = f"{SYNTHETIC_MARKER}-{name.lower()}"
+    return list(SYNTHETIC_ENV)
+
+
+class ProcessWatch(threading.Thread):
+    """Samples the harness's descendants and records the executables they run from."""
+
+    def __init__(self, root_pid: int) -> None:
+        super().__init__(daemon=True)
+        self.root_pid = root_pid
+        self.seen: set[str] = set()
+        self.samples = 0
+        self.stop = threading.Event()
+
+    def run(self) -> None:
+        script = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath | ConvertTo-Json -Compress"
+        while not self.stop.is_set():
+            out = subprocess.run(("powershell", "-NoProfile", "-NonInteractive", "-Command", script), capture_output=True, text=True, check=False)
+            try:
+                rows = json.loads(out.stdout)
+            except json.JSONDecodeError:
+                rows = []
+            children: dict[int, list[dict]] = {}
+            for row in rows if isinstance(rows, list) else []:
+                children.setdefault(row["ParentProcessId"], []).append(row)
+            pending = [self.root_pid]
+            while pending:
+                for row in children.get(pending.pop(), []):
+                    self.seen.add(row.get("ExecutablePath") or "<unknown>")
+                    pending.append(row["ProcessId"])
+            self.samples += 1
+            self.stop.wait(0.5)
+
+
+def classify_processes(seen: set[str], harness: Path) -> dict:
+    allowed = [r"\microsoft\edgewebview\application", r"\windows\system32\conhost.exe"]
+    unexpected = sorted(
+        p for p in seen
+        if p != "<unknown>" and not same_path(p, harness) and not any(a in p.lower() for a in allowed)
+    )
+    return {"observed": sorted(seen), "unexpected": unexpected}
+
+
+# --- The run and its checks -----------------------------------------------------------------------
+
+
+def run_harness(harness: Path, env: dict[str, str], log: Path, hold_seconds: int | None) -> dict:
+    cmd = (str(harness),)
+    started = time.perf_counter()
+    timeout = RUN_TIMEOUT + (hold_seconds or 0)
+    with log.open("w", encoding="utf-8") as sink:
+        proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=sink, stderr=subprocess.STDOUT, text=True)
+        watch = ProcessWatch(proc.pid)
+        watch.start()
+        try:
+            exit_code = proc.wait(timeout=timeout)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            subprocess.run(("taskkill", "/PID", str(proc.pid), "/T", "/F"), capture_output=True, check=False)
+            exit_code, timed_out = proc.wait(), True
+        watch.stop.set()
+        watch.join(timeout=10)
+    text = log.read_text(encoding="utf-8", errors="replace")
+    passed = [m for m in re.findall(r"^test (\S+) \.\.\. ok$", text, re.M)]
+    failed = re.findall(r"^test (\S+) \.\.\. FAILED", text, re.M)
+    ok = exit_code == 0 and not timed_out and passed == [SCENE] and not failed
+    return {
+        "command": " ".join(cmd), "exit": exit_code, "timed_out": timed_out, "timeout_seconds": timeout,
+        "seconds": round(time.perf_counter() - started, 1), "scenes_passed": passed, "scenes_failed": failed,
+        "status": "passed" if ok else "failed", "log": str(log.relative_to(ROOT)),
+        "processes": {**classify_processes(watch.seen, harness), "samples": watch.samples},
+    }
+
+
+def validate_scene_report(path: Path, nonce: str, harness: Path, apollo: Path) -> tuple[dict | None, list[str]]:
+    """The report this invocation's scene wrote, or the reasons it cannot be trusted."""
+    if not path.is_file():
+        return None, ["scene report missing"]
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return None, [f"scene report malformed: {error}"]
+    if not isinstance(report, dict):
+        return None, ["scene report is not an object"]
+    bad = [f"scene report lacks {key}" for key in SCENE_KEYS if key not in report]
+    if bad:
+        return report, bad
+    if report["scene"] != SCENE:
+        bad.append(f"scene report is for {report['scene']!r}")
+    if report["nonce"] != nonce:
+        bad.append("scene report is from another invocation (nonce differs)")
+    if not same_path(report["harness_exe"], harness):
+        bad.append("scene ran from a different harness executable than the pinned one")
+    if not same_path(report["apollo_exe_env"], apollo):
+        bad.append("scene was built against a different apollo.exe than the pinned one")
+    boundary = report["boundary"]
+    if boundary.get("enforced") is not True:
+        bad.append("boundary was not enforced")
+    for key in ("unexpected_names", "synthetic_marker_names", "roots_outside_sandbox"):
+        if boundary.get(key):
+            bad.append(f"boundary {key}: {boundary[key]}")
+    path_dirs = [p.lower() for p in boundary.get("path_entries", [])]
+    if len(path_dirs) != 3 or not path_dirs[1].endswith(r"\system32") or not path_dirs[0].endswith("decoy-bin"):
+        bad.append(f"PATH is not the decoy directory plus system folders: {path_dirs}")
+    bad += [f"negative control missing: {k}" for k in NEGATIVE_KEYS if k not in report["negative_controls"]]
+    bad += [f"action missing: {k}" for k in ACTION_KEYS if k not in report["actions"]]
+    if report["profile_under_disposable_dir"] is not True:
+        bad.append("profile was outside the disposable directory")
+    for label in ("proof_egress", "lifetime_egress"):
+        egress = report[label]
+        if egress.get("captured") is not True or egress.get("connect_attempts") != [] or egress.get("resolution_work") != []:
+            bad.append(f"{label} is not a zero-egress capture")
+    if report["lifetime_egress_complete"] is not True:
+        bad.append("lifetime egress was not read after the window closed")
+    return report, bad
+
+
+def recheck(pins: dict[str, Path], digests: dict[str, str]) -> dict:
+    now = {}
+    for name, path in pins.items():
+        try:
+            now[name] = sha256(path)
+        except OSError:
+            now[name] = "<unreadable>"
+    return {"status": "passed" if now == digests else "failed", "before": digests, "after": now}
+
+
+def fixture_status(parts: dict[str, str], failures: list[str]) -> str:
+    """Fixture evidence passes only when every part passed and nothing was left unexplained."""
+    return "passed" if all(v == "passed" for v in parts.values()) and not failures else "failed"
+
+
+def stage_runner(env: dict[str, str], source: dict) -> tuple[Path, bool | None]:
+    if fv.reusable_runner(source):
+        print(f"provenance: reusing {TEST_CLI} recorded for {source['sha'][:12]}")
+        return TEST_CLI, None
+    built, fresh = bin_artifact(
+        "apollo-runner",
+        ("cargo", "build", "--locked", "-p", "apollo-cli", "--bin", "apollo-runner", "--message-format=json-render-diagnostics"),
+        env,
+    )
+    TEST_CLI.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(built, TEST_CLI)
+    return TEST_CLI, fresh
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--hold-seconds", type=int, default=None, help="keep the window open this long after the proof")
+    args = parser.parse_args()
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    nonce = uuid.uuid4().hex
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     env = common_env()
     source = fv.source_facts()
-    pair = fv.prepare_pair((SUITE,), env, source, reuse=True)
+    failures: list[str] = []
+
+    runner, runner_fresh = stage_runner(env, source)
+    opt_in = opt_in_evidence(env)
+    arts, build = build_once(env)
+    apollo, harness = Path(arts["apollo"]["path"]), Path(arts[SUITE]["path"])
+    pins = {"apollo.exe": apollo, "apollo-runner.exe": runner, f"{SUITE}.exe": harness}
+    digests = {name: sha256(path) for name, path in pins.items()}
+    print("".join(f"provenance: {name} sha256 {digest}\n" for name, digest in digests.items()), end="")
+
     renderer = renderer_digests()
-    dist = ROOT / renderer["frontend_dist"]
-    exclusion = fv.bundle_exclusion(pair.desktop)
-    entry = entry_point_exclusion(pair.desktop, dist)
-    host_report = REPORT_DIR / f"host-{stamp}.json"
-    env["APOLLO_REVIEW_REPORT"] = str(host_report)
-    suite = fv.run_suite(SUITE, "fixture", env, REPORT_DIR, stamp)
-    recheck = pair.recheck()
-    scene = json.loads(host_report.read_text(encoding="utf-8")) if host_report.is_file() else None
-    parts = [suite["status"], exclusion["status"], entry["status"], recheck["status"]]
+    exclusion = fv.bundle_exclusion(apollo)
+    entry = entry_point_exclusion(apollo, ROOT / renderer["frontend_dist"])
+
+    host_report = REPORT_DIR / f"host-{stamp}-{nonce[:8]}.json"
+    if host_report.exists():
+        raise SystemExit(f"{host_report} exists before the run")
+    sandbox = Sandbox()
+    planted = plant_synthetic_markers()
+    decoy_before = sandbox.decoy_tree()
+    try:
+        run = run_harness(harness, sandbox.environment(nonce, host_report, args.hold_seconds), REPORT_DIR / f"run-{stamp}-{nonce[:8]}.log", args.hold_seconds)
+        decoy_after = sandbox.decoy_tree()
+        invoked = sorted(p.name for p in sandbox.markers.iterdir())
+    finally:
+        sandbox.cleanup()
+    scene, scene_failures = validate_scene_report(host_report, nonce, harness, apollo)
+    failures += scene_failures
+    boundary_obs = {
+        "sandbox": "disposable folder under the user's temp; removed after the run",
+        "synthetic_names_planted_in_launcher": planted,
+        "decoy_provider_cli_invoked": invoked,
+        "decoy_profile_tree_unchanged": decoy_before == decoy_after,
+        "child_executables": run["processes"],
+    }
+    if invoked or decoy_before != decoy_after or run["processes"]["unexpected"]:
+        failures.append(f"boundary observation failed: {boundary_obs}")
+    check = recheck(pins, digests)
+    parts = {
+        "build": "passed", "opt_in": opt_in["status"], "run": run["status"], "bundle_exclusion": exclusion["status"],
+        "entry_point_exclusion": entry["status"], "recheck": check["status"],
+    }
     report = {
         "started_utc": stamp,
+        "nonce": nonce,
         "source": source,
-        "pair": pair.facts(),
-        "pair_recheck": recheck,
-        "harness": harness_exe(),
+        "build": {**build, "artifacts": arts, "runner_fresh": runner_fresh},
+        "pins": {name: {"path": str(path), "sha256": digests[name]} for name, path in pins.items()},
+        "pin_recheck": check,
         "renderer": renderer,
         "runtime": fv.runtime_facts(),
+        "opt_in": opt_in,
         "bundle_exclusion": exclusion,
         "entry_point_exclusion": entry,
-        "suite": suite,
+        "run": run,
+        "session_boundary": {
+            "enforced": [
+                "environment rebuilt from an allow-list; synthetic provider-like variables in this process do not reach the harness (asserted in the scene)",
+                "TEMP, USERPROFILE, HOME, APPDATA, LOCALAPPDATA redirected into the sandbox (asserted in the scene)",
+                "PATH is the sandbox decoy directory plus system folders",
+                "bounded lifetime: Job object kill-on-close in the harness and a process timeout here",
+                "window resolver rules MAP * ~NOTFOUND; fixture runner on loopback only",
+            ],
+            "observed_not_enforced": [
+                "no provider CLI decoy ran; decoy profile folders unchanged; descendants of the harness were runtime or harness executables",
+            ],
+            "not_enforced": [
+                "file system access: the process runs as the user and could read or write any file the user can",
+                "network access by code other than the window (no firewall rule, AppContainer or low integrity level)",
+                "short-lived processes between samples",
+            ],
+            "observation": boundary_obs,
+        },
         "scene": scene,
+        "failures": failures,
+        "parts": parts,
         "evidence": {
-            "fixture": "passed" if all(p == "passed" for p in parts) else "failed",
+            "fixture": fixture_status(parts, failures),
             "visual_parity": "not_run",
             "interactive_accessibility": "not_run",
             "service_integration": "not_run",
@@ -100,8 +504,11 @@ def main() -> int:
     }
     path = REPORT_DIR / f"review-host-{stamp}.json"
     path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\n# review host: fixture evidence {report['evidence']['fixture']}\n  report: {path.relative_to(ROOT)}")
-    return 0 if report["evidence"]["fixture"] == "passed" else 1
+    verdict = report["evidence"]["fixture"]
+    print(f"\n# review host: fixture evidence {verdict}\n  report: {path.relative_to(ROOT)}")
+    for line in failures:
+        print(f"  FAILED: {line}")
+    return 0 if verdict == "passed" else 1
 
 
 if __name__ == "__main__":

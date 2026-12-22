@@ -1,14 +1,18 @@
 //! D2.8a review host: one process, one window and the production renderer, with the workspace,
 //! Files and both surface-group stand-ins installed together. It proves that the four test seams
-//! coexist and that the whole v0.0.1 navigation is reachable from one session. Nothing here ships.
+//! coexist, that the expected navigation destinations and routes open the expected views, and that
+//! one action per seam reaches its own seam. Nothing here ships.
 //!
-//! Run it as a scene (`native_review_host`) for the proof. For a person, run the test executable
-//! directly with `APOLLO_REVIEW_HOLD=1`: after the proof the window stays open until it is closed.
-//! `APOLLO_REVIEW_REPORT` names the JSON file that receives the evidence.
+//! `scripts/review_host.py` builds the harness (`native_review_host`, feature `review-host`),
+//! gives it a clean environment and runs it. Environment: `APOLLO_REVIEW_REPORT` names the JSON
+//! evidence file, `APOLLO_REVIEW_NONCE` ties the report to one invocation, `APOLLO_REVIEW_SANDBOX`
+//! names the disposable root that every profile location must be under, and `APOLLO_REVIEW_HOLD`
+//! keeps the window open after the proof: a number of seconds, or any other value until the window
+//! is closed. The proof evaluates nothing in the page while it holds.
 
 use std::net::TcpListener;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -25,33 +29,118 @@ const END_HOST: &str = "apollo-review-end.localhost";
 
 pub const ALL: &[Scenario] = &[("review_host", host)];
 
-/// Environment names that could give a provider or CLI access. The proof removes them before the
-/// window opens, so no child process inherits one.
-fn scrub_environment() -> usize {
-    let hostile = [
-        "API_KEY",
-        "TOKEN",
-        "SECRET",
-        "ANTHROPIC",
-        "OPENAI",
-        "GEMINI",
-        "GOOGLE_",
-        "CODEX",
-        "CLAUDE",
-        "GITHUB_",
-        "GH_",
-    ];
-    let names: Vec<_> = std::env::vars_os()
-        .map(|(name, _)| name)
-        .filter(|name| {
-            let upper = name.to_string_lossy().to_ascii_uppercase();
-            hostile.iter().any(|word| upper.contains(word))
+/// Names the launcher passes to the harness. Anything else is a launcher defect. The launcher
+/// builds this environment from nothing (`scripts/review_host.py`); the scene checks it instead of
+/// removing names, so a leaked provider variable fails the proof rather than being hidden.
+const ENV_ALLOW: &[&str] = &[
+    "SYSTEMROOT",
+    "WINDIR",
+    "SYSTEMDRIVE",
+    "COMSPEC",
+    "PATH",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "HOME",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)",
+    "COMMONPROGRAMW6432",
+    "ALLUSERSPROFILE",
+    "PUBLIC",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "OS",
+];
+/// Benign text the launcher plants under provider-like names in its own environment. It is not a
+/// credential. Finding it in the harness means a variable crossed the boundary.
+const SYNTHETIC_MARKER: &str = "synthetic-marker-not-a-credential";
+
+/// What the launcher gave this process, checked against the allow-list. Only names are recorded.
+/// Enforced when the launcher names a sandbox (`APOLLO_REVIEW_SANDBOX`); a bare run only records.
+fn boundary() -> Value {
+    let vars: Vec<(String, String)> = std::env::vars_os()
+        .map(|(n, v)| {
+            (
+                n.to_string_lossy().into_owned(),
+                v.to_string_lossy().into_owned(),
+            )
         })
         .collect();
-    for name in &names {
-        std::env::remove_var(name);
+    let launcher = |name: &str| name.to_ascii_uppercase().starts_with("APOLLO_REVIEW_");
+    let unexpected: Vec<&str> = vars
+        .iter()
+        .map(|(n, _)| n.as_str())
+        .filter(|n| !launcher(n) && !ENV_ALLOW.contains(&n.to_ascii_uppercase().as_str()))
+        .collect();
+    let marked: Vec<&str> = vars
+        .iter()
+        .filter(|(_, v)| v.contains(SYNTHETIC_MARKER))
+        .map(|(n, _)| n.as_str())
+        .collect();
+    let sandbox = std::env::var("APOLLO_REVIEW_SANDBOX").ok();
+    let roots = [
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "HOME",
+    ];
+    let outside: Vec<&str> = match &sandbox {
+        Some(sandbox) => {
+            let sandbox = sandbox.to_ascii_lowercase().replace('/', "\\");
+            roots
+                .iter()
+                .copied()
+                .filter(|name| {
+                    std::env::var(name)
+                        .map(|v| {
+                            !v.to_ascii_lowercase()
+                                .replace('/', "\\")
+                                .starts_with(&sandbox)
+                        })
+                        .unwrap_or(true)
+                })
+                .collect()
+        }
+        None => roots.to_vec(),
+    };
+    let path_entries: Vec<String> = std::env::var("PATH")
+        .unwrap_or_default()
+        .split(';')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
+    let enforced = sandbox.is_some();
+    if enforced {
+        assert!(
+            unexpected.is_empty(),
+            "environment names outside the allow-list: {unexpected:?}"
+        );
+        assert!(
+            marked.is_empty(),
+            "a synthetic provider marker reached the harness: {marked:?}"
+        );
+        assert!(
+            outside.is_empty(),
+            "profile roots outside the sandbox: {outside:?}"
+        );
     }
-    names.len()
+    json!({
+        "enforced": enforced,
+        "environment_names": vars.len(),
+        "unexpected_names": unexpected,
+        "synthetic_marker_names": marked,
+        "roots_outside_sandbox": outside,
+        "path_entries": path_entries,
+    })
 }
 
 fn install(ui: &Ui, source: &str, what: &str) {
@@ -67,12 +156,14 @@ fn install(ui: &Ui, source: &str, what: &str) {
     );
 }
 
-/// The state of the view the router shows now.
+/// The state of the view the router shows now: the route the router drew (`body[data-route]`), the
+/// page title it set, and what the content holds.
 fn view(ui: &Ui) -> Value {
     ui.eval(
         "(() => { const a = document.getElementById('app'); const v = a.querySelector('.view') ?? a;
            const h = v.querySelector('h1, h2, [role=heading]');
-           return { hash: location.hash, state: a.dataset.state ?? null, heading: h ? h.textContent.trim() : null,
+           return { hash: location.hash, route: document.body.dataset.route ?? null, title: document.title,
+                    state: a.dataset.state ?? null, heading: h ? h.textContent.trim() : null,
                     chars: v.innerText.length, controls: v.querySelectorAll('button, a[href], input, select, textarea').length }; })()",
     )
 }
@@ -85,6 +176,138 @@ fn visit(ui: &Ui, hash: &str) -> Value {
     view(ui)
 }
 
+/// What a route is expected to show. `Unavailable` is a screen whose source is not registered;
+/// `NotFound` is a route the router does not know. They are different views and never accepted
+/// for one another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Shown,
+    Unavailable,
+    NotFound,
+}
+
+/// The view must be the expected route, drawn by the router for that route, under its title, in
+/// the expected kind of state. A stale view (the hash moved, the drawing did not) fails.
+fn check(view: &Value, hash: &str, title: &str, kind: Kind) -> Result<(), String> {
+    let mut bad = Vec::new();
+    if view["hash"] != hash {
+        bad.push(format!("hash is {} not {hash}", view["hash"]));
+    }
+    if view["route"] != hash {
+        bad.push(format!("drawn route is {} not {hash}", view["route"]));
+    }
+    let want = format!("{title} · Apollo");
+    if view["title"] != want.as_str() {
+        bad.push(format!("title is {} not {want:?}", view["title"]));
+    }
+    let state = view["state"].as_str().unwrap_or("");
+    let state_ok = match kind {
+        Kind::Shown => !matches!(state, "" | "loading" | "unavailable" | "not_found"),
+        Kind::Unavailable => state == "unavailable",
+        Kind::NotFound => state == "not_found",
+    };
+    if !state_ok {
+        bad.push(format!("state {state:?} is not a {kind:?} view"));
+    }
+    if view["chars"].as_u64().unwrap_or(0) == 0 {
+        bad.push("nothing rendered".into());
+    }
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{hash}: {}", bad.join("; ")))
+    }
+}
+
+/// Destinations the proof expects in the sidebar, from the v0.0.1 navigation and the D2.7 screens.
+/// It is written here, not read from the renderer, so a destination that disappears from the
+/// renderer fails the proof. Order is compared separately: v0.0.1 puts Schedules before Activity.
+const SIDEBAR: [&str; 14] = [
+    "new",
+    "home",
+    "chat",
+    "inbox",
+    "activity",
+    "files",
+    "knowledge",
+    "agents",
+    "usage",
+    "schedules",
+    "skills",
+    "mcp",
+    "labs",
+    "settings",
+];
+/// Sidebar destination, the hash its link opens and the page title there.
+const DESTINATIONS: [(&str, &str, &str); 13] = [
+    ("home", "#/home", "Home"),
+    ("chat", "#/chat", "New goal"),
+    ("inbox", "#/inbox", "Inbox"),
+    ("activity", "#/activity", "Activity"),
+    ("files", "#/files", "Files"),
+    ("knowledge", "#/knowledge", "Knowledge"),
+    ("agents", "#/agents", "Agents"),
+    ("usage", "#/usage", "Usage"),
+    ("schedules", "#/schedules", "Schedules"),
+    ("skills", "#/skills", "Skills"),
+    ("mcp", "#/mcp", "MCP"),
+    ("labs", "#/labs", "Labs"),
+    ("settings", "#/settings/general", "General · Settings"),
+];
+/// Direct links in the same session and the title each one shows.
+const ROUTES: [(&str, &str); 26] = [
+    ("#/home", "Home"),
+    ("#/chat", "New goal"),
+    ("#/inbox", "Inbox"),
+    ("#/activity", "Activity"),
+    ("#/files", "Files"),
+    ("#/files/graph", "Files"),
+    ("#/files/doc/d0000000-0000-4000-8000-000000000001", "Files"),
+    ("#/knowledge", "Knowledge"),
+    ("#/knowledge/notes/t/t0", "Knowledge"),
+    ("#/knowledge/notes/audit", "Knowledge"),
+    ("#/knowledge/notes/graph", "Knowledge"),
+    ("#/agents", "Agents"),
+    ("#/agents/manager/memory", "Agents"),
+    ("#/usage", "Usage"),
+    ("#/notifications", "Notifications"),
+    ("#/schedules", "Schedules"),
+    ("#/schedules/s1", "Schedules"),
+    ("#/skills", "Skills"),
+    ("#/skills/review", "Skills"),
+    ("#/mcp", "MCP"),
+    ("#/mcp/web", "MCP"),
+    ("#/labs", "Labs"),
+    ("#/labs/site", "Labs"),
+    ("#/labs/site/changes", "Labs"),
+    ("#/settings/general", "General · Settings"),
+    ("#/settings/documents", "Documents · Settings"),
+];
+
+/// Expected destinations that the sidebar lacks, and sidebar entries nobody expected.
+fn sidebar_diff(dom: &[String]) -> (Vec<String>, Vec<String>) {
+    let missing = SIDEBAR
+        .iter()
+        .filter(|id| !dom.iter().any(|d| d == *id))
+        .map(|s| s.to_string())
+        .collect();
+    let extra = dom
+        .iter()
+        .filter(|d| !SIDEBAR.contains(&d.as_str()))
+        .cloned()
+        .collect();
+    (missing, extra)
+}
+
+fn sidebar_ids(ui: &Ui) -> Vec<String> {
+    ui.eval("[...document.querySelectorAll('.side [data-k^=\"nav-\"]')].map((e) => e.dataset.k.slice(4))")
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect()
+}
+
 fn end_marker(page: &Page, port: u16) {
     let end = format!("http://{END_HOST}:{port}/");
     page.eval(&format!(
@@ -93,10 +316,62 @@ fn end_marker(page: &Page, port: u16) {
     ));
 }
 
+fn egress_of(log: &NetLog) -> Value {
+    json!({
+        "captured": true,
+        "events": log.events,
+        "resolver_hosts": log.requested_hosts(),
+        "resolution_work": log.resolution_work(),
+        "connect_attempts": log.connect_attempts(),
+        "host_resolver_rules": log.command_line.contains("--host-resolver-rules=\"MAP * ~NOTFOUND\""),
+    })
+}
+
+/// The conditions the capture must meet. `end_host` is the proof's own marker host, which the
+/// resolver rules answer with the same no-such-host result.
+fn assert_no_egress(egress: &Value, label: &str) {
+    assert_eq!(
+        egress["captured"], true,
+        "{label}: no network capture: {egress}"
+    );
+    assert_eq!(
+        egress["host_resolver_rules"], true,
+        "{label}: resolver rules missing"
+    );
+    assert_eq!(
+        egress["connect_attempts"],
+        json!([]),
+        "{label}: the window attempted a connection"
+    );
+    assert_eq!(
+        egress["resolution_work"],
+        json!([]),
+        "{label}: the window resolved a host"
+    );
+    let outside: Vec<_> = egress["resolver_hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|h| !h.contains("~notfound") && !h.contains(END_HOST))
+        .collect();
+    assert!(
+        outside.is_empty(),
+        "{label}: resolver asked for {outside:?}"
+    );
+}
+
+/// Seconds a bounded hold lasts: `APOLLO_REVIEW_HOLD=<seconds>`. Any other value holds until the
+/// window is closed.
+fn hold_limit(value: &str) -> Option<Duration> {
+    value.parse::<u64>().ok().map(Duration::from_secs)
+}
+
 fn host(dir: &Path) {
-    let scrubbed = scrub_environment();
-    let hold = std::env::var_os("APOLLO_REVIEW_HOLD").is_some();
+    let hold = std::env::var("APOLLO_REVIEW_HOLD").ok();
     let report_path = std::env::var_os("APOLLO_REVIEW_REPORT").map(std::path::PathBuf::from);
+    let nonce = std::env::var("APOLLO_REVIEW_NONCE").ok();
+    let boundary = boundary();
     let netlog = dir.join("review-netlog.json");
     let end = TcpListener::bind("127.0.0.1:0").unwrap();
     let end_port = end.local_addr().unwrap().port();
@@ -110,6 +385,10 @@ fn host(dir: &Path) {
     let (sender, receiver) = std::sync::mpsc::channel();
     with_window_netlog(&root, shell::context(), generation, &netlog, {
         let netlog = netlog.clone();
+        let hold = hold.clone();
+        let profile_root = profile_root.clone();
+        let report_path = report_path.clone();
+        let dir = dir.to_path_buf();
         move |page| {
             let ui = Ui(&page);
             ui.wait("document.getElementById('app').dataset.state");
@@ -129,65 +408,136 @@ fn host(dir: &Path) {
             ));
             ui.wait("document.querySelector('[data-k=\"nav-files\"]') && document.querySelector('[data-k=\"nav-labs\"]')");
 
-            let seams = ui.eval("({ workspace: !!window.__fx, files: !!window.__fz, surfaces: !!window.__sf, surfaces2: !!window.__sf.models.schedules, models: Object.keys(window.__sf.models) })");
+            // The four seams, and which of them owns which models.
+            let seams = ui.eval("({ workspace: !!window.__fx, files: !!window.__fz, surfaces: !!window.__sf, models: Object.keys(window.__sf.models).sort() })");
             assert_eq!(seams["workspace"], true);
             assert_eq!(seams["files"], true);
             assert_eq!(seams["surfaces"], true);
-            assert_eq!(seams["surfaces2"], true);
+            let mut models = [
+                "knowledge",
+                "filesGraph",
+                "agents",
+                "usage",
+                "notifications",
+                "schedules",
+                "skills",
+                "mcp",
+                "labs",
+                "documentFormats",
+            ];
+            models.sort_unstable();
+            assert_eq!(
+                seams["models"],
+                json!(models),
+                "the surface models are not the two groups together"
+            );
 
-            // Every sidebar destination through its own link, as a pointer would.
-            let nav = ui.eval("[...document.querySelectorAll('.side [data-k^=\"nav-\"]')].map((e) => e.dataset.k.slice(4))");
+            // Sidebar: every expected destination is present, none is unexpected.
+            let sidebar = sidebar_ids(&ui);
+            let (missing, extra) = sidebar_diff(&sidebar);
+            assert!(
+                missing.is_empty() && extra.is_empty(),
+                "sidebar: missing {missing:?}, unexpected {extra:?}"
+            );
+            let order_matches_v0_0_1 = sidebar.iter().position(|d| d == "schedules")
+                < sidebar.iter().position(|d| d == "activity");
+
+            // Every destination through its own link: the route opens, the router draws it, the
+            // title and state are the expected ones.
             let mut clicked = Vec::new();
-            for id in nav.as_array().unwrap().iter().filter_map(Value::as_str) {
-                if id == "new" {
-                    continue;
-                }
+            let mut failures: Vec<String> = Vec::new();
+            for (id, hash, title) in DESTINATIONS {
                 ui.click(&format!("nav-{id}"));
-                ui.wait(&format!("location.hash.startsWith('#/{id}')"));
+                ui.wait(&format!("location.hash === '{hash}'"));
                 ui.wait("document.getElementById('app').dataset.state !== 'loading'");
-                clicked.push(json!({ "nav": id, "view": view(&ui) }));
+                let seen = view(&ui);
+                if let Err(why) = check(&seen, hash, title, Kind::Shown) {
+                    failures.push(format!("click {id}: {why}"));
+                }
+                clicked.push(json!({ "nav": id, "view": seen }));
             }
-            let sidebar = nav.clone();
 
-            // Representative states below the top level, reached by direct link in the same session.
-            let deep: Vec<Value> = [
-                "#/home",
-                "#/chat",
-                "#/inbox",
-                "#/activity",
-                "#/files",
-                "#/files/graph",
-                "#/files/doc/d0000000-0000-4000-8000-000000000001",
-                "#/knowledge",
-                "#/knowledge/notes/t/t0",
-                "#/knowledge/notes/audit",
-                "#/knowledge/notes/graph",
-                "#/agents",
-                "#/agents/manager/memory",
-                "#/usage",
-                "#/notifications",
-                "#/schedules",
-                "#/schedules/s1",
-                "#/skills",
-                "#/skills/review",
-                "#/mcp",
-                "#/mcp/web",
-                "#/labs",
-                "#/labs/site",
-                "#/labs/site/changes",
-                "#/settings/general",
-                "#/settings/documents",
-            ]
-            .iter()
-            .map(|hash| json!({ "route": hash, "view": visit(&ui, hash) }))
-            .collect();
+            // Direct links in the same session.
+            let mut routes = Vec::new();
+            for (hash, title) in ROUTES {
+                let seen = visit(&ui, hash);
+                if let Err(why) = check(&seen, hash, title, Kind::Shown) {
+                    failures.push(format!("visit {why}"));
+                }
+                routes.push(json!({ "route": hash, "view": seen }));
+            }
+            assert!(
+                failures.is_empty(),
+                "navigation did not reach the expected views: {failures:#?}"
+            );
 
-            // One action per seam in the same session, and intents routed to the owning seam.
+            // Negative controls: each fault is injected and the proof's own checks must reject it.
+            // Missing destination: take one link out of the live sidebar.
+            ui.eval("document.querySelector('.side [data-k=\"nav-schedules\"]').remove(), true");
+            let (lost, _) = sidebar_diff(&sidebar_ids(&ui));
+            assert_eq!(
+                lost,
+                ["schedules"],
+                "a removed destination was not reported"
+            );
+            ui.eval("window.__sf.redraw(), true");
+            ui.wait("document.querySelector('.side [data-k=\"nav-schedules\"]')");
+            // Wrong view: Usage is drawn and is not Schedules.
+            let usage = visit(&ui, "#/usage");
+            let wrong = check(&usage, "#/schedules", "Schedules", Kind::Shown)
+                .expect_err("a wrong view was accepted");
+            // Stale view: the hash moves without the router drawing it.
+            ui.eval("history.replaceState(null, '', '#/mcp'), true");
+            let stale_seen = view(&ui);
+            let stale = check(&stale_seen, "#/mcp", "MCP", Kind::Shown)
+                .expect_err("a stale view was accepted");
+            // Unknown route: not found, and not accepted as a shown view or as an unavailable one.
+            let unknown_seen = visit(&ui, "#/nope-route");
+            check(&unknown_seen, "#/nope-route", "Not found", Kind::NotFound)
+                .expect("an unknown route is not the not-found view");
+            let unknown_as_shown = check(&unknown_seen, "#/nope-route", "Not found", Kind::Shown)
+                .expect_err("an unknown route was accepted as shown");
+            let unknown_as_unavailable = check(
+                &unknown_seen,
+                "#/nope-route",
+                "Not found",
+                Kind::Unavailable,
+            )
+            .expect_err("an unknown route was accepted as unavailable");
+            // Expected unavailable: a screen without its source is the unavailable view, and is
+            // not mistaken for an unknown route.
+            ui.eval("window.__sf.disable(['labs']), true");
+            let unavailable_seen = visit(&ui, "#/labs");
+            check(&unavailable_seen, "#/labs", "Labs", Kind::Unavailable)
+                .expect("a screen without its source is not the unavailable view");
+            let unavailable_as_notfound =
+                check(&unavailable_seen, "#/labs", "Labs", Kind::NotFound)
+                    .expect_err("an unavailable view was accepted as not found");
+            let unavailable_as_shown = check(&unavailable_seen, "#/labs", "Labs", Kind::Shown)
+                .expect_err("an unavailable view was accepted as shown");
+            ui.eval("window.__sf.enable(['labs']), true");
+            let negative_controls = json!({
+                "missing_destination": ["schedules"],
+                "wrong_view": wrong,
+                "stale_view": stale,
+                "unknown_route_as_shown": unknown_as_shown,
+                "unknown_route_as_unavailable": unknown_as_unavailable,
+                "unavailable_as_not_found": unavailable_as_notfound,
+                "unavailable_as_shown": unavailable_as_shown,
+                "unknown_route_view": unknown_seen,
+                "unavailable_view": unavailable_seen,
+            });
+
+            // One observed action per seam. Group 1 and group 2 run through their own controls, the
+            // workspace and Files seams through the bridge. Each is asserted by name and receiver.
+            visit(&ui, "#/notifications");
+            ui.wait("document.querySelector('[data-k=\"nt-n2\"]')");
+            ui.click("nt-n2");
+            ui.wait("window.__sf.calls.some((c) => c.name === 'notifications.read')");
             visit(&ui, "#/schedules/s1");
             ui.wait("document.querySelector('[data-k=\"sch-pause\"]')");
             ui.click("sch-pause");
             ui.wait("window.__sf.calls.some((c) => c.name === 'schedules.pause')");
-            ui.eval("window.__sf.models.schedules.items[0].status = 'active', window.__sf.redraw(), true");
             let composition = ui.0.settle(
                 "(async () => { const { bridge } = await import('./js/bridge.js');
                    const a = await bridge.intentCreate('document_write', { document_id: 'x', expected_parent: 1, text: 't' });
@@ -201,89 +551,109 @@ fn host(dir: &Path) {
                 json!({ "ok": { "workspace": ["workspace_relocate"], "files": ["document_write"] } }),
                 "an intent reached the wrong seam"
             );
-
-            let calls = ui.eval("({ workspace: window.__fx.calls.map((c) => c.command), files: [...new Set(window.__fz.calls.map((c) => c.command))], surfaces: window.__sf.calls.length })");
-            let mut missing = Vec::new();
-            for entry in &deep {
-                let view = &entry["view"];
-                if view["chars"].as_u64().unwrap_or(0) == 0 || view["state"].is_null() {
-                    missing.push(entry["route"].clone());
-                }
+            let surface_calls =
+                ui.eval("window.__sf.calls.map((c) => ({ name: c.name, payload: c.payload }))");
+            assert_eq!(
+                surface_calls,
+                json!([
+                    { "name": "notifications.read", "payload": { "id": "n2" } },
+                    { "name": "schedules.pause", "payload": { "id": "s1" } },
+                ]),
+                "the surface seams did not record exactly one action each"
+            );
+            let receivers = ui.eval("({ notifications_n2_unread: window.__sf.models.notifications.items.find((i) => i.id === 'n2').unread, schedules_s1: window.__sf.models.schedules.items.find((i) => i.id === 's1').status })");
+            assert_eq!(
+                receivers["notifications_n2_unread"], false,
+                "group 1 model was not the receiver"
+            );
+            assert_eq!(
+                receivers["schedules_s1"], "paused",
+                "group 2 model was not the receiver"
+            );
+            let files_calls = ui.eval("[...new Set(window.__fz.calls.map((c) => c.command))]");
+            let workspace_calls = ui.eval("[...new Set(window.__fx.calls.map((c) => c.command))]");
+            for kind in ["document_write", "workspace_relocate"] {
+                let own = if kind == "document_write" {
+                    &files_calls
+                } else {
+                    &workspace_calls
+                };
+                assert!(
+                    own.as_array().unwrap().iter().any(|c| c == "intent_create"),
+                    "{kind}: the owning seam logged no intent"
+                );
             }
 
-            // Egress: the window's own resolver rules and its network log.
+            // Egress of the proof: the window's own resolver rules and its network log up to a marker.
             let size = ui.eval("({ w: innerWidth, h: innerHeight, lang: document.documentElement.lang, theme: document.documentElement.dataset.theme })");
             end_marker(&page, end_port);
             let log = NetLog::try_read(&netlog, end_port);
-            let egress = match &log {
-                Ok(log) => json!({
-                    "captured": true,
-                    "events": log.events,
-                    "resolver_hosts": log.requested_hosts(),
-                    "resolution_work": log.resolution_work(),
-                    "connect_attempts": log.connect_attempts(),
-                    "host_resolver_rules": log.command_line.contains("--host-resolver-rules=\"MAP * ~NOTFOUND\""),
-                }),
+            let proof_egress = match &log {
+                Ok(log) => egress_of(log),
                 Err(error) => json!({ "captured": false, "error": error }),
             };
             page.assert_no_secret(&discovery);
             let report = json!({
                 "scene": "review_host",
+                "nonce": nonce,
+                "harness_exe": std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
+                "apollo_exe_env": env!("CARGO_BIN_EXE_apollo"),
+                "boundary": boundary,
                 "seams": seams,
                 "sidebar": sidebar,
+                "sidebar_order_matches_v0_0_1": order_matches_v0_0_1,
                 "navigation_clicks": clicked,
-                "routes": deep,
-                "empty_or_stateless_routes": missing,
-                "calls": calls,
-                "composition": composition["ok"],
+                "routes": routes,
+                "negative_controls": negative_controls,
+                "actions": {
+                    "workspace": composition["ok"]["workspace"],
+                    "files": composition["ok"]["files"],
+                    "surface_group_1": surface_calls[0],
+                    "surface_group_2": surface_calls[1],
+                    "receivers": receivers,
+                },
+                "calls": { "workspace": workspace_calls, "files": files_calls },
                 "window": size,
-                "profile_is_disposable": true,
-                "environment_names_removed": scrubbed,
-                "egress": egress,
+                "profile_under_disposable_dir": profile_root.starts_with(dir),
+                "proof_egress": proof_egress,
+                "hold": hold,
             });
             sender.send(report.clone()).unwrap();
             if let Some(path) = &report_path {
                 std::fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
             }
-            if hold {
+            if let Some(value) = hold {
                 // A person reviews the session. The proof is done, so nothing evaluates in the page
-                // from here on. Closing the window ends the host.
+                // from here on. Closing the window, or the bounded time, ends the host.
                 println!("review host open; close the window to end");
-                while page.window.is_visible().is_ok() {
+                let until = hold_limit(&value).map(|limit| Instant::now() + limit);
+                while page.window.is_visible().is_ok() && until.is_none_or(|t| Instant::now() < t) {
                     std::thread::sleep(Duration::from_millis(500));
                 }
             }
         }
     });
-    let report = receiver.recv().unwrap();
+    let mut report = receiver.recv().unwrap();
     assert!(
         profile_root.starts_with(dir),
         "profile outside the disposable directory"
     );
-    assert_eq!(
-        report["egress"]["captured"], true,
-        "no network capture: {}",
-        report["egress"]
-    );
-    assert_eq!(report["egress"]["host_resolver_rules"], true);
-    assert_eq!(
-        report["egress"]["connect_attempts"],
-        json!([]),
-        "the window attempted a connection"
-    );
-    assert_eq!(
-        report["egress"]["resolution_work"],
-        json!([]),
-        "the window resolved a host"
-    );
-    let outside: Vec<_> = report["egress"]["resolver_hosts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|h| !h.contains("~notfound") && !h.contains(END_HOST))
-        .collect();
-    assert!(outside.is_empty(), "resolver asked for {outside:?}");
+    assert_eq!(report["profile_under_disposable_dir"], true);
+    assert_no_egress(&report["proof_egress"], "proof");
+    // The whole life of the window, read after it closed: the proof and any hold.
+    let lifetime = std::fs::read_to_string(&netlog)
+        .ok()
+        .and_then(|text| NetLog::parse(&text))
+        .map_or_else(
+            || json!({ "captured": false, "error": "the network log was not readable after the window closed" }),
+            |log| egress_of(&log),
+        );
+    assert_no_egress(&lifetime, "lifetime");
+    report["lifetime_egress"] = lifetime;
+    report["lifetime_egress_complete"] = json!(true);
+    if let Some(path) = &report_path {
+        std::fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    }
     drop(end);
     drop(runtime);
 }
