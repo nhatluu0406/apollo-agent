@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -178,6 +179,7 @@ class GuestExport(unittest.TestCase):
             "harness": {"name": "native_review_host.exe", "sha256": stage_files["native_review_host.exe"], "guest_path": GUEST_HARNESS},
             "stage_files": stage_files, "pinned_not_executed": {"apollo.exe": H1}, "absent_paths": ["C:\\Workspace", "G:\\"],
             "host_canaries": ["192.168.0.2:40001"], "hold_seconds": 12, "host_webview2_version": "159.0.4402.72",
+            "launch_config_sha256": H2, "expect": json.loads(json.dumps(rh.DEFAULT_GUEST_EXPECT)),
         }
         egress = {"captured": True, "connect_attempts": [], "resolution_work": [], "events": 3, "resolver_hosts": ["http://~notfound"]}
         self.scene = {
@@ -197,12 +199,12 @@ class GuestExport(unittest.TestCase):
             "webview2": {"version": "159.0.4402.72", "exe_present": True},
         }
         self.probe = {
-            "schema": rh.GUEST_SCHEMAS["probe"], "nonce": NONCE, "user": "guest", "users_dirs": ["guest", "Public"],
+            "schema": rh.GUEST_SCHEMAS["probe"], "nonce": NONCE, "user": "SBX-HOST\\WDAGUtilityAccount", "users_dirs": ["WDAGUtilityAccount", "Public", "Default", "Default User", "All Users"],
             "drive_letters": ["C"], "absent_paths_checked": ["C:\\Workspace", "G:\\", "C:\\other"], "absent_paths_present": [],
             "provider_commands_resolved": [], "provider_dirs_present": [], "non_loopback_addresses": [],
             "external_connects": [{"target": rh.EXTERNAL_TARGET, "connected": False}],
             "host_canary_connects": [{"target": "192.168.0.2:40001", "connected": False}],
-            "loopback_tls": {"handshake": True, "protocol": "Tls13"}, "environment_names": ["PATH"],
+            "loopback_tls": {"handshake": True, "protocol": "Tls13"}, "environment_names": ["Path", "TEMP", "USERNAME", "SystemRoot"],
         }
         self.netlog = synthetic_netlog()
         self.write()
@@ -215,9 +217,14 @@ class GuestExport(unittest.TestCase):
             (self.export / name).write_text(json.dumps(value), encoding="utf-8")
         (self.export / "netlog.json").write_bytes(self.netlog)
 
-    def run_check(self, canary=0, stage=True):
+    def canary_ok(self, hits=0, started=True, nonce=NONCE, targets=None):
+        targets = targets if targets is not None else list(self.manifest["host_canaries"])
+        return {"schema": rh.CANARY_SCHEMA, "nonce": nonce, "listeners": [{"target": t, "started": started, "hits": hits} for t in targets]}
+
+    def run_check(self, canary="ok", stage=True):
         self.write()
-        return rh.validate_guest_export(self.export, self.manifest, self.stage if stage else None, canary)
+        observation = self.canary_ok() if isinstance(canary, str) and canary == "ok" else canary
+        return rh.validate_guest_export(self.export, self.manifest, self.stage if stage else None, observation)
 
     def failures(self, **kw):
         return " | ".join(self.run_check(**kw)["failures"])
@@ -235,9 +242,36 @@ class GuestExport(unittest.TestCase):
 
     def test_host_checks_missing_leave_it_incomplete(self):
         self.assertEqual(self.run_check(canary=None, stage=False)["status"], "incomplete")
+        self.assertEqual(self.run_check(stage=False)["status"], "incomplete")
 
     def test_host_canary_hit_fails(self):
-        self.assertIn("canaries received 3 hits", self.failures(canary=3))
+        result = self.run_check(canary=self.canary_ok(hits=3))
+        self.assertIn("host_canaries: host canaries received 3 hits", " | ".join(result["failures"]))
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["host_side"]["canaries"], "failed")
+        self.assertEqual(result["guest_side"]["external_network_boundary"], "passed")  # the two stay apart
+
+    def test_invalid_canary_observations_never_pass(self):
+        bad = {
+            "not started": self.canary_ok(started=False),
+            "other nonce": self.canary_ok(nonce="c" * 32),
+            "wrong targets": self.canary_ok(targets=["192.168.0.9:1"]),
+            "negative hits": self.canary_ok(hits=-1),
+            "no listeners": {**self.canary_ok(), "listeners": []},
+            "extra key": {**self.canary_ok(), "ok": True},
+            "a bare number": 0,
+            "unreadable file": "unreadable: boom",
+        }
+        for label, observation in bad.items():
+            with self.subTest(label):
+                result = self.run_check(canary=observation)
+                self.assertEqual(result["host_side"]["canaries"], "invalid")
+                self.assertEqual(result["status"], "failed")
+
+    def test_missing_canary_observation_stays_incomplete(self):
+        result = self.run_check(canary=None)
+        self.assertEqual(result["host_side"]["canaries"], "not_collected")
+        self.assertEqual(result["status"], "incomplete")
 
     def test_other_nonce(self):
         self.scene["nonce"] = "b" * 32
@@ -254,34 +288,34 @@ class GuestExport(unittest.TestCase):
     def test_stage_changed_after_run(self):
         self.write()
         (self.stage / "native_review_host.exe").write_bytes(b"swapped")
-        self.assertIn("no longer has the manifest digest", " | ".join(rh.validate_guest_export(self.export, self.manifest, self.stage, 0)["failures"]))
+        self.assertIn("no longer has the manifest digest", " | ".join(rh.validate_guest_export(self.export, self.manifest, self.stage, None)["failures"]))
 
     def test_extra_staged_file(self):
         self.write()
         (self.stage / "extra.dll").write_bytes(b"x")
-        self.assertIn("stage folder holds", " | ".join(rh.validate_guest_export(self.export, self.manifest, self.stage, 0)["failures"]))
+        self.assertIn("stage folder holds", " | ".join(rh.validate_guest_export(self.export, self.manifest, self.stage, None)["failures"]))
 
     def test_unexpected_export_file(self):
         self.write()
         (self.export / "payload.exe").write_bytes(b"MZ")
-        result = rh.validate_guest_export(self.export, self.manifest, self.stage, 0)
+        result = rh.validate_guest_export(self.export, self.manifest, self.stage, None)
         self.assertIn("unexpected export entry 'payload.exe'", " | ".join(result["failures"]))
         self.assertEqual(result["status"], "failed")
 
     def test_wrong_case_name(self):
         self.write()
         (self.export / "guest-run.LOG").write_bytes(b"x")
-        self.assertIn("unexpected export entry", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, 0)["failures"]))
+        self.assertIn("unexpected export entry", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, None)["failures"]))
 
     def test_subdirectory(self):
         self.write()
         (self.export / "nested").mkdir()
-        self.assertIn("unexpected export entry 'nested'", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, 0)["failures"]))
+        self.assertIn("unexpected export entry 'nested'", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, None)["failures"]))
 
     def test_directory_named_like_an_allowed_file(self):
         self.write()
         (self.export / "guest-run.log").mkdir()
-        self.assertIn("not a regular file", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, 0)["failures"]))
+        self.assertIn("not a regular file", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, None)["failures"]))
 
     def test_oversized_file(self):
         with mock.patch.dict(rh.EXPORT_LIMITS, {"done.json": 20}):
@@ -290,7 +324,7 @@ class GuestExport(unittest.TestCase):
     def test_missing_required_file(self):
         self.write()
         (self.export / "probe.json").unlink()
-        self.assertIn("export lacks probe.json", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, 0)["failures"]))
+        self.assertIn("export lacks probe.json", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, None)["failures"]))
 
     def test_symlink_is_rejected(self):
         self.write()
@@ -300,7 +334,7 @@ class GuestExport(unittest.TestCase):
             os.symlink(target, self.export / "guest-run.log")
         except (OSError, NotImplementedError):
             self.skipTest("symlinks need a privilege this account lacks")
-        self.assertIn("link or reparse point", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, 0)["failures"]))
+        self.assertIn("link or reparse point", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, None)["failures"]))
 
     def junction(self, link: Path, target: Path):
         made = subprocess.run(("cmd", "/c", "mklink", "/J", str(link), str(target)), capture_output=True, text=True, check=False)
@@ -312,13 +346,13 @@ class GuestExport(unittest.TestCase):
         target = self.export.parent / "junction-target"
         target.mkdir()
         self.junction(self.export / "guest-run.log", target)
-        self.assertIn("link or reparse point", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, 0)["failures"]))
+        self.assertIn("link or reparse point", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, None)["failures"]))
 
     def test_export_folder_that_is_a_junction(self):
         self.write()
         link = self.export.parent / "export-link"
         self.junction(link, self.export)
-        self.assertIn("not a plain directory", " | ".join(rh.validate_guest_export(link, self.manifest, None, 0)["failures"]))
+        self.assertIn("not a plain directory", " | ".join(rh.validate_guest_export(link, self.manifest, None, None)["failures"]))
 
     def test_hard_link_is_rejected(self):
         self.write()
@@ -328,24 +362,24 @@ class GuestExport(unittest.TestCase):
             os.link(target, self.export / "guest-run.log")
         except OSError:
             self.skipTest("hard links unavailable")
-        self.assertIn("hard link", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, 0)["failures"]))
+        self.assertIn("hard link", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, None)["failures"]))
 
     def test_export_folder_is_a_file(self):
         marker = self.export.parent / "notadir"
         marker.write_bytes(b"x")
-        self.assertIn("not a plain directory", " | ".join(rh.validate_guest_export(marker, self.manifest, None, 0)["failures"]))
+        self.assertIn("not a plain directory", " | ".join(rh.validate_guest_export(marker, self.manifest, None, None)["failures"]))
 
     def test_duplicate_keys_and_non_finite_numbers(self):
         self.write()
         (self.export / "done.json").write_text('{"nonce": "a", "nonce": "b"}', encoding="utf-8")
-        self.assertIn("duplicate key", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, 0)["failures"]))
+        self.assertIn("duplicate key", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, None)["failures"]))
         (self.export / "done.json").write_text('{"seconds": NaN}', encoding="utf-8")
-        self.assertIn("non-finite", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, 0)["failures"]))
+        self.assertIn("non-finite", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, None)["failures"]))
 
     def test_deep_nesting_is_rejected(self):
         self.write()
         (self.export / "done.json").write_text("[" * 5000 + "]" * 5000, encoding="utf-8")
-        self.assertIn("is not strict JSON", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, 0)["failures"]))
+        self.assertIn("is not strict JSON", " | ".join(rh.validate_guest_export(self.export, self.manifest, None, None)["failures"]))
 
     def test_extra_or_missing_schema_keys(self):
         self.done["surprise"] = 1
@@ -358,7 +392,7 @@ class GuestExport(unittest.TestCase):
         self.write()
         data = (self.export / "probe.json").read_bytes()
         (self.export / "probe.json").write_bytes(b"\xef\xbb\xbf" + data)
-        self.assertEqual(rh.validate_guest_export(self.export, self.manifest, None, 0)["failures"], [])
+        self.assertEqual(rh.validate_guest_export(self.export, self.manifest, None, None)["failures"], [])
 
     def test_probe_external_connect_succeeded(self):
         self.probe["external_connects"][0]["connected"] = True
@@ -426,18 +460,247 @@ class GuestExport(unittest.TestCase):
         manifest = self.export.parent / "manifest.json"
         manifest.write_text(json.dumps(self.manifest), encoding="utf-8")
         out = self.export.parent / "out"
-        args = mock.Mock(guest_manifest=str(manifest), guest_report=str(self.export), stage_dir=str(self.stage), host_canary_hits=0)
+        observation = self.export.parent / "canary.json"
+        observation.write_text(json.dumps(self.canary_ok()), encoding="utf-8")
+        args = mock.Mock(guest_manifest=str(manifest), guest_report=str(self.export), stage_dir=str(self.stage), host_canary_observation=str(observation))
         with mock.patch.object(rh, "ROOT", self.export.parent), mock.patch.object(rh, "REPORT_DIR", out), mock.patch("builtins.print"):
             self.assertEqual(rh.guest_main(args), 0)
             report = json.loads(next(out.glob("guest-review-*.json")).read_text(encoding="utf-8"))
             self.assertEqual(report["status"], "passed")
             self.assertEqual(report["evidence"]["service_integration"], "not_run")
-            args.host_canary_hits = None
+            args.host_canary_observation = None
             self.assertEqual(rh.guest_main(args), 2)
-            args.host_canary_hits = 1
+            observation.write_text(json.dumps(self.canary_ok(hits=1)), encoding="utf-8")
+            args.host_canary_observation = str(observation)
+            self.assertEqual(rh.guest_main(args), 1)
+            observation.write_text("{not json", encoding="utf-8")
             self.assertEqual(rh.guest_main(args), 1)
             args.guest_manifest = str(self.export / "done.json")
             self.assertEqual(rh.guest_main(args), 1)
+
+    # --- Inventory of the guest, against the manifest's own expectations --------------------------
+
+    def test_inventory_mismatches_fail_each_field(self):
+        cases = {
+            "another account": ("user", "SBX-HOST\\OwnerAccount", "guest account is"),
+            "extra user folder": ("users_dirs", self.probe["users_dirs"] + ["Owner Name"], "unexpected ['owner name']"),
+            "missing user folder": ("users_dirs", [d for d in self.probe["users_dirs"] if d != "Public"], "missing ['public']"),
+            "extra drive": ("drive_letters", ["C", "G"], "unexpected ['G']"),
+            "missing drive": ("drive_letters", [], "missing ['C']"),
+            "provider marker": ("environment_names", self.probe["environment_names"] + ["OPENAI_API_KEY"], "provider markers"),
+            "token-like name": ("environment_names", self.probe["environment_names"] + ["MY_SERVICE_TOKEN"], "provider markers"),
+            "name outside the policy": ("environment_names", self.probe["environment_names"] + ["SOMETHING_ELSE"], "outside the guest policy"),
+        }
+        for label, (field, value, expected) in cases.items():
+            with self.subTest(label):
+                self.probe[field] = value
+                result = self.run_check()
+                self.assertIn(expected, " | ".join(result["failures"]))
+                self.assertEqual(result["guest_side"]["guest_inventory"], "failed")
+                self.assertEqual(result["status"], "failed")
+                self.probe = copy.deepcopy(self.probe)
+                self.setUp()
+
+    def test_inventory_is_compared_as_normalized_sets(self):
+        self.probe["users_dirs"] = [d.upper() for d in reversed(self.probe["users_dirs"])] + ["PUBLIC"]
+        self.probe["drive_letters"] = ["c:\\"]
+        self.probe["user"] = "wdagutilityaccount"
+        self.probe["environment_names"] = ["PATH", "temp", "UserName"]
+        self.assertEqual(self.run_check()["failures"], [])
+
+    def test_provider_marker_message_never_carries_a_value(self):
+        self.probe["environment_names"] = self.probe["environment_names"] + ["ANTHROPIC_API_KEY"]
+        failures = self.failures()
+        self.assertIn("ANTHROPIC_API_KEY", failures)
+        self.assertNotIn(rh.SYNTHETIC_MARKER, failures)
+
+    def test_manifest_requires_canaries_and_a_sane_expectation(self):
+        path = Path(tempfile.mkdtemp()) / "manifest.json"
+        cases = {
+            "no canaries": (lambda m: m.update(host_canaries=[]), "host_canaries is empty"),
+            "bad canary": (lambda m: m.update(host_canaries=["not-a-target"]), "is not ip:port"),
+            "repeated canary": (lambda m: m.update(host_canaries=["10.0.0.1:1", "10.0.0.1:1"]), "repeats a target"),
+            "hold zero": (lambda m: m.update(hold_seconds=0), "null or 1..60"),
+            "hold too long": (lambda m: m.update(hold_seconds=61), "null or 1..60"),
+            "account folder missing": (lambda m: m["expect"].update(users_dirs=["Public"]), "own folder"),
+            "marker allowed": (lambda m: m["expect"]["env_allowed_names"].append("OPENAI_API_KEY"), "provider marker"),
+            "empty drives": (lambda m: m["expect"].update(drive_letters=[]), "drive_letters is empty"),
+            "no launch digest": (lambda m: m.pop("launch_config_sha256"), "launch_config_sha256 missing"),
+        }
+        for label, (mutate, expected) in cases.items():
+            with self.subTest(label):
+                manifest = copy.deepcopy(self.manifest)
+                mutate(manifest)
+                path.write_text(json.dumps(manifest), encoding="utf-8")
+                self.assertIn(expected, " ".join(rh.load_manifest(path)[1]))
+        manifest = copy.deepcopy(self.manifest)
+        manifest["hold_seconds"] = None
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(rh.load_manifest(path)[1], [])
+
+    def test_guest_hold_outside_the_bound(self):
+        self.done["hold_seconds"] = 61
+        self.assertIn("hold outside 1..60", self.failures())
+
+    def test_host_mode_hold_bound(self):
+        for value in ("0", "61", "-3"):
+            with self.subTest(value), mock.patch.object(sys, "argv", ["review_host.py", "--hold-seconds", value]):
+                with self.assertRaises(SystemExit) as raised, mock.patch("sys.stderr"):
+                    rh.main()
+                self.assertEqual(raised.exception.code, 2)
+
+    # --- NetLog against the scene's own capture ---------------------------------------------------
+
+    def test_netlog_event_count_differs_from_the_scene(self):
+        self.scene["lifetime_egress"] = {**self.scene["lifetime_egress"], "events": 4}
+        self.assertIn("does not match the scene's own lifetime capture", self.failures())
+
+    def test_netlog_host_list_differs_from_the_scene(self):
+        self.scene["lifetime_egress"] = {**self.scene["lifetime_egress"], "resolver_hosts": ["https://~notfound"]}
+        self.assertIn("does not match the scene's own lifetime capture", self.failures())
+
+    def test_netlog_matching_the_scene_passes(self):
+        result = self.run_check()
+        self.assertEqual(result["facts"]["netlog"]["events"], 3)
+        self.assertEqual(result["guest_side"]["netlog"], "passed")
+
+    # --- Size and identity races (focused, synthetic) ---------------------------------------------
+
+    def test_total_size_limit(self):
+        with mock.patch.object(rh, "EXPORT_TOTAL_LIMIT", 100):
+            self.assertIn("larger than the total limit", self.failures())
+
+    def test_file_that_is_swapped_between_listing_and_open(self):
+        with mock.patch.object(rh.os.path, "samestat", return_value=False):
+            self.assertIn("changed while it was opened", self.failures())
+
+    def test_file_that_grows_after_it_was_measured(self):
+        real = os.lstat
+
+        class Smaller:
+            def __init__(self, info):
+                self.info = info
+
+            def __getattr__(self, name):
+                return 1 if name == "st_size" else getattr(self.info, name)
+
+        def lstat(path, *a, **k):
+            info = real(path, *a, **k)
+            return Smaller(info) if str(path).endswith("done.json") else info
+
+        with mock.patch.dict(rh.EXPORT_LIMITS, {"done.json": 30}), mock.patch.object(rh.os, "lstat", lstat):
+            self.assertIn("done.json is larger than 30 bytes", self.failures())
+
+    # --- Staging, launch config and the guest runner ----------------------------------------------
+
+    def staged(self, hold=None):
+        base = Path(tempfile.mkdtemp())
+        stage, export = base / "stage", base / "export"
+        stage.mkdir()
+        export.mkdir()
+        harness = base / "native_review_host-abc.exe"
+        harness.write_bytes(b"synthetic harness")
+        manifest, wsb = rh.build_guest_stage(
+            stage, export, harness=harness, script=Path(rh.__file__).with_name("guest-run.ps1"), nonce=NONCE, source_sha="b" * 40,
+            hold_seconds=hold, absent_paths=["C:\\Workspace"], host_canaries=["192.168.0.2:40001"], pinned={"apollo.exe": H1},
+            webview2_version="159.0.4402.72",
+        )
+        return stage, export, manifest, wsb
+
+    def test_staged_folder_and_manifest_agree(self):
+        stage, _, manifest, wsb = self.staged(hold=None)
+        self.assertEqual(sorted(p.name for p in stage.iterdir()), sorted([rh.STAGED_HARNESS, rh.STAGED_SCRIPT, rh.STAGED_CONFIG]))
+        self.assertEqual(sorted(manifest["stage_files"]), sorted(p.name for p in stage.iterdir()))
+        self.assertEqual(rh.stage_recheck(stage, manifest), [])
+        self.assertEqual(manifest["harness"]["guest_path"], r"C:\stage\native_review_host.exe")
+        self.assertIsNone(manifest["hold_seconds"])  # zero hold unless asked
+        path = stage.parent / "manifest.json"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(rh.load_manifest(path)[1], [])
+        self.assertEqual(manifest["launch_config_sha256"], __import__("hashlib").sha256(wsb.encode()).hexdigest())
+        config = json.loads((stage / rh.STAGED_CONFIG).read_text(encoding="utf-8"))
+        self.assertEqual(config["external_target"], rh.EXTERNAL_TARGET)
+        self.assertEqual(config["harness_sha256"], manifest["harness"]["sha256"])
+
+    def test_stage_must_start_empty(self):
+        stage, export, _, _ = self.staged()
+        with self.assertRaises(ValueError):
+            rh.build_guest_stage(stage, export, harness=stage / rh.STAGED_HARNESS, script=stage / rh.STAGED_SCRIPT, nonce=NONCE, source_sha="b" * 40,
+                                 hold_seconds=None, absent_paths=["x"], host_canaries=["10.0.0.1:1"], pinned={}, webview2_version="1")
+
+    def test_wsb_matches_the_authorization(self):
+        _, _, _, wsb = self.staged()
+        for fragment in (
+            "<vGPU>Disable</vGPU>", "<Networking>Disable</Networking>", "<AudioInput>Disable</AudioInput>", "<VideoInput>Disable</VideoInput>",
+            "<PrinterRedirection>Disable</PrinterRedirection>", "<ClipboardRedirection>Disable</ClipboardRedirection>",
+            "<ProtectedClient>Enable</ProtectedClient>", "<MemoryInMB>4096</MemoryInMB>",
+            r"<SandboxFolder>C:\stage</SandboxFolder><ReadOnly>true</ReadOnly>", r"<SandboxFolder>C:\export</SandboxFolder><ReadOnly>false</ReadOnly>",
+            r"-File C:\stage\guest-run.ps1</Command>",
+        ):
+            self.assertIn(fragment, wsb)
+        self.assertEqual(wsb.count("<MappedFolder>"), 2)
+        self.assertNotIn("Enable</Networking>", wsb)
+
+    def guest_script(self):
+        return Path(rh.__file__).with_name("guest-run.ps1").read_text(encoding="utf-8")
+
+    def test_guest_script_is_ascii_and_aligned_with_the_tooling(self):
+        text = self.guest_script()
+        text.encode("ascii")
+        self.assertIn(f"$MaxHoldSeconds = {rh.MAX_HOLD_SECONDS}", text)
+        for schema in (*rh.GUEST_SCHEMAS.values(), rh.GUEST_CONFIG_SCHEMA):
+            self.assertIn(f"'{schema}'", text)
+        for name in rh.EXPORT_LIMITS:
+            self.assertIn(name, text)
+        for name in (*rh.PASS_THROUGH, *rh.DECOY_COMMANDS):
+            self.assertIn(f"'{name}'", text)
+        self.assertIn(rf"$Stage = '{rh.GUEST_STAGE}'", text)
+        self.assertIn(rf"$Export = '{rh.GUEST_EXPORT}'", text)
+        self.assertIn(rf"$RunTimeoutSeconds = {rh.RUN_TIMEOUT}", text)
+        for key in (*rh.PROBE_SHAPE, *rh.DONE_SHAPE):
+            self.assertIn(key, text)
+        self.assertIn("shutdown.exe", text)
+
+    def test_guest_script_writes_no_value_of_the_environment(self):
+        text = self.guest_script()
+        self.assertIn("GetEnvironmentVariables().Keys", text)
+        self.assertNotIn("GetEnvironmentVariables().Values", text)
+        self.assertNotIn("Get-ChildItem Env:", text)
+
+    def run_powershell_check(self, body: str):
+        """Run a small check script that only parses or compiles the guest runner; it never runs it."""
+        exe = shutil.which("powershell.exe")
+        if exe is None:
+            self.skipTest("Windows PowerShell is not available")
+        check = Path(tempfile.mkdtemp()) / "check.ps1"
+        check.write_text("param([string]$Script)\n" + body, encoding="ascii")
+        script = str(Path(rh.__file__).with_name("guest-run.ps1"))
+        return subprocess.run(
+            (exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(check), "-Script", script),
+            capture_output=True, text=True, check=False, timeout=120,
+        )
+
+    def test_guest_script_parses_without_being_run(self):
+        done = self.run_powershell_check(
+            "$t = $null; $e = $null\n"
+            "[void][System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$t, [ref]$e)\n"
+            "if ($e.Count -gt 0) { $e | ForEach-Object { $_.Message }; exit 1 }\n"
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_guest_script_csharp_compiles_without_being_run(self):
+        done = self.run_powershell_check(
+            "$t = $null; $e = $null\n"
+            "$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$t, [ref]$e)\n"
+            "$f = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -like '*ReviewLoopbackTls*' }, $true))\n"
+            "if ($f.Count -ne 1) { 'no single C# source'; exit 2 }\n"
+            "$o = New-Object System.CodeDom.Compiler.CompilerParameters\n"
+            "$o.GenerateInMemory = $true\n"
+            "[void]$o.ReferencedAssemblies.Add('System.dll'); [void]$o.ReferencedAssemblies.Add('System.Core.dll')\n"
+            "$r = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($o, $f[0].Value)\n"
+            "if ($r.Errors.Count -gt 0) { $r.Errors | ForEach-Object { $_.ErrorText }; exit 1 }\n"
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_host_validator_still_requires_the_host_paths(self):
         path = self.export.parent / "host.json"

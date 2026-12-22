@@ -8,7 +8,7 @@ command runs between recording the digests and re-checking them. The report keep
 interactive accessibility and service integration evidence apart: this script produces fixture
 evidence only and marks the other three `not_run`.
 
-Usage: python scripts/review_host.py [--hold-seconds N]
+Usage: python scripts/review_host.py [--hold-seconds N]   (N is 1..60; no hold by default)
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import frontend_verify as fv  # noqa: E402
@@ -446,7 +447,40 @@ MAX_LIST = 2000
 HEX64 = re.compile(r"[0-9a-f]{64}")
 HEX32 = re.compile(r"[0-9a-f]{32}")
 HEX40 = re.compile(r"[0-9a-f]{40}")
-GUEST_AREAS = ("export", "manifest_binding", "scene", "netlog", "external_network_boundary", "host_path_absence", "loopback_tls")
+GUEST_AREAS = (
+    "export", "manifest_binding", "scene", "netlog", "guest_inventory", "external_network_boundary", "host_path_absence", "loopback_tls",
+)
+# The optional human hold is zero unless the host asks for 1..MAX_HOLD_SECONDS. This is the hard bound
+# of the tooling: the host mode, the manifest, the guest runner and the guest's report all enforce it.
+MAX_HOLD_SECONDS = 60
+CANARY_SCHEMA = "apollo-review-host-canary/1"
+GUEST_CONFIG_SCHEMA = "apollo-review-guest-config/1"
+STAGED_HARNESS = "native_review_host.exe"
+STAGED_SCRIPT = "guest-run.ps1"
+STAGED_CONFIG = "guest-config.json"
+GUEST_STAGE = "C:\\stage"
+GUEST_EXPORT = "C:\\export"
+CANARY_TARGET = re.compile(r"\d{1,3}(\.\d{1,3}){3}:\d{1,5}")
+# Names that mark a provider credential or provider home. Found in the guest session they are an
+# inherited marker. Only names are ever exported, never values.
+PROVIDER_MARKER = re.compile(
+    r"API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|ANTHROPIC|OPENAI|GEMINI|CODEX|CLAUDE|COPILOT|^GH_|^GITHUB_", re.IGNORECASE
+)
+# Host-owned expectations about the Sandbox image. NONE OF THIS IS VERIFIED: no Sandbox exists on this
+# machine yet. The first guest run may show a different image; a mismatch fails closed and the owner
+# decides whether to amend the expectation in the manifest, never the validator.
+DEFAULT_GUEST_EXPECT = {
+    "account": "wdagutilityaccount",
+    "users_dirs": ["All Users", "Default", "Default User", "Public", "WDAGUtilityAccount"],
+    "drive_letters": ["C"],
+    "env_allowed_names": [
+        "ALLUSERSPROFILE", "APPDATA", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432", "COMPUTERNAME",
+        "ComSpec", "DriverData", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "LOGONSERVER", "NUMBER_OF_PROCESSORS", "OS", "Path",
+        "PATHEXT", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION", "ProgramData",
+        "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "PSModulePath", "PUBLIC", "SESSIONNAME", "SystemDrive",
+        "SystemRoot", "TEMP", "TMP", "USERDOMAIN", "USERDOMAIN_ROAMINGPROFILE", "USERNAME", "USERPROFILE", "windir",
+    ],
+}
 
 
 class AnyOf:
@@ -520,6 +554,8 @@ MANIFEST_SHAPE = {
     "host_canaries": [str],
     "hold_seconds": AnyOf(None, int),
     "host_webview2_version": str,
+    "launch_config_sha256": HEX64,
+    "expect": {"account": str, "users_dirs": [str], "drive_letters": [str], "env_allowed_names": [str]},
 }
 DONE_SHAPE = {
     "schema": GUEST_SCHEMAS["done"],
@@ -559,6 +595,117 @@ def digest_map_errors(value, where: str) -> list[str]:
     return [f"{where}[{k!r}] is not a sha256" for k, v in value.items() if not isinstance(k, str) or not isinstance(v, str) or not HEX64.fullmatch(v)]
 
 
+def hold_ok(value) -> bool:
+    return value is None or (isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_HOLD_SECONDS)
+
+
+def norm_account(value: str) -> str:
+    return ntpath.basename(value.strip().replace("/", "\\")).lower()
+
+
+def norm_dir(value: str) -> str:
+    return value.strip().lower()
+
+
+def norm_drive(value: str) -> str:
+    return value.strip().rstrip(":\\/").upper()
+
+
+def norm_env(value: str) -> str:
+    return value.strip().upper()
+
+
+def is_provider_marker(name: str) -> bool:
+    return bool(PROVIDER_MARKER.search(name)) or name.upper() in {n.upper() for n in SYNTHETIC_ENV}
+
+
+def set_difference(label: str, actual: list[str], expected: list[str], fn) -> list[str]:
+    got, want = {fn(v) for v in actual}, {fn(v) for v in expected}
+    if got == want:
+        return []
+    return [f"{label}: unexpected {sorted(got - want)}, missing {sorted(want - got)}"]
+
+
+CANARY_SHAPE = {"schema": CANARY_SCHEMA, "nonce": HEX32, "listeners": [{"target": str, "started": bool, "hits": int}]}
+
+
+def check_canary(observation, manifest: dict) -> tuple[str, list[str]]:
+    """The host canary observation: `not_collected` until supplied, then `passed`, `failed` or `invalid`."""
+    if observation is None:
+        return "not_collected", []
+    errors = shape_errors(observation, CANARY_SHAPE, "canary")
+    if errors:
+        return "invalid", errors
+    if observation["nonce"] != manifest["nonce"]:
+        return "invalid", ["canary observation is from another invocation (nonce differs)"]
+    targets = [item["target"] for item in observation["listeners"]]
+    if sorted(targets) != sorted(manifest["host_canaries"]):
+        return "invalid", ["canary observation does not cover exactly the manifest's host canaries"]
+    if any(not item["started"] for item in observation["listeners"]):
+        return "invalid", ["a canary listener never started, so zero hits shows nothing"]
+    if any(item["hits"] < 0 for item in observation["listeners"]):
+        return "invalid", ["a canary reports a negative hit count"]
+    hits = sum(item["hits"] for item in observation["listeners"])
+    if hits:
+        return "failed", [f"host canaries received {hits} hits"]
+    return "passed", []
+
+
+def render_wsb(stage: Path, export: Path) -> str:
+    """The Windows Sandbox configuration for one run. Text only; writing and launching it is the host's job."""
+    return (
+        "<Configuration>\n"
+        "  <vGPU>Disable</vGPU>\n"
+        "  <Networking>Disable</Networking>\n"
+        "  <AudioInput>Disable</AudioInput>\n"
+        "  <VideoInput>Disable</VideoInput>\n"
+        "  <PrinterRedirection>Disable</PrinterRedirection>\n"
+        "  <ClipboardRedirection>Disable</ClipboardRedirection>\n"
+        "  <ProtectedClient>Enable</ProtectedClient>\n"
+        "  <MemoryInMB>4096</MemoryInMB>\n"
+        "  <MappedFolders>\n"
+        f"    <MappedFolder><HostFolder>{xml_escape(str(stage))}</HostFolder><SandboxFolder>{GUEST_STAGE}</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>\n"
+        f"    <MappedFolder><HostFolder>{xml_escape(str(export))}</HostFolder><SandboxFolder>{GUEST_EXPORT}</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>\n"
+        "  </MappedFolders>\n"
+        "  <LogonCommand>\n"
+        f"    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File {GUEST_STAGE}\\{STAGED_SCRIPT}</Command>\n"
+        "  </LogonCommand>\n"
+        "</Configuration>\n"
+    )
+
+
+def build_guest_stage(
+    stage: Path, export: Path, *, harness: Path, script: Path, nonce: str, source_sha: str, hold_seconds: int | None,
+    absent_paths: list[str], host_canaries: list[str], pinned: dict[str, str], webview2_version: str, expect: dict | None = None,
+) -> tuple[dict, str]:
+    """Fill an EMPTY stage folder with the three staged files and return (manifest, wsb text).
+
+    The manifest is the host's own record and is never placed in the stage. Not called by any run in
+    this change: the real stage is created only after the owner authorizes the guest run.
+    """
+    if any(stage.iterdir()):
+        raise ValueError("the stage folder must start empty")
+    harness_sha = sha256(harness)
+    shutil.copyfile(harness, stage / STAGED_HARNESS)
+    shutil.copyfile(script, stage / STAGED_SCRIPT)
+    config = {
+        "schema": GUEST_CONFIG_SCHEMA, "nonce": nonce, "harness_name": STAGED_HARNESS, "harness_sha256": harness_sha,
+        "hold_seconds": hold_seconds, "absent_paths": absent_paths, "host_canaries": host_canaries, "external_target": EXTERNAL_TARGET,
+    }
+    (stage / STAGED_CONFIG).write_text(json.dumps(config, indent=2), encoding="utf-8")
+    wsb = render_wsb(stage, export)
+    manifest = {
+        "schema": GUEST_MANIFEST_SCHEMA, "nonce": nonce, "source_sha": source_sha,
+        "harness": {"name": STAGED_HARNESS, "sha256": harness_sha, "guest_path": f"{GUEST_STAGE}\\{STAGED_HARNESS}"},
+        "stage_files": {p.name: sha256(p) for p in sorted(stage.iterdir())},
+        "pinned_not_executed": pinned, "absent_paths": absent_paths, "host_canaries": host_canaries,
+        "hold_seconds": hold_seconds, "host_webview2_version": webview2_version,
+        "launch_config_sha256": hashlib.sha256(wsb.encode("utf-8")).hexdigest(),
+        "expect": json.loads(json.dumps(expect or DEFAULT_GUEST_EXPECT)),
+    }
+    return manifest, wsb
+
+
 def load_manifest(path: Path) -> tuple[dict | None, list[str]]:
     try:
         manifest = strict_json(path.read_bytes())
@@ -573,6 +720,20 @@ def load_manifest(path: Path) -> tuple[dict | None, list[str]]:
         errors.append("manifest.stage_files does not list the harness with its digest")
     if not manifest["absent_paths"]:
         errors.append("manifest.absent_paths is empty")
+    if not manifest["host_canaries"]:
+        errors.append("manifest.host_canaries is empty: a guest canary check needs targets")
+    errors += [f"manifest.host_canaries entry {c!r} is not ip:port" for c in manifest["host_canaries"] if not CANARY_TARGET.fullmatch(c)]
+    if len(set(manifest["host_canaries"])) != len(manifest["host_canaries"]):
+        errors.append("manifest.host_canaries repeats a target")
+    if not hold_ok(manifest["hold_seconds"]):
+        errors.append(f"manifest.hold_seconds must be null or 1..{MAX_HOLD_SECONDS}")
+    expect = manifest["expect"]
+    for key in ("users_dirs", "drive_letters", "env_allowed_names"):
+        if not expect[key]:
+            errors.append(f"manifest.expect.{key} is empty")
+    if norm_account(expect["account"]) not in {norm_dir(d) for d in expect["users_dirs"]}:
+        errors.append("manifest.expect.users_dirs does not hold the guest account's own folder")
+    errors += [f"manifest.expect.env_allowed_names lists a provider marker: {n}" for n in expect["env_allowed_names"] if is_provider_marker(n)]
     return (None if errors else manifest), errors
 
 
@@ -691,7 +852,7 @@ def stage_recheck(stage_dir: Path, manifest: dict) -> list[str]:
     return problems
 
 
-def validate_guest_export(export: Path, manifest: dict, stage_dir: Path | None, canary_hits: int | None) -> dict:
+def validate_guest_export(export: Path, manifest: dict, stage_dir: Path | None, canary_observation=None) -> dict:
     """Validate an untrusted guest export against the host-written manifest. Nothing in it is run."""
     areas: dict[str, list[str]] = {name: [] for name in GUEST_AREAS}
     files, problems = read_export(export)
@@ -721,6 +882,8 @@ def validate_guest_export(export: Path, manifest: dict, stage_dir: Path | None, 
                 binding.append("the staged folder as the guest saw it differs from the manifest")
             if done["harness_exit"] != 0 or done["timed_out"]:
                 binding.append(f"the harness did not finish cleanly (exit {done['harness_exit']}, timed out {done['timed_out']})")
+            if not hold_ok(done["hold_seconds"]):
+                binding.append(f"the guest reports a hold outside 1..{MAX_HOLD_SECONDS}")
             if done["hold_seconds"] != manifest["hold_seconds"]:
                 binding.append("the guest ran with a different hold than the manifest")
             if not done["webview2"]["exe_present"]:
@@ -764,6 +927,18 @@ def validate_guest_export(export: Path, manifest: dict, stage_dir: Path | None, 
         if not errors:
             if probe["nonce"] != nonce:
                 areas["manifest_binding"].append("probe.json is from another invocation (nonce differs)")
+            expect, inventory = manifest["expect"], areas["guest_inventory"]
+            if norm_account(probe["user"]) != norm_account(expect["account"]):
+                inventory.append(f"guest account is {norm_account(probe['user'])!r}, expected {norm_account(expect['account'])!r}")
+            inventory += set_difference("C:\\Users folders", probe["users_dirs"], expect["users_dirs"], norm_dir)
+            inventory += set_difference("drive letters", probe["drive_letters"], expect["drive_letters"], norm_drive)
+            markers = sorted(n for n in probe["environment_names"] if is_provider_marker(n))
+            if markers:
+                inventory.append(f"inherited provider markers in the guest environment (names only): {markers}")
+            allowed = {norm_env(n) for n in expect["env_allowed_names"]}
+            extra = sorted(n for n in probe["environment_names"] if norm_env(n) not in allowed and n not in markers)
+            if extra:
+                inventory.append(f"environment names outside the guest policy: {extra}")
             if probe["non_loopback_addresses"]:
                 areas["external_network_boundary"].append(f"the guest has non-loopback addresses: {probe['non_loopback_addresses']}")
             targets = [c["target"] for c in probe["external_connects"]]
@@ -787,11 +962,10 @@ def validate_guest_export(export: Path, manifest: dict, stage_dir: Path | None, 
         stage_problems = stage_recheck(stage_dir, manifest)
         stage = "failed" if stage_problems else "passed"
         areas["manifest_binding"] += [f"host stage recheck: {p}" for p in stage_problems]
-    canary = "not_collected" if canary_hits is None else ("passed" if canary_hits == 0 else "failed")
-    if canary == "failed":
-        areas["external_network_boundary"].append(f"host canaries received {canary_hits} hits")
+    canary, canary_problems = check_canary(canary_observation, manifest)
 
     failures = [f"{area}: {msg}" for area in GUEST_AREAS for msg in areas[area]]
+    failures += [f"host_canaries: {msg}" for msg in canary_problems]
     guest_side = {area: ("failed" if areas[area] else "passed") for area in GUEST_AREAS}
     host_side = {"canaries": canary, "stage_digests": stage}
     if failures:
@@ -824,7 +998,14 @@ def guest_main(args: argparse.Namespace) -> int:
         print("guest manifest rejected:\n  " + "\n  ".join(errors))
         return 1
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    result = validate_guest_export(Path(args.guest_report), manifest, Path(args.stage_dir) if args.stage_dir else None, args.host_canary_hits)
+    observation = None
+    if args.host_canary_observation:
+        try:
+            raw = Path(args.host_canary_observation).read_bytes()
+            observation = strict_json(raw) if len(raw) <= 65536 else "oversized"
+        except (OSError, ValueError) as error:
+            observation = f"unreadable: {error}"
+    result = validate_guest_export(Path(args.guest_report), manifest, Path(args.stage_dir) if args.stage_dir else None, observation)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     path = REPORT_DIR / f"guest-review-{stamp}.json"
     path.write_text(json.dumps({"started_utc": stamp, "source_sha": manifest["source_sha"], "nonce": manifest["nonce"], **result}, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -840,8 +1021,10 @@ def main() -> int:
     parser.add_argument("--guest-report", metavar="EXPORT_DIR", help="validate a Windows Sandbox guest export instead of running the host proof")
     parser.add_argument("--guest-manifest", metavar="FILE", help="host-written manifest for --guest-report")
     parser.add_argument("--stage-dir", metavar="DIR", help="with --guest-report: re-hash the host stage folder against the manifest")
-    parser.add_argument("--host-canary-hits", type=int, default=None, help="with --guest-report: hits the host canaries counted")
+    parser.add_argument("--host-canary-observation", metavar="FILE", help="with --guest-report: the host canary observation (apollo-review-host-canary/1)")
     args = parser.parse_args()
+    if args.hold_seconds is not None and not 1 <= args.hold_seconds <= MAX_HOLD_SECONDS:
+        parser.error(f"--hold-seconds must be 1..{MAX_HOLD_SECONDS}")
     if args.guest_report:
         if not args.guest_manifest:
             parser.error("--guest-report needs --guest-manifest")
