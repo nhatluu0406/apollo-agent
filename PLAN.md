@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, Desktop Core, offline CLI adapter coverage, the D2.4b/D2.6/D2.7 renderer batch and the D2.8a local fixture proof are recorded below. The local development preview is at `f461a1d`. **Next: D2.8b and D2.9.** Hosted Windows qualification and live provider gates remain open. The [design coverage map](docs/v1-design-coverage.md) traces the accepted design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, Desktop Core, offline CLI adapter coverage, the D2.4b/D2.6/D2.7 renderer batch, D2.8a and hosted Windows recovery are recorded below. The local development preview is at `f461a1d`. **Next: D2.8b and D2.9.** Live provider and exact-candidate release gates remain open. The [design coverage map](docs/v1-design-coverage.md) traces the accepted design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -43,12 +43,12 @@ Track regressions and added scope as new items in the owning workstream, with a 
 
 ### Delivery snapshot
 
-Updated after D2.8a local fixture acceptance at `9808cb3` and the R1 scope decision. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. Report R1 by its exit conditions because the adapter path is conditional. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. Milestone exits are the release-readiness measure.
+Updated after the hosted Windows gate passed at `9808cb3`. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. Report R1 by its exit conditions because the adapter path is conditional. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. Milestone exits are the release-readiness measure.
 
 | Scope | Accepted | State |
 | --- | --- | --- |
 | R1 preview | Open | D2.12, FD1.2, WF1 on a live adapter and the exact portable candidate gates remain open |
-| v1.0.0 checklist | 39 / 126 (31%) | Includes WF1, later R2–R11 capabilities and stable gates |
+| v1.0.0 checklist | 41 / 127 (32%) | Includes O1.8, WF1, later R2–R11 capabilities and stable gates |
 | R1–R11 exit gates | 0 / 11 | R0.1 baseline accepted separately |
 | Local development preview | `f461a1d` | Clean frontend gate and exact-pair portable smoke passed on WebView2 `159.0.4402.72`. Open `apollo.exe`. The existing `data/` was preserved. D2.8–D2.12 qualification remains open |
 
@@ -129,7 +129,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 **Frontend first.** Finish and accept D2.8b–D2.12 before starting new backend feature implementation. Use fixtures for unqualified actions and the real bridge for qualified actions. After D2.12, implement the backend and wire each capability to the finished frontend in verifiable workflow slices. Hosted qualification and independent read-only planning can proceed while frontend work continues.
 
-1. Keep **O1.6 + O1.7** open for hosted qualification. Run `desktop_v11` and `desktop_webview2` together on the hosted diagnostic workflow if further evidence is needed to distinguish V11 capture from WebView2 override observations. Require a green full hosted gate for R1.2. Hosted verification can continue while D2 works on separate files.
+1. **O1.6 + O1.7** passed the full hosted Windows gate at `9808cb3`. Require a green full hosted gate on the exact R1.2 candidate. Run **O1.8** after D2.8b and D2.9 leave the review host tooling free, with frontend delivery taking priority.
 2. **D2.3 → D2.4a → D2.5** delivered Core parity and the early portable preview over the qualified service at `e5985aa`.
 3. **FD1.1 → D2.4b → D2.6 → D2.7 → D2.8a** delivered the workspace contract, initial renderer coverage and local review host proof. Complete **D2.8b → D2.9 → D2.10 → D2.11 → D2.12** for full design review, polish and frontend qualification. Use the real bridge for qualified operations and the disposable synthetic fixture session for pending integrations.
 4. After D2.12, deliver **FD1.2a–b → WF1.0 → WF1.1 → WF1.2**. Finish FD1.2b before R1.1a. Qualify W1 with its native consumer in R3 and S1 with its native consumer in R5.
@@ -156,7 +156,7 @@ Use Claude Code Sonnet for bounded implementation against accepted contracts, na
 
 | R1 batch | Lead | Handoff boundary |
 | --- | --- | --- |
-| O1.6 + O1.7 | Claude Code Sonnet, with Opus for unresolved native behavior | On hosted `67efce8`, the run reached `webview2_overrides` after `native_read_bridge` passed. Investigate elevated Runtime override observations without weakening Apollo refusal coverage. Coordinate verifier changes with the frontend batch |
+| O1.8 | Claude Code Sonnet | Retire the D2 guest tooling and consolidate release smokes after D2.8b and D2.9 acceptance. Keep the host review path and the full hosted release probe. Agy Neon reviews the batch |
 | D2.8b + D2.9 | Claude Code Sonnet | Automate the local launcher, route inventory and baseline captures first, then polish the shared shell and Core journeys, including responsive navigation, composer custody and focus. Codex accepts the ledger, comparison tolerances, performance budgets and shared patterns before D2.10 |
 | D2.10 + D2.11 | Claude Code Sonnet | Deliver related screen groups sequentially using the accepted shell, components and fixture patterns. Escalate unresolved revision identity, conflict handling or cross-screen behavior to Opus |
 | D2.12 | Claude Code Sonnet, with Codex acceptance | Run the interactive and exact-candidate checks with Agy Neon reviewing the complete evidence. Codex records acceptance, assigns fixes to the owning agent and refreshes the preview after the gate |
@@ -273,10 +273,12 @@ Sequence with D1 as listed above. The [development and diagnostics proposal](doc
 - [x] **O1.3** Delivered Settings logging control and redacted support summaries at `69424cc`. R1.1a covers portable release triage.
 - [ ] **O1.4** Optional, outside the release gate. Antigravity read-only quota normalization and offline fixtures passed at `19465e6`. Before using the live read, contain the process tree from launch and handle Job Object assignment failure explicitly. Verify bounded shutdown with a synthetic child that starts a descendant immediately and confirm an unrelated process survives. Add Codex only after its local integration is qualified.
 - [x] **O1.5** Delivered [Windows test tooling improvements](docs/windows-verification-latency.md) at `96768af` with an offline OpenAI fixture and bounded Codex fixture waits and cleanup.
-- [ ] **O1.6** Restore hosted Windows verification. [Run 50665148525](https://github.com/nhatluu0406/apollo-agent/actions/runs/50665148525/job/156336518970) at `67efce8` passed `native_read_bridge` and failed the browser observation for environment, HKLM and HKCU overrides on elevated WebView2 `158.0.4370.61` after Apollo's refusal and folder assertions ran. Use `focus=v11` for targeted hosted evidence. Verify Apollo's refusal independently and validate Runtime expectations with explicit controls on the supported host contexts. Qualify the integrated candidate with the full hosted Windows gate.
-- [ ] **O1.7** Qualify focused local Windows verification and full hosted verification on pushes and PRs. The reviewed `bf3b057` stack provides the named release probe with binary provenance and the focused local slices. Record both timings and verify that failures identify the responsible check. Keep native suites serial and preserve the interactive keyboard gate.
+- [x] **O1.6** Restored hosted Windows verification at `9808cb3`. V11, WebView2 override controls and both agent teardown regressions passed in the [full hosted gate](https://github.com/nhatluu0406/apollo-agent/actions/runs/51080636007/job/157724534439).
+- [x] **O1.7** Qualified focused local verification and the full hosted path with release binary provenance. At `9808cb3`, hosted timings were 352 s for the release build, 172 s for its probe, 553 s for the workspace test build and 1,243 s for workspace test execution, including any nested builds. Keep native suites serial and retain the separate interactive gate.
+- [ ] **O1.8** After D2.8b and D2.9 acceptance, retire the unused Windows Sandbox guest tooling for D2 review. Keep host mode, its hold bound, disposable profile and host tests, including the two previously placed in `GuestExport`. Move release other-CWD coverage into a second named test of the existing manifest-backed release probe, with digest validation, implicit sibling `data/`, profile identity and graceful shutdown. Keep the existing shutdown probe and each distinct debug coverage assertion. Drop the debug other-CWD smoke only after confirming its coverage in `explicit_data_dir_isolates_from_default_root`. Verify host unit tests and clean host proof, release probe success and missing or stale artifact rejection, and the default CLI process suite without a release build. Keep the full hosted gate and release qualification.
+  - **Runner reuse investigation.** On a routine hosted run, measure nested build and test time separately and confirm fixture versus production features for each runner consumer. If cold savings justify a change, propose a separate production-binary reuse slice with digest and feature provenance and a direct Cargo fallback. Obtain approval for any change in which feature set the hosted suites exercise.
 
-In the O1.6–O1.7 batch, audit unused Cargo manifest declarations against actual consumers. Keep any substantiated cleanup separate from the test fix. Agree the actual Rust minimum before inheriting a workspace `rust-version`. Track the V11 marker match and settle-window limits if Runtime requalification exposes ambiguity.
+Agree the actual Rust minimum before inheriting a workspace `rust-version`. Track the V11 marker match and settle-window limits if Runtime requalification exposes ambiguity.
 
 ### WF1. Reviewed reports from authorized sources
 
