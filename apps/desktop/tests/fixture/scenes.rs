@@ -57,6 +57,7 @@ pub const ALL: &[Scenario] = &[
     ("fixture_files_overview", workspace::files::overview),
     ("fixture_files_explorer_big", workspace::files::explorer_big),
     ("fixture_files_revisions", workspace::files::revisions),
+    ("fixture_files_link_states", workspace::files::link_states),
     ("fixture_files_conflict", workspace::files::conflict),
     ("fixture_files_denied", workspace::files::denied),
     ("fixture_files_trash", workspace::files::trash),

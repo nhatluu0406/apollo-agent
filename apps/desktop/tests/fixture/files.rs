@@ -293,6 +293,97 @@ pub(crate) fn revisions(dir: &Path) {
     });
 }
 
+/// A link names its document by identity, so a move and a new document at the old path change
+/// nothing for it. A revision that is not in the history, a history that could not be read and
+/// bytes that are not on disk are three different states with their own words.
+pub(crate) fn link_states(dir: &Path) {
+    let sha2 = format!("{:08x}{:08x}", 1, 2).repeat(4);
+    let moved = format!(
+        "window.__fz.move('{RETENTION}', 'archive/Retention.md'); \
+         window.__fz.addDoc(50, 1, 'Retention.md', [{{ text: '# Retention\\n\\nA new document that reuses the name.\\n' }}]);"
+    );
+    let moved: &'static str = Box::leak(moved.into_boxed_str());
+    files_scene(dir, ready_cfg(), moved, move |ui| {
+        let reuse = "d0000000-0000-4000-8000-000000000050";
+        // The old link still opens the original revision, by its identity and digest.
+        goto(ui, &format!("#/files/doc/{RETENTION}/2?sha={sha2}"));
+        ui.wait("document.querySelector('[data-files=\"document\"][data-revision=\"2\"][data-exact=\"true\"] [data-content=\"ready\"]')");
+        assert!(visible_text(ui).contains("An agent added a review."));
+        assert!(visible_text(ui).contains("archive/Retention.md"));
+        assert!(!visible_text(ui).contains("reuses the name"));
+        assert_eq!(
+            fz_last(ui, "revision_content_get")["document_id"],
+            RETENTION
+        );
+        matrix(ui, "files-moved-link");
+        // The name now belongs to another document, with its own history.
+        goto(ui, &format!("#/files/doc/{reuse}"));
+        ui.wait("document.querySelector('[data-files=\"document\"][data-document=\"d0000000-0000-4000-8000-000000000050\"] [data-content=\"ready\"]')");
+        assert!(visible_text(ui).contains("reuses the name"));
+        assert_eq!(
+            ui.eval(
+                "document.querySelectorAll('[data-section=\"history\"] [data-revision]').length"
+            ),
+            1
+        );
+        // A revision this document never had: its own state, with a way back to the current one.
+        goto(ui, &format!("#/files/doc/{reuse}/7?sha={sha2}"));
+        ui.wait("document.querySelector('[data-error=\"revision_missing\"]')");
+        assert!(visible_text(ui).contains("no such revision in its history"));
+        assert!(!visible_text(ui).contains("not on disk"));
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-k=\"open-current\"]')"),
+            true
+        );
+        matrix(ui, "files-revision-missing");
+    });
+    // The history cannot be read: the document stays, the failure is its own, and Retry reads again.
+    files_scene(
+        dir,
+        ready_cfg(),
+        "window.__fz.cfg.historyError = 'internal_error'; window.__fz.cfg.historyErrorOnce = true;",
+        |ui| {
+            goto(ui, &format!("#/files/doc/{RETENTION}"));
+            ui.wait("document.querySelector('[data-history=\"error\"]')");
+            assert!(visible_text(ui).contains("The history could not be read"));
+            assert_eq!(
+                ui.eval("!!document.querySelector('[data-document] [data-content]')"),
+                true
+            );
+            assert!(!visible_text(ui).contains("no such revision"));
+            matrix(ui, "files-history-failed");
+            ui.click("history-retry");
+            ui.wait("document.querySelectorAll('[data-section=\"history\"] [data-revision]').length === 4");
+            assert_eq!(
+                ui.eval("!!document.querySelector('[data-history=\"error\"]')"),
+                false
+            );
+        },
+    );
+    // An exact link while the history cannot be read says so, never "no such revision".
+    files_scene(
+        dir,
+        ready_cfg(),
+        "window.__fz.cfg.historyError = 'internal_error';",
+        |ui| {
+            goto(
+                ui,
+                &format!(
+                    "#/files/doc/{RETENTION}/2?sha={}",
+                    format!("{:08x}{:08x}", 1, 2).repeat(4)
+                ),
+            );
+            ui.wait("document.querySelector('[data-error=\"history_unavailable\"]')");
+            assert!(visible_text(ui).contains("this revision is unknown for now"));
+            assert!(!visible_text(ui).contains("no such revision"));
+            assert_eq!(fz_calls(ui, "revision_content_get"), 0);
+            ui.eval("window.__fz.cfg.historyError = null, true");
+            ui.click("history-retry");
+            ui.wait("document.querySelector('[data-files=\"document\"][data-revision=\"2\"] [data-content=\"ready\"]')");
+        },
+    );
+}
+
 /// A conflict keeps both versions and offers three equal choices. None is selected.
 pub(crate) fn conflict(dir: &Path) {
     files_scene(

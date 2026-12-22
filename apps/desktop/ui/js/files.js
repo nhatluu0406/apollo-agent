@@ -81,12 +81,34 @@ export async function loadDocument(documentId, { force = false } = {}) {
   slot.error = null;
   try {
     slot.document = (await bridge.documentGet(documentId)).data;
-    const history = (await bridge.revisionsList(documentId)).data;
-    slot.revisions = history.items;
-    slot.moreRevisions = history.has_more ? history.next_cursor : null;
   } catch (error) {
     slot.error = asError(error);
   }
+  // A failed history read leaves the document readable and is reported on its own.
+  if (slot.document) await readHistory(slot);
+  slot.loading = false;
+  rerender();
+}
+
+async function readHistory(slot) {
+  slot.revisionsError = null;
+  try {
+    const history = (await bridge.revisionsList(slot.document.document_id)).data;
+    slot.revisions = history.items;
+    slot.moreRevisions = history.has_more ? history.next_cursor : null;
+  } catch (error) {
+    slot.revisions = [];
+    slot.moreRevisions = null;
+    slot.revisionsError = asError(error);
+  }
+}
+
+/** Read the history again from its first page after a failure. */
+export async function retryHistory(documentId) {
+  const slot = files.docsById[documentId];
+  if (!slot?.document || slot.loading) return;
+  slot.loading = true;
+  await readHistory(slot);
   slot.loading = false;
   rerender();
 }

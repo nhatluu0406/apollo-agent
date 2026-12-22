@@ -276,6 +276,15 @@ pub(super) fn graphs(dir: &Path) {
             ui.wait(&format!(
                 "document.querySelectorAll('[data-graph=\"list\"] [data-node]').length === {nodes}"
             ));
+            // A node opens its document or topic, and Back returns to the same node with focus on it.
+            let href = ui.text(&format!(
+                "document.querySelector('[data-k=\"{key}-n-{first}\"]').getAttribute('href')"
+            ));
+            ui.click(&format!("{key}-n-{first}"));
+            ui.wait(&format!("location.hash === '{href}'"));
+            ui.eval("history.back(), true");
+            ui.wait(&format!("location.hash === '{hash}'"));
+            ui.wait_focus(&format!("{key}-n-{first}"));
         }
         // An empty graph says why.
         go(ui, "#/knowledge/lame/graph");

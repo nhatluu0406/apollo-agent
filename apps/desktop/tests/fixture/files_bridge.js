@@ -58,6 +58,9 @@ import("./js/bridge.js").then((module) => {
     addDoc(bigStart + count, 4, null, [{ text: "# Hidden\n" }], { redacted: true });
   };
   fz.makeBig = makeBig;
+  fz.addDoc = addDoc;
+  // A move changes the path and keeps the document, its revisions and their digests.
+  fz.move = (id, path) => { const e = fz.docs.get(id); e.document.path = path; e.document.slug = path.split("/").pop().replace(/\.md$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-"); };
   fz.remake = () => {
     [...fz.docs.keys()].filter((id) => fz.docs.get(id).collection === 4).forEach((id) => { fz.docs.delete(id); fz.order.splice(fz.order.indexOf(id), 1); });
     makeBig(fz.cfg.big);
@@ -97,6 +100,12 @@ import("./js/bridge.js").then((module) => {
     log("revisions_list", { document_id: documentId, cursor: cursor ?? null });
     const e = entry(documentId);
     if (!e) return fail({ code: "not_found" });
+    // A history read that fails after the document was read, once or until cleared.
+    if (fz.cfg.historyError) {
+      const code = fz.cfg.historyError;
+      if (fz.cfg.historyErrorOnce) fz.cfg.historyError = null;
+      return fail({ code });
+    }
     const all = [...e.revisions].reverse();
     const size = fz.cfg.revPage ?? all.length;
     const from = cursor ? Number(cursor) : 0;

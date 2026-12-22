@@ -226,6 +226,8 @@
       "milestone": "R2",
       "actions": [
         { "id": "read-revision", "label": "Open an exact revision link", "fixture": "scene:fixture_files_revisions", "visual": "capture:files-revision-exact", "accessibility": "not_run", "service": "gate:FD1.2a" },
+        { "id": "link-after-move", "label": "Open an exact revision link after a move and path reuse", "fixture": "scene:fixture_files_link_states", "visual": "capture:files-moved-link", "accessibility": "not_run", "service": "gate:FD1.2a" },
+        { "id": "tell-revision-states", "label": "Tell a missing revision, a failed history read and unavailable content apart", "fixture": "scene:fixture_files_link_states", "visual": "capture:files-revision-missing", "accessibility": "not_run", "service": "gate:FD1.2a" },
         { "id": "resolve-conflict", "label": "Keep both versions after a conflict", "fixture": "scene:fixture_files_conflict", "visual": "capture:files-conflict", "accessibility": "not_run", "service": "gate:F1.2" },
         { "id": "edit-write", "label": "Save an edit with an expected parent", "fixture": "host:files-write-intent", "visual": "capture:files-document", "accessibility": "not_run", "service": "gate:F1.2" }
       ],
@@ -243,7 +245,7 @@
       "milestone": "R4",
       "actions": [
         { "id": "list-alternative", "label": "Use the list alternative", "fixture": "scene:fixture_space_graphs", "visual": "capture:graph-empty", "accessibility": "not_run", "service": "gate:K1.4" },
-        { "id": "open-node", "label": "Open a node's document", "fixture": "scene:fixture_space_graphs", "visual": "not_run", "accessibility": "not_run", "service": "gate:K1.4" }
+        { "id": "open-node", "label": "Open a node's document and return to it with focus", "fixture": "scene:fixture_space_graphs", "visual": "not_run", "accessibility": "not_run", "service": "gate:K1.4" }
       ],
       "states": ["graph", "list", "empty"],
       "missing": []

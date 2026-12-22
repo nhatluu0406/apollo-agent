@@ -7,7 +7,7 @@ import { confirmDialog } from "../dialog.js";
 import { announce, h, icon } from "../dom.js";
 import { dateTime, t } from "../i18n.js";
 import { sizeText } from "../format.js";
-import { contentOf, collectionById, discardIntent, ensureRevision, files, filesSupported, forgetFileContent, loadCollections, loadContent, loadDocument, moreRevisions, runIntent, sendIntent } from "../files.js";
+import { contentOf, collectionById, discardIntent, ensureRevision, files, filesSupported, forgetFileContent, loadCollections, loadContent, loadDocument, moreRevisions, retryHistory, runIntent, sendIntent } from "../files.js";
 import { renderMarkdown } from "../markdown.js";
 import { focusAfterRender, rerender } from "../render.js";
 import { workspace } from "../workspace.js";
@@ -158,7 +158,8 @@ function historyBlock(slot, document, shownRevision) {
         );
       }),
     ),
-    slot.moreRevisions ? h("div", { class: "pad-x" }, h("button", { class: "btn sm", type: "button", "data-k": "rev-more", onclick: () => moreRevisions(document.document_id) }, t("files.more_revisions"))) : null,
+    slot.revisionsError ? h("div", { class: "pad-x" }, h("div", { "data-history": "error" }, refusal({ code: "history_unavailable" }, "history-error")), h("div", { class: "actions mt-8" }, h("button", { class: "btn sm", type: "button", "data-k": "history-retry", onclick: () => (slot.moreRevisions ? (slot.revisionsError = null, moreRevisions(document.document_id)) : retryHistory(document.document_id)) }, t("action.retry")))) : null,
+    slot.moreRevisions && !slot.revisionsError ? h("div", { class: "pad-x" }, h("button", { class: "btn sm", type: "button", "data-k": "rev-more", onclick: () => moreRevisions(document.document_id) }, t("files.more_revisions"))) : null,
   );
 }
 
@@ -306,7 +307,13 @@ export function documentView(route) {
   if (revisionParam && !record) {
     if (slot.moreRevisions && !slot.resolving && !slot.revisionsError) queueMicrotask(() => ensureRevision(id, number));
     if (slot.moreRevisions && !slot.revisionsError) return loadingView(t("loading.generic"));
-    return h("div", { class: "page narrow", "data-state": "error", "data-error": "revision_unavailable" }, h("a", { class: "btn sm ghost backlink", href: documentHref(document), "data-k": "files-back", "aria-label": t("files.back") }, icon("back", "xs")), title(docName(document)), refusal({ code: "revision_unavailable" }, "doc-error"));
+    const back = h("a", { class: "btn sm ghost backlink", href: documentHref(document), "data-k": "files-back", "aria-label": t("files.back") }, icon("back", "xs"));
+    // The history could not be read, so nothing is known about this revision. That is not the same as a history that ends before it.
+    if (slot.revisionsError) {
+      const again = h("button", { class: "btn sm", type: "button", "data-k": "history-retry", onclick: () => (slot.moreRevisions ? (slot.revisionsError = null, ensureRevision(id, number)) : retryHistory(id)) }, t("action.retry"));
+      return h("div", { class: "page narrow", "data-state": "error", "data-error": "history_unavailable" }, back, title(docName(document)), refusal({ code: "history_unavailable" }, "doc-error"), h("div", { class: "actions mt-8" }, again));
+    }
+    return h("div", { class: "page narrow", "data-state": "error", "data-error": "revision_missing" }, back, title(docName(document)), refusal({ code: "revision_missing" }, "doc-error"), h("div", { class: "actions mt-8" }, h("a", { class: "btn sm", href: documentHref(document), "data-k": "open-current" }, t("files.open_current"))));
   }
   const expected = sha ?? (number === head.revision ? head.sha256 : record?.sha256);
   const older = number !== head.revision;
