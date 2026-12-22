@@ -38,7 +38,7 @@ function agentGrid(agents) {
   return h(
     "div",
     { class: "stack gap-16" },
-    h("ul", { class: "clean stack-cards" }, agents.map((agent) => h("li", { class: "card pad", "data-agent": agent.id }, h("div", { class: "row wrap" }, h("a", { class: "t grow", href: agentHref(agent.id), "data-k": `ag-${agent.id}` }, agent.name), readiness(agent)), h("p", { class: "small faint" }, agent.role), h("div", { class: "row wrap small" }, h("span", { class: "tag" }, agent.adapter), agent.version ? h("span", { class: "tag" }, t("sf.agents.tested", { version: agent.version })) : h("span", { class: "tag" }, t("sf.agents.version_unknown")), h("span", { class: "tag" }, t("sf.agents.memories", { n: agent.memory?.items?.length ?? 0 })))))),
+    h("ul", { class: "clean card-grid" }, agents.map((agent) => h("li", { class: "card pad", "data-agent": agent.id }, h("div", { class: "row wrap" }, h("a", { class: "t grow", href: agentHref(agent.id), "data-k": `ag-${agent.id}` }, agent.name), readiness(agent)), h("p", { class: "small faint" }, agent.role), h("div", { class: "row wrap small" }, h("span", { class: "tag" }, agent.adapter), agent.version ? h("span", { class: "tag" }, t("sf.agents.tested", { version: agent.version })) : h("span", { class: "tag" }, t("sf.agents.version_unknown")), h("span", { class: "tag" }, t("sf.agents.memories", { n: agent.memory?.items?.length ?? 0 })))))),
     h("div", { class: "notice info" }, icon("info", "s"), h("span", { class: "grow" }, t("sf.agents.native"))),
   );
 }

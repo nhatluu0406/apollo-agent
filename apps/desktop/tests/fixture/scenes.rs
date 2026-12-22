@@ -15,6 +15,7 @@ pub const ALL: &[Scenario] = &[
     ("fixture_summaries_error", fixture_summaries_error),
     ("fixture_shell_nav", fixture_shell_nav),
     ("fixture_shell_recent", fixture_shell_recent),
+    ("fixture_shell_rail", fixture_shell_rail),
     ("fixture_attempt_result", fixture_attempt_result),
     ("fixture_inbox_activity", fixture_inbox_activity),
     ("fixture_settings_palette", fixture_settings_palette),
@@ -383,6 +384,18 @@ fn fixture_home_ready(dir: &Path) {
                     "document.querySelector('[data-empty=\"{section}\"]')"
                 ));
             }
+            // D2.9: the line under the title counts what the two reads returned.
+            assert_eq!(
+                ui.text("document.querySelector('[data-home-summary]').textContent"),
+                "0 need you · 0 running"
+            );
+            ui.click("pref-lang");
+            ui.wait("document.documentElement.lang === 'vi'");
+            assert_eq!(
+                ui.text("document.querySelector('[data-home-summary]').textContent"),
+                "0 cần bạn · 0 đang chạy"
+            );
+            english(ui);
             ui.fits(720.0);
         },
     );
@@ -437,6 +450,67 @@ fn fixture_summaries_error(dir: &Path) {
             english(ui);
             ui.wait("document.querySelector('[data-k=\"summaries-error-recent\"]')");
             assert!(ui.eval("!!document.querySelector('[data-state=\"ready\"]')") == true);
+        },
+    );
+}
+
+/// D2.9: the rail closes and reopens by pointer and by Ctrl+B with focus kept on the toggle, Recent
+/// appears only while the sidebar is open, and a window narrowed to the compact width shows the rail
+/// even when the owner had opened the sidebar, because the toggle is not offered there.
+fn fixture_shell_rail(dir: &Path) {
+    let settled = run_in("succeeded", "Settled goal", "2026-01-02T03:04:05Z");
+    scene(
+        dir,
+        move |fixture| {
+            project_with_source(fixture);
+            surfaces(fixture, vec![], vec![], vec![settled.clone()]);
+        },
+        |ui| {
+            ui.wait("location.hash === '#/home'");
+            english(ui);
+            let side = "Math.round(document.querySelector('.side').getBoundingClientRect().width)";
+            let toggle = "document.querySelector('[data-k=\"sidebar-toggle\"]').getAttribute('aria-expanded')";
+            let recent = "getComputedStyle(document.querySelector('.nav.recent')).display";
+            let focus = "document.activeElement?.dataset?.k";
+            ui.wait("document.querySelector('[data-section=\"recent\"] [data-run]')");
+            ui.fits(1280.0);
+            assert_eq!(ui.eval(side), 236);
+            assert_eq!(ui.text(toggle), "true");
+            assert_ne!(ui.text(recent), "none");
+            // Pointer: close, then reopen. The toggle keeps focus through both renders.
+            ui.click("sidebar-toggle");
+            ui.wait("document.querySelector('.app.mini')");
+            assert_eq!(ui.eval(side), 60);
+            assert_eq!(ui.text(toggle), "false");
+            assert_eq!(ui.text(recent), "none");
+            assert_eq!(ui.text(focus), "sidebar-toggle");
+            ui.click("sidebar-toggle");
+            ui.wait("!document.querySelector('.app.mini')");
+            assert_eq!(ui.eval(side), 236);
+            assert_eq!(ui.text(toggle), "true");
+            assert_ne!(ui.text(recent), "none");
+            assert_eq!(ui.text(focus), "sidebar-toggle");
+            // Keyboard: Ctrl+B does the same.
+            let ctrl_b = "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true })), true";
+            ui.eval(ctrl_b);
+            ui.wait("document.querySelector('.app.mini')");
+            ui.eval(ctrl_b);
+            ui.wait("!document.querySelector('.app.mini')");
+            assert_eq!(ui.eval(side), 236);
+            // The owner opened the sidebar. At the compact width the rail is shown and the toggle is
+            // not offered, so the page is never squeezed beside a sidebar it cannot close.
+            ui.fits(720.0);
+            ui.wait("document.querySelector('.app.mini')");
+            assert_eq!(ui.eval(side), 60);
+            assert_eq!(
+                ui.text("getComputedStyle(document.querySelector('[data-k=\"sidebar-toggle\"]')).display"),
+                "none"
+            );
+            assert_eq!(ui.text(recent), "none");
+            // Back to a wide window: the owner's choice returns.
+            ui.fits(1280.0);
+            ui.wait("!document.querySelector('.app.mini')");
+            assert_eq!(ui.eval(side), 236);
         },
     );
 }
@@ -765,6 +839,10 @@ fn fixture_attempt_result(dir: &Path) {
                 ui.eval("document.querySelector('[data-section=\"outcome\"]').dataset.verified"),
                 "true"
             );
+            // D2.9: one reading column. Outcome, preview and progress are as wide as each other and
+            // follow each other down the page, outcome first.
+            let column = ui.eval("(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const [o, p, g] = ['outcome', 'preview', 'progress'].map((k) => r('[data-section=\"' + k + '\"]')); return { same_width: Math.abs(o.width - p.width) < 1 && Math.abs(o.width - g.width) < 1, stacked: o.bottom <= p.top + 1 && p.bottom <= g.top + 1 }; })()");
+            assert_eq!(column, json!({ "same_width": true, "stacked": true }));
             matrix(ui, "attempt-result");
             go(&format!("#/runs/{id}"));
             ui.wait("document.querySelector('[data-view=\"run\"], [data-view=\"runs\"]') || document.querySelector('.view h1')");

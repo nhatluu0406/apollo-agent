@@ -15,7 +15,7 @@ import { forgetActivity, queueRefresh } from "./past.js";
 import { apply, onPrefChange, pref, setPref } from "./prefs.js";
 import { focusAfterRender, setRenderer, takeFocusRequest } from "./render.js";
 import { applyWatch, refreshRun, releaseRun } from "./run.js";
-import { bareFrame, destinations, frame, openLatestChat, sidebarCollapsed } from "./shell.js";
+import { bareFrame, destinations, frame, isCompact, openLatestChat, sidebarCollapsed } from "./shell.js";
 import { attached, changed, load, onChange, onProfileChange, onRevocation, setAttach, store } from "./state.js";
 import { reconcileSubmit } from "./submit.js";
 import { hideLabels, HOME_SURFACES, readSummaries, syncProfile, takeSummaries } from "./summaries.js";
@@ -294,8 +294,12 @@ async function boot() {
   render();
 
   window.addEventListener("hashchange", render);
+  let compact = isCompact();
   window.addEventListener("resize", () => {
-    if (pref("sidebarCollapsed") === null) render();
+    // A stored choice holds across widths, except where the compact layout overrides it.
+    const crossed = isCompact() !== compact;
+    compact = isCompact();
+    if (crossed || pref("sidebarCollapsed") === null) render();
   });
   document.addEventListener("visibilitychange", reportSurfaces);
   // Grants and the attempt may have changed while the window was away.

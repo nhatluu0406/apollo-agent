@@ -45,7 +45,17 @@ const THEME_ICON = { system: "monitor", light: "sun", dark: "moon" };
 
 /** Whether the sidebar shows icons only. Below 1180 CSS px it starts collapsed. */
 export function sidebarCollapsed() {
+  // Under 800 CSS px the toggle is not offered (`hide-800`), so a stored choice to keep the sidebar
+  // open cannot be undone there: the rail shows, and the choice returns with the width.
+  if (isCompact()) return true;
   return pref("sidebarCollapsed") ?? window.innerWidth < 1180;
+}
+
+/** The width under which the sidebar toggle is hidden and the rail is the only layout. */
+const COMPACT = 800;
+
+export function isCompact() {
+  return window.innerWidth < COMPACT;
 }
 
 /** Language and theme buttons, shared by the top bar and the blocking panels. */

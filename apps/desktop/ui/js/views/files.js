@@ -109,7 +109,7 @@ export function filesOverview() {
       collections.length
         ? h(
             "div",
-            { class: "stack-cards" },
+            { class: "card-grid" },
             h(
               "section",
               { "aria-labelledby": "files-places" },

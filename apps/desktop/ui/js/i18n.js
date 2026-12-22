@@ -143,6 +143,7 @@ const CATALOG = {
 
     "home.title": "Home",
     "home.needs_you": "Needs you",
+    "home.summary": "{needs} need you · {running} running",
     "home.needs_you.empty": "Nothing needs you.",
     "home.held": "Access revoked",
     "home.held.body": "These attempts cannot be answered any more. Open one to stop it.",
@@ -561,6 +562,7 @@ const CATALOG = {
 
     "home.title": "Trang chủ",
     "home.needs_you": "Cần bạn",
+    "home.summary": "{needs} cần bạn · {running} đang chạy",
     "home.needs_you.empty": "Không có gì cần bạn.",
     "home.held": "Đã thu hồi quyền",
     "home.held.body": "Các lần thử này không thể trả lời được nữa. Mở để dừng.",
