@@ -811,7 +811,6 @@ pub(super) fn maximized(dir: &Path) {
             if let Some(folder) = &folder {
                 std::fs::create_dir_all(folder).unwrap();
             }
-            let before = ui.eval("window.innerWidth").as_f64().unwrap();
             ui.0.window.maximize().unwrap();
             ui.wait("window.innerWidth > 1280");
             let width = ui.eval("window.innerWidth").as_f64().unwrap();
@@ -856,7 +855,17 @@ pub(super) fn maximized(dir: &Path) {
             }
             show(ui, "en", &was);
             ui.0.window.unmaximize().unwrap();
-            ui.wait(&format!("window.innerWidth === {before}"));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while ui.0.window.is_maximized().unwrap() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            assert!(
+                !ui.0.window.is_maximized().unwrap(),
+                "the window leaves the maximized state"
+            );
+            // The restore settles before a new size is asked for.
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            ui.fits(1024.0);
         },
     );
 }

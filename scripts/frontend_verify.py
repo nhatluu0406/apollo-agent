@@ -322,6 +322,9 @@ def write_manifest(source: dict, pair: Pair) -> None:
 
 
 def main() -> int:
+    # A failing page prints its text, which can hold characters the console code page lacks.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mode", choices=("fixture", "native", "gate"), required=True)
     parser.add_argument(
