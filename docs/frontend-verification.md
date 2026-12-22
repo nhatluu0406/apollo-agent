@@ -80,6 +80,10 @@ The ledger is `apps/desktop/tests/fixture/review_ledger.json`. The host opens ex
 
 Native scenes write the same cell pair when `APOLLO_FRONTEND_CAPTURES` names a folder (`cargo test -p apollo-desktop --test native_fixture`), so state captures such as an open picker or a conflict use the same measurements.
 
+### Host mode only
+
+The review runs on the host under the owner's account, in a disposable profile folder and a rebuilt environment (`APOLLO_REVIEW_SANDBOX` names the folder to the harness, which checks that every profile root lies inside it). The tool keeps the pinned executables with a digest recheck, the opt-in feature set, loopback-only fixture traffic and the 60-second hold bound (`MAX_HOLD_SECONDS`, `--hold-seconds`). The Windows Sandbox guest runner, its manifest and its export validator were retired in O1.8, because no guest run is part of D2 acceptance. Product Labs and their isolated environments remain with R9.
+
 ### Paired comparison
 
 ```powershell
