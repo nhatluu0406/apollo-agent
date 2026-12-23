@@ -12,6 +12,8 @@ fresh folder under `--work` (default `state/reports/r1-package/<UTC stamp>/`):
    directory and confirm that CLI calls from another working directory reach the same sibling
    `data/` profile, while `--data-dir` selects a separate profile. An extraction under the report
    folder, whose parent inherits broader write access, must refuse with `profile_acl_unsafe`.
+   `--work` must therefore sit under such a folder, as the default under the repository does;
+   under an owner-only folder that check fails honestly after its 30 s deadline.
 4. Rehearse binary replacement and rollback: stop, swap in the `--next-*` pair (default: the same
    pair), start, confirm the profile, then restore the first pair and confirm it again.
 
@@ -66,7 +68,7 @@ def run(args, cwd, timeout=60):
 def file_version(path: Path) -> str:
     code, out, _ = run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-         f"(Get-Item -LiteralPath '{path}').VersionInfo.ProductVersion"],
+         "(Get-Item -LiteralPath '{}').VersionInfo.ProductVersion".format(str(path).replace("'", "''"))],
         cwd=path.parent,
     )
     return out.strip() if code == 0 else ""
