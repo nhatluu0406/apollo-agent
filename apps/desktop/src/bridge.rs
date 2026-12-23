@@ -407,6 +407,11 @@ impl BridgeError {
                 | "protocol_minor_unsupported",
                 Some(details),
             ) => redact_value(details, discovery),
+            // Locate shows what it found instead (documents contract 7). Only that enum passes.
+            ("workspace_mismatch", Some(details)) => match details.get("found") {
+                Some(Value::String(found)) => json!({ "found": found }),
+                _ => json!({}),
+            },
             _ => json!({}),
         };
         let (message, disposition) = match unavailable_message(code) {
@@ -580,6 +585,21 @@ where
             Err(error)
         }
     }
+}
+
+/// Fail closed when the attached runner does not advertise `feature`, whatever the renderer did.
+fn require_feature(state: &BridgeState, feature: &str) -> Result<(), BridgeError> {
+    offered(&state.attached.runner.features, feature)
+}
+
+fn offered(features: &BTreeMap<String, bool>, feature: &str) -> Result<(), BridgeError> {
+    if features.get(feature) == Some(&true) {
+        return Ok(());
+    }
+    Err(BridgeError::rejected(
+        "capability_unavailable",
+        "This Apollo runner does not offer this feature.",
+    ))
 }
 
 fn check_sender(label: &str, url: Option<&Url>) -> Result<(), BridgeError> {
@@ -840,5 +860,45 @@ mod tests {
         assert_eq!(allowed("main", "https://example.com/"), rejected);
         assert_eq!(allowed("main", "about:blank"), rejected);
         assert!(check_sender("main", None).is_err());
+    }
+
+    #[test]
+    fn workspace_needs_the_advertised_feature() {
+        let mut features = BTreeMap::new();
+        let code = |f: &BTreeMap<String, bool>| offered(f, "workspace").err().map(|e| e.code);
+        assert_eq!(code(&features).as_deref(), Some("capability_unavailable"));
+        features.insert("workspace".to_string(), false);
+        assert_eq!(code(&features).as_deref(), Some("capability_unavailable"));
+        features.insert("workspace".to_string(), true);
+        assert_eq!(code(&features), None);
+    }
+
+    #[test]
+    fn workspace_mismatch_keeps_only_the_found_reason() {
+        let discovery = Discovery {
+            discovery_version: 1,
+            scheme: "https".into(),
+            host: "127.0.0.1".into(),
+            port: 1,
+            profile_id: Uuid::nil(),
+            instance_id: Uuid::nil(),
+            tls_ca_cert_pem: String::new(),
+            bearer_token: "secret-token".into(),
+            protocol_version: Version { major: 1, minor: 1 },
+            started_at: String::new(),
+            pid: 1,
+        };
+        let err = |details: Value| ClientError::Api {
+            code: "workspace_mismatch".into(),
+            message: "mismatch".into(),
+            details,
+        };
+        let mapped = BridgeError::from_client(
+            &err(json!({ "found": "foreign", "root": "C:/private" })),
+            &discovery,
+        );
+        assert_eq!(mapped.details, json!({ "found": "foreign" }));
+        let mapped = BridgeError::from_client(&err(json!({ "found": 3 })), &discovery);
+        assert_eq!(mapped.details, json!({}));
     }
 }

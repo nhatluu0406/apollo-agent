@@ -15,8 +15,8 @@ use super::custody::{
     pick_expired, Claim, IntentArgs, IntentResult, IntentView, Outcome, Pick, PickTarget,
 };
 use super::{
-    accept, service_commands, unavailable_message, Bridge, BridgeError, Disposition, Link, NoArgs,
-    OpaqueId, ProjectArgs, Reading, RunArgs, SourceArgs,
+    accept, require_feature, service_commands, unavailable_message, Bridge, BridgeError,
+    Disposition, Link, NoArgs, OpaqueId, ProjectArgs, Reading, RunArgs, SourceArgs,
 };
 
 #[derive(Deserialize)]
@@ -93,6 +93,9 @@ pub(super) async fn pick_folder(
     bridge: State<'_, Bridge>,
 ) -> Result<Option<Pick>, BridgeError> {
     let PickFolderArgs { purpose } = accept(&window, &request)?;
+    if !matches!(purpose, None | Some(Purpose::Project)) {
+        require_feature(&bridge.state(), "workspace")?;
+    }
     let (target, title) = match purpose.unwrap_or(Purpose::Project) {
         Purpose::Project => (PickTarget::ProjectFolder, "Choose a project folder"),
         Purpose::Workspace => (PickTarget::WorkspaceFolder, "Choose a workspace folder"),
@@ -159,6 +162,9 @@ pub(super) async fn intent_create(
 ) -> Result<IntentView, BridgeError> {
     let args: IntentArgs = accept(&window, &request)?;
     let mut state = bridge.state();
+    if let Some(feature) = args.feature() {
+        require_feature(&state, feature)?;
+    }
     let limit = state.attached.max_request_bytes;
     state.custody.create(args, limit, Instant::now())
 }
@@ -196,6 +202,9 @@ pub(super) async fn intent_send(
         let mut state = bridge.state();
         if matches!(state.link, Link::Stopping) {
             return Err(super::runner::stopping());
+        }
+        if let Some(feature) = state.custody.feature_of(intent_id) {
+            require_feature(&state, feature)?;
         }
         (state.custody.begin(intent_id)?, state.attached.clone())
     };

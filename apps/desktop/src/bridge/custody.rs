@@ -151,6 +151,20 @@ pub(super) enum IntentArgs {
     WorkspaceBackup(BackupPayload),
 }
 
+impl IntentArgs {
+    /// The capability a kind needs from the attached runner, beyond the Core routes.
+    pub(super) fn feature(&self) -> Option<&'static str> {
+        match self {
+            Self::WorkspaceSelect(_)
+            | Self::WorkspaceLocate(_)
+            | Self::WorkspaceRelocate(_)
+            | Self::WorkspaceRestore(_)
+            | Self::WorkspaceBackup(_) => Some("workspace"),
+            _ => None,
+        }
+    }
+}
+
 /// The exact request of an intent. It never changes after creation.
 pub(super) enum Payload {
     Submit(Submit),
@@ -514,6 +528,12 @@ impl Custody {
                 workspace("workspace_backup", "/v1/workspace/backups", body, summary)
             }
         })
+    }
+
+    /// The capability the intent's kind needs, when it exists.
+    pub(super) fn feature_of(&self, intent_id: Uuid) -> Option<&'static str> {
+        let intent = self.intents.iter().find(|i| i.intent_id == intent_id)?;
+        matches!(*intent.payload, Payload::Workspace { .. }).then_some("workspace")
     }
 
     pub(super) fn list(&self) -> Vec<IntentView> {

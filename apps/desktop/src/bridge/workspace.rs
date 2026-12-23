@@ -11,7 +11,7 @@ use tauri::{State, WebviewWindow};
 use uuid::Uuid;
 
 use super::custody::{PickTarget, TargetArg};
-use super::{accept, dispatch, service_commands, Bridge, BridgeError, Kind, NoArgs, Reading};
+use super::{accept, dispatch, require_feature, Bridge, BridgeError, Kind, NoArgs, Reading};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,19 +31,48 @@ pub(super) struct PlanArgs {
     pick_id: Uuid,
 }
 
-service_commands! { Read;
-    workspace_get(client, _args: NoArgs) -> Value { client.documents_get("/v1/workspace") }
-    workspace_operation_get(client, args: OperationArgs) -> Value {
-        client.documents_get(&format!("/v1/workspace/operations/{}", args.operation_id))
-    }
+const FEATURE: &str = "workspace";
+
+fn supported(state: &super::BridgeState) -> Result<(), BridgeError> {
+    require_feature(state, FEATURE)
 }
 
-// Cancellation carries no key: repeating it is safe, and a committed operation answers
-// `operation_committed`.
-service_commands! { Mutation;
-    workspace_operation_cancel(client, args: OperationArgs) -> Value {
-        client.documents_post(&format!("/v1/workspace/operations/{}/cancel", args.operation_id), None, None)
-    }
+#[tauri::command]
+pub(super) async fn workspace_get(
+    window: WebviewWindow,
+    request: Request<'_>,
+    bridge: State<'_, Bridge>,
+) -> Result<Reading<Value>, BridgeError> {
+    let NoArgs {} = accept(&window, &request)?;
+    let send = |client: ApiClient, ()| async move { client.documents_get("/v1/workspace").await };
+    dispatch(&bridge, Kind::Read, supported, send).await
+}
+
+#[tauri::command]
+pub(super) async fn workspace_operation_get(
+    window: WebviewWindow,
+    request: Request<'_>,
+    bridge: State<'_, Bridge>,
+) -> Result<Reading<Value>, BridgeError> {
+    let OperationArgs { operation_id } = accept(&window, &request)?;
+    let path = format!("/v1/workspace/operations/{operation_id}");
+    let send = |client: ApiClient, ()| async move { client.documents_get(&path).await };
+    dispatch(&bridge, Kind::Read, supported, send).await
+}
+
+/// Cancellation carries no key: repeating it is safe, and a committed operation answers
+/// `operation_committed`.
+#[tauri::command]
+pub(super) async fn workspace_operation_cancel(
+    window: WebviewWindow,
+    request: Request<'_>,
+    bridge: State<'_, Bridge>,
+) -> Result<Reading<Value>, BridgeError> {
+    let OperationArgs { operation_id } = accept(&window, &request)?;
+    let path = format!("/v1/workspace/operations/{operation_id}/cancel");
+    let send =
+        |client: ApiClient, ()| async move { client.documents_post(&path, None, None).await };
+    dispatch(&bridge, Kind::Mutation, supported, send).await
 }
 
 /// Inspects a target without changing anything.
@@ -55,6 +84,7 @@ pub(super) async fn workspace_check(
 ) -> Result<Reading<Value>, BridgeError> {
     let CheckArgs { target } = accept(&window, &request)?;
     let prepare = |state: &super::BridgeState| {
+        supported(state)?;
         let (target, _) = state.custody.workspace_target(&target, Instant::now())?;
         Ok(json!({ "target": target }))
     };
@@ -75,6 +105,7 @@ pub(super) async fn workspace_backup_plan(
 ) -> Result<Reading<Value>, BridgeError> {
     let PlanArgs { pick_id } = accept(&window, &request)?;
     let prepare = |state: &super::BridgeState| {
+        supported(state)?;
         let target = PickTarget::BackupDestination;
         let (root, _) = state.custody.pick_path(pick_id, &target, Instant::now())?;
         Ok(json!({ "destination_root": root }))
