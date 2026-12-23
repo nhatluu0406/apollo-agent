@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, Desktop Core, offline CLI adapter coverage, the D2.4b/D2.6/D2.7 renderer batch, D2.8–D2.11 and local verification cleanup are recorded below. The local development preview is at `f461a1d`. **Next: D2.12.** Live provider and exact-candidate release gates remain open. The [design coverage map](docs/v1-design-coverage.md) traces the accepted design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, Desktop Core, offline CLI adapter coverage, the D2.4b/D2.6/D2.7 renderer batch, D2.8–D2.11 and local verification cleanup are recorded below. The local development preview is at `f461a1d`. **Next: FD1.2a.** Live provider and exact-candidate release gates remain open. The [design coverage map](docs/v1-design-coverage.md) traces the accepted design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -127,12 +127,12 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 
 ## Remaining delivery order
 
-**Frontend first.** Finish and accept D2.12 before starting new backend feature implementation. Use fixtures for unqualified actions and the real bridge for qualified actions. After D2.12, implement the backend and wire each capability to the finished frontend in verifiable workflow slices. Hosted qualification and independent read-only planning can proceed while frontend work continues.
+**Backend implementation resumes after the clean frontend gate at `2136484`.** Use fixtures for unqualified actions and the real bridge for qualified actions. Complete the remaining D2.12 interactive and exact-candidate checks before accepting R1.
 
 1. **O1.6 + O1.7** passed the full hosted Windows gate at `9808cb3`. Require a green full hosted gate on the exact R1.2 candidate. **O1.8** passed local verification at `530e0ac`.
 2. **D2.3 → D2.4a → D2.5** delivered Core parity and the early portable preview over the qualified service at `e5985aa`.
-3. **FD1.1 → D2.4b → D2.6 → D2.7 → D2.8a** delivered the workspace contract, initial renderer coverage and local review host proof. D2.8b–D2.11 established the local review baseline and verified both screen groups with fixtures. Complete **D2.12** for whole-frontend qualification. Use the real bridge for qualified operations and the disposable synthetic fixture session for pending integrations.
-4. After D2.12, deliver **FD1.2a–b → WF1.0 → WF1.1 → WF1.2**. Finish FD1.2b before R1.1a. Qualify W1 with its native consumer in R3 and S1 with its native consumer in R5.
+3. **FD1.1 → D2.4b → D2.6 → D2.7 → D2.8a** delivered the workspace contract, initial renderer coverage and local review host proof. D2.8b–D2.11 established the local review baseline and verified both screen groups with fixtures. Resume **D2.12** separately before R1 acceptance. Use the real bridge for qualified operations and the disposable synthetic fixture session for pending integrations.
+4. Deliver **FD1.2a–b → WF1.0 → WF1.1 → WF1.2**. Finish FD1.2b before R1.1a. Qualify W1 with its native consumer in R3 and S1 with its native consumer in R5.
 5. Qualify the first eligible live adapter for WF1 on its own approval. Preserve individual gates for **X1.2 Live, X1.3c, X1.4c, X1.5a–b** and **C5.3 → C5.6a → C5.6b**. A delayed account holds its own capability. Each live approval names the destination, synthetic input, model, call count and spend or quota ceiling. Propose the lowest-cost supported model that meets the checked output and latency criteria. Batch the native Agents and OpenAI Settings work when its prerequisites pass.
 6. **R1.0a → R1.0b + R1.1a–b → R1.2** qualify profile recovery, then packaging and rehearsal against one extracted candidate. **R2 → R11** integrate the remaining capabilities in the order of the [release milestones](#release-milestones). The [v1.0.0 stable release gate](#v100-stable-release-gate) follows R11.
 
@@ -156,7 +156,7 @@ Use Claude Code Sonnet for bounded implementation against accepted contracts, na
 
 | R1 batch | Lead | Handoff boundary |
 | --- | --- | --- |
-| D2.12 | Claude Code Sonnet, with Codex acceptance | Run the interactive and exact-candidate checks with Agy Neon reviewing the complete evidence. Codex records acceptance, assigns fixes to the owning agent and refreshes the preview after the gate |
+| D2.12 (deferred) | Claude Code Sonnet or Cursor Composer, with Codex acceptance | Before R1 acceptance, finish the interactive and exact-candidate checks with Agy Neon reviewing the complete evidence. Codex records acceptance, assigns fixes to the owning agent and refreshes the preview after the gate |
 | X1.2 Live + X1.3c + X1.4c | Claude Code Sonnet | Collect evidence for eligible CLI providers in one Windows session where possible. Keep approvals and verdicts per provider. Escalate an unresolved control or teardown issue to Opus |
 | X1.5a | Claude Code Sonnet | Keep quota/readiness observations read-only, with one maintained implementation. Retire the O1.4 helper only after X1.5a reproduces its fixture results |
 | C5.6a and eligible OpenAI live verification | Claude Code Sonnet | Batch with C5.3 when its owner approval and account are available. Pause for acceptance of live evidence before exposing setup. Opus resolves new custody or approval boundaries |
@@ -164,7 +164,7 @@ Use Claude Code Sonnet for bounded implementation against accepted contracts, na
 | WF1.0 | Claude Code Opus | Define the fixed pipeline, evidence checks and narrow report publication path |
 | WF1.1–WF1.2 | Claude Code Sonnet | Qualify the fixture pipeline, exact Files revision and first approved live run |
 | FD1.2a | Claude Code Opus | Own workspace and recovery invariants and qualify the service and CLI |
-| FD1.2b | Claude Code Sonnet | Wire the qualified service to Desktop after D2.12 and submit the combined candidate for review |
+| FD1.2b | Claude Code Opus in the current batch | Wire the qualified service to Desktop after FD1.2a and submit the combined candidate for review |
 | R1.0a | Claude Code Opus | Qualify backup and recovery after the portable-root default is accepted |
 | R1.0b + R1.1a–b | Claude Code Sonnet | Use the same extracted build for packaging, standard-user rehearsal and binary replacement |
 | R1.2 | Codex | Exact preview candidate and release evidence |
@@ -256,6 +256,7 @@ The current portable build exposes only qualified operations. Fixture and journe
 - [x] **D2.11** Finish Agents, Usage, Schedules, Notifications, Skills, MCP, Labs and Settings against the same visual and interaction standard. Include navigation into and out of each screen and the loading, empty, denied, offline and recovery states. Check the schedule views, Notifications page and Settings sections against the accepted design. The drawer stays with N1.2. Record specific missing design states or deviations and resolve them for frontend acceptance. Verify focused WebView2 scenes and paired captures; live actions stay with their owning integration gates.
   - Accepted D2.10 and D2.11 at `530e0ac` after Agy PASS. The clean candidate passed 48 fixture scenes, bundle exclusion and the host capture budgets. `revision_missing` and `history_unavailable` are renderer-local states. D2.12 retains the paired comparison, interactive and service-backed checks.
 - [ ] **D2.12** Qualify the frontend as a whole for user-facing quality on an exact clean candidate. Accept a complete screen ledger and an interactive review of the fixed renderer. Recheck enabled service-backed journeys and the exact portable pair. Publish the refreshed runnable preview after the candidate passes.
+  - The clean automated gate passed at `2136484` on WebView2 `159.0.4402.78`. Defer the real-input rerun, NVDA, Telex and DPI checks to a separate session before R1 acceptance. Qualify service-backed Files Explorer scrolling in F1.3.
   - Account for each route and applicable state with a capture and verdict in EN/VI, Light/Dark and at 720/1024/1180/1280 CSS px. Include a maximized Windows window. Review hierarchy, consistency, contrast and readability alongside the reference. Record each accepted deviation and its rationale.
   - Exercise pointer and keyboard across hover, focus, open menus, overlays, crowded tabs, resize, scroll, reload and Back. Verify hit targets, clipping, empty-state next actions, destructive confirmation, error recovery and focus return. Keep the current sidebar order and verify its real Alt+digit targets. Check focus after Settings Back and the bell link on Notifications. Check real-key, Telex/VNI, NVDA and DPI behavior in the reserved interactive session. Measure representative startup and interaction cases against the budgets agreed in D2.8.
   - Require an interactive walkthrough with review evidence from the agents and no open issues that prevent a primary journey, hide required controls or compromise readability, accessibility or data safety. Record permitted minor follow-ups with an owner and a verifier. Compare the review session with the runnable preview and list the functionality gated by each later milestone.
@@ -281,7 +282,7 @@ Agree the actual Rust minimum before inheriting a workspace `rust-version`. Trac
 
 ### WF1. Reviewed reports from authorized sources
 
-R1 work after D2.12 and FD1.2. Use a fixed Writer and Reviewer pipeline with two configured profiles, which may use the same qualified adapter. Publish only a new project report at r1. Keep report updates and collection maintenance in their existing slices. Qualify a bounded admission queue separately if adopted. Preserve the typed over-cap response until that contract changes.
+R1 implementation after FD1.2. Use a fixed Writer and Reviewer pipeline with two configured profiles, which may use the same qualified adapter. Publish only a new project report at r1. Keep report updates and collection maintenance in their existing slices. Qualify a bounded admission queue separately if adopted. Preserve the typed over-cap response until that contract changes.
 
 - [ ] **WF1.0** Define an additive report workflow selection with existing comparison behavior as the default. Specify bounded pinned sources, inherited grants, receipt chaining, independent citation and structure checks, a Reviewer verdict on claim support, and a checked write of the exact report revision with `derived_from` evidence. Pin the approved destinations and bound spend across both steps.
 - [ ] **WF1.1** Qualify the fixed pipeline through service and CLI with fixture adapters. On success publish one r1. Reject invalid citations and unsupported claims without publication, and verify Stop, revocation and restart leave no duplicate revision. Use the FD1 store and extend its backup and restore checks for the filed result.
@@ -313,7 +314,7 @@ The minimum common contract has five parts:
 - [x] **FD1.1** Accepted the [workspace and revision contract](contracts/v1/documents.md) at `5f38070`, including workspace binding, recovery and backup, stable exact revision and evidence references, section authorship, conflict and revocation. Grok accepted both verifiers, the Rust round-trips and clippy. The [accepted policies](contracts/v1/documents.md#10-policy-choices) govern the service implementation in FD1.2 and the renderer in D2.4b.
 - **FD1.2** Qualify the shared store and workspace. R1.0a qualifies the integrated portable backup and restore.
   - [ ] **FD1.2a** Qualify workspace selection, locate, relocation, backup plan and restore through service and CLI, including denied roots, cancellation and restart recovery. Verify revision read/write, conflicts, external edits, restore-as-new, edge maintenance and revocation on disposable profiles. Accept this slice before W1.2 takes its store slot.
-  - [ ] **FD1.2b** After FD1.2a and D2.12, wire the D2.4b workspace bridge and Storage controls. Verify fresh default confirmation, returning profile entry, missing external workspace recovery, operation progress and cancellation, and CLI parity for binding and next state. Keep document navigation gated by its integration. Finish before R1.1a.
+  - [ ] **FD1.2b** After FD1.2a, wire the D2.4b workspace bridge and Storage controls. Verify fresh default confirmation, returning profile entry, missing external workspace recovery, operation progress and cancellation, and CLI parity for binding and next state. Keep document navigation gated by its integration. Finish before R1.1a.
 
 ### F1. Files and follow-ups
 
