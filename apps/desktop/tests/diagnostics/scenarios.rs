@@ -90,6 +90,7 @@ impl Runner {
                 Err(err) => panic!("{err}"),
             }
         };
+        crate::common::choose_default_workspace(&service);
         *self.service.lock().unwrap() = Some(service);
     }
 
@@ -205,7 +206,13 @@ fn diagnostics_switch(dir: &Path) {
         shown(&ui, "on");
         assert_eq!(
             ui.values(".listpane [data-k]", "k"),
-            ["set-general", "set-runner", "set-projects", "set-about"]
+            [
+                "set-general",
+                "set-runner",
+                "set-projects",
+                "set-storage",
+                "set-about"
+            ]
         );
         let pressed = |value: &str| {
             ui.text(&format!(
@@ -629,6 +636,7 @@ fn diagnostics_canaries(dir: &Path) {
     let not_a_folder = dir.join(format!("{CANARY}.txt"));
     std::fs::write(&not_a_folder, "x").unwrap();
     let service = runtime.block_on(start_service(&root)).unwrap();
+    crate::common::choose_default_workspace(&service);
     let generation = runtime.block_on(attach(&root));
     runtime.block_on(provision(&generation.client, &scope));
     let bridge = Bridge::new(generation).with_root_class(RootClass::Explicit);

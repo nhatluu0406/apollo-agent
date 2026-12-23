@@ -55,14 +55,24 @@ fn welcome_first_project(dir: &Path) {
     let ids = (generation.profile_id, generation.instance_id);
     let check = runtime.block_on(attach(&root)).client;
     let handle = runtime.handle().clone();
+    let portable = root.join("workspace");
     with_bridge(
         &root,
         shell::context(),
         Bridge::new(generation),
         move |page| {
             let ui = Ui(&page);
-            // A fresh profile opens Home with no setup prompt.
+            // A fresh profile asks once where its documents live, before Home (documents 4.3).
+            ui.wait("document.querySelector('[data-state=\"workspace_first_use\"]')");
+            ui.wait("document.querySelector('[data-k=\"ws-confirm\"]')?.disabled === false");
+            assert!(!portable.exists(), "the question creates nothing");
+            ui.click("ws-confirm");
+            // Then Home opens with no setup prompt.
             ui.wait("document.getElementById('app').dataset.state === 'empty'");
+            assert!(
+                portable.join(".apollo").is_dir(),
+                "the confirmation created the workspace"
+            );
             assert_eq!(ui.text("location.hash"), "#/home");
             assert!(ui.eval("!document.querySelector('[data-step]')") == true);
             assert_eq!(
@@ -238,6 +248,7 @@ fn welcome_id_in_use(dir: &Path) {
     std::fs::create_dir(&elsewhere).unwrap();
     std::fs::write(elsewhere.join("a.md"), "# A\n").unwrap();
     let (runtime, root, service) = real_runner(dir);
+    crate::common::choose_default_workspace(&service);
     let generation = runtime.block_on(attach(&root));
     runtime.block_on(async {
         let client = &generation.client;

@@ -69,6 +69,22 @@ service_commands! { Mutation;
     }
 }
 
+/// What a folder pick serves (documents contract 8.2). A pick serves only its purpose.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum Purpose {
+    Project,
+    Workspace,
+    BackupDestination,
+    BackupSource,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PickFolderArgs {
+    purpose: Option<Purpose>,
+}
+
 /// `null` when the owner cancels the dialog.
 #[tauri::command]
 pub(super) async fn pick_folder(
@@ -76,11 +92,16 @@ pub(super) async fn pick_folder(
     request: Request<'_>,
     bridge: State<'_, Bridge>,
 ) -> Result<Option<Pick>, BridgeError> {
-    let NoArgs {} = accept(&window, &request)?;
-    let target = PickTarget::ProjectFolder;
+    let PickFolderArgs { purpose } = accept(&window, &request)?;
+    let (target, title) = match purpose.unwrap_or(Purpose::Project) {
+        Purpose::Project => (PickTarget::ProjectFolder, "Choose a project folder"),
+        Purpose::Workspace => (PickTarget::WorkspaceFolder, "Choose a workspace folder"),
+        Purpose::BackupDestination => (PickTarget::BackupDestination, "Choose a backup folder"),
+        Purpose::BackupSource => (PickTarget::BackupSource, "Choose a backup to restore"),
+    };
     let picks = choose(&window, &bridge, target, |dialog, chosen| {
         dialog
-            .set_title("Choose a project folder")
+            .set_title(title)
             .pick_folder(|path| drop(chosen.send(path.into_iter().collect())));
     });
     Ok(picks.await?.pop())

@@ -208,10 +208,52 @@ pub async fn prepare_profile_root(name: &str) -> (TestDir, PathBuf) {
     (dir, root)
 }
 
-/// Let the service create a valid profile at `root`, then stop it.
+/// Let the service create a valid profile at `root` with its workspace chosen, then stop it.
 pub async fn prepare_profile(root: &Path) {
     let service = start_service(root).await.unwrap();
+    choose_default_workspace(&service);
     shutdown_service(service).await;
+}
+
+/// As `choose_default_workspace`, for a runner in another process.
+pub async fn choose_default_workspace_through(client: &apollo_client::connect::ApiClient) {
+    let status = client.documents_get("/v1/workspace").await.unwrap().data;
+    if status["binding_rev"] != 0 {
+        return;
+    }
+    let body = serde_json::json!({
+        "target": { "kind": "portable_default" },
+        "mode": "create",
+        "expected_binding_rev": 0,
+    });
+    client
+        .documents_post("/v1/workspace/select", Some("test:first-use"), Some(&body))
+        .await
+        .expect("choose the portable default workspace");
+}
+
+/// The answer to the first-use confirmation (documents contract 4.3), for scenes that open after
+/// it. A profile that already has a workspace keeps it.
+pub fn choose_default_workspace(service: &RunningService) {
+    use apollo_core::documents::{SelectMode, SelectWorkspace, WorkspaceTarget};
+    if service
+        .workspaces
+        .status()
+        .expect("workspace status")
+        .binding_rev
+        > 0
+    {
+        return;
+    }
+    let select = SelectWorkspace {
+        target: WorkspaceTarget::PortableDefault,
+        mode: SelectMode::Create,
+        expected_binding_rev: 0,
+    };
+    service
+        .workspaces
+        .select("test:first-use", &select)
+        .expect("choose the portable default workspace");
 }
 
 pub fn profile_id_from_root(root: &Path) -> Uuid {

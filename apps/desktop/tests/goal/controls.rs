@@ -74,9 +74,11 @@ pub fn serve_fixture_runner() {
         },
         ..Default::default()
     };
-    let _service = runtime
+    let service = runtime
         .block_on(start_service_with_metrics(Path::new(&root), metrics))
         .unwrap();
+    crate::common::choose_default_workspace(&service);
+    let _service = service;
     loop {
         std::thread::park();
     }

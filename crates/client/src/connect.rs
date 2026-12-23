@@ -325,6 +325,44 @@ impl ApiClient {
         }
     }
 
+    /// One workspace or document read (documents contract 8.1). Callers check
+    /// `features.workspace` or `features.documents` first.
+    pub async fn documents_get(
+        &self,
+        path: &str,
+    ) -> Result<apollo_core::wire::DataEnvelope<serde_json::Value>, ClientError> {
+        check_documents_path(path)?;
+        self.get_json(path).await
+    }
+
+    /// One workspace or document `POST` (documents contract 8.1). It is sent once: on transport
+    /// loss the client rediscovers at most once and reports `transport_interrupted` without
+    /// sending it again. Mutations carry `idempotency_key`.
+    pub async fn documents_post(
+        &self,
+        path: &str,
+        idempotency_key: Option<&str>,
+        body: Option<&serde_json::Value>,
+    ) -> Result<apollo_core::wire::DataEnvelope<serde_json::Value>, ClientError> {
+        check_documents_path(path)?;
+        if let Some(key) = idempotency_key {
+            apollo_core::admission::IdempotencyKey::parse(key)
+                .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        }
+        let state = self.state.lock().unwrap().clone_state();
+        let result = match body {
+            Some(body) => post_json_optional_key(&state, path, idempotency_key, body).await,
+            None => post_empty_with_state(&state, path, idempotency_key).await,
+        };
+        match result {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     /// Sends one request at an explicit protocol version and returns the raw status and JSON
     /// body (including error envelopes). Used to prove `1.0` and `1.1` wire behavior.
     pub async fn raw_at_version(
@@ -1046,6 +1084,63 @@ async fn put_json_with_state<B: serde::Serialize, T: serde::de::DeserializeOwned
         .send()
         .await
         .map_err(ClientError::from)?;
+    if !resp.status().is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(ClientError::parse_api_body(&text));
+    }
+    resp.json().await.map_err(ClientError::from)
+}
+
+/// Documents routes only, so these helpers cannot reach another API family.
+fn check_documents_path(path: &str) -> Result<(), ClientError> {
+    let allowed = ["/v1/workspace", "/v1/collections", "/v1/documents"]
+        .iter()
+        .any(|prefix| {
+            path.strip_prefix(prefix)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
+        });
+    if allowed && !path.contains("..") {
+        Ok(())
+    } else {
+        Err(ClientError::api("invalid_request", "not a documents route"))
+    }
+}
+
+async fn post_json_optional_key<T: serde::de::DeserializeOwned>(
+    state: &ClientState,
+    path: &str,
+    idempotency_key: Option<&str>,
+    body: &serde_json::Value,
+) -> Result<T, ClientError> {
+    let version = state.negotiated;
+    let url = format!(
+        "https://{}:{}{}",
+        state.discovery.host, state.discovery.port, path
+    );
+    let host = format!("{}:{}", state.discovery.host, state.discovery.port);
+    let mut req = state
+        .inner
+        .post(url)
+        .timeout(std::time::Duration::from_secs(15))
+        .header(HOST, host)
+        .header(
+            AUTHORIZATION,
+            format!("Bearer {}", state.discovery.bearer_token),
+        )
+        .header(
+            "X-Apollo-Instance-Id",
+            state.discovery.instance_id.to_string(),
+        )
+        .header(
+            "X-Apollo-Protocol-Version",
+            format!("{}.{}", version.major, version.minor),
+        )
+        .header(CONTENT_TYPE, "application/json")
+        .body(serde_json::to_vec(body)?);
+    if let Some(key) = idempotency_key {
+        req = req.header("Idempotency-Key", key);
+    }
+    let resp = req.send().await.map_err(ClientError::from)?;
     if !resp.status().is_success() {
         let text = resp.text().await.unwrap_or_default();
         return Err(ClientError::parse_api_body(&text));

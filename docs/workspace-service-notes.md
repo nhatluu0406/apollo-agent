@@ -4,7 +4,11 @@ These notes record how the service implements [the documents contract](../contra
 
 ## Exposure
 
-The runner serves every section 8.1 route but does not yet advertise `features.workspace` or `features.documents`. Desktop enters first use only when `features.workspace` is true. Both flags change together with the Desktop bridge in FD1.2b. The CLI `workspace` and `doc` commands check the flag first and fail with `capability_unavailable` (exit 5) when the runner does not advertise it.
+The runner serves every section 8.1 route. Since FD1.2b it advertises `features.workspace`, and Desktop serves the workspace bridge commands of [bridge contract 4.8](desktop-bridge-contract.md#48-workspace-commands-fd11-d24b-implemented-by-fd12). `features.documents` stays off until F1.3 adds the document bridge commands (4.8a), so Files stays out of the navigation.
+
+The CLI `workspace` and `doc` commands check their feature first and fail with `capability_unavailable` (exit 5) when the runner does not advertise it. So `doc` commands stay closed until `features.documents` is on. Service tests cover the document routes directly.
+
+A fresh profile now opens Desktop on the first-use confirmation. Native scenes that test something else start from a profile whose portable default is already chosen (`common::choose_default_workspace`).
 
 ## Store
 
@@ -22,6 +26,7 @@ Migration v8 (`DB_SCHEMA_VERSION = 8`) adds:
 - Locate keeps `previous` unchanged, because the copy identity does not change.
 - Check and select reuse accept this profile's own `pending` marker of a known workspace.
 - Reuse writes a `pending` marker with the new copy, commits the binding, then rewrites the marker as `bound`. At start-up, a pending marker that matches the binding is rewritten as `bound`.
+- Rule 8 counts only the `staging` target of an `abandoned` operation as empty. The target of a `cancelled` operation keeps its staging bytes and checks as `not_empty`, so a retry needs another folder. This follows the contract text. Whether a cancelled target should be reusable like an abandoned one is an open contract question.
 - Rule 7 (ACL) accepts write access only for the current user, SYSTEM, Administrators and CREATOR OWNER. The owner must be the current user. A folder that inherits write grants for other principals is refused.
 
 ## Documents

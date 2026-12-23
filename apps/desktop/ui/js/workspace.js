@@ -7,7 +7,7 @@
 import { bridge, BridgeError } from "./bridge.js";
 import { announce } from "./dom.js";
 import { t } from "./i18n.js";
-import { rerender } from "./render.js";
+import { focusAfterRender, rerender } from "./render.js";
 import { attached, onProfileChange, store } from "./state.js";
 
 const KEY = "apollo.workspace";
@@ -67,7 +67,15 @@ export function workspaceReady() {
   return workspace.status?.state === "ready";
 }
 
-/** Read the status again. Each read checks the bound root. */
+/** The status without its read time, so an unchanged answer is recognized. */
+function stable(status) {
+  if (!status) return "null";
+  const { checked_at: _checkedAt, ...rest } = status;
+  return JSON.stringify(rest);
+}
+
+/** Read the status again. Each read checks the bound root. An unchanged answer renders nothing,
+ * so a read on window focus never replaces the control that the focusing click aimed at. */
 let reading = 0;
 export async function readWorkspace() {
   if (!workspaceSupported()) {
@@ -76,12 +84,15 @@ export async function readWorkspace() {
     return;
   }
   const mine = (reading += 1);
+  const before = stable(workspace.status);
+  const hadError = workspace.readError !== null;
   try {
     const answer = await bridge.workspaceGet();
     if (mine !== reading) return;
     workspace.status = answer.data;
     workspace.readError = null;
     followOperation(answer.data.operation);
+    if (!hadError && before === stable(answer.data)) return;
   } catch (error) {
     if (mine !== reading) return;
     workspace.readError = error instanceof BridgeError ? error : new BridgeError(null);
@@ -317,7 +328,10 @@ async function send(flow) {
 async function settled(flow, data) {
   if (flow.kind === "select" || flow.kind === "locate") {
     // The status card shows the new location. The announcement tells assistive technology.
+    // After the first-use confirmation its button is gone, so focus starts at Home's title.
+    const firstUse = needsFirstUse();
     workspace.flow = null;
+    if (firstUse) focusAfterRender("page-title");
     await readWorkspace();
     announce(t("workspace.done.announce"));
     return;

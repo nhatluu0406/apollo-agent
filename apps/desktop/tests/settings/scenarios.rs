@@ -166,6 +166,7 @@ fn settings_preferences(dir: &Path) {
     let runtime = Runtime::new().unwrap();
     let root = dir.join("data");
     let service = runtime.block_on(start_service(&root)).unwrap();
+    crate::common::choose_default_workspace(&service);
     let generation = runtime.block_on(attach(&root));
     let discovery = generation.client.discovery();
     with_bridge(
@@ -200,7 +201,13 @@ fn settings_preferences(dir: &Path) {
             assert_eq!(current, "page");
             assert_eq!(
                 ui.values(".listpane [data-k]", "k"),
-                ["set-general", "set-runner", "set-projects", "set-about"]
+                [
+                    "set-general",
+                    "set-runner",
+                    "set-projects",
+                    "set-storage",
+                    "set-about"
+                ]
             );
             assert!(ui.eval("!!document.querySelector('[data-prefs=\"saved\"]')") == true);
 
@@ -471,7 +478,9 @@ fn settings_home_start(dir: &Path) {
             .await
             .unwrap();
         child.detach();
-        observation.generation.expect("attached runner")
+        let generation = observation.generation.expect("attached runner");
+        crate::common::choose_default_workspace_through(&generation.client).await;
+        generation
     });
     let profile_id = generation.profile_id.to_string();
     let bridge = Bridge::new(generation).with_runner(runner);

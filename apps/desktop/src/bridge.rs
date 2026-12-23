@@ -9,6 +9,7 @@ mod mutations;
 mod runner;
 mod support;
 mod watch;
+mod workspace;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
@@ -524,15 +525,29 @@ where
     A: DeserializeOwned,
     F: Future<Output = Result<DataEnvelope<T>, ClientError>>,
 {
-    let args = accept(window, request)?;
-    let attached = {
+    let args: A = accept(window, request)?;
+    dispatch(bridge, kind, |_| Ok(args), send).await
+}
+
+/// Send one request. `prepare` runs under the same lock that selects the client, so what it
+/// resolves from bridge state belongs to the profile that receives the request.
+async fn dispatch<P, T, F>(
+    bridge: &Bridge,
+    kind: Kind,
+    prepare: impl FnOnce(&BridgeState) -> Result<P, BridgeError>,
+    send: impl FnOnce(ApiClient, P) -> F,
+) -> Result<Reading<T>, BridgeError>
+where
+    F: Future<Output = Result<DataEnvelope<T>, ClientError>>,
+{
+    let (attached, prepared) = {
         let state = bridge.state();
         if kind == Kind::Mutation && matches!(state.link, Link::Stopping) {
             return Err(runner::stopping());
         }
-        state.attached.clone()
+        (state.attached.clone(), prepare(&state)?)
     };
-    let result = send(attached.client.clone(), args).await;
+    let result = send(attached.client.clone(), prepared).await;
     match result {
         Ok(envelope) => {
             bridge.observe(&attached, None);
@@ -749,6 +764,11 @@ pub(crate) fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static 
         mutations::decision_answer,
         mutations::project_revoke,
         mutations::source_revoke,
+        workspace::workspace_get,
+        workspace::workspace_check,
+        workspace::workspace_backup_plan,
+        workspace::workspace_operation_get,
+        workspace::workspace_operation_cancel,
         live::attach_get,
         live::attach_retry,
         live::surfaces_set,

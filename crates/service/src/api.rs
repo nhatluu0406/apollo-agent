@@ -246,6 +246,9 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
             features.insert("retry".into(), true);
             features.insert("projects".into(), true);
             features.insert("run_summaries".into(), true);
+            // Documents contract 8.1. `documents` stays off until the Desktop document commands
+            // (bridge contract 4.8a) exist, so Files stays out of the navigation.
+            features.insert("workspace".into(), true);
             if ctx.runtime.shutdown_enabled() {
                 features.insert("shutdown".into(), true);
             }

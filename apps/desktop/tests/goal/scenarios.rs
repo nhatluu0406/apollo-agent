@@ -114,6 +114,7 @@ pub(crate) fn stage_faulting(
     let service = runtime
         .block_on(start_service_with_metrics(&root, metrics))
         .unwrap();
+    crate::common::choose_default_workspace(&service);
     let client = runtime.block_on(async {
         let client = attach(&root).await.client;
         let project = RegisterProject {

@@ -1373,7 +1373,7 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 #[tokio::test]
-async fn http_routes_serve_typed_envelopes_and_stay_unadvertised() {
+async fn http_routes_serve_typed_envelopes_and_advertise_workspace_only() {
     let rig = Rig::new();
     let svc = rig.start().await;
     let client = apollo_client::connect::ApiClient::connect(&rig.data)
@@ -1381,9 +1381,10 @@ async fn http_routes_serve_typed_envelopes_and_stay_unadvertised() {
         .unwrap();
     let v = client.negotiated_version();
     let caps = client.capabilities(v).await.unwrap();
+    assert_eq!(caps.data.features.get("workspace"), Some(&true));
     assert!(
-        !caps.data.features.contains_key("workspace"),
-        "features.workspace stays off until the Desktop bridge"
+        !caps.data.features.contains_key("documents"),
+        "features.documents stays off until the Desktop document commands"
     );
     let (code, body) = client
         .raw_at_version(reqwest::Method::GET, "/v1/workspace", v, None, None)

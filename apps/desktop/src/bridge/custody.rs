@@ -30,7 +30,65 @@ const MAX_SETTLED_INTENTS: usize = 32;
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum PickTarget {
     ProjectFolder,
-    SourceFile { project_id: String },
+    SourceFile {
+        project_id: String,
+    },
+    /// Documents contract 8.2 purposes of `pick_folder`.
+    WorkspaceFolder,
+    BackupDestination,
+    BackupSource,
+}
+
+/// A workspace target as the renderer names it: never a path (documents contract 8.2).
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum TargetArg {
+    PortableDefault {},
+    External { pick_id: Uuid },
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SelectMode {
+    Create,
+    Reuse,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SelectPayload {
+    target: TargetArg,
+    mode: SelectMode,
+    expected_binding_rev: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LocatePayload {
+    pick_id: Uuid,
+    expected_binding_rev: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RelocatePayload {
+    target: TargetArg,
+    expected_binding_rev: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RestorePayload {
+    backup_pick_id: Uuid,
+    target: TargetArg,
+    expected_binding_rev: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BackupPayload {
+    plan_id: Uuid,
+    reviewed_bytes: Option<u64>,
 }
 
 /// The renderer's view of one chosen path. Registration refers to it by `pick_id`.
@@ -86,6 +144,11 @@ pub(super) enum IntentArgs {
     Retry(RunArgs),
     RegisterProject(ProjectPayload),
     RegisterSource(SourcePayload),
+    WorkspaceSelect(SelectPayload),
+    WorkspaceLocate(LocatePayload),
+    WorkspaceRelocate(RelocatePayload),
+    WorkspaceRestore(RestorePayload),
+    WorkspaceBackup(BackupPayload),
 }
 
 /// The exact request of an intent. It never changes after creation.
@@ -94,6 +157,12 @@ pub(super) enum Payload {
     Retry(Uuid),
     RegisterProject(RegisterProject),
     RegisterSource(String, RegisterSource),
+    /// A documents contract 8.1 mutation: its kind, route and body with every pick resolved.
+    Workspace {
+        kind: &'static str,
+        route: &'static str,
+        body: Value,
+    },
 }
 
 impl Payload {
@@ -103,6 +172,7 @@ impl Payload {
             Self::Retry(_) => "retry",
             Self::RegisterProject(_) => "register_project",
             Self::RegisterSource(..) => "register_source",
+            Self::Workspace { kind, .. } => kind,
         }
     }
 
@@ -112,6 +182,7 @@ impl Payload {
             Self::Retry(_) => return 0,
             Self::RegisterProject(body) => serde_json::to_vec(body),
             Self::RegisterSource(_, body) => serde_json::to_vec(body),
+            Self::Workspace { body, .. } => serde_json::to_vec(body),
         };
         body.map_or(usize::MAX, |body| body.len())
     }
@@ -124,6 +195,12 @@ impl Payload {
             Self::RegisterProject(body) => json!(client.register_project(key, body).await?.data),
             Self::RegisterSource(project_id, body) => {
                 json!(client.register_source(project_id, key, body).await?.data)
+            }
+            Self::Workspace { route, body, .. } => {
+                client
+                    .documents_post(route, Some(key), Some(body))
+                    .await?
+                    .data
             }
         })
     }
@@ -265,6 +342,38 @@ impl Custody {
             .collect())
     }
 
+    /// The path of a pick made for `target`, and its display name.
+    pub(super) fn pick_path(
+        &self,
+        pick_id: Uuid,
+        target: &PickTarget,
+        now: Instant,
+    ) -> Result<(String, String), BridgeError> {
+        let pick = self.pick(pick_id, target, now)?;
+        Ok((pick.path.clone(), pick.display_name.clone()))
+    }
+
+    /// The wire target and its display-safe summary. An external target needs a workspace pick.
+    pub(super) fn workspace_target(
+        &self,
+        target: &TargetArg,
+        now: Instant,
+    ) -> Result<(Value, Value), BridgeError> {
+        Ok(match target {
+            TargetArg::PortableDefault {} => (
+                json!({ "kind": "portable_default" }),
+                json!({ "kind": "portable_default" }),
+            ),
+            TargetArg::External { pick_id } => {
+                let (root, name) = self.pick_path(*pick_id, &PickTarget::WorkspaceFolder, now)?;
+                (
+                    json!({ "kind": "external", "root": root }),
+                    json!({ "kind": "external", "display_name": name }),
+                )
+            }
+        })
+    }
+
     fn pick(
         &self,
         pick_id: Uuid,
@@ -274,7 +383,7 @@ impl Custody {
         let pick = self.picks.get(&pick_id).filter(|pick| now < pick.expires);
         let pick = pick.ok_or_else(pick_expired)?;
         if pick.target != *target {
-            return Err(invalid("This pick was made for a different registration."));
+            return Err(invalid("This pick was made for a different purpose."));
         }
         Ok(pick)
     }
@@ -354,6 +463,56 @@ impl Custody {
                 });
                 (Payload::RegisterSource(project_id, request), summary)
             }
+            IntentArgs::WorkspaceSelect(args) => {
+                let (target, shown) = self.workspace_target(&args.target, now)?;
+                let body = json!({
+                    "target": target,
+                    "mode": args.mode,
+                    "expected_binding_rev": args.expected_binding_rev,
+                });
+                let summary = json!({ "target": shown, "mode": args.mode });
+                workspace("workspace_select", "/v1/workspace/select", body, summary)
+            }
+            IntentArgs::WorkspaceLocate(args) => {
+                let (root, name) =
+                    self.pick_path(args.pick_id, &PickTarget::WorkspaceFolder, now)?;
+                let body =
+                    json!({ "root": root, "expected_binding_rev": args.expected_binding_rev });
+                let summary = json!({ "display_name": name });
+                workspace("workspace_locate", "/v1/workspace/locate", body, summary)
+            }
+            IntentArgs::WorkspaceRelocate(args) => {
+                let (target, shown) = self.workspace_target(&args.target, now)?;
+                let body =
+                    json!({ "target": target, "expected_binding_rev": args.expected_binding_rev });
+                let summary = json!({ "target": shown });
+                workspace(
+                    "workspace_relocate",
+                    "/v1/workspace/relocate",
+                    body,
+                    summary,
+                )
+            }
+            IntentArgs::WorkspaceRestore(args) => {
+                let (backup, backup_name) =
+                    self.pick_path(args.backup_pick_id, &PickTarget::BackupSource, now)?;
+                let (target, shown) = self.workspace_target(&args.target, now)?;
+                let body = json!({
+                    "backup_root": backup,
+                    "target": target,
+                    "expected_binding_rev": args.expected_binding_rev,
+                });
+                let summary = json!({ "backup": backup_name, "target": shown });
+                workspace("workspace_restore", "/v1/workspace/restore", body, summary)
+            }
+            IntentArgs::WorkspaceBackup(args) => {
+                let mut body = json!({ "plan_id": args.plan_id });
+                if let Some(bytes) = args.reviewed_bytes {
+                    body["reviewed_bytes"] = json!(bytes);
+                }
+                let summary = json!({ "plan_id": args.plan_id });
+                workspace("workspace_backup", "/v1/workspace/backups", body, summary)
+            }
         })
     }
 
@@ -418,6 +577,15 @@ impl Custody {
             BridgeError::rejected("intent_unknown", "This action is no longer available.")
         })
     }
+}
+
+fn workspace(
+    kind: &'static str,
+    route: &'static str,
+    body: Value,
+    summary: Value,
+) -> (Payload, Value) {
+    (Payload::Workspace { kind, route, body }, summary)
 }
 
 pub(super) fn pick_expired() -> BridgeError {

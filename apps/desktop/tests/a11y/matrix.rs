@@ -188,6 +188,7 @@ pub fn welcome(dir: &Path) {
             ListenerMetrics::default(),
         ))
         .unwrap();
+    crate::common::choose_default_workspace(&service);
     let generation = runtime.block_on(attach(&root));
     let out = std::env::var_os("APOLLO_A11Y_OUT").map(PathBuf::from);
     if let Some(out) = &out {
