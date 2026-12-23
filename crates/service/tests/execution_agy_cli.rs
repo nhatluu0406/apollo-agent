@@ -1074,3 +1074,119 @@ async fn xf_cli_subprocess_verified_comparison_and_reopen() {
     assert_eq!(rig.fixture.runs().len(), 1, "reopen spawns nothing");
     rig.shutdown().await;
 }
+
+// ---------------------------------------------------------------------------------------------
+// X1.5a read-only quota observation
+// ---------------------------------------------------------------------------------------------
+
+fn quota_usage(rig: &AgyRig, body: &str, extra: &[&str]) {
+    std::fs::write(rig.fixture.bin.join("usage.json"), body).unwrap();
+    let mut lines = vec!["scenario=ok", "usage=usage.json"];
+    lines.extend_from_slice(extra);
+    rig.fixture.conf(&lines);
+}
+
+async fn quota(rig: &AgyRig) -> apollo_core::quota::QuotaObservation {
+    rig.client.get_profile_quota(PROFILE).await.unwrap().data
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x15_quota_read_is_bounded_redacted_and_changes_nothing() {
+    use apollo_core::quota::{QuotaStatus, ResetKind};
+    let rig = start(None).await;
+    trust(&rig);
+    let before = rig.ready(PROFILE, None).await;
+    let settings = std::fs::read(host_settings(&rig.base)).unwrap();
+
+    quota_usage(
+        &rig,
+        r#"{"response":"RAW-CANARY alice@example.com","num_turns":0,"command":{"data":{"groups":[
+            {"name":"Gemini Models","buckets":[
+              {"window":"weekly","remaining_fraction":0.003476,"reset_time":"2026-12-20T08:32:13Z"},
+              {"window":"5h","remaining_fraction":1.0,"reset_time":"2026-12-19T14:08:49Z"}]},
+            {"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":1.0}]}]}}}"#,
+        &[],
+    );
+    let obs = quota(&rig).await;
+    assert_eq!(obs.adapter_kind, "cli:agy");
+    assert_eq!(obs.cli_version.as_deref(), Some(VERSION));
+    assert_eq!(obs.status, QuotaStatus::Limited, "{obs:?}");
+    assert_eq!(
+        obs.groups[0].blocked_until.as_deref(),
+        Some("2026-12-20T08:32:13Z")
+    );
+    assert_eq!(obs.groups[0].buckets[1].reset_kind, ResetKind::Projected);
+    assert!(!obs.observed_at.is_empty());
+    let text = serde_json::to_string(&obs).unwrap();
+    assert!(
+        !text.contains("RAW-CANARY") && !text.contains("alice@"),
+        "{text}"
+    );
+
+    // Only `--version` and `usage --json` ran; no model turn and no host change.
+    assert!(rig.fixture.runs().is_empty(), "no print-mode run");
+    let usage = rig.fixture.invocations("usage");
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0].args, ["usage", "--json"]);
+    assert!(usage[0].violations.is_empty(), "{:?}", usage[0].violations);
+    assert_eq!(std::fs::read(host_settings(&rig.base)).unwrap(), settings);
+    let after = rig.store().exec_profile_status(PROFILE).unwrap();
+    assert_eq!(after.capability_state, before.capability_state);
+    assert_eq!(after.readiness_state, before.readiness_state);
+
+    // Signed out, API-key sign-in and malformed output.
+    quota_usage(
+        &rig,
+        "",
+        &["usage_exit=1", "usage_stderr=Not signed in. Run agy login."],
+    );
+    assert_eq!(quota(&rig).await.status, QuotaStatus::SignedOut);
+    quota_usage(
+        &rig,
+        "",
+        &[
+            "usage_exit=1",
+            "usage_stderr=agy usage is not available with a Gemini API key AIzaSyX",
+        ],
+    );
+    let obs = quota(&rig).await;
+    assert_eq!(obs.status, QuotaStatus::ApiKey);
+    assert!(!serde_json::to_string(&obs).unwrap().contains("AIzaSy"));
+    quota_usage(&rig, "NOT-JSON bob@example.com", &[]);
+    let obs = quota(&rig).await;
+    assert_eq!(obs.status, QuotaStatus::Error);
+    assert!(!serde_json::to_string(&obs).unwrap().contains("bob@"));
+
+    // An old build ends the read after `--version`.
+    rig.fixture
+        .conf(&["scenario=ok", "version=1.5.21 (apollo-agy-fixture)"]);
+    let obs = quota(&rig).await;
+    assert_eq!(obs.status, QuotaStatus::UnsupportedVersion);
+    assert_eq!(obs.cli_version.as_deref(), Some("1.5.21"));
+
+    // A hung read is torn down at its deadline.
+    rig.fixture.conf(&["scenario=ok", "usage=timeout"]);
+    let started = Instant::now();
+    let obs = quota(&rig).await;
+    assert_eq!(obs.status, QuotaStatus::Error);
+    assert_eq!(obs.reasons, ["usage_timeout"]);
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert!(rig.fixture.runs().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x15_quota_is_unknown_without_provenance() {
+    use apollo_core::quota::QuotaStatus;
+    let rig = start(None).await;
+    rig.put_profile(PROFILE, None).await;
+    let obs = quota(&rig).await;
+    assert_eq!(obs.status, QuotaStatus::Unknown);
+    assert_eq!(obs.reasons, ["qualified_build"]);
+    assert_eq!(
+        rig.fixture.invocation_count(),
+        0,
+        "no child without provenance"
+    );
+    let err = rig.client.get_profile_quota("missing").await.unwrap_err();
+    assert!(format!("{err:?}").contains("profile_not_found"), "{err:?}");
+}

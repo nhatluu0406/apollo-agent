@@ -5,6 +5,7 @@ pub mod documents;
 pub mod execution;
 pub mod protocol;
 pub mod provisioning;
+pub mod quota;
 pub mod runs;
 pub mod sources;
 pub mod wire;

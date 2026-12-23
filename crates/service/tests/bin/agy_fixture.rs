@@ -53,6 +53,7 @@ fn main() -> ExitCode {
     let mode = match args.first().map(String::as_str) {
         Some("--version") => "version",
         Some("login") => "login",
+        Some("usage") => "usage",
         Some("-p") => "run",
         Some("__grandchild") => "grandchild",
         _ => "unknown",
@@ -94,6 +95,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "login" if args.get(1).map(String::as_str) == Some("--status") => login(&conf),
+        "usage" if args.get(1).map(String::as_str) == Some("--json") => usage(&conf, &dir),
         "run" => {
             apply_effects(&conf, &log);
             run(&conf, &stdin, &exe, &dir)
@@ -107,6 +109,30 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `usage --json`: `usage=<file>` prints that file from the fixture directory, `usage=timeout`
+/// holds; `usage_exit=` and `usage_stderr=` script the rest.
+fn usage(conf: &Conf, dir: &Path) -> ExitCode {
+    match conf.get("usage") {
+        Some("timeout") => {
+            std::thread::sleep(Duration::from_secs(60));
+            return ExitCode::SUCCESS;
+        }
+        Some(file) => print!(
+            "{}",
+            std::fs::read_to_string(dir.join(file)).unwrap_or_default()
+        ),
+        None => {}
+    }
+    if let Some(text) = conf.get("usage_stderr") {
+        eprintln!("{text}");
+    }
+    let code = conf
+        .get("usage_exit")
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0u8);
+    ExitCode::from(code)
 }
 
 fn login(conf: &Conf) -> ExitCode {

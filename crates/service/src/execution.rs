@@ -226,6 +226,11 @@ pub trait ExecutionAdapter: Send + Sync {
     fn post_run_boundary_check(&self, _run_id: Uuid) -> BoundaryCheck {
         BoundaryCheck::NotApplicable
     }
+    /// Read-only quota observation (X1.5a). Starts no model turn and never changes readiness,
+    /// admission or dispatch. The default reports that the adapter has no quota read.
+    fn read_quota(&self) -> apollo_core::quota::QuotaObservation {
+        apollo_core::quota::QuotaObservation::unknown(self.adapter_kind().as_str(), "no_quota_read")
+    }
 }
 
 /// Recovery proof that a post-`may_dispatch` effect no longer exists.
@@ -317,6 +322,32 @@ pub struct ExecutionRuntime {
 }
 
 impl ExecutionRuntime {
+    /// The quota observation for a profile's adapter (X1.5a). Advisory: nothing is persisted and
+    /// readiness, admission and dispatch are unchanged.
+    pub fn read_quota(
+        &self,
+        store: &crate::store::StateStore,
+        profile_id: &str,
+    ) -> Result<apollo_core::quota::QuotaObservation, apollo_core::runs::RunError> {
+        use apollo_core::execution::ExecutionError;
+        let profile = store.exec_get_profile(profile_id, None)?.ok_or_else(|| {
+            apollo_core::runs::RunError::Execution(ExecutionError::ProfileNotFound(
+                profile_id.to_string(),
+            ))
+        })?;
+        let mut observation = match self.adapters.get(profile.adapter_kind) {
+            Some(adapter) => adapter.read_quota(),
+            None => apollo_core::quota::QuotaObservation::unknown(
+                profile.adapter_kind.as_str(),
+                "adapter_unavailable",
+            ),
+        };
+        observation.observed_at = store
+            .clock_now()
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        Ok(observation)
+    }
+
     pub fn reach(&self, run_id: Uuid, point: DispatchPoint) {
         if let Some(barriers) = &self.barriers {
             barriers.reach(run_id, point);

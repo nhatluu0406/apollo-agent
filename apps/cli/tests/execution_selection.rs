@@ -126,6 +126,18 @@ async fn cli_selected_execution_probe_submit_show_and_exit_codes() {
     let (code, probe, _) = apollo(&root, &["execution", "probe", "p1"]).await;
     assert_eq!(code, Some(0));
     assert_eq!(probe["data"]["profile_id"], "p1");
+
+    // The quota read is advisory: this adapter has none, and readiness is unchanged (X1.5a).
+    let (code, quota, _) = apollo(&root, &["execution", "quota", "p1"]).await;
+    assert_eq!(code, Some(0), "{quota}");
+    assert_eq!(quota["data"]["status"], "unknown");
+    assert_eq!(
+        quota["data"]["reasons"],
+        serde_json::json!(["no_quota_read"])
+    );
+    assert_eq!(quota["data"]["adapter_kind"], "cli:codex");
+    let (code, _, _) = apollo(&root, &["execution", "quota", "nobody"]).await;
+    assert_eq!(code, Some(5), "unknown profile");
     svc.store
         .exec_set_destination_approval("policies", CODEX.canonical_destination(), false, None)
         .unwrap();

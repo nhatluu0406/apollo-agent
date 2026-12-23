@@ -24,6 +24,7 @@ use apollo_core::execution::{
     AccountIdentity, AdapterKind, CapabilityState, ControlVerification, MeasurementStatus,
     ResolvedIdentity, SignInState, UsageAmounts, UsageObservation,
 };
+use apollo_core::quota::{agy_version, normalize_agy_usage, QuotaObservation, QuotaStatus};
 use apollo_core::sources::sha256_hex;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -618,6 +619,95 @@ impl ExecutionAdapter for AgyCliAdapter {
 
     fn confirm_absent(&self, run_id: Uuid) -> bool {
         self.runs.confirm_absent(run_id)
+    }
+
+    /// `--version`, then `usage --json`, each bounded and supervised in an empty scratch home.
+    /// Only an image the synthetic-fixture wiring pins runs: a production read would use the
+    /// host home, whose effects stay unproven until an approved read shows no host change.
+    fn read_quota(&self) -> QuotaObservation {
+        let kind = AdapterKind::CliAgy.as_str();
+        let unknown = |reason| QuotaObservation::unknown(kind, reason);
+        let Ok(exe) = resolve_executable(self.config.executable.as_deref(), "agy") else {
+            return unknown("executable_missing");
+        };
+        let Some(image) = LockedImage::open(&exe) else {
+            return unknown("executable_image");
+        };
+        if !self.fixture_provenance(&image) {
+            return unknown(if production_image_listed(AdapterKind::CliAgy, &image) {
+                "host_effects_unproven"
+            } else {
+                "qualified_build"
+            });
+        }
+        let Some(scratch) = ScratchDir::create_with("apollo-agy-quota") else {
+            return unknown("scratch");
+        };
+        let home = scratch.path().join("home");
+        if std::fs::create_dir(&home).is_err() {
+            return unknown("scratch");
+        }
+        let run = |args: &[&str]| {
+            let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+            run_probe(self.command(image.launch_path.as_path(), &args, scratch.path(), &home))
+        };
+        let ended = |c: &Captured, source, version: Option<String>| {
+            let reason = match c.ended {
+                _ if !c.tree_cleared => "teardown_unproven",
+                Ended::OutputOverflow => "output_overflow",
+                Ended::Cancelled => "cancelled",
+                _ => return None,
+            };
+            Some(QuotaObservation::status(
+                kind,
+                version,
+                Some(source),
+                QuotaStatus::Error,
+                reason,
+            ))
+        };
+        let Some(version) = run(&["--version"]) else {
+            return QuotaObservation::status(
+                kind,
+                None,
+                Some("agy --version"),
+                QuotaStatus::Error,
+                "spawn_failed",
+            );
+        };
+        if let Some(obs) = ended(&version, "agy --version", None) {
+            return obs;
+        }
+        let version = match agy_version(
+            &String::from_utf8_lossy(&version.stdout),
+            version.ended == Ended::TimedOut,
+        ) {
+            Ok(version) => version,
+            Err(obs) => return *obs,
+        };
+        let Some(usage) = run(&["usage", "--json"]) else {
+            return QuotaObservation::status(
+                kind,
+                Some(version),
+                Some("agy usage --json"),
+                QuotaStatus::Error,
+                "spawn_failed",
+            );
+        };
+        if let Some(obs) = ended(&usage, "agy usage --json", Some(version.clone())) {
+            return obs;
+        }
+        let exit = match usage.ended {
+            Ended::Exited(code) => code,
+            _ => None,
+        };
+        normalize_agy_usage(
+            &version,
+            exit,
+            &usage.stdout,
+            &usage.stderr,
+            usage.ended == Ended::TimedOut,
+        )
     }
 
     fn confirm_unresolved_absent(&self, run_id: Uuid) -> bool {

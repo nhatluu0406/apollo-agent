@@ -212,6 +212,8 @@ fn workflow_selection(
 enum ExecutionCommands {
     /// Refresh local readiness for a profile (no project or source input).
     Probe { profile: String },
+    /// Read the advisory quota observation of a profile's adapter. Changes nothing.
+    Quota { profile: String },
     /// Manage execution profiles.
     Profile {
         #[command(subcommand)]
@@ -385,6 +387,9 @@ async fn main() -> ExitCode {
         Commands::Execution { action } => match action {
             ExecutionCommands::Probe { profile } => {
                 run_execution_probe(cli.data_dir.as_deref(), &profile).await
+            }
+            ExecutionCommands::Quota { profile } => {
+                run_execution_quota(cli.data_dir.as_deref(), &profile).await
             }
             ExecutionCommands::Profile {
                 action:
@@ -702,6 +707,23 @@ async fn run_execution_probe(
         Err(code) => return Ok(code),
     };
     match client.probe_profile(profile).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_execution_quota(
+    data_dir: Option<&std::path::Path>,
+    profile: &str,
+) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.get_profile_quota(profile).await {
         Ok(env) => {
             println!("{}", serde_json::to_string(&env)?);
             Ok(ExitCode::SUCCESS)

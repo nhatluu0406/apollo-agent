@@ -651,6 +651,14 @@ impl ExecutionAdapter for CodexCliAdapter {
         })
     }
 
+    fn read_quota(&self) -> apollo_core::quota::QuotaObservation {
+        // The App Server read ships only after its auth and distribution model is qualified.
+        apollo_core::quota::QuotaObservation::unknown(
+            AdapterKind::CliCodex.as_str(),
+            "codex_read_unqualified",
+        )
+    }
+
     fn confirm_absent(&self, run_id: Uuid) -> bool {
         if self.active.lock().unwrap().contains_key(&run_id) {
             return false;

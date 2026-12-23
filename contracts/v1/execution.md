@@ -433,3 +433,23 @@ Locally probed `--version` / `--help` surfaces provide **capability hints only**
 | `cli:codex` | `codex.exe` (`codex-cli 0.172.0`) | `codex exec --json --output-schema <FILE> -o <FILE>` | `-s read-only`, `-a never`, `--ephemeral`, `--ignore-user-config`, `--ignore-rules`, `--skip-git-repo-check`, `-C <DIR>` | `codex login status`, `codex doctor --json` | Exact JSONL schema/usage; full MCP/plugin/skill/network disablement on Windows; `--no-daemon` in `exec`; read-only account fingerprint. |
 | `cli:agy` | `agy.exe` (`1.5.31`); distinct from `gemini` CLI (not installed) and Gemini Cloud API | `agy -p --input-format stream-json --output-format stream-json --json-schema <SCHEMA> --print-timeout <DUR>` or `agy acp --stdio` | `--sandbox`, `--mode plan`, `--disable-slash-commands`, `--settings <JSON>` | `agy login --status`, `agy usage --json` | **No `--tools ""` or `--no-session-persistence` flag observed**; must prove tool disablement, config non-mutation, and account fingerprint. |
 | `cli:claude` | `claude.cmd` (`2.0.75 (Claude Code)`) | `claude -p --input-format stream-json --output-format stream-json --json-schema <SCHEMA>` | `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`, `--setting-sources`, `--no-chrome`, `--max-budget-usd` | **No read-only `auth status` / `login status` subcommand observed in `2.0.75`** | Read-only sign-in & account-fingerprint probe without API call/credential read; `stream-json` usage/cost semantics; `cmd.exe`/`node.exe` tree cleanup. |
+
+## 6. Read-Only Quota Observations (X1.5a)
+
+`GET /v1/execution/profiles/{profile_id}/quota` (1.1) runs one advisory read for the profile's adapter and returns `{data: QuotaObservation}`. The CLI form is `apollo-runner execution quota PROFILE`, which prints the same envelope and exits 0 for any observation. An unknown profile is `profile_not_found` (exit 5). The read persists nothing and never changes readiness, admission, dispatch, grants or budgets.
+
+`QuotaObservation`: `{adapter_kind, cli_version, observed_at, source, status, groups[], reasons[]}`.
+
+- `status` is one of `ready`, `limited` (some groups exhausted), `blocked` (every group exhausted), `signed_out`, `api_key`, `unsupported_version`, `unknown` or `error`.
+- Each group is `{group, status, blocked_until, buckets[]}`, where `status` is `ready`, `blocked` or `unknown`. Each bucket is `{window, remaining_pct, resets_at, reset_kind}`: `window` is `5h`, `weekly` or `other`; `reset_kind` is `fixed`, `projected` (a full 5-hour window's moving estimate) or `unknown`. A bucket at or below 0.5% remaining counts as exhausted.
+- `reasons` holds stable codes only. Provider text, raw output, account names and e-mail addresses never appear. A group label that is long or looks like an address becomes `group_<n>`.
+
+Per adapter:
+
+| Adapter | Read | Status today |
+| --- | --- | --- |
+| `cli:agy` | `--version`, then `usage --json`, each under the probe supervisor (Job Object, 10 s deadline, 64 KiB output cap) in an empty scratch home. Builds before `1.5.22` end at `unsupported_version` | Runs only on an image the synthetic-fixture wiring pins. A production image is `unknown` with `host_effects_unproven`, and starts no child, until an approved read shows the host home unchanged. Any other image is `unknown` with `qualified_build` |
+| `cli:codex` | App Server `account/rateLimits/read` | `unknown` with `codex_read_unqualified` until its auth and distribution model is qualified |
+| `cli:claude`, cloud adapters | None | `unknown` with `no_quota_read` |
+
+The O1.4 fixture cases (`scripts/dev/verify_quota_status.ps1`) are reproduced by `apollo_core::quota` unit tests and the `x15_*` service tests in `crates/service/tests/execution_agy_cli.rs`.

@@ -295,6 +295,18 @@ impl ApiClient {
 
     /// Reads one reviewed report step's `ExecutionReceipt`
     /// (`GET /v1/runs/{run_id}/steps/{step}`, protocol `1.1`).
+    /// The advisory quota observation of a profile's adapter (X1.5a).
+    pub async fn get_profile_quota(
+        &self,
+        profile_id: &str,
+    ) -> Result<apollo_core::wire::DataEnvelope<apollo_core::quota::QuotaObservation>, ClientError>
+    {
+        validate_opaque_id("profile_id", profile_id)
+            .map_err(|err| ClientError::api("invalid_request", err.to_string()))?;
+        self.get_json(&format!("/v1/execution/profiles/{profile_id}/quota"))
+            .await
+    }
+
     pub async fn get_run_step(
         &self,
         run_id: Uuid,

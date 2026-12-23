@@ -154,6 +154,10 @@ pub fn router(ctx: ApiContext) -> Router {
             post(probe_profile).layer(DefaultBodyLimit::disable()),
         )
         .route(
+            "/v1/execution/profiles/{profile_id}/quota",
+            get(read_profile_quota),
+        )
+        .route(
             "/v1/projects/{project_id}/destinations/{destination_id}",
             put(put_destination_approval).layer(DefaultBodyLimit::disable()),
         )
@@ -1025,6 +1029,62 @@ async fn probe_profile(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal_error",
             &format!("probe task join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+/// `GET /v1/execution/profiles/{profile_id}/quota` (X1.5a): one advisory, redacted read.
+async fn read_profile_quota(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath(profile_id): AxumPath<String>,
+) -> Response {
+    let version = match auth_and_version(&ctx, &headers, true) {
+        Ok(version) => version,
+        Err(resp) => return resp,
+    };
+    if !execution_negotiated(version) {
+        return error_response(
+            StatusCode::CONFLICT,
+            "capability_unavailable",
+            "quota observations require protocol 1.1",
+            json!({}),
+            false,
+        );
+    }
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    if validate_opaque_id("profile_id", &profile_id).is_err() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "invalid profile_id",
+            json!({}),
+            false,
+        );
+    }
+    let store = ctx.store.clone();
+    let execution = ctx.execution.clone();
+    let result =
+        tokio::task::spawn_blocking(move || execution.read_quota(&store, &profile_id)).await;
+    match result {
+        Ok(Ok(observation)) => {
+            (StatusCode::OK, Json(json!({ "data": observation }))).into_response()
+        }
+        Ok(Err(err)) => run_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("quota task join error: {err}"),
             json!({}),
             false,
         ),
