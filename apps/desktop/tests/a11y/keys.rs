@@ -251,7 +251,7 @@ pub fn alt_digits(dir: &Path) {
     });
 }
 
-/// The real pointer, moved and clicked through `SendInput`, hovers and opens the sidebar
+/// The real pointer, moved with `SetCursorPos` and clicked through `SendInput`, hovers and opens the sidebar
 /// destinations: hit testing of the shipped window at this display scale, which page-driven clicks
 /// cannot show.
 pub fn real_pointer(dir: &Path) {

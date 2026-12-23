@@ -14,9 +14,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VIRTUAL_KEY,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow,
+    BringWindowToTop, EnumWindows, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
     GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow, IsWindowVisible, SetCursorPos,
-    SetForegroundWindow, GA_ROOT, GUITHREADINFO,
+    SetForegroundWindow, WindowFromPoint, GA_ROOT, GUITHREADINFO,
 };
 
 pub use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -288,6 +288,15 @@ pub fn move_pointer(expected: HWND, x: i32, y: i32) {
 /// Press and release the left button at the pointer, through `SendInput`.
 #[allow(dead_code)]
 pub fn click(expected: HWND) {
+    // The button goes to the window under the pointer, not to the foreground window.
+    let mut at = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    assert!(unsafe { GetCursorPos(&mut at) } != 0, "GetCursorPos");
+    let under = unsafe { GetAncestor(WindowFromPoint(at), GA_ROOT) };
+    assert!(
+        under == expected,
+        "POINTER TARGET: {} is under the pointer instead of {expected:?}; no click sent",
+        describe(under)
+    );
     send(
         expected,
         &[mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)],
