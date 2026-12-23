@@ -27,6 +27,7 @@ No diff-based routing on hosted runners.
 | `cli_harness` | `apollo-cli` | `openai_smoke_harness_gates` |
 | `cli_runner_shutdown` | `apollo-cli` | `runner_shutdown_cli` |
 | `desktop_launcher` | `apollo-desktop` | `startup_deadline`, `launcher_v4`, `launcher_race`, `portable_paths` |
+| `desktop_v11` | `apollo-desktop` | `native_read_bridge` filtered to `v11_` (the three V11 capture-startup scenarios) |
 | `desktop_webview2` | `apollo-desktop` | `webview2_overrides` |
 
 Focused runs `cargo fmt --check`, **per-slice** `cargo build` / `clippy` (not both apps unless both slice families are selected), then the slice tests only.
@@ -62,6 +63,7 @@ The manifest records schema `apollo.release_probe_manifest.v1`, absolute exe pat
 - `cargo test --locked --workspace` (ignored release probe excluded by default)
 - `cargo test -p apollo-cli --features qualification-fixture --test codex_cli_headless`
 - `python scripts/verify_core_contracts.py`
+- `python scripts/verify_execution_contract.py`
 - `python scripts/leanloop/doctor.py --strict`
 - `python scripts/sync_project_skills.py --check`
 - `git diff --check`
@@ -78,9 +80,24 @@ Native WebView2 / goal suites stay serial per desktop (`--test-threads=1`). `nat
 | Service x12 teardown | `cargo test --locked -p apollo-service --test execution_codex_cli unconfirmed_teardown -- --test-threads=1` | Bounded waits in the x12 fixture path only. |
 | Native goal UI | `cargo test --locked -p apollo-desktop --test native_goal -- --test-threads=1` | The current helper uses a sibling `apollo-runner.exe` if present and falls back to Cargo JSON. O1.7 verifies or replaces the sibling shortcut so a stale runner cannot qualify a candidate. |
 
-## Hosted baseline (pending re-measure after O1.7 closeout SHA)
+## Hosted baseline (O1.7)
 
-Prior full gate (~39 min total on `3de68c0` ancestor): clippy ~7m20s, release build ~8m07s, workspace test compile ~11m37s, nested release build inside `runner_shutdown_cli` ~2m51s (**removed**), `native_goal` ~4m38s. Record build/link vs test execution separately on the next hosted full run.
+Measured on the full hosted gate at `9808cb3` (O1.7), wall seconds per step, each including any nested build:
+
+| Step | Seconds |
+| --- | --- |
+| Release build | 352 |
+| Release probe | 172 |
+| Workspace test build | 553 |
+| Workspace test execution | 1,243 |
+
+Clippy was not timed separately in that record; the earlier full gate on a `3de68c0` ancestor measured about 7m20s. The nested release build inside `runner_shutdown_cli` (about 2m51s) is removed. The contract verifiers, doctor and skill check take seconds. The gate prints per-step timings at the end of each run; compare like scopes only.
+
+## Trigger scope and evidence reuse
+
+The hosted gate has no path filter. No gate input reads `docs/`: doctor reads skills, adapters, the install manifest and `TOOLS.lock`; both contract verifiers read `contracts/v1`; Rust sources embed no `docs/` file. `git diff --check` is a no-op on a clean CI checkout, so whitespace in a pushed docs commit is caught only locally. Ignoring `docs/**` would therefore skip no executed check for a docs-only change. It must not be applied while `core-windows` is a required status check: GitHub leaves a required check from a path-skipped workflow pending and blocks the pull request. Keep `contracts/`, `PLAN.md`, `STACK.md`, skills and adapters inside the trigger, and dispatch the full gate on any docs-only release candidate SHA.
+
+A passing local frontend gate report (`state/reports/frontend-verify/gate-*.json`) already records the candidate SHA, a clean-tree flag, the pair digests and the runtime (WebView2, Windows, rustc, cargo, Python). Reuse it for the same SHA instead of rerunning. Rerun when any recorded field differs, when the tree was dirty, when the run failed, was interrupted or was retried, when environment flags or features differ, or when the step needs fresh evidence by plan, such as a release candidate.
 
 ## Hang hygiene
 
