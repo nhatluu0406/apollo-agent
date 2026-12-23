@@ -104,8 +104,9 @@ $runs += Invoke-Launch (Join-Path $WorkRoot 'fresh-1\apollo-v1.0.0') 'second-lau
 
 # The Desktop leaves its runner running by design. Stop the ones this script started, by id, by the
 # bundle path they run from.
+$prefix = [System.IO.Path]::GetFullPath($WorkRoot).TrimEnd('\', '/') + '\'
 $left = @(Get-CimInstance Win32_Process -Filter "Name = 'apollo-runner.exe'" |
-    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($WorkRoot, [System.StringComparison]::OrdinalIgnoreCase) })
+    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) })
 foreach ($p in $left) { Stop-Process -Id $p.ProcessId -Confirm:$false -ErrorAction SilentlyContinue }
 
 $result = [ordered]@{
