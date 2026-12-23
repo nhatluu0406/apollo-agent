@@ -1,0 +1,293 @@
+"""R1.0b/R1.1b offline preparation: package one executable pair as the portable ZIP and rehearse it.
+
+The script never touches `artifacts/apollo-v1.0.0/` or any existing profile. It works only in a
+fresh folder under `--work` (default `state/reports/r1-package/<UTC stamp>/`):
+
+1. Build `apollo-v<version>-windows-x64.zip` holding `apollo-v<version>/apollo.exe`,
+   `apollo-runner.exe` and `README.txt`, and inspect it: exact entries, digests equal to the inputs,
+   no profile data, symbols or test binaries.
+2. Check version consistency: `apollo-runner.exe --version` and the `apollo.exe` file version.
+3. Extract the ZIP to a path with spaces and non-ASCII text in the user's temporary folder, whose
+   owner-only ACLs a profile needs. Start `apollo-runner.exe serve` from an unrelated working
+   directory and confirm that CLI calls from another working directory reach the same sibling
+   `data/` profile, while `--data-dir` selects a separate profile. An extraction under the report
+   folder, whose parent inherits broader write access, must refuse with `profile_acl_unsafe`.
+4. Rehearse binary replacement and rollback: stop, swap in the `--next-*` pair (default: the same
+   pair), start, confirm the profile, then restore the first pair and confirm it again.
+
+Only processes this script starts are stopped, by their process ID. Usage:
+
+    python scripts/portable_package.py --apollo target/release/apollo.exe \
+        --runner target/release/apollo-runner.exe [--next-apollo X --next-runner Y]
+"""
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = "1.0.0"
+README = """Apollo v{version} for Windows (portable)
+
+Requires the Microsoft Edge WebView2 Runtime.
+
+Extract this folder to a writable local NTFS folder and open apollo.exe. It starts or connects to
+apollo-runner.exe beside it and keeps the profile in the data folder beside both executables.
+The command line uses the same profile from any working directory:
+
+    apollo-runner.exe status
+    apollo-runner.exe shutdown
+
+To update, stop Apollo, replace both executables and keep the data folder.
+"""
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def run(args, cwd, timeout=60):
+    done = subprocess.run(args, cwd=cwd, capture_output=True, timeout=timeout)
+    return done.returncode, done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
+
+
+def file_version(path: Path) -> str:
+    code, out, _ = run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         f"(Get-Item -LiteralPath '{path}').VersionInfo.ProductVersion"],
+        cwd=path.parent,
+    )
+    return out.strip() if code == 0 else ""
+
+
+def build_zip(apollo: Path, runner: Path, out: Path) -> dict:
+    top = f"apollo-v{VERSION}"
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.write(apollo, f"{top}/apollo.exe")
+        archive.write(runner, f"{top}/apollo-runner.exe")
+        archive.writestr(f"{top}/README.txt", README.format(version=VERSION).replace("\n", "\r\n"))
+    with zipfile.ZipFile(out) as archive:
+        names = sorted(archive.namelist())
+        digests = {n: hashlib.sha256(archive.read(n)).hexdigest() for n in names}
+    expected = sorted(f"{top}/{n}" for n in ("apollo.exe", "apollo-runner.exe", "README.txt"))
+    forbidden = [n for n in names if "/data/" in n or n.endswith((".pdb", ".d", ".sqlite"))]
+    return {
+        "zip": str(out.relative_to(ROOT)) if out.is_relative_to(ROOT) else str(out),
+        "zip_sha256": sha256(out),
+        "entries": names,
+        "entries_exact": names == expected,
+        "forbidden": forbidden,
+        "apollo_matches_input": digests.get(f"{top}/apollo.exe") == sha256(apollo),
+        "runner_matches_input": digests.get(f"{top}/apollo-runner.exe") == sha256(runner),
+    }
+
+
+def status(runner: Path, cwd: Path, data_dir: Path | None = None):
+    args = [str(runner)] + (["--data-dir", str(data_dir)] if data_dir else []) + ["status"]
+    code, out, err = run(args, cwd=cwd)
+    data = None
+    if code == 0:
+        try:
+            data = json.loads(out.splitlines()[0])["data"]
+        except (ValueError, KeyError, IndexError):
+            data = None
+    return code, data, err.strip()[:300]
+
+
+def serve(runner: Path, cwd: Path, data_dir: Path | None = None):
+    args = [str(runner)] + (["--data-dir", str(data_dir)] if data_dir else []) + ["serve"]
+    return subprocess.Popen(args, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def wait_ready(runner: Path, cwd: Path, data_dir: Path | None = None, timeout=60):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        code, data, _ = status(runner, cwd, data_dir)
+        if code == 0 and data:
+            return data
+        time.sleep(0.5)
+    return None
+
+
+def stop(runner: Path, cwd: Path, process: subprocess.Popen, data_dir: Path | None = None) -> dict:
+    args = [str(runner)] + (["--data-dir", str(data_dir)] if data_dir else []) + ["shutdown"]
+    code, _, err = run(args, cwd=cwd, timeout=90)
+    try:
+        exit_code = process.wait(timeout=30)
+        forced = False
+    except subprocess.TimeoutExpired:
+        process.kill()
+        exit_code = process.wait(timeout=10)
+        forced = True
+    return {"shutdown_exit": code, "runner_exit": exit_code, "forced": forced, "stderr": err.strip()[:300]}
+
+
+def unsafe_parent_refused(zip_path: Path, work: Path) -> dict:
+    """The same bundle under the report folder: a profile there must be refused, not repaired."""
+    target = work / "unsafe-parent"
+    with zipfile.ZipFile(zip_path) as archive:
+        archive.extractall(target)
+    runner = target / f"apollo-v{VERSION}" / "apollo-runner.exe"
+    try:
+        code, out, err = run([str(runner), "serve"], cwd=work, timeout=30)
+    except subprocess.TimeoutExpired:
+        # `run` killed the serve child it started; a running serve is a failed check.
+        return {"serve_exit": None, "refused_profile_acl_unsafe": False}
+    refused = code != 0 and "profile_acl_unsafe" in out + err
+    return {"serve_exit": code, "refused_profile_acl_unsafe": refused}
+
+
+def replace_file(source: Path, target: Path, tries: list) -> None:
+    """Copy over an executable whose image Windows may still hold briefly after its exit."""
+    for attempt in range(1, 41):
+        try:
+            shutil.copy2(source, target)
+            tries.append(attempt)
+            return
+        except OSError:
+            time.sleep(0.25)
+    raise RuntimeError(f"{target.name} stayed locked after its process exited")
+
+
+def rehearse(zip_path: Path, work: Path, next_pair) -> dict:
+    bundle_parent = work / "Apollo thử nghiệm"
+    bundle_parent.mkdir()
+    with zipfile.ZipFile(zip_path) as archive:
+        archive.extractall(bundle_parent)
+    bundle = bundle_parent / f"apollo-v{VERSION}"
+    runner = bundle / "apollo-runner.exe"
+    elsewhere = work / "other cwd"
+    elsewhere.mkdir()
+    separate = work / "separate-profile"
+    report = {"bundle": str(bundle.relative_to(work)), "data_before": (bundle / "data").exists()}
+
+    first = serve(runner, cwd=elsewhere)
+    try:
+        ready = wait_ready(runner, elsewhere)
+        report["first_start"] = bool(ready)
+        if not ready:
+            return report
+        profile_id = ready.get("profile_id")
+        report["profile_id_fingerprint"] = hashlib.sha256(str(profile_id).encode()).hexdigest()[:12]
+        report["schema_version"] = ready.get("schema_version")
+        report["sibling_data_created"] = (bundle / "data").is_dir()
+        _, again, _ = status(runner, ROOT)
+        report["same_profile_from_repo_cwd"] = bool(again) and again.get("profile_id") == profile_id
+    finally:
+        report["first_stop"] = stop(runner, elsewhere, first)
+
+    other = serve(runner, cwd=elsewhere, data_dir=separate)
+    try:
+        ready = wait_ready(runner, elsewhere, separate)
+        report["separate_profile_distinct"] = bool(ready) and ready.get("profile_id") != profile_id
+        report["separate_profile_outside_bundle"] = separate.is_dir() and not separate.is_relative_to(bundle)
+    finally:
+        report["separate_stop"] = stop(runner, elsewhere, other, separate)
+
+    # Replacement keeps data/; rollback restores the first pair with the same profile.
+    keep = work / "previous-pair"
+    keep.mkdir()
+    for name in ("apollo.exe", "apollo-runner.exe"):
+        shutil.copy2(bundle / name, keep / name)
+    next_apollo, next_runner = next_pair
+    tries = report.setdefault("replace_attempts", [])
+    replace_file(next_apollo, bundle / "apollo.exe", tries)
+    replace_file(next_runner, bundle / "apollo-runner.exe", tries)
+    replaced = serve(runner, cwd=elsewhere)
+    try:
+        ready = wait_ready(runner, elsewhere)
+        report["replacement_same_profile"] = bool(ready) and ready.get("profile_id") == profile_id
+        report["replacement_schema_version"] = ready.get("schema_version") if ready else None
+    finally:
+        report["replacement_stop"] = stop(runner, elsewhere, replaced)
+    for name in ("apollo.exe", "apollo-runner.exe"):
+        replace_file(keep / name, bundle / name, tries)
+    rolled = serve(runner, cwd=elsewhere)
+    try:
+        ready = wait_ready(runner, elsewhere)
+        code, _, err = status(runner, elsewhere)
+        report["rollback_same_profile"] = bool(ready) and ready.get("profile_id") == profile_id
+        report["rollback_status_exit"] = code
+        report["rollback_error"] = err if not ready else ""
+    finally:
+        report["rollback_stop"] = stop(runner, elsewhere, rolled)
+    report["bundle_entries_after"] = sorted(p.name for p in bundle.iterdir())
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--apollo", type=Path, required=True)
+    parser.add_argument("--runner", type=Path, required=True)
+    parser.add_argument("--next-apollo", type=Path)
+    parser.add_argument("--next-runner", type=Path)
+    parser.add_argument("--work", type=Path)
+    args = parser.parse_args()
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    work = (args.work or ROOT / "state" / "reports" / "r1-package" / stamp).resolve()
+    work.mkdir(parents=True, exist_ok=False)
+    apollo, runner = args.apollo.resolve(), args.runner.resolve()
+    next_pair = (
+        (args.next_apollo or apollo).resolve(),
+        (args.next_runner or runner).resolve(),
+    )
+    _, head, _ = run(["git", "rev-parse", "HEAD"], cwd=ROOT)
+    _, dirty, _ = run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT)
+    report = {
+        "source": {"head": head.strip(), "dirty": dirty.splitlines()},
+        "pair": {
+            "apollo": {"sha256": sha256(apollo), "product_version": file_version(apollo)},
+            "runner": {"sha256": sha256(runner)},
+        },
+    }
+    code, out, _ = run([str(runner), "--version"], cwd=work)
+    report["pair"]["runner"]["version_output"] = out.strip()
+    report["version_consistent"] = (
+        code == 0
+        and VERSION in out
+        and report["pair"]["apollo"]["product_version"].startswith(VERSION)
+    )
+    zip_path = work / f"apollo-v{VERSION}-windows-x64.zip"
+    report["package"] = build_zip(apollo, runner, zip_path)
+    report["unsafe_parent"] = unsafe_parent_refused(zip_path, work)
+    with tempfile.TemporaryDirectory(prefix="apollo-r1-") as tmp:
+        report["rehearsal"] = rehearse(zip_path, Path(tmp), next_pair)
+    r = report["rehearsal"]
+    p = report["package"]
+    checks = {
+        "entries_exact": p["entries_exact"] and not p["forbidden"],
+        "digests_match": p["apollo_matches_input"] and p["runner_matches_input"],
+        "version_consistent": report["version_consistent"],
+        "fresh_bundle_has_no_data": r.get("data_before") is False,
+        "unsafe_parent_refused": report["unsafe_parent"]["refused_profile_acl_unsafe"],
+        "sibling_profile": bool(r.get("sibling_data_created") and r.get("same_profile_from_repo_cwd")),
+        "separate_profile": bool(r.get("separate_profile_distinct") and r.get("separate_profile_outside_bundle")),
+        "replacement": bool(r.get("replacement_same_profile")),
+        "rollback": bool(r.get("rollback_same_profile")),
+        "clean_stops": all(
+            r.get(k, {}).get("runner_exit") == 0 and not r.get(k, {}).get("forced")
+            for k in ("first_stop", "separate_stop", "replacement_stop", "rollback_stop")
+        ),
+    }
+    report["checks"] = checks
+    report["passed"] = all(checks.values())
+    out_file = work / "report.json"
+    out_file.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(json.dumps({"passed": report["passed"], "checks": checks, "report": str(out_file)}, ensure_ascii=False))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
