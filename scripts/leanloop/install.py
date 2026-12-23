@@ -197,10 +197,14 @@ def choose_python_command(explicit: str | None = None) -> str:
 
 
 def desired_hook_commands(python_command: str, hook_prefix: str) -> dict[str, tuple[str, str]]:
+    # Anchor hook scripts at the project directory so a session whose working
+    # directory is nested (for example state/reports) still finds them. Claude
+    # Code runs shell-form hooks in Git Bash on Windows and sh elsewhere.
+    root = '"$CLAUDE_PROJECT_DIR"'
     return {
-        "PreCompact": ("", f"{python_command} {hook_prefix}/precompact_checkpoint.py"),
-        "SessionStart": ("", f"{python_command} {hook_prefix}/session_start.py"),
-        "PreToolUse": ("Read", f"{python_command} {hook_prefix}/read_guard.py"),
+        "PreCompact": ("", f"{python_command} {root}/{hook_prefix}/precompact_checkpoint.py"),
+        "SessionStart": ("", f"{python_command} {root}/{hook_prefix}/session_start.py"),
+        "PreToolUse": ("Read", f"{python_command} {root}/{hook_prefix}/read_guard.py"),
     }
 
 

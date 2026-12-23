@@ -1,9 +1,9 @@
 {
   "claude": {
     "hook_commands": [
-      "python .leanloop/kit/.claude/hooks/precompact_checkpoint.py",
-      "python .leanloop/kit/.claude/hooks/session_start.py",
-      "python .leanloop/kit/.claude/hooks/read_guard.py"
+      "python \"$CLAUDE_PROJECT_DIR\"/.leanloop/kit/.claude/hooks/precompact_checkpoint.py",
+      "python \"$CLAUDE_PROJECT_DIR\"/.leanloop/kit/.claude/hooks/session_start.py",
+      "python \"$CLAUDE_PROJECT_DIR\"/.leanloop/kit/.claude/hooks/read_guard.py"
     ],
     "status_line_command": "python .leanloop/kit/.claude/hooks/statusline.py",
     "status_line_installed": true
@@ -40,10 +40,10 @@
     ".claude/agents/reviewer.md": "7a330e6fac69d332fa6d30dc5736783f4f956bd9e30dc984e4a156fa414b1e2f",
     ".claude/agents/scout.md": "b07cd740aeab813316986df833598e47820cb4682846c375ea7e63585f51ceb3",
     ".cursor/rules/leanloop.mdc": "97956426b236bb1677d46108ac7ceda40998a50573670424d98b773315789452",
-    ".leanloop/kit/.claude/hooks/_leanloop_state.py": "709b084f1098fc1a6476e925d44ac4be9ad0a4cd1b0e1adf3b5b1b793b02879d",
-    ".leanloop/kit/.claude/hooks/precompact_checkpoint.py": "1bf31a66baeb883075b14c8e0097058a96e1bee162c435a0dd47321c7a6e8b9c",
+    ".leanloop/kit/.claude/hooks/_leanloop_state.py": "ede101b558f4e85bd458960511297eb3c2dce7acb9d9978f6a2d187397d2fec9",
+    ".leanloop/kit/.claude/hooks/precompact_checkpoint.py": "88c37ca7ea28cee017b5e1dc1d648359c3ca8db0ece873c0c3c538f34ae34628",
     ".leanloop/kit/.claude/hooks/read_guard.py": "46fc6612300608421a95d3881c5123959bd5584f813392499a789052cc56f000",
-    ".leanloop/kit/.claude/hooks/session_start.py": "61666d56283eeacad51ac2452a190875ce829444aa5286d61a68954462f419da",
+    ".leanloop/kit/.claude/hooks/session_start.py": "7ffdf5bb9dc0695eedb77a011a331b9214d17d8fa9a3420bf474100a4bb23981",
     ".leanloop/kit/.claude/hooks/statusline.py": "a9118eb5efc6f3aca5401a0080fb02233bf00ce72de06e0057a5fe1e764237a7",
     ".leanloop/kit/ADOPT.md": "1fcc003423215b48547c8430a450cc0177a1eec958704214b4a396a083f62cf1",
     ".leanloop/kit/PLAYBOOK.md": "999b6aaf9f1bcfc24d8f19afde9c517d765efa00f17a9a18ad852ac8c9ad4bbe",
@@ -53,7 +53,7 @@
     ".leanloop/kit/scripts/install_tools.sh": "e0070a4d913a6996b4a5693597ac8057ad2d4dfe092beaf5dbb6e459a7a47a52",
     ".leanloop/kit/scripts/leanloop/doctor.py": "a8703a3d278a55e003f2c34cc984358196fd78abcfabf2f3e2b2963ff6566eab",
     ".leanloop/kit/scripts/leanloop/git_guard.py": "c99b2ea240bb286567d6badacfcf7ab331cf66a512c60d2fdf1af8a58cee2512",
-    ".leanloop/kit/scripts/leanloop/install.py": "9581ef9cfaa2fcb743bc4f051e5e59ec79caa2f6ad596030fe81a10d8e0a08bf",
+    ".leanloop/kit/scripts/leanloop/install.py": "e52dc71e09707a8ab178cb33d5b3035f99fd06bf276b019385458b9ff085423b",
     ".leanloop/kit/scripts/leanloop/leanloop_common.py": "c8db46aa15cf88756c34c87546527c0f829b56ac236cb4398636077acc93490a",
     ".leanloop/kit/scripts/leanloop/repomap.py": "49e0005cea800f255e184cb8d8e1949e3e0e957e4b14ddcc15b29be5171c301a",
     ".leanloop/kit/scripts/leanloop/safe_commit.py": "e7b15ff6be5461719318b6f503a374944960bd9f3219203b2b3caec84e1f286c",
@@ -72,7 +72,7 @@
     ".leanloop/kit/templates/WIKI-INSTRUCTIONS.md": "13eb97add8adf49506260e7e0ca1ed20f2856f6309d7cd5fde2870edb2dcb900",
     "scripts/leanloop/doctor.py": "a8703a3d278a55e003f2c34cc984358196fd78abcfabf2f3e2b2963ff6566eab",
     "scripts/leanloop/git_guard.py": "c99b2ea240bb286567d6badacfcf7ab331cf66a512c60d2fdf1af8a58cee2512",
-    "scripts/leanloop/install.py": "9581ef9cfaa2fcb743bc4f051e5e59ec79caa2f6ad596030fe81a10d8e0a08bf",
+    "scripts/leanloop/install.py": "e52dc71e09707a8ab178cb33d5b3035f99fd06bf276b019385458b9ff085423b",
     "scripts/leanloop/leanloop_common.py": "c8db46aa15cf88756c34c87546527c0f829b56ac236cb4398636077acc93490a",
     "scripts/leanloop/repomap.py": "49e0005cea800f255e184cb8d8e1949e3e0e957e4b14ddcc15b29be5171c301a",
     "scripts/leanloop/safe_commit.py": "e7b15ff6be5461719318b6f503a374944960bd9f3219203b2b3caec84e1f286c",
