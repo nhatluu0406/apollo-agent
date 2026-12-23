@@ -26,6 +26,11 @@ path = "tests/bin/agy_fixture.rs"
 name = "apollo-claude-fixture"
 path = "tests/bin/claude_fixture.rs"
 
+# Synthetic offline CLI used by the qualification probe harness tests.
+[[bin]]
+name = "apollo-qual-fake"
+path = "tests/bin/qual_fake.rs"
+
 [features]
 # Test-only: lets the service read a pinned fixture image digest and the OpenAI replay
 # address and trust roots from its environment.
