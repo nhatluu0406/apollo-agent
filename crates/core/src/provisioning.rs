@@ -26,12 +26,15 @@ pub enum ProvisioningError {
     ServiceDraining,
     #[error("internal error: {0}")]
     Internal(String),
+    /// Documents contract 2.6: the path equals, contains or sits inside a workspace root.
+    #[error("invalid request: the path overlaps an Apollo workspace")]
+    OverlapsWorkspace,
 }
 
 impl ProvisioningError {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::InvalidRequest(_) => "invalid_request",
+            Self::InvalidRequest(_) | Self::OverlapsWorkspace => "invalid_request",
             Self::GrantRevoked(_) => "grant_revoked",
             Self::ScopeEscape(_) => "scope_escape",
             Self::NotFound(_) => "not_found",

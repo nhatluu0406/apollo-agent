@@ -207,6 +207,16 @@ pub(crate) fn parse_strict_json_object(
     Ok(value)
 }
 
+/// Strictly parses any request body into a typed value: valid UTF-8, one JSON object, no trailing
+/// data and no duplicate keys at any depth. Unknown keys are refused by the target type.
+pub fn parse_strict_request<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    label: &str,
+) -> Result<T, String> {
+    let value = parse_strict_json_object(bytes, MAX_REQUEST_BYTES, label)?;
+    serde_json::from_value(value).map_err(|err| format!("invalid {label} payload: {err}"))
+}
+
 pub fn parse_strict_submit_json(bytes: &[u8]) -> Result<Submit, AdmissionError> {
     let value = parse_strict_json_object(bytes, MAX_REQUEST_BYTES, "submit")
         .map_err(AdmissionError::InvalidRequest)?;

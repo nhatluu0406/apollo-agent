@@ -36,6 +36,7 @@ pub struct RunningService {
     executor_join: Option<tokio::task::JoinHandle<()>>,
     pub work_notify: Arc<Notify>,
     pub store: StateStore,
+    pub workspaces: Arc<crate::workspace::Workspaces>,
     // Dropped after the serve task finishes and store drops so SQLite closes and the profile lock releases last.
     _runner_diagnostics: crate::diagnostics::RunnerDiagnostics,
     _session: ProfileSession,
@@ -96,6 +97,8 @@ pub struct ListenerMetrics {
     pub shutdown_enabled: Option<bool>,
     /// Optional delay inserted after accept-loop shutdown signal before drain (tests).
     pub shutdown_drain_delay: Option<Duration>,
+    /// Optional workspace operation synchronization hook (integration tests).
+    pub workspace_hook: Option<Arc<dyn crate::workspace::OperationHook>>,
 }
 
 pub async fn start_service(data_root: &Path) -> Result<RunningService> {
@@ -126,6 +129,15 @@ pub async fn start_service_with_metrics(
         apollo_core::DB_SCHEMA_VERSION,
     );
     let store = session.store.clone();
+    let workspaces = Arc::new(crate::workspace::Workspaces::new(
+        store.clone(),
+        &session.data_root,
+        metrics.workspace_hook.clone(),
+    ));
+    // Workspace recovery runs under the owner lock before the listener accepts mutations.
+    if let Err(err) = workspaces.recover_on_startup() {
+        tracing::warn!(code = err.code(), "workspace recovery did not complete");
+    }
     let work_notify = Arc::new(Notify::new());
     let runner_diagnostics =
         crate::diagnostics::RunnerDiagnostics::initialize(&session.data_root, &store);
@@ -163,6 +175,7 @@ pub async fn start_service_with_metrics(
         fixture_hooks: metrics.fixture_hooks,
         execution,
         shutdown: Arc::clone(&shutdown),
+        workspaces: Arc::clone(&workspaces),
     });
     let (drain_tx, drain_rx) = watch::channel(false);
     let data_root_for_task = session.data_root.clone();
@@ -282,6 +295,7 @@ pub async fn start_service_with_metrics(
         executor_join: Some(executor_join),
         work_notify,
         store,
+        workspaces,
         _runner_diagnostics: runner_diagnostics,
         _session: session,
         data_root: stored_root,

@@ -1170,7 +1170,7 @@ async fn c61_v5_c4_c5_profile_upgrade_preserves_grants_runs_and_evidence() {
     let status_out = apollo_cli(&root, &unrelated_cwd, &["status"]).await;
     assert_eq!(status_out.status.code(), Some(0));
     let status_json: serde_json::Value = serde_json::from_slice(&status_out.stdout).unwrap();
-    assert_eq!(status_json["data"]["schema_version"], 7);
+    assert_eq!(status_json["data"]["schema_version"], 8);
     assert_eq!(status_json["data"]["profile_id"], profile_id.to_string());
 
     // Persisted C4/C5 project & source grants and IDs are preserved, and already-revoked

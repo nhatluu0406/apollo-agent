@@ -709,7 +709,7 @@ async fn migration_v6_to_v7_reopens_historic_attempts_reports_and_evidence() {
         .unwrap();
     }
     rig.start_again_with(&[CODEX], |_| {}).await;
-    assert_eq!(rig.client.status().await.unwrap().data.schema_version, 7);
+    assert_eq!(rig.client.status().await.unwrap().data.schema_version, 8);
     let after = rig.client.get_run(ok.run_id).await.unwrap().data;
     assert_eq!(serde_json::to_value(&after).unwrap(), before);
     assert_eq!(

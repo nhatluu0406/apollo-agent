@@ -11,6 +11,8 @@ use apollo_core::wire::{
 use clap::{Parser, Subcommand};
 use uuid::Uuid;
 
+mod documents;
+
 #[derive(Parser)]
 #[command(
     name = "apollo-runner",
@@ -103,6 +105,14 @@ enum Commands {
     Execution {
         #[command(subcommand)]
         action: ExecutionCommands,
+    },
+    Workspace {
+        #[command(subcommand)]
+        action: documents::WorkspaceCommands,
+    },
+    Doc {
+        #[command(subcommand)]
+        action: documents::DocCommands,
     },
 }
 
@@ -419,6 +429,14 @@ async fn main() -> ExitCode {
                 run_source_revoke(cli.data_dir.as_deref(), &project, &source).await
             }
         },
+        Commands::Workspace { action } => {
+            let call = documents::workspace_call(action);
+            run_documents(cli.data_dir.as_deref(), "workspace", Ok(call)).await
+        }
+        Commands::Doc { action } => {
+            let call = documents::doc_call(action);
+            run_documents(cli.data_dir.as_deref(), "documents", call).await
+        }
     };
     match result {
         Ok(code) => code,
@@ -441,6 +459,22 @@ async fn connect(
         Err(err) => return Err(map_client_error(&err)),
     };
     Ok((root, client))
+}
+
+async fn run_documents(
+    data_dir: Option<&std::path::Path>,
+    feature: &str,
+    call: Result<documents::Call, ExitCode>,
+) -> anyhow::Result<ExitCode> {
+    let call = match call {
+        Ok(call) => call,
+        Err(code) => return Ok(code),
+    };
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    Ok(documents::run(&client, feature, call).await)
 }
 
 async fn run_serve(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCode> {
@@ -1025,7 +1059,7 @@ fn wait_exit_code(state: &RunState) -> ExitCode {
 
 fn exit_code_for_client_error(err: &apollo_client::ClientError) -> ExitCode {
     match err.code() {
-        "invalid_request" | "invalid_cursor" => ExitCode::from(2),
+        "invalid_request" | "invalid_cursor" | "workspace_root_invalid" => ExitCode::from(2),
         "profile_locked"
         | "profile_acl_unsafe"
         | "profile_path_reparse_point"
@@ -1068,7 +1102,21 @@ fn exit_code_for_client_error(err: &apollo_client::ClientError) -> ExitCode {
         | "readiness_stale"
         | "control_unverified"
         | "usage_cap_reached"
-        | "concurrency_limit_reached" => ExitCode::from(5),
+        | "concurrency_limit_reached"
+        | "workspace_unselected"
+        | "workspace_unavailable"
+        | "workspace_busy"
+        | "workspace_already_selected"
+        | "binding_conflict"
+        | "workspace_mismatch"
+        | "workspace_foreign"
+        | "operation_committed"
+        | "backup_plan_stale"
+        | "backup_incompatible"
+        | "revision_conflict"
+        | "path_occupied"
+        | "revision_mismatch"
+        | "revision_unavailable" => ExitCode::from(5),
         "internal_error" | "shutdown_failed" => ExitCode::from(10),
         _ => ExitCode::from(3),
     }
@@ -1160,6 +1208,24 @@ fn support_message(code: &str) -> &'static str {
         "shutdown_unconfirmed" => "The runner accepted shutdown but has not exited yet.",
         "shutdown_failed" => "The runner exited with an error after shutdown.",
         "internal_error" => "Apollo reported an internal error.",
+        "capability_unavailable" => "This runner does not offer this feature yet.",
+        "workspace_root_invalid" => "The folder cannot be used as an Apollo workspace.",
+        "workspace_unselected" => "No Apollo workspace has been chosen yet.",
+        "workspace_unavailable" => "The Apollo workspace folder is not available.",
+        "workspace_busy" => "Another workspace operation is running.",
+        "workspace_already_selected" | "binding_conflict" => {
+            "The workspace changed since it was last read. Check its status and try again."
+        }
+        "workspace_mismatch" | "workspace_foreign" => {
+            "This folder belongs to a different Apollo workspace."
+        }
+        "operation_committed" => "The operation has already committed and cannot be cancelled.",
+        "backup_plan_stale" => "The backup plan is out of date. Create a new plan.",
+        "backup_incompatible" => "This backup cannot be restored here.",
+        "revision_conflict" => "The document changed since it was read.",
+        "path_occupied" => "Another document already uses this path.",
+        "revision_mismatch" => "The revision content does not match its recorded digest.",
+        "revision_unavailable" => "This revision's content is not available.",
         _ => "See the error code.",
     }
 }

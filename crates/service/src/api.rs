@@ -36,6 +36,8 @@ use serde_json::json;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+mod workspace_routes;
+
 use crate::execution::ExecutionRuntime;
 use crate::runtime::{RuntimeState, ShutdownController};
 use crate::store::{
@@ -126,10 +128,11 @@ pub struct ApiContext {
     pub fixture_hooks: FixtureHooks,
     pub execution: ExecutionRuntime,
     pub shutdown: Arc<ShutdownController>,
+    pub workspaces: Arc<crate::workspace::Workspaces>,
 }
 
 pub fn router(ctx: ApiContext) -> Router {
-    Router::new()
+    workspace_routes::routes(Router::new())
         .route("/v1/status", get(status))
         .route("/v1/capabilities", get(capabilities))
         .route(
@@ -2379,7 +2382,9 @@ async fn revoke_source(
 
 fn provisioning_error_response(err: ProvisioningError) -> Response {
     let status = match &err {
-        ProvisioningError::InvalidRequest(_) => StatusCode::BAD_REQUEST,
+        ProvisioningError::InvalidRequest(_) | ProvisioningError::OverlapsWorkspace => {
+            StatusCode::BAD_REQUEST
+        }
         ProvisioningError::GrantRevoked(_) | ProvisioningError::ScopeEscape(_) => {
             StatusCode::FORBIDDEN
         }
@@ -2390,7 +2395,12 @@ fn provisioning_error_response(err: ProvisioningError) -> Response {
         ProvisioningError::ServiceDraining => StatusCode::SERVICE_UNAVAILABLE,
         ProvisioningError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    error_response(status, err.code(), &err.to_string(), json!({}), false)
+    let details = if matches!(err, ProvisioningError::OverlapsWorkspace) {
+        json!({ "reason": "overlaps_workspace" })
+    } else {
+        json!({})
+    };
+    error_response(status, err.code(), &err.to_string(), details, false)
 }
 
 fn error_response(

@@ -1505,6 +1505,11 @@ impl StateStore {
                     payload.project_id
                 )));
             }
+            if crate::workspace::overlaps_workspace_in(tx, &canonical_scope_root)
+                .map_err(|e| ProvisioningError::Internal(e.message()))?
+            {
+                return Err(ProvisioningError::OverlapsWorkspace);
+            }
 
             let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
             tx.execute(
@@ -1686,6 +1691,16 @@ impl StateStore {
                     "source already registered: {}/{}",
                     payload.project_id, payload.source_id
                 )));
+            }
+            let source_abs = format!(
+                "{}\\{}",
+                scope_root.trim_end_matches('\\'),
+                rel_path.replace('/', "\\")
+            );
+            if crate::workspace::overlaps_workspace_in(tx, &source_abs)
+                .map_err(|e| ProvisioningError::Internal(e.message()))?
+            {
+                return Err(ProvisioningError::OverlapsWorkspace);
             }
 
             let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
@@ -4956,6 +4971,13 @@ pub fn migrate(db: &mut Connection, profile_id: Uuid) -> Result<()> {
 
     if current_version < 7 {
         apply_v7_migration(db)?;
+    }
+
+    if current_version < 8 {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(crate::workspace::db::V8_SQL)
+            .context("apply v8 sqlite migration")?;
+        tx.commit().context("commit v8 sqlite migration")?;
     }
 
     Ok(())

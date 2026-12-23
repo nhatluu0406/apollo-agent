@@ -10,4 +10,4 @@ pub mod sources;
 pub mod wire;
 
 pub const SERVICE_VERSION: &str = "1.0.0";
-pub const DB_SCHEMA_VERSION: i64 = 7;
+pub const DB_SCHEMA_VERSION: i64 = 8;

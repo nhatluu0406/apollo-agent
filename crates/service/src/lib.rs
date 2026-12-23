@@ -11,5 +11,6 @@ pub mod runtime;
 pub mod sources;
 pub mod store;
 pub mod tls;
+pub mod workspace;
 
 pub use bootstrap::serve_foreground;
