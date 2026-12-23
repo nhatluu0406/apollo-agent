@@ -35,13 +35,14 @@ fn main() -> ExitCode {
                 input.len()
             );
         }
+        // Prints `NAME=value` for every variable the harness passed, sorted by name.
         "env" => {
-            let mut keys: Vec<String> = std::env::vars_os()
-                .map(|(k, _)| k.to_string_lossy().to_string())
+            let mut vars: Vec<String> = std::env::vars_os()
+                .map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.to_string_lossy()))
                 .collect();
-            keys.sort();
-            for key in keys {
-                let _ = writeln!(out, "{key}");
+            vars.sort();
+            for var in vars {
+                let _ = writeln!(out, "{var}");
             }
         }
         "settings" => {

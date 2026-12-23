@@ -17,14 +17,19 @@
 //!   preserved-set snapshots through `preservation`, and a redacted evidence record.
 //!
 //! Tokens and provider quota cannot be enforced from outside the CLI. The harness enforces the
-//! number of turns, the deadline, the bytes in and out and, through the approved arguments,
-//! the provider's own cap flags. Token counts it parses are recorded as observations only.
+//! number of turns, the deadline, the bytes in and the stdout bytes out. Provider cap flags are
+//! part of the approved command but the harness does not check that they work. Token counts it
+//! parses are recorded as observations only.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use apollo_core::comparison::parse_json_strict_no_duplicate_keys;
 use apollo_core::sources::sha256_hex;
 use apollo_service::execution::cli_supervision::{run_in_job, Ended, JobTree, RunSpec};
 use apollo_service::execution::preservation::{self, Finding, HomeSpec, Snapshot};
@@ -41,28 +46,35 @@ const SECRET_KEY_PARTS: [&str; 8] = [
     "COOKIE",
     "SESSION",
 ];
-const PROVIDER_PREFIXES: [&str; 14] = [
-    "OPENAI",
-    "ANTHROPIC",
-    "GEMINI",
-    "GOOGLE",
-    "CODEX",
-    "CLAUDE",
-    "AGY",
-    "ANTIGRAVITY",
-    "AZURE",
-    "AWS",
-    "APOLLO",
+/// Names the harness itself sets or that route traffic. An approval can never name them.
+const RESERVED_ENV: [&str; 14] = [
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "PATH",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "HOME",
+    "APPDATA",
+    "LOCALAPPDATA",
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",
 ];
+/// Path-shaped provider variables are the only extra environment an approval may name.
+const ALLOWED_ENV_SUFFIXES: [&str; 3] = ["_HOME", "_DIR", "_CONFIG_DIR"];
+/// Share mode of the handle that pins the approved image: writers and deleters are denied.
+const FILE_SHARE_READ: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
     Codex,
     Agy,
     Claude,
+    /// The synthetic CLI of this crate's tests.
+    Fake,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +110,8 @@ pub struct Operation {
 /// How the approval shows that a paid-credit fallback is off.
 #[derive(Debug, Clone)]
 pub enum BillingProof {
-    /// The provider's own settings overlay passed with `--settings` carries each key and value.
+    /// The provider's own settings overlay passed once with `--settings` carries each key and
+    /// value.
     OverlayKeys(Vec<(String, Value)>),
     /// No documented switch or no observation: Stage 1 is blocked.
     Undocumented,
@@ -114,10 +127,11 @@ pub struct Approval {
     pub deadline: Duration,
     pub max_stdout: usize,
     pub max_input_bytes: usize,
-    /// Exact model for Stage 1; every model turn must name it.
+    /// Exact model for Stage 1; every model turn must name it once.
     pub model: Option<String>,
     pub billing: BillingProof,
-    /// Extra environment names the owner approved, valued only with paths inside the sandbox.
+    /// Extra environment names the owner approved: provider home or directory variables only,
+    /// valued with paths inside the sandbox.
     pub extra_env: Vec<String>,
 }
 
@@ -139,6 +153,7 @@ pub enum Refusal {
     EvidenceNotRedacted,
     SandboxInvalid,
     ExecutableChanged,
+    TeardownUnproven,
 }
 
 /// One call, with no text from the provider.
@@ -155,6 +170,7 @@ pub struct CallRecord {
     pub observed_total_tokens: Option<u64>,
 }
 
+/// The raw output stays in memory with the caller. It is never written to the evidence.
 pub struct Outcome {
     pub ended: Ended,
     pub stdout: Vec<u8>,
@@ -183,69 +199,366 @@ pub struct Probe {
     approval: Approval,
     sandbox: PathBuf,
     exe: PathBuf,
+    /// Pins the approved image: writers and deleters are denied while the probe lives.
+    pinned: File,
+    exe_canonical: PathBuf,
     exe_sha256: String,
     spec: HomeSpec,
     before: Snapshot,
     calls: Vec<CallRecord>,
+    halted: bool,
 }
 
-fn norm(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    text.strip_prefix(r"\\?\")
-        .unwrap_or(&text)
-        .trim_end_matches('\\')
-        .to_ascii_lowercase()
-        .replace('/', "\\")
+// ---------------------------------------------------------------------------------------------
+// Text and path checks
+// ---------------------------------------------------------------------------------------------
+
+/// Lowercase text with `/` as `\` and every level of JSON escaping of a backslash collapsed.
+fn plain(text: &str) -> String {
+    let mut out = text.to_ascii_lowercase().replace('/', "\\");
+    while out.contains("\\\\") {
+        out = out.replace("\\\\", "\\");
+    }
+    out
 }
 
-fn inside(root: &Path, path: &Path) -> bool {
-    let (root, path) = (norm(root), norm(path));
-    path == root || path.starts_with(&format!("{root}\\"))
+/// A path with `.` and `..` resolved lexically, lowercase, `\` separated, no trailing `\`.
+/// `None` when the path climbs above its start.
+fn clean(path: &str) -> Option<String> {
+    let text = plain(path);
+    let text = text.strip_prefix("\\\\?\\").unwrap_or(&text).to_string();
+    let mut parts: Vec<&str> = Vec::new();
+    for part in text.split('\\') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts.join("\\"))
+}
+
+fn inside(root: &Path, path: &str) -> bool {
+    if Path::new(path)
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return false;
+    }
+    match (clean(&root.to_string_lossy()), clean(path)) {
+        (Some(root), Some(path)) => path == root || path.starts_with(&format!("{root}\\")),
+        _ => false,
+    }
 }
 
 fn real_profile_roots() -> Vec<String> {
     ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME"]
         .iter()
         .filter_map(std::env::var_os)
-        .map(|v| norm(Path::new(&v)))
+        .filter_map(|v| clean(&v.to_string_lossy()))
         .filter(|v| v.len() > 3)
         .collect()
 }
 
-/// Whether text carries something shaped like a secret, an account id or a token.
+/// Positions where `needle` starts a token (start of text or after a non-alphanumeric).
+fn token_starts(text: &str, needle: &str) -> Vec<usize> {
+    text.match_indices(needle)
+        .map(|(i, _)| i)
+        .filter(|i| {
+            *i == 0
+                || !text[..*i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric())
+        })
+        .collect()
+}
+
+/// Whether text carries something shaped like a secret, a token or an account id. Digests of
+/// exactly 64 hexadecimal characters after `sha256=` or `sha256:` are source identities.
 pub fn secret_like(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    if lower.contains("sk-")
-        || lower.contains("eyj")
-        || lower.contains("bearer ")
-        || lower.contains("begin private key")
-        || lower.contains("begin rsa")
-    {
-        return true;
+    // Vendor token prefixes at a token start.
+    for (needle, min) in [
+        ("sk-", 11),
+        ("ya29.", 20),
+        ("aiza", 20),
+        ("akia", 16),
+        ("ghp_", 20),
+        ("gho_", 20),
+        ("1//", 20),
+    ] {
+        for at in token_starts(&lower, needle) {
+            let run = lower[at..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || "-_./".contains(*c))
+                .count();
+            if run >= min {
+                return true;
+            }
+        }
     }
-    if text.split_whitespace().any(|w| {
-        let at = w.find('@');
-        at.is_some_and(|i| i > 0 && w[i..].contains('.'))
+    if token_starts(text, "eyJ").into_iter().any(|at| {
+        text[at..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c))
+            .count()
+            >= 20
     }) {
         return true;
     }
-    // A long unbroken hexadecimal run that is not a digest the harness itself wrote.
-    text.split(|c: char| !c.is_ascii_hexdigit())
-        .any(|run| run.len() >= 41)
+    if lower.contains("private key-----") || lower.contains("begin private key") {
+        return true;
+    }
+    let mut from = 0;
+    while let Some(i) = lower[from..].find("bearer") {
+        let at = from + i;
+        if lower
+            .as_bytes()
+            .get(at + 6)
+            .is_some_and(|b| b.is_ascii_whitespace())
+        {
+            return true;
+        }
+        from = at + 6;
+    }
+    // An account id: local part, '@', a domain whose last label is alphabetic.
+    for word in text.split(|c: char| c.is_whitespace() || "\"'<>,;()[]{}".contains(c)) {
+        if let Some(i) = word.find('@') {
+            let (local, domain) = (&word[..i], &word[i + 1..]);
+            let tld = domain.rsplit('.').next().unwrap_or("");
+            if !local.is_empty()
+                && domain.contains('.')
+                && tld.len() >= 2
+                && tld.chars().all(|c| c.is_ascii_alphabetic())
+            {
+                return true;
+            }
+        }
+    }
+    // A long hexadecimal run that is not a labeled source digest.
+    let chars: Vec<(usize, char)> = lower.char_indices().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].1.is_ascii_hexdigit() {
+            let start = i;
+            while i < chars.len() && chars[i].1.is_ascii_hexdigit() {
+                i += 1;
+            }
+            let len = i - start;
+            if len >= 41 {
+                let at = chars[start].0;
+                let labeled = len == 64
+                    && (lower[..at].ends_with("sha256=") || lower[..at].ends_with("sha256:"));
+                if !labeled {
+                    return true;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
-/// The text with every mention of the disposable folder removed, lowercased, with `\\` separators.
-fn without_sandbox(text: &str, sandbox: &Path) -> String {
-    let hay = text.to_ascii_lowercase().replace('/', "\\");
-    hay.replace(&norm(sandbox), "<sandbox>")
-}
-
+/// A mention of a real user profile that is not inside the disposable folder: the profile
+/// roots from the environment, any `\users\<name>` path, a short `~1` name, `~\`, `%VAR%` and
+/// `$env:` forms, provider configuration folders, and a path that climbs out of the sandbox.
 fn mentions_real_profile(text: &str, sandbox: &Path) -> Option<String> {
-    let hay = without_sandbox(text, sandbox);
-    real_profile_roots()
+    let hay = plain(text);
+    let sandbox_path = clean(&sandbox.to_string_lossy())?;
+    if hay.contains(&format!("{sandbox_path}\\..")) {
+        return Some("sandbox traversal".to_string());
+    }
+    let hay = hay.replace(&sandbox_path, "<sandbox>");
+    if let Some(root) = real_profile_roots()
         .into_iter()
         .find(|root| hay.contains(root.as_str()))
+    {
+        return Some(root);
+    }
+    for marker in [
+        "\\users\\",
+        "%userprofile%",
+        "%appdata%",
+        "%localappdata%",
+        "$env:",
+        "~\\",
+        "\\.codex",
+        "\\.claude",
+        "\\.gemini",
+    ] {
+        if hay.contains(marker) {
+            return Some(marker.to_string());
+        }
+    }
+    // 8.3 short names such as `nhatlu~1`.
+    let bytes = hay.as_bytes();
+    for i in 1..bytes.len().saturating_sub(1) {
+        if bytes[i] == b'~' && bytes[i + 1].is_ascii_digit() && bytes[i - 1].is_ascii_alphanumeric()
+        {
+            return Some("short name".to_string());
+        }
+    }
+    None
 }
+
+fn without_sandbox(text: &str, sandbox: &Path) -> String {
+    match clean(&sandbox.to_string_lossy()) {
+        Some(root) => plain(text).replace(&root, "<sandbox>"),
+        None => plain(text),
+    }
+}
+
+fn flag_values<'a>(argv: &'a [String], flags: &[&str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for (i, arg) in argv.iter().enumerate() {
+        if flags.contains(&arg.as_str()) {
+            out.push(argv.get(i + 1).map(String::as_str).unwrap_or(""));
+        }
+    }
+    out
+}
+
+/// `--flag=value` forms and `--` terminators are not accepted in a Stage 1 turn: they hide a
+/// second value from the checks below.
+fn has_ambiguous_flags(argv: &[String]) -> bool {
+    argv.iter().any(|a| {
+        a == "--"
+            || a.starts_with("--model=")
+            || a.starts_with("-m=")
+            || a.starts_with("--settings=")
+    })
+}
+
+/// Zero-turn commands a real provider CLI may be asked in Stage 0. The fake accepts anything.
+fn zero_turn_allowed(provider: Provider, argv: &[String]) -> bool {
+    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+    match provider {
+        Provider::Fake => true,
+        Provider::Codex => matches!(words.as_slice(), ["--version"] | ["login", "status"]),
+        Provider::Agy => matches!(
+            words.as_slice(),
+            ["--version"] | ["login", "--status"] | ["models"] | ["usage", "--json"]
+        ),
+        Provider::Claude => matches!(
+            words.as_slice(),
+            ["--version"] | ["auth", "status", "--json"]
+        ),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Approval checks
+// ---------------------------------------------------------------------------------------------
+
+fn check_approval(approval: &Approval, sandbox: &Path) -> Result<(), Refusal> {
+    for name in &approval.extra_env {
+        let upper = name.to_ascii_uppercase();
+        let secret = SECRET_KEY_PARTS.iter().any(|p| upper.contains(p));
+        let reserved = RESERVED_ENV.contains(&upper.as_str());
+        let path_shaped = ALLOWED_ENV_SUFFIXES.iter().any(|s| upper.ends_with(s));
+        if secret || reserved || !path_shaped {
+            return Err(Refusal::CredentialLikeEnv(name.clone()));
+        }
+    }
+    for op in &approval.operations {
+        let joined = op.argv.join(" ");
+        if let Some(root) = mentions_real_profile(&joined, sandbox) {
+            return Err(Refusal::RealProfileReference(root));
+        }
+        if secret_like(&without_sandbox(&joined, sandbox)) {
+            return Err(Refusal::CredentialLikeEnv(op.name.to_string()));
+        }
+        if let Some(input) = &op.stdin {
+            check_input(input, approval.max_input_bytes, sandbox)?;
+        }
+        if op.model_turn && approval.stage == Stage::Zero {
+            return Err(Refusal::StageHasModelTurn);
+        }
+        if !op.model_turn && !zero_turn_allowed(approval.provider, &op.argv) {
+            return Err(Refusal::OperationNotApproved(op.name.to_string()));
+        }
+    }
+    if approval.stage == Stage::One {
+        check_stage_one(approval)?;
+    }
+    Ok(())
+}
+
+fn check_stage_one(approval: &Approval) -> Result<(), Refusal> {
+    let model = approval.model.as_deref().ok_or(Refusal::ModelNotPinned)?;
+    if model.starts_with('-') || model.is_empty() {
+        return Err(Refusal::ModelNotPinned);
+    }
+    let turns: Vec<&Operation> = approval
+        .operations
+        .iter()
+        .filter(|o| o.model_turn)
+        .collect();
+    if turns.is_empty() || turns.len() as u32 > approval.max_model_turns {
+        return Err(Refusal::TurnBudgetExhausted);
+    }
+    for op in &turns {
+        if has_ambiguous_flags(&op.argv) {
+            return Err(Refusal::ModelNotPinned);
+        }
+        // Exactly one model flag, and it names the approved model.
+        let models = flag_values(&op.argv, &["--model", "-m"]);
+        if models != [model] {
+            return Err(Refusal::ModelNotPinned);
+        }
+    }
+    match &approval.billing {
+        BillingProof::Undocumented => Err(Refusal::BillingUnproven),
+        BillingProof::OverlayKeys(keys) => {
+            if keys.is_empty() {
+                return Err(Refusal::BillingUnproven);
+            }
+            for op in &turns {
+                let overlays = flag_values(&op.argv, &["--settings"]);
+                if overlays.len() != 1 {
+                    return Err(Refusal::BillingUnproven);
+                }
+                let overlay = parse_json_strict_no_duplicate_keys(overlays[0].as_bytes())
+                    .map_err(|_| Refusal::BillingUnproven)?;
+                if !keys.iter().all(|(k, v)| overlay.get(k) == Some(v)) {
+                    return Err(Refusal::BillingUnproven);
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn check_input(input: &[u8], max: usize, sandbox: &Path) -> Result<(), Refusal> {
+    if input.len() > max {
+        return Err(Refusal::InputTooLarge);
+    }
+    let text = String::from_utf8_lossy(input);
+    if text.lines().next() != Some(SYNTHETIC_MARKER) || secret_like(&text) {
+        return Err(Refusal::InputNotSynthetic);
+    }
+    if let Some(root) = mentions_real_profile(&text, sandbox) {
+        return Err(Refusal::RealProfileReference(root));
+    }
+    Ok(())
+}
+
+/// The version text recorded with the evidence: a short, plain string.
+fn plain_version(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 64
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " .+_-".contains(c))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The probe
+// ---------------------------------------------------------------------------------------------
 
 impl Probe {
     /// Checks the whole approval and the executable before anything can start. A refusal means
@@ -260,16 +573,16 @@ impl Probe {
             return Err(Refusal::SandboxInvalid);
         }
         // A disposable folder never sits in a provider's own configuration location.
-        let place = norm(&sandbox.root);
+        let root = clean(&sandbox.root.to_string_lossy()).ok_or(Refusal::SandboxInvalid)?;
+        let place = format!("{root}\\");
         let provider_dirs = [
-            "\\.codex",
-            "\\.claude",
-            "\\.gemini",
+            "\\.codex\\",
+            "\\.claude\\",
+            "\\.gemini\\",
             "\\agy\\",
-            "\\antigravity",
+            "\\antigravity\\",
         ];
-        if provider_dirs.iter().any(|d| place.contains(d)) || real_profile_roots().contains(&place)
-        {
+        if provider_dirs.iter().any(|d| place.contains(d)) || real_profile_roots().contains(&root) {
             return Err(Refusal::SandboxInvalid);
         }
         let bytes = std::fs::read(source_exe).map_err(|_| Refusal::ExecutableMissing)?;
@@ -289,12 +602,19 @@ impl Probe {
             Mode::Live(_) => {}
         }
         check_approval(&approval, &sandbox.root)?;
-        // The approved bytes are copied into the sandbox and the copy is what runs.
+        // The approved bytes are copied into the sandbox and the copy is what runs. A handle
+        // that denies writers and deleters pins the copy for the life of the probe.
         let exe = sandbox.root.join("bin").join("provider-cli.exe");
         std::fs::write(&exe, &bytes).map_err(|_| Refusal::SandboxInvalid)?;
-        if sha256_hex(&std::fs::read(&exe).map_err(|_| Refusal::SandboxInvalid)?) != digest {
+        let mut pinned = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&exe)
+            .map_err(|_| Refusal::SandboxInvalid)?;
+        if image_digest(&mut pinned) != Some(digest.clone()) {
             return Err(Refusal::ExecutableChanged);
         }
+        let exe_canonical = std::fs::canonicalize(&exe).map_err(|_| Refusal::SandboxInvalid)?;
         let credential = sandbox.home().join(".credentials-sentinel");
         std::fs::write(&credential, "SYNTHETIC-FIXTURE-NOT-A-CREDENTIAL").unwrap();
         let spec = HomeSpec {
@@ -309,10 +629,13 @@ impl Probe {
             approval,
             sandbox: sandbox.root.clone(),
             exe,
+            pinned,
+            exe_canonical,
             exe_sha256: digest,
             spec,
             before,
             calls: Vec::new(),
+            halted: false,
         })
     }
 
@@ -331,7 +654,15 @@ impl Probe {
         self.sandbox.join("evidence").join("turns.log")
     }
 
+    /// Test aid: marks a call whose teardown could not be proven.
+    pub fn simulate_unproven_teardown(&mut self) {
+        self.halted = true;
+    }
+
     pub fn run(&mut self, name: &str, extra_env: &[(&str, &str)]) -> Result<Outcome, Refusal> {
+        if self.halted {
+            return Err(Refusal::TeardownUnproven);
+        }
         let op = self
             .approval
             .operations
@@ -339,32 +670,31 @@ impl Probe {
             .find(|op| op.name == name)
             .cloned()
             .ok_or_else(|| Refusal::OperationNotApproved(name.to_string()))?;
-        // The executable the approval named is still the one in the sandbox.
-        let now = std::fs::read(&self.exe).map_err(|_| Refusal::ExecutableChanged)?;
-        if sha256_hex(&now) != self.exe_sha256 {
+        // The executable the approval named is still the one in the sandbox, at the same place.
+        if image_digest(&mut self.pinned).as_deref() != Some(self.exe_sha256.as_str()) {
+            return Err(Refusal::ExecutableChanged);
+        }
+        if std::fs::canonicalize(&self.exe).ok().as_deref() != Some(self.exe_canonical.as_path()) {
             return Err(Refusal::ExecutableChanged);
         }
         let mut env = self.base_env();
         for (key, value) in extra_env {
-            let upper = key.to_ascii_uppercase();
-            let approved = self
+            if !self
                 .approval
                 .extra_env
                 .iter()
-                .any(|k| k.eq_ignore_ascii_case(key));
-            let secret = SECRET_KEY_PARTS.iter().any(|p| upper.contains(p))
-                || PROVIDER_PREFIXES.iter().any(|p| upper.starts_with(p));
-            if secret && !approved {
+                .any(|k| k.eq_ignore_ascii_case(key))
+            {
                 return Err(Refusal::CredentialLikeEnv((*key).to_string()));
             }
-            if !approved && !secret {
-                return Err(Refusal::CredentialLikeEnv((*key).to_string()));
-            }
-            if !inside(&self.sandbox, Path::new(value)) {
+            if !inside(&self.sandbox, value) {
                 if secret_like(value) {
                     return Err(Refusal::CredentialLikeEnv((*key).to_string()));
                 }
                 return Err(Refusal::PathOutsideSandbox((*key).to_string()));
+            }
+            if secret_like(&without_sandbox(value, &self.sandbox)) {
+                return Err(Refusal::CredentialLikeEnv((*key).to_string()));
             }
             env.push(((*key).to_string(), (*value).to_string()));
         }
@@ -372,18 +702,7 @@ impl Probe {
             check_input(input, self.approval.max_input_bytes, &self.sandbox)?;
         }
         if op.model_turn {
-            if self.turns_started() >= self.approval.max_model_turns {
-                return Err(Refusal::TurnBudgetExhausted);
-            }
-            // Written and flushed before the process exists: a call that fails still counts.
-            use std::io::Write;
-            let mut ledger = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(self.ledger())
-                .map_err(|_| Refusal::SandboxInvalid)?;
-            writeln!(ledger, "turn {} {}", self.turns_started() + 1, op.name).unwrap();
-            ledger.sync_all().unwrap();
+            self.record_turn(op.name)?;
         }
         let mut cmd = Command::new(&self.exe);
         cmd.args(&op.argv)
@@ -407,25 +726,51 @@ impl Probe {
             &mut |_| {},
         )
         .map_err(|_| Refusal::SandboxInvalid)?;
-        let ended = format!("{:?}", captured.ended);
         let observed_total_tokens = serde_json::from_slice::<Value>(&captured.stdout)
             .ok()
             .and_then(|v| v["usage"]["total_tokens"].as_u64());
         self.calls.push(CallRecord {
             operation: op.name,
             model_turn: op.model_turn,
-            ended,
+            ended: format!("{:?}", captured.ended),
             duration_ms: started.elapsed().as_millis(),
             stdout_sha256: sha256_hex(&captured.stdout),
             stdout_len: captured.stdout.len(),
             tree_cleared: captured.tree_cleared,
             observed_total_tokens,
         });
+        if !captured.tree_cleared {
+            // Nothing else starts until the survivors are accounted for.
+            self.halted = true;
+        }
         Ok(Outcome {
             ended: captured.ended,
             stdout: captured.stdout,
             tree_cleared: captured.tree_cleared,
         })
+    }
+
+    /// Counts the turn under an exclusive handle on the ledger and writes the line before the
+    /// process exists, so a call that fails afterwards still counts. A second probe on the same
+    /// folder cannot open the ledger while this one holds it.
+    fn record_turn(&self, name: &str) -> Result<(), Refusal> {
+        let mut ledger = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .share_mode(0)
+            .open(self.ledger())
+            .map_err(|_| Refusal::SandboxInvalid)?;
+        let mut text = String::new();
+        ledger
+            .read_to_string(&mut text)
+            .map_err(|_| Refusal::SandboxInvalid)?;
+        let started = text.lines().count() as u32;
+        if started >= self.approval.max_model_turns {
+            return Err(Refusal::TurnBudgetExhausted);
+        }
+        writeln!(ledger, "turn {} {name}", started + 1).map_err(|_| Refusal::SandboxInvalid)?;
+        ledger.sync_all().map_err(|_| Refusal::SandboxInvalid)
     }
 
     fn base_env(&self) -> Vec<(String, String)> {
@@ -459,7 +804,8 @@ impl Probe {
         env
     }
 
-    /// Preserved-set verdict for the disposable home, empty when nothing changed.
+    /// Preserved-set verdict for the disposable home, empty when nothing changed. It does not
+    /// cover the real profile or any location outside the disposable folder.
     pub fn preservation_findings(&self) -> Vec<Finding> {
         let after = Snapshot::take(&self.spec);
         preservation::verdict(
@@ -474,14 +820,17 @@ impl Probe {
     }
 
     /// The redacted evidence record. It holds digests, counts, timings and enumerated results,
-    /// and no text from the provider. It is refused if anything secret-shaped slipped in.
-    pub fn evidence(&self, provider_version_hint: &str) -> Result<Value, Refusal> {
+    /// and no text from the provider. `version_hint` must be a short plain string.
+    pub fn evidence(&self, version_hint: &str) -> Result<Value, Refusal> {
+        if !plain_version(version_hint) {
+            return Err(Refusal::EvidenceNotRedacted);
+        }
         let record = json!({
             "schema": "apollo.qualification_probe_evidence.v1",
             "provider": format!("{:?}", self.approval.provider),
             "stage": format!("{:?}", self.approval.stage),
             "executable_sha256": self.exe_sha256,
-            "version_hint": provider_version_hint,
+            "version_hint": version_hint,
             "model": self.approval.model,
             "enforced": {
                 "max_model_turns": self.approval.max_model_turns,
@@ -489,7 +838,7 @@ impl Probe {
                 "max_stdout_bytes": self.approval.max_stdout,
                 "max_input_bytes": self.approval.max_input_bytes,
             },
-            "not_enforced": ["tokens", "provider_quota"],
+            "not_enforced": ["tokens", "provider_quota", "stderr_bytes", "network"],
             "turns_started": self.turns_started(),
             "calls": self.calls.iter().map(|c| json!({
                 "operation": c.operation,
@@ -503,98 +852,24 @@ impl Probe {
             })).collect::<Vec<_>>(),
             "preservation_findings": self.preservation_findings().len(),
         });
-        let text = record.to_string();
-        // The record's own SHA-256 digests (64 hexadecimal characters) are not secrets.
-        let mut stripped = String::new();
-        let mut run = String::new();
-        for c in text.chars().chain(std::iter::once(' ')) {
-            if c.is_ascii_hexdigit() {
-                run.push(c);
-                continue;
-            }
-            if run.len() != 64 {
-                stripped.push_str(&run);
-            }
-            run.clear();
-            stripped.push(c);
+        // Only the digests this record itself wrote are removed before the scan.
+        let mut text = record.to_string();
+        let mut own: Vec<&str> = vec![self.exe_sha256.as_str()];
+        own.extend(self.calls.iter().map(|c| c.stdout_sha256.as_str()));
+        for digest in own {
+            text = text.replace(digest, "");
         }
-        if secret_like(&stripped)
-            || mentions_real_profile(&text.replace("\\\\", "\\"), &self.sandbox).is_some()
-        {
+        if secret_like(&text) || mentions_real_profile(&text, &self.sandbox).is_some() {
             return Err(Refusal::EvidenceNotRedacted);
         }
         Ok(record)
     }
 }
 
-fn check_input(input: &[u8], max: usize, sandbox: &Path) -> Result<(), Refusal> {
-    if input.len() > max {
-        return Err(Refusal::InputTooLarge);
-    }
-    let text = String::from_utf8_lossy(input);
-    if text.lines().next() != Some(SYNTHETIC_MARKER) || secret_like(&text) {
-        return Err(Refusal::InputNotSynthetic);
-    }
-    if let Some(root) = mentions_real_profile(&text, sandbox) {
-        return Err(Refusal::RealProfileReference(root));
-    }
-    Ok(())
-}
-
-fn check_approval(approval: &Approval, sandbox: &Path) -> Result<(), Refusal> {
-    for op in &approval.operations {
-        let joined = op.argv.join(" ");
-        if let Some(root) = mentions_real_profile(&joined, sandbox) {
-            return Err(Refusal::RealProfileReference(root));
-        }
-        if secret_like(&without_sandbox(&joined, sandbox)) {
-            return Err(Refusal::CredentialLikeEnv(op.name.to_string()));
-        }
-        if let Some(input) = &op.stdin {
-            check_input(input, approval.max_input_bytes, sandbox)?;
-        }
-        if approval.stage == Stage::Zero && op.model_turn {
-            return Err(Refusal::StageHasModelTurn);
-        }
-    }
-    if approval.stage == Stage::One {
-        let model = approval.model.as_deref().ok_or(Refusal::ModelNotPinned)?;
-        let turns: Vec<&Operation> = approval
-            .operations
-            .iter()
-            .filter(|o| o.model_turn)
-            .collect();
-        if turns.is_empty() || turns.len() as u32 > approval.max_model_turns {
-            return Err(Refusal::TurnBudgetExhausted);
-        }
-        for op in &turns {
-            let pinned = op
-                .argv
-                .windows(2)
-                .any(|w| (w[0] == "--model" || w[0] == "-m") && w[1] == model);
-            if !pinned {
-                return Err(Refusal::ModelNotPinned);
-            }
-        }
-        match &approval.billing {
-            BillingProof::Undocumented => return Err(Refusal::BillingUnproven),
-            BillingProof::OverlayKeys(keys) => {
-                if keys.is_empty() {
-                    return Err(Refusal::BillingUnproven);
-                }
-                for op in &turns {
-                    let overlay = op
-                        .argv
-                        .windows(2)
-                        .find(|w| w[0] == "--settings")
-                        .and_then(|w| serde_json::from_str::<Value>(&w[1]).ok())
-                        .ok_or(Refusal::BillingUnproven)?;
-                    if !keys.iter().all(|(k, v)| overlay.get(k) == Some(v)) {
-                        return Err(Refusal::BillingUnproven);
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
+/// SHA-256 of the whole file behind `file`, read through the handle.
+fn image_digest(file: &mut File) -> Option<String> {
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    Some(sha256_hex(&bytes))
 }
