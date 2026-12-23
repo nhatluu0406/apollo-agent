@@ -251,6 +251,50 @@ pub fn alt_digits(dir: &Path) {
     });
 }
 
+/// The real pointer, moved and clicked through `SendInput`, hovers and opens the sidebar
+/// destinations: hit testing of the shipped window at this display scale, which page-driven clicks
+/// cannot show.
+pub fn real_pointer(dir: &Path) {
+    on_home(stage(dir), |page, _client, _sent, _| {
+        let k = Keys::of(Ui(page));
+        page.reload();
+        ready(&k.ui);
+        k.ui.wait("document.querySelector('[data-runner=\"attached\"]')");
+        let sel = ".side-scroll nav.nav:not(.recent) > a";
+        let count =
+            k.ui.eval(&format!("document.querySelectorAll('{sel}').length"))
+                .as_u64()
+                .expect("sidebar count") as usize;
+        assert!(count >= 2, "the sidebar lists destinations: {count}");
+        let (ox, oy) = input::client_origin(k.hwnd as _);
+        for i in 0..count.min(5) {
+            k.ui.eval("location.hash = '#/settings/general', 1");
+            k.ui.wait("location.hash === '#/settings/general'");
+            let target = k.ui.eval(&format!(
+                "(() => {{ const a = document.querySelectorAll('{sel}')[{i}]; a.scrollIntoView({{block: 'nearest'}}); const r = a.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, devicePixelRatio, a.getAttribute('href'), a.dataset.k]; }})()"
+            ));
+            let dpr = target[2].as_f64().unwrap();
+            let x = ox + (target[0].as_f64().unwrap() * dpr).round() as i32;
+            let y = oy + (target[1].as_f64().unwrap() * dpr).round() as i32;
+            let href = target[3].as_str().unwrap().to_string();
+            let key = target[4].as_str().unwrap().to_string();
+            let want = if key == "nav-chat" {
+                "#/chat".to_string()
+            } else {
+                href
+            };
+            input::move_pointer(k.hwnd as _, x, y);
+            // The pointer over the entry makes it the hovered element.
+            k.ui.wait(&format!(
+                "document.querySelectorAll('{sel}')[{i}].matches(':hover')"
+            ));
+            input::click(k.hwnd as _);
+            k.ui.wait(&format!("location.hash.startsWith('{want}')"));
+            println!("real pointer opened {key} at ({x}, {y}), scale {dpr}");
+        }
+    });
+}
+
 /// The input method's mode, switched with its Ctrl+Shift key and switched back when this drops,
 /// also while a failed assertion unwinds.
 struct ModeSwitch(isize);

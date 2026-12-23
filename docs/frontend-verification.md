@@ -111,7 +111,20 @@ These come from two full captures of the unchanged renderer and the v0.0.1 refer
 
 Route and Explorer times are measured in the page against in-page stand-ins, so they bound renderer work and say nothing about service latency. Real-service timing belongs to FD1.2 and D2.12. The report records the budget verdict (`within_budget`, `over_budget`) and names each value over its limit.
 
-Not yet measured: cold start of the production window, memory, and scroll smoothness of the windowed list.
+### Production window start and memory (D2.12, measured, no limit set)
+
+`scripts/measure_window_start.ps1` stages the exact pair in a disposable bundle, starts `apollo.exe` on a fresh sibling `data/`, times the ready line and the first main window, then samples the working set and private bytes of the whole process tree after 8 s. It closes the window, then stops by id the runners left from its own bundles (the Desktop leaves its runner running by design) and reports how many. Evidence is a JSON file in ignored `state/reports/`. The local preview uses the dev profile, so these are dev-profile figures on one 125% display, not release figures.
+
+| Quantity | Measured (3 fresh profiles) |
+| --- | --- |
+| Process start to the ready line (window ready, runner attached) | 9.2 to 9.3 s. A launch on an existing profile with the runner already running took 0.26 s, which is not a cold figure |
+| Working set after settle, 10 processes (7 WebView2) | 472 to 486 MB |
+| Private bytes after settle | 213 to 225 MB |
+| Window close to process exit | 96 to 141 ms (including the second launch), exit code 0 |
+
+The real pointer is covered by `a11y_real_pointer` in `native_a11y`: `SetCursorPos` and `SendInput` hover and click the visible sidebar destinations, with the same foreground guard as the keys.
+
+Not measured: scroll smoothness of the windowed list. The Explorer exists only in fixtures until F1.3, so the production window has no list to scroll. The in-page search budget above is the only list measurement until then.
 
 ## Shared renderer handoff
 

@@ -10,13 +10,13 @@ use tauri::WebviewWindow;
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
-    VIRTUAL_KEY,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VIRTUAL_KEY,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow,
-    GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow, IsWindowVisible, SetForegroundWindow,
-    GA_ROOT, GUITHREADINFO,
+    GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow, IsWindowVisible, SetCursorPos,
+    SetForegroundWindow, GA_ROOT, GUITHREADINFO,
 };
 
 pub use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -242,4 +242,54 @@ pub fn hold(expected: HWND, vk: VIRTUAL_KEY) {
 #[allow(dead_code)]
 pub fn release(expected: HWND, vk: VIRTUAL_KEY) {
     send(expected, &[key(vk, true)]);
+}
+
+/// Screen position of the window's client origin, in physical pixels.
+#[allow(dead_code)]
+pub fn client_origin(window: HWND) -> (i32, i32) {
+    let mut origin = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    let ok = unsafe { windows_sys::Win32::Graphics::Gdi::ClientToScreen(window, &mut origin) };
+    assert!(ok != 0, "ClientToScreen");
+    (origin.x, origin.y)
+}
+
+fn mouse(flags: u32) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// Move the real pointer to a screen position, as a hand on the mouse would.
+///
+/// Like a key, the move happens only while `expected` has the foreground. The pointer is left
+/// where it lands.
+#[allow(dead_code)]
+pub fn move_pointer(expected: HWND, x: i32, y: i32) {
+    let now = foreground();
+    assert!(
+        now == expected,
+        "FOREGROUND LOST: {} has the foreground instead of {expected:?}; pointer not moved",
+        describe(now)
+    );
+    assert!(unsafe { SetCursorPos(x, y) } != 0, "SetCursorPos");
+    std::thread::sleep(Duration::from_millis(200));
+}
+
+/// Press and release the left button at the pointer, through `SendInput`.
+#[allow(dead_code)]
+pub fn click(expected: HWND) {
+    send(
+        expected,
+        &[mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)],
+    );
 }
