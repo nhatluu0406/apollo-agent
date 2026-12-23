@@ -1,0 +1,267 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://apollo.local/contracts/v1/workflows.schema.json",
+  "title": "Apollo reviewed report workflow (WF1.0)",
+  "description": "Selection, step receipts, Writer and Reviewer outputs, checks and publication of the reviewed report workflow. See workflows.md.",
+  "$defs": {
+    "Uuid": { "type": "string", "format": "uuid" },
+    "Sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "OpaqueId": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" },
+    "Timestamp": { "type": "string", "format": "date-time" },
+    "LocalId": {
+      "description": "A claim or citation identifier inside one draft.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "ExecutionSelection": { "$ref": "execution.draft.schema.json#/$defs/ExecutionSelection" },
+    "DestinationId": { "$ref": "execution.draft.schema.json#/$defs/DestinationId" },
+    "RevisionRef": { "$ref": "documents.schema.json#/$defs/RevisionRef" },
+    "RunEvidenceRef": { "$ref": "documents.schema.json#/$defs/RunEvidenceRef" },
+    "ReportPath": {
+      "allOf": [
+        { "$ref": "documents.schema.json#/$defs/RelPath" },
+        { "type": "string", "pattern": "\\.md$" }
+      ]
+    },
+    "Comparison": {
+      "type": "object",
+      "properties": { "kind": { "const": "comparison" } },
+      "required": ["kind"],
+      "additionalProperties": false
+    },
+    "SpendBound": {
+      "type": "object",
+      "properties": {
+        "max_cost_micros_usd": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+        "max_total_tokens": { "type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991 },
+        "max_requests": { "const": 2 }
+      },
+      "required": ["max_cost_micros_usd", "max_total_tokens", "max_requests"],
+      "additionalProperties": false
+    },
+    "ReportTarget": {
+      "type": "object",
+      "properties": {
+        "path": { "$ref": "#/$defs/ReportPath" },
+        "slug": { "$ref": "documents.schema.json#/$defs/Slug" }
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    },
+    "ReviewedReport": {
+      "type": "object",
+      "properties": {
+        "kind": { "const": "reviewed_report" },
+        "writer": { "$ref": "#/$defs/ExecutionSelection" },
+        "reviewer": { "$ref": "#/$defs/ExecutionSelection" },
+        "report": { "$ref": "#/$defs/ReportTarget" },
+        "spend": { "$ref": "#/$defs/SpendBound" }
+      },
+      "required": ["kind", "writer", "reviewer", "report", "spend"],
+      "additionalProperties": false
+    },
+    "WorkflowSelection": {
+      "oneOf": [{ "$ref": "#/$defs/Comparison" }, { "$ref": "#/$defs/ReviewedReport" }]
+    },
+    "SubmitWorkflow": {
+      "description": "The 1.1 submit with an optional workflow. Semantic rule 1 applies.",
+      "type": "object",
+      "properties": {
+        "project_id": { "$ref": "#/$defs/OpaqueId" },
+        "goal": { "type": "string", "minLength": 1, "maxLength": 8192 },
+        "source_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/OpaqueId" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "execution": { "$ref": "#/$defs/ExecutionSelection" },
+        "workflow": { "$ref": "#/$defs/WorkflowSelection" }
+      },
+      "required": ["project_id", "goal", "source_ids"],
+      "additionalProperties": false,
+      "if": {
+        "properties": { "workflow": { "$ref": "#/$defs/Comparison" } }
+      },
+      "then": {
+        "properties": { "source_ids": { "maxItems": 2 } }
+      }
+    },
+    "Finding": {
+      "type": "object",
+      "properties": {
+        "claim_id": { "$ref": "#/$defs/LocalId" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "citations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/LocalId" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        }
+      },
+      "required": ["claim_id", "text", "citations"],
+      "additionalProperties": false
+    },
+    "DraftCitation": {
+      "type": "object",
+      "properties": {
+        "citation_id": { "$ref": "#/$defs/LocalId" },
+        "ref_id": { "$ref": "#/$defs/Uuid" },
+        "line_start": { "type": "integer", "minimum": 1 },
+        "line_end": { "type": "integer", "minimum": 1 },
+        "excerpt": { "type": "string", "minLength": 1, "maxLength": 4000 }
+      },
+      "required": ["citation_id", "ref_id", "line_start", "line_end", "excerpt"],
+      "additionalProperties": false
+    },
+    "WriterDraft": {
+      "description": "The Writer step's structured output. Core renders it (workflows.md 6.2).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\r\\n]+$" },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/Finding" }, "minItems": 1, "maxItems": 32 },
+        "citations": { "type": "array", "items": { "$ref": "#/$defs/DraftCitation" }, "minItems": 1, "maxItems": 64 }
+      },
+      "required": ["title", "findings", "citations"],
+      "additionalProperties": false
+    },
+    "ClaimJudgement": {
+      "type": "object",
+      "properties": {
+        "claim_id": { "$ref": "#/$defs/LocalId" },
+        "support": { "enum": ["supported", "partial", "unsupported"] },
+        "note": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["claim_id", "support", "note"],
+      "additionalProperties": false
+    },
+    "ReviewVerdict": {
+      "description": "The Reviewer step's structured output. It judges and never rewrites the draft.",
+      "type": "object",
+      "properties": {
+        "draft_sha256": { "$ref": "#/$defs/Sha256" },
+        "verdict": { "enum": ["approve", "reject"] },
+        "claims": { "type": "array", "items": { "$ref": "#/$defs/ClaimJudgement" }, "minItems": 1, "maxItems": 32 }
+      },
+      "required": ["draft_sha256", "verdict", "claims"],
+      "additionalProperties": false
+    },
+    "Consumes": {
+      "type": "object",
+      "properties": {
+        "step": { "const": "write" },
+        "receipt_sha256": { "$ref": "#/$defs/Sha256" },
+        "output_sha256": { "$ref": "#/$defs/Sha256" }
+      },
+      "required": ["step", "receipt_sha256", "output_sha256"],
+      "additionalProperties": false
+    },
+    "StepReceipt": {
+      "type": "object",
+      "properties": {
+        "step": { "enum": ["write", "review"] },
+        "profile_id": { "$ref": "#/$defs/OpaqueId" },
+        "profile_revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "destination_id": { "$ref": "#/$defs/DestinationId" },
+        "approved_revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "budget_scope": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "state": { "enum": ["pending", "running", "succeeded", "failed", "skipped", "cancelled"] },
+        "input_sha256": { "$ref": "#/$defs/Sha256" },
+        "output_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256" }, { "type": "null" }] },
+        "receipt_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256" }, { "type": "null" }] },
+        "consumes": { "oneOf": [{ "$ref": "#/$defs/Consumes" }, { "type": "null" }] }
+      },
+      "required": [
+        "step", "profile_id", "profile_revision", "destination_id", "approved_revision",
+        "budget_scope", "state", "input_sha256", "output_sha256", "receipt_sha256", "consumes"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "state": { "const": "succeeded" } } },
+          "then": { "properties": { "output_sha256": { "$ref": "#/$defs/Sha256" }, "receipt_sha256": { "$ref": "#/$defs/Sha256" } } }
+        },
+        {
+          "if": { "properties": { "state": { "enum": ["pending", "skipped"] } } },
+          "then": { "properties": { "output_sha256": { "type": "null" }, "receipt_sha256": { "type": "null" } } }
+        }
+      ]
+    },
+    "WorkflowCheck": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "pinned_revisions_valid", "staged_digest_matches", "report_structure_valid",
+            "citation_resolves", "review_verdict_valid", "claims_supported"
+          ]
+        },
+        "status": { "enum": ["passed", "failed"] },
+        "evidence": { "type": "array", "items": { "$ref": "#/$defs/RunEvidenceRef" } }
+      },
+      "required": ["code", "status", "evidence"],
+      "additionalProperties": false
+    },
+    "PinnedDestination": {
+      "type": "object",
+      "properties": {
+        "destination_id": { "$ref": "#/$defs/DestinationId" },
+        "approved_revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      },
+      "required": ["destination_id", "approved_revision"],
+      "additionalProperties": false
+    },
+    "ReviewedReportRun": {
+      "description": "The `workflow` member of a reviewed report run snapshot. Semantic rule 5 applies.",
+      "type": "object",
+      "properties": {
+        "kind": { "const": "reviewed_report" },
+        "report": { "$ref": "#/$defs/ReportTarget" },
+        "spend": { "$ref": "#/$defs/SpendBound" },
+        "destinations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PinnedDestination" },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "steps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/StepReceipt" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "checks": { "type": "array", "items": { "$ref": "#/$defs/WorkflowCheck" }, "maxItems": 6 },
+        "verdict": { "enum": ["approve", "reject", null] },
+        "published": { "oneOf": [{ "$ref": "#/$defs/RevisionRef" }, { "type": "null" }] }
+      },
+      "required": ["kind", "report", "spend", "destinations", "steps", "checks", "verdict", "published"],
+      "additionalProperties": false
+    },
+    "PublicationReceipt": {
+      "description": "Committed with revision 1 and the run's success receipt. Semantic rule 6 applies.",
+      "type": "object",
+      "properties": {
+        "run_id": { "$ref": "#/$defs/Uuid" },
+        "published": { "$ref": "#/$defs/RevisionRef" },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RunEvidenceRef" },
+          "minItems": 2,
+          "maxItems": 9
+        },
+        "derived_from": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Uuid" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "published_at": { "$ref": "#/$defs/Timestamp" }
+      },
+      "required": ["run_id", "published", "evidence", "derived_from", "published_at"],
+      "additionalProperties": false
+    }
+  }
+}

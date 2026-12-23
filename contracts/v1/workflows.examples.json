@@ -1,0 +1,4193 @@
+[
+  {
+    "name": "selection-comparison-default",
+    "definition": "WorkflowSelection",
+    "valid": true,
+    "value": {
+      "kind": "comparison"
+    }
+  },
+  {
+    "name": "selection-reviewed-report",
+    "definition": "WorkflowSelection",
+    "valid": true,
+    "value": {
+      "kind": "reviewed_report",
+      "writer": {
+        "profile_id": "openai-writer",
+        "profile_revision": 2
+      },
+      "reviewer": {
+        "profile_id": "claude-reviewer"
+      },
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      }
+    }
+  },
+  {
+    "name": "submit-omitted-workflow-is-comparison",
+    "definition": "SubmitWorkflow",
+    "valid": true,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare the policy revisions.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ]
+    }
+  },
+  {
+    "name": "submit-comparison-with-execution",
+    "definition": "SubmitWorkflow",
+    "valid": true,
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare the policy revisions.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ],
+      "execution": {
+        "profile_id": "codex-coder"
+      },
+      "workflow": {
+        "kind": "comparison"
+      }
+    }
+  },
+  {
+    "name": "submit-reviewed-report",
+    "definition": "SubmitWorkflow",
+    "valid": true,
+    "value": {
+      "project_id": "policies",
+      "goal": "Summarize how the retention policy changed.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ],
+      "workflow": {
+        "kind": "reviewed_report",
+        "writer": {
+          "profile_id": "openai-writer",
+          "profile_revision": 2
+        },
+        "reviewer": {
+          "profile_id": "claude-reviewer"
+        },
+        "report": {
+          "path": "2026-12-24-retention.md"
+        },
+        "spend": {
+          "max_cost_micros_usd": 250000,
+          "max_total_tokens": 60000,
+          "max_requests": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "submit-reviewed-report-eight-sources",
+    "definition": "SubmitWorkflow",
+    "valid": true,
+    "value": {
+      "project_id": "policies",
+      "goal": "Summarize how the retention policy changed.",
+      "source_ids": [
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6",
+        "s7"
+      ],
+      "workflow": {
+        "kind": "reviewed_report",
+        "writer": {
+          "profile_id": "openai-writer",
+          "profile_revision": 2
+        },
+        "reviewer": {
+          "profile_id": "claude-reviewer"
+        },
+        "report": {
+          "path": "2026-12-24-retention.md"
+        },
+        "spend": {
+          "max_cost_micros_usd": 250000,
+          "max_total_tokens": 60000,
+          "max_requests": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "submit-rejects-nine-sources",
+    "definition": "SubmitWorkflow",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "project_id": "policies",
+      "goal": "Summarize how the retention policy changed.",
+      "source_ids": [
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6",
+        "s7",
+        "s8"
+      ],
+      "workflow": {
+        "kind": "reviewed_report",
+        "writer": {
+          "profile_id": "openai-writer",
+          "profile_revision": 2
+        },
+        "reviewer": {
+          "profile_id": "claude-reviewer"
+        },
+        "report": {
+          "path": "2026-12-24-retention.md"
+        },
+        "spend": {
+          "max_cost_micros_usd": 250000,
+          "max_total_tokens": 60000,
+          "max_requests": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "submit-comparison-keeps-two-sources",
+    "definition": "SubmitWorkflow",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "project_id": "policies",
+      "goal": "Compare.",
+      "source_ids": [
+        "a",
+        "b",
+        "c"
+      ]
+    }
+  },
+  {
+    "name": "submit-rejects-unknown-workflow",
+    "definition": "SubmitWorkflow",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "project_id": "policies",
+      "goal": "Summarize how the retention policy changed.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ],
+      "workflow": {
+        "kind": "manager"
+      }
+    }
+  },
+  {
+    "name": "submit-rejects-report-outside-markdown",
+    "definition": "SubmitWorkflow",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "project_id": "policies",
+      "goal": "Summarize how the retention policy changed.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ],
+      "workflow": {
+        "kind": "reviewed_report",
+        "writer": {
+          "profile_id": "openai-writer",
+          "profile_revision": 2
+        },
+        "reviewer": {
+          "profile_id": "claude-reviewer"
+        },
+        "report": {
+          "path": "report.txt"
+        },
+        "spend": {
+          "max_cost_micros_usd": 250000,
+          "max_total_tokens": 60000,
+          "max_requests": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "submit-rejects-three-requests",
+    "definition": "SubmitWorkflow",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "project_id": "policies",
+      "goal": "Summarize how the retention policy changed.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ],
+      "workflow": {
+        "kind": "reviewed_report",
+        "writer": {
+          "profile_id": "openai-writer",
+          "profile_revision": 2
+        },
+        "reviewer": {
+          "profile_id": "claude-reviewer"
+        },
+        "report": {
+          "path": "2026-12-24-retention.md"
+        },
+        "spend": {
+          "max_cost_micros_usd": 250000,
+          "max_total_tokens": 60000,
+          "max_requests": 3
+        }
+      }
+    }
+  },
+  {
+    "name": "submit-rejects-missing-spend",
+    "definition": "SubmitWorkflow",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "project_id": "policies",
+      "goal": "Summarize how the retention policy changed.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ],
+      "workflow": {
+        "kind": "reviewed_report",
+        "writer": {
+          "profile_id": "openai-writer",
+          "profile_revision": 2
+        },
+        "reviewer": {
+          "profile_id": "claude-reviewer"
+        },
+        "report": {
+          "path": "2026-12-24-retention.md"
+        }
+      }
+    }
+  },
+  {
+    "name": "submit-reviewed-report-refuses-top-level-execution",
+    "definition": "SubmitWorkflow",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "project_id": "policies",
+      "goal": "Summarize how the retention policy changed.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ],
+      "workflow": {
+        "kind": "reviewed_report",
+        "writer": {
+          "profile_id": "openai-writer",
+          "profile_revision": 2
+        },
+        "reviewer": {
+          "profile_id": "claude-reviewer"
+        },
+        "report": {
+          "path": "2026-12-24-retention.md"
+        },
+        "spend": {
+          "max_cost_micros_usd": 250000,
+          "max_total_tokens": 60000,
+          "max_requests": 2
+        }
+      },
+      "execution": {
+        "profile_id": "openai-writer"
+      }
+    }
+  },
+  {
+    "name": "submit-reviewed-report-needs-two-profiles",
+    "definition": "SubmitWorkflow",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "project_id": "policies",
+      "goal": "Summarize how the retention policy changed.",
+      "source_ids": [
+        "policy-old",
+        "policy-new"
+      ],
+      "workflow": {
+        "kind": "reviewed_report",
+        "writer": {
+          "profile_id": "openai-writer",
+          "profile_revision": 2
+        },
+        "reviewer": {
+          "profile_id": "openai-writer"
+        },
+        "report": {
+          "path": "2026-12-24-retention.md"
+        },
+        "spend": {
+          "max_cost_micros_usd": 250000,
+          "max_total_tokens": 60000,
+          "max_requests": 2
+        }
+      }
+    }
+  },
+  {
+    "name": "writer-draft",
+    "definition": "WriterDraft",
+    "valid": true,
+    "value": {
+      "title": "Retention policy changes",
+      "findings": [
+        {
+          "claim_id": "c1",
+          "text": "Retention grew from 30 to 90 days.",
+          "citations": [
+            "s1",
+            "s2"
+          ]
+        },
+        {
+          "claim_id": "c2",
+          "text": "Reviews moved from yearly to quarterly.",
+          "citations": [
+            "s3",
+            "s4"
+          ]
+        }
+      ],
+      "citations": [
+        {
+          "citation_id": "s1",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 30 days"
+        },
+        {
+          "citation_id": "s2",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 90 days"
+        },
+        {
+          "citation_id": "s3",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review yearly."
+        },
+        {
+          "citation_id": "s4",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review quarterly."
+        }
+      ]
+    }
+  },
+  {
+    "name": "writer-draft-rejects-uncited-finding",
+    "definition": "WriterDraft",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "title": "Retention policy changes",
+      "findings": [
+        {
+          "claim_id": "c1",
+          "text": "Retention grew from 30 to 90 days.",
+          "citations": []
+        },
+        {
+          "claim_id": "c2",
+          "text": "Reviews moved from yearly to quarterly.",
+          "citations": [
+            "s3",
+            "s4"
+          ]
+        }
+      ],
+      "citations": [
+        {
+          "citation_id": "s1",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 30 days"
+        },
+        {
+          "citation_id": "s2",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 90 days"
+        },
+        {
+          "citation_id": "s3",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review yearly."
+        },
+        {
+          "citation_id": "s4",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review quarterly."
+        }
+      ]
+    }
+  },
+  {
+    "name": "writer-draft-rejects-multiline-title",
+    "definition": "WriterDraft",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "title": "A\nB",
+      "findings": [
+        {
+          "claim_id": "c1",
+          "text": "Retention grew from 30 to 90 days.",
+          "citations": [
+            "s1",
+            "s2"
+          ]
+        },
+        {
+          "claim_id": "c2",
+          "text": "Reviews moved from yearly to quarterly.",
+          "citations": [
+            "s3",
+            "s4"
+          ]
+        }
+      ],
+      "citations": [
+        {
+          "citation_id": "s1",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 30 days"
+        },
+        {
+          "citation_id": "s2",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 90 days"
+        },
+        {
+          "citation_id": "s3",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review yearly."
+        },
+        {
+          "citation_id": "s4",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review quarterly."
+        }
+      ]
+    }
+  },
+  {
+    "name": "writer-draft-rejects-unknown-citation",
+    "definition": "WriterDraft",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "title": "Retention policy changes",
+      "findings": [
+        {
+          "claim_id": "c1",
+          "text": "Retention grew from 30 to 90 days.",
+          "citations": [
+            "s9"
+          ]
+        },
+        {
+          "claim_id": "c2",
+          "text": "Reviews moved from yearly to quarterly.",
+          "citations": [
+            "s3",
+            "s4"
+          ]
+        }
+      ],
+      "citations": [
+        {
+          "citation_id": "s1",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 30 days"
+        },
+        {
+          "citation_id": "s2",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 90 days"
+        },
+        {
+          "citation_id": "s3",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review yearly."
+        },
+        {
+          "citation_id": "s4",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review quarterly."
+        }
+      ]
+    }
+  },
+  {
+    "name": "writer-draft-rejects-unused-citation",
+    "definition": "WriterDraft",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "title": "Retention policy changes",
+      "findings": [
+        {
+          "claim_id": "c1",
+          "text": "Retention grew from 30 to 90 days.",
+          "citations": [
+            "s1",
+            "s2"
+          ]
+        },
+        {
+          "claim_id": "c2",
+          "text": "Reviews moved from yearly to quarterly.",
+          "citations": [
+            "s3"
+          ]
+        }
+      ],
+      "citations": [
+        {
+          "citation_id": "s1",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 30 days"
+        },
+        {
+          "citation_id": "s2",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 90 days"
+        },
+        {
+          "citation_id": "s3",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review yearly."
+        },
+        {
+          "citation_id": "s4",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review quarterly."
+        }
+      ]
+    }
+  },
+  {
+    "name": "writer-draft-rejects-duplicate-claim",
+    "definition": "WriterDraft",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "title": "Retention policy changes",
+      "findings": [
+        {
+          "claim_id": "c1",
+          "text": "Retention grew from 30 to 90 days.",
+          "citations": [
+            "s1",
+            "s2"
+          ]
+        },
+        {
+          "claim_id": "c1",
+          "text": "Reviews moved from yearly to quarterly.",
+          "citations": [
+            "s3",
+            "s4"
+          ]
+        }
+      ],
+      "citations": [
+        {
+          "citation_id": "s1",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 30 days"
+        },
+        {
+          "citation_id": "s2",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 90 days"
+        },
+        {
+          "citation_id": "s3",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review yearly."
+        },
+        {
+          "citation_id": "s4",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review quarterly."
+        }
+      ]
+    }
+  },
+  {
+    "name": "writer-draft-rejects-reversed-span",
+    "definition": "WriterDraft",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "title": "Retention policy changes",
+      "findings": [
+        {
+          "claim_id": "c1",
+          "text": "Retention grew from 30 to 90 days.",
+          "citations": [
+            "s1",
+            "s2"
+          ]
+        },
+        {
+          "claim_id": "c2",
+          "text": "Reviews moved from yearly to quarterly.",
+          "citations": [
+            "s3",
+            "s4"
+          ]
+        }
+      ],
+      "citations": [
+        {
+          "citation_id": "s1",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 4,
+          "line_end": 3,
+          "excerpt": "Retention: 30 days"
+        },
+        {
+          "citation_id": "s2",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 90 days"
+        },
+        {
+          "citation_id": "s3",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review yearly."
+        },
+        {
+          "citation_id": "s4",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review quarterly."
+        }
+      ]
+    }
+  },
+  {
+    "name": "writer-draft-rejects-long-span",
+    "definition": "WriterDraft",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "title": "Retention policy changes",
+      "findings": [
+        {
+          "claim_id": "c1",
+          "text": "Retention grew from 30 to 90 days.",
+          "citations": [
+            "s1",
+            "s2"
+          ]
+        },
+        {
+          "claim_id": "c2",
+          "text": "Reviews moved from yearly to quarterly.",
+          "citations": [
+            "s3",
+            "s4"
+          ]
+        }
+      ],
+      "citations": [
+        {
+          "citation_id": "s1",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 1,
+          "line_end": 21,
+          "excerpt": "Retention: 30 days"
+        },
+        {
+          "citation_id": "s2",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 90 days"
+        },
+        {
+          "citation_id": "s3",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review yearly."
+        },
+        {
+          "citation_id": "s4",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review quarterly."
+        }
+      ]
+    }
+  },
+  {
+    "name": "review-approve",
+    "definition": "ReviewVerdict",
+    "valid": true,
+    "value": {
+      "draft_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+      "verdict": "approve",
+      "claims": [
+        {
+          "claim_id": "c1",
+          "support": "supported",
+          "note": "Both retention lines are cited."
+        },
+        {
+          "claim_id": "c2",
+          "support": "supported",
+          "note": ""
+        }
+      ]
+    }
+  },
+  {
+    "name": "review-reject-partial",
+    "definition": "ReviewVerdict",
+    "valid": true,
+    "value": {
+      "draft_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+      "verdict": "reject",
+      "claims": [
+        {
+          "claim_id": "c1",
+          "support": "supported",
+          "note": "Both retention lines are cited."
+        },
+        {
+          "claim_id": "c2",
+          "support": "partial",
+          "note": ""
+        }
+      ]
+    }
+  },
+  {
+    "name": "review-rejects-approve-with-unsupported",
+    "definition": "ReviewVerdict",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "draft_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+      "verdict": "approve",
+      "claims": [
+        {
+          "claim_id": "c1",
+          "support": "supported",
+          "note": "Both retention lines are cited."
+        },
+        {
+          "claim_id": "c2",
+          "support": "unsupported",
+          "note": ""
+        }
+      ]
+    }
+  },
+  {
+    "name": "review-rejects-reject-when-all-supported",
+    "definition": "ReviewVerdict",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "draft_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+      "verdict": "reject",
+      "claims": [
+        {
+          "claim_id": "c1",
+          "support": "supported",
+          "note": "Both retention lines are cited."
+        },
+        {
+          "claim_id": "c2",
+          "support": "supported",
+          "note": ""
+        }
+      ]
+    }
+  },
+  {
+    "name": "review-rejects-duplicate-claim",
+    "definition": "ReviewVerdict",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "draft_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+      "verdict": "approve",
+      "claims": [
+        {
+          "claim_id": "c1",
+          "support": "supported",
+          "note": "Both retention lines are cited."
+        },
+        {
+          "claim_id": "c1",
+          "support": "supported",
+          "note": ""
+        }
+      ]
+    }
+  },
+  {
+    "name": "review-rejects-rewrite",
+    "definition": "ReviewVerdict",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "draft_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+      "verdict": "approve",
+      "claims": [
+        {
+          "claim_id": "c1",
+          "support": "supported",
+          "note": "Both retention lines are cited."
+        },
+        {
+          "claim_id": "c2",
+          "support": "supported",
+          "note": ""
+        }
+      ],
+      "revised_text": "# New"
+    }
+  },
+  {
+    "name": "step-write",
+    "definition": "StepReceipt",
+    "valid": true,
+    "value": {
+      "step": "write",
+      "profile_id": "openai-writer",
+      "profile_revision": 2,
+      "destination_id": "openai.api.responses",
+      "approved_revision": 1,
+      "budget_scope": "openai-main",
+      "state": "succeeded",
+      "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+      "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+      "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+      "consumes": null
+    }
+  },
+  {
+    "name": "step-review",
+    "definition": "StepReceipt",
+    "valid": true,
+    "value": {
+      "step": "review",
+      "profile_id": "claude-reviewer",
+      "profile_revision": 1,
+      "destination_id": "anthropic.claude.code",
+      "approved_revision": 3,
+      "budget_scope": "cli:cli:claude",
+      "state": "succeeded",
+      "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+      "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+      "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+      "consumes": {
+        "step": "write",
+        "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+        "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      }
+    }
+  },
+  {
+    "name": "step-review-skipped",
+    "definition": "StepReceipt",
+    "valid": true,
+    "value": {
+      "step": "review",
+      "profile_id": "claude-reviewer",
+      "profile_revision": 1,
+      "destination_id": "anthropic.claude.code",
+      "approved_revision": 3,
+      "budget_scope": "cli:cli:claude",
+      "state": "skipped",
+      "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+      "output_sha256": null,
+      "receipt_sha256": null,
+      "consumes": {
+        "step": "write",
+        "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+        "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      }
+    }
+  },
+  {
+    "name": "step-rejects-succeeded-without-output",
+    "definition": "StepReceipt",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "step": "write",
+      "profile_id": "openai-writer",
+      "profile_revision": 2,
+      "destination_id": "openai.api.responses",
+      "approved_revision": 1,
+      "budget_scope": "openai-main",
+      "state": "succeeded",
+      "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+      "output_sha256": null,
+      "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+      "consumes": null
+    }
+  },
+  {
+    "name": "step-rejects-pending-with-receipt",
+    "definition": "StepReceipt",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "step": "write",
+      "profile_id": "openai-writer",
+      "profile_revision": 2,
+      "destination_id": "openai.api.responses",
+      "approved_revision": 1,
+      "budget_scope": "openai-main",
+      "state": "pending",
+      "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+      "output_sha256": null,
+      "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+      "consumes": null
+    }
+  },
+  {
+    "name": "step-write-rejects-consumes",
+    "definition": "StepReceipt",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "step": "write",
+      "profile_id": "openai-writer",
+      "profile_revision": 2,
+      "destination_id": "openai.api.responses",
+      "approved_revision": 1,
+      "budget_scope": "openai-main",
+      "state": "succeeded",
+      "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+      "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+      "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+      "consumes": {
+        "step": "write",
+        "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+        "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      }
+    }
+  },
+  {
+    "name": "step-review-needs-consumes",
+    "definition": "StepReceipt",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "step": "review",
+      "profile_id": "claude-reviewer",
+      "profile_revision": 1,
+      "destination_id": "anthropic.claude.code",
+      "approved_revision": 3,
+      "budget_scope": "cli:cli:claude",
+      "state": "succeeded",
+      "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+      "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+      "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+      "consumes": null
+    }
+  },
+  {
+    "name": "run-published",
+    "definition": "ReviewedReportRun",
+    "valid": true,
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "succeeded",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "succeeded",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "code": "pinned_revisions_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "staged_digest_matches",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "report_structure_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "citation_resolves",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "review_verdict_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+              "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+              "kind": "check_input",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "application/json",
+              "grant": {
+                "kind": "project",
+                "project_id": "policies"
+              }
+            }
+          ]
+        },
+        {
+          "code": "claims_supported",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        }
+      ],
+      "verdict": "approve",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      }
+    }
+  },
+  {
+    "name": "run-review-rejected",
+    "definition": "ReviewedReportRun",
+    "valid": true,
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "succeeded",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "succeeded",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "code": "pinned_revisions_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "staged_digest_matches",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "report_structure_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "citation_resolves",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "review_verdict_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+              "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+              "kind": "check_input",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "application/json",
+              "grant": {
+                "kind": "project",
+                "project_id": "policies"
+              }
+            }
+          ]
+        },
+        {
+          "code": "claims_supported",
+          "status": "failed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        }
+      ],
+      "verdict": "reject",
+      "published": null
+    }
+  },
+  {
+    "name": "run-citation-invalid-skips-review",
+    "definition": "ReviewedReportRun",
+    "valid": true,
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "succeeded",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "skipped",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": null,
+          "receipt_sha256": null,
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "code": "pinned_revisions_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "staged_digest_matches",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "report_structure_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "citation_resolves",
+          "status": "failed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        }
+      ],
+      "verdict": null,
+      "published": null
+    }
+  },
+  {
+    "name": "run-rejects-unchained-review",
+    "definition": "ReviewedReportRun",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "succeeded",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "succeeded",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "544970489aa6c6889cdb2bedf8962b12b9f7754470ef36febdd91c655c513bd7",
+            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "code": "pinned_revisions_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "staged_digest_matches",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "report_structure_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "citation_resolves",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "review_verdict_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+              "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+              "kind": "check_input",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "application/json",
+              "grant": {
+                "kind": "project",
+                "project_id": "policies"
+              }
+            }
+          ]
+        },
+        {
+          "code": "claims_supported",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        }
+      ],
+      "verdict": "approve",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      }
+    }
+  },
+  {
+    "name": "run-rejects-review-of-other-draft",
+    "definition": "ReviewedReportRun",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "succeeded",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "succeeded",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+            "output_sha256": "5927e315037ed82c46db7130af1f6feed806791bfce8cef6cae4c05eefa638cb"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "code": "pinned_revisions_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "staged_digest_matches",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "report_structure_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "citation_resolves",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "review_verdict_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+              "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+              "kind": "check_input",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "application/json",
+              "grant": {
+                "kind": "project",
+                "project_id": "policies"
+              }
+            }
+          ]
+        },
+        {
+          "code": "claims_supported",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        }
+      ],
+      "verdict": "approve",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      }
+    }
+  },
+  {
+    "name": "run-rejects-review-before-write",
+    "definition": "ReviewedReportRun",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "succeeded",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+          }
+        },
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "succeeded",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        }
+      ],
+      "checks": [
+        {
+          "code": "pinned_revisions_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "staged_digest_matches",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "report_structure_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "citation_resolves",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "review_verdict_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+              "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+              "kind": "check_input",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "application/json",
+              "grant": {
+                "kind": "project",
+                "project_id": "policies"
+              }
+            }
+          ]
+        },
+        {
+          "code": "claims_supported",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        }
+      ],
+      "verdict": "approve",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      }
+    }
+  },
+  {
+    "name": "run-rejects-unpinned-destination",
+    "definition": "ReviewedReportRun",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "succeeded",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "succeeded",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "code": "pinned_revisions_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "staged_digest_matches",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "report_structure_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "citation_resolves",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "review_verdict_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+              "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+              "kind": "check_input",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "application/json",
+              "grant": {
+                "kind": "project",
+                "project_id": "policies"
+              }
+            }
+          ]
+        },
+        {
+          "code": "claims_supported",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        }
+      ],
+      "verdict": "approve",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      }
+    }
+  },
+  {
+    "name": "run-rejects-publication-after-failed-check",
+    "definition": "ReviewedReportRun",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "succeeded",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "succeeded",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "code": "pinned_revisions_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "staged_digest_matches",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "report_structure_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "citation_resolves",
+          "status": "failed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "review_verdict_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+              "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+              "kind": "check_input",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "application/json",
+              "grant": {
+                "kind": "project",
+                "project_id": "policies"
+              }
+            }
+          ]
+        },
+        {
+          "code": "claims_supported",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        }
+      ],
+      "verdict": "approve",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      }
+    }
+  },
+  {
+    "name": "run-rejects-publication-of-other-bytes",
+    "definition": "ReviewedReportRun",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "succeeded",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "succeeded",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "code": "pinned_revisions_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "staged_digest_matches",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "report_structure_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "citation_resolves",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "review_verdict_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+              "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+              "kind": "check_input",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "application/json",
+              "grant": {
+                "kind": "project",
+                "project_id": "policies"
+              }
+            }
+          ]
+        },
+        {
+          "code": "claims_supported",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        }
+      ],
+      "verdict": "approve",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "a3ead5eedad5df82318c51685dbc1c147a36d1ff8584fc82de6b08d0bf63a795"
+      }
+    }
+  },
+  {
+    "name": "run-rejects-second-revision",
+    "definition": "ReviewedReportRun",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "succeeded",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "succeeded",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "code": "pinned_revisions_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "staged_digest_matches",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "report_structure_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "citation_resolves",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "review_verdict_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+              "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+              "kind": "check_input",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "application/json",
+              "grant": {
+                "kind": "project",
+                "project_id": "policies"
+              }
+            }
+          ]
+        },
+        {
+          "code": "claims_supported",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        }
+      ],
+      "verdict": "approve",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 2,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      }
+    }
+  },
+  {
+    "name": "run-rejects-publication-on-reject",
+    "definition": "ReviewedReportRun",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "succeeded",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "succeeded",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "code": "pinned_revisions_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "staged_digest_matches",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "report_structure_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "citation_resolves",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        },
+        {
+          "code": "review_verdict_valid",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+              "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+              "kind": "check_input",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "application/json",
+              "grant": {
+                "kind": "project",
+                "project_id": "policies"
+              }
+            }
+          ]
+        },
+        {
+          "code": "claims_supported",
+          "status": "passed",
+          "evidence": [
+            {
+              "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+              "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-old",
+                "registration_rev": 1
+              }
+            },
+            {
+              "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+              "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+              "kind": "source_snapshot",
+              "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+              "captured_at": "2026-12-24T09:30:00Z",
+              "media_type": "text/markdown; charset=utf-8",
+              "grant": {
+                "kind": "project_source",
+                "project_id": "policies",
+                "source_id": "policy-new",
+                "registration_rev": 1
+              }
+            }
+          ]
+        }
+      ],
+      "verdict": "reject",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      }
+    }
+  },
+  {
+    "name": "publication-receipt",
+    "definition": "PublicationReceipt",
+    "valid": true,
+    "value": {
+      "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      },
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-old",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-new",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+          "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "kind": "check_input",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "application/json",
+          "grant": {
+            "kind": "project",
+            "project_id": "policies"
+          }
+        }
+      ],
+      "derived_from": [
+        "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+        "c28293a4-b5c6-4d12-9de4-6f708192a3b5"
+      ],
+      "published_at": "2026-12-24T09:30:00Z"
+    }
+  },
+  {
+    "name": "publication-rejects-missing-source",
+    "definition": "PublicationReceipt",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      },
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-old",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-new",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+          "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "kind": "check_input",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "application/json",
+          "grant": {
+            "kind": "project",
+            "project_id": "policies"
+          }
+        }
+      ],
+      "derived_from": [
+        "c18293a4-b5c6-4d12-9de4-6f708192a3b4"
+      ],
+      "published_at": "2026-12-24T09:30:00Z"
+    }
+  },
+  {
+    "name": "publication-rejects-verdict-as-source",
+    "definition": "PublicationReceipt",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      },
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-old",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-new",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+          "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "kind": "check_input",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "application/json",
+          "grant": {
+            "kind": "project",
+            "project_id": "policies"
+          }
+        }
+      ],
+      "derived_from": [
+        "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+        "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+        "c38293a4-b5c6-4d12-9de4-6f708192a3b6"
+      ],
+      "published_at": "2026-12-24T09:30:00Z"
+    }
+  },
+  {
+    "name": "publication-rejects-revision-two",
+    "definition": "PublicationReceipt",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 2,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      },
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-old",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-new",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "c38293a4-b5c6-4d12-9de4-6f708192a3b6",
+          "sha256": "186d154e8cca76573a357cb768603ac82ac5c4c54b0fe548cbef7a4229521473",
+          "kind": "check_input",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "application/json",
+          "grant": {
+            "kind": "project",
+            "project_id": "policies"
+          }
+        }
+      ],
+      "derived_from": [
+        "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+        "c28293a4-b5c6-4d12-9de4-6f708192a3b5"
+      ],
+      "published_at": "2026-12-24T09:30:00Z"
+    }
+  },
+  {
+    "name": "publication-rejects-duplicate-evidence",
+    "definition": "PublicationReceipt",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      },
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-old",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-new",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-old",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "derived_from": [
+        "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+        "c28293a4-b5c6-4d12-9de4-6f708192a3b5"
+      ],
+      "published_at": "2026-12-24T09:30:00Z"
+    }
+  },
+  {
+    "name": "publication-rejects-without-verdict",
+    "definition": "PublicationReceipt",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+      "published": {
+        "collection_id": "7c3d4e5f-6071-4c8d-8e9f-1a2b3c4d5e6f",
+        "document_id": "af607182-93a4-4fb0-9bc2-4d5e6f708192",
+        "revision": 1,
+        "sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+      },
+      "evidence": [
+        {
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "sha256": "8072803328966b58d1793a59c99e6ba662429a94e73fd02672123daeead02e48",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-old",
+            "registration_rev": 1
+          }
+        },
+        {
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "sha256": "315fa83fc01c2cb81649dbebeb27e58e6aaefe805fad4ed31a5a0ef0eb2e3a76",
+          "kind": "source_snapshot",
+          "run_id": "b0718293-a4b5-4c01-8cd3-5e6f708192a3",
+          "captured_at": "2026-12-24T09:30:00Z",
+          "media_type": "text/markdown; charset=utf-8",
+          "grant": {
+            "kind": "project_source",
+            "project_id": "policies",
+            "source_id": "policy-new",
+            "registration_rev": 1
+          }
+        }
+      ],
+      "derived_from": [
+        "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+        "c28293a4-b5c6-4d12-9de4-6f708192a3b5"
+      ],
+      "published_at": "2026-12-24T09:30:00Z"
+    }
+  }
+]

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
 
 
 def unique_object(pairs):
@@ -55,6 +56,7 @@ def main():
         raise ValueError("expected both positive and negative examples")
     print(f"Core contract: {counts[True]} valid and {counts[False]} rejected examples")
     verify_documents(contracts)
+    verify_workflows(contracts)
 
 
 def decoded_digest(value):
@@ -109,8 +111,121 @@ def documents_semantic_error(definition, value):
 
 
 def verify_documents(contracts):
+    required = {
+        "WorkspaceStatus", "WorkspaceCandidate", "SelectWorkspace", "LocateWorkspace", "RelocateWorkspace",
+        "WorkspaceSelection", "WorkspaceOperation", "BackupPlan", "CreateBackup", "RestoreWorkspace",
+        "BackupManifest", "WorkspaceMarker", "Collection", "Document", "Revision", "RevisionRef",
+        "DocumentEvidenceRef", "CreateDocument", "WriteRevision", "RestoreRevision", "RevisionReceipt",
+        "RevisionContent", "RevisionPage", "DocumentPage", "LinkEdge", "EdgeList", "DocumentsError",
+    }
     schema = read_json(contracts / "documents.schema.json")
     examples = read_json(contracts / "documents.examples.json")
+    counts = verify_examples(
+        "documents", schema, examples, documents_semantic_error, required, Registry()
+    )
+    print(f"Documents contract: {counts[True]} valid and {counts[False]} rejected examples")
+
+
+def workflows_semantic_error(definition, value):
+    """WF1.0 rules that JSON Schema cannot express (contracts/v1/workflows.md section 9)."""
+    if definition == "SubmitWorkflow":
+        workflow = value.get("workflow", {"kind": "comparison"})
+        if workflow["kind"] == "reviewed_report":
+            if "execution" in value:
+                return "a reviewed report carries its profiles in the workflow, not in execution"
+            if workflow["writer"]["profile_id"] == workflow["reviewer"]["profile_id"]:
+                return "the writer and reviewer profiles must differ"
+    elif definition == "WriterDraft":
+        claims = [finding["claim_id"] for finding in value["findings"]]
+        cited = [citation["citation_id"] for citation in value["citations"]]
+        if len(claims) != len(set(claims)) or len(cited) != len(set(cited)):
+            return "claim and citation identifiers must be unique"
+        used = {ref for finding in value["findings"] for ref in finding["citations"]}
+        if not used <= set(cited):
+            return "a finding cites an undefined citation"
+        if used != set(cited):
+            return "every citation must be cited"
+        for citation in value["citations"]:
+            if not 0 <= citation["line_end"] - citation["line_start"] <= 19:
+                return "a citation spans 1 to 20 lines"
+    elif definition == "ReviewVerdict":
+        claims = [claim["claim_id"] for claim in value["claims"]]
+        if len(claims) != len(set(claims)):
+            return "each claim is judged once"
+        supported = all(claim["support"] == "supported" for claim in value["claims"])
+        if (value["verdict"] == "approve") != supported:
+            return "approve exactly when every claim is supported"
+    elif definition == "StepReceipt":
+        return step_error(value)
+    elif definition == "ReviewedReportRun":
+        steps = value["steps"]
+        if [step["step"] for step in steps] != ["write", "review"]:
+            return "steps are write, then review"
+        for step in steps:
+            error = step_error(step)
+            if error:
+                return error
+        write, review = steps
+        consumes = review["consumes"]
+        if review["state"] not in ("pending", "skipped") and (
+            consumes["receipt_sha256"] != write["receipt_sha256"]
+            or consumes["output_sha256"] != write["output_sha256"]
+        ):
+            return "the review step consumes the exact write receipt and draft"
+        pinned = {item["destination_id"] for item in value["destinations"]}
+        if {step["destination_id"] for step in steps} != pinned:
+            return "the pinned destinations are exactly the steps' destinations"
+        published = value["published"]
+        if published is not None:
+            if not value["checks"] or any(check["status"] != "passed" for check in value["checks"]):
+                return "publication needs every check passed"
+            if value["verdict"] != "approve":
+                return "publication needs an approve verdict"
+            if published["revision"] != 1 or published["sha256"] != write["output_sha256"]:
+                return "publication is revision 1 of the exact checked draft"
+    elif definition == "PublicationReceipt":
+        if value["published"]["revision"] != 1:
+            return "the workflow publishes revision 1 only"
+        refs = [item["ref_id"] for item in value["evidence"]]
+        if len(refs) != len(set(refs)):
+            return "evidence references are distinct"
+        sources = {item["ref_id"] for item in value["evidence"] if item["kind"] == "source_snapshot"}
+        if set(value["derived_from"]) != sources:
+            return "derived_from lists exactly the pinned source snapshots"
+        if sum(item["kind"] == "check_input" for item in value["evidence"]) != 1:
+            return "the evidence holds the review verdict once"
+    return None
+
+
+def step_error(step):
+    if step["step"] == "write" and step["consumes"] is not None:
+        return "the write step consumes nothing"
+    if step["step"] == "review" and step["consumes"] is None:
+        return "the review step names the write step it consumes"
+    return None
+
+
+def verify_workflows(contracts):
+    required = {
+        "WorkflowSelection", "SubmitWorkflow", "WriterDraft", "ReviewVerdict", "StepReceipt",
+        "ReviewedReportRun", "PublicationReceipt",
+    }
+    resources = [
+        (contracts / name)
+        for name in ("documents.schema.json", "execution.draft.schema.json")
+    ]
+    registry = Registry().with_resources(
+        (read_json(path)["$id"], Resource.from_contents(read_json(path))) for path in resources
+    )
+    schema = read_json(contracts / "workflows.schema.json")
+    examples = read_json(contracts / "workflows.examples.json")
+    counts = verify_examples(
+        "workflows", schema, examples, workflows_semantic_error, required, registry
+    )
+    print(f"Workflows contract: {counts[True]} valid and {counts[False]} rejected examples")
+
+
+def verify_examples(label, schema, examples, semantic_error, required, registry):
     Draft202012Validator.check_schema(schema)
     definitions = schema["$defs"]
     seen_names = set()
@@ -128,17 +243,18 @@ def verify_documents(contracts):
             or (expected and rejects is not None)
             or (not expected and rejects not in ("schema", "semantic"))
         ):
-            raise ValueError(f"invalid documents example metadata: {name}")
+            raise ValueError(f"invalid {label} example metadata: {name}")
         seen_names.add(name)
         validator = Draft202012Validator(
             {**schema, "$ref": f"#/$defs/{definition}"},
             format_checker=Draft202012Validator.FORMAT_CHECKER,
+            registry=registry,
         )
         error = next(validator.iter_errors(case["value"]), None)
         if expected or rejects == "semantic":
             if error is not None:
                 raise ValueError(f"{name}: {error.message}")
-            semantic = documents_semantic_error(definition, case["value"])
+            semantic = semantic_error(definition, case["value"])
             if expected and semantic is not None:
                 raise ValueError(f"{name}: {semantic}")
             if not expected and semantic is None:
@@ -148,17 +264,10 @@ def verify_documents(contracts):
         counts[expected] += 1
         if expected:
             covered.add(definition)
-    required = {
-        "WorkspaceStatus", "WorkspaceCandidate", "SelectWorkspace", "LocateWorkspace", "RelocateWorkspace",
-        "WorkspaceSelection", "WorkspaceOperation", "BackupPlan", "CreateBackup", "RestoreWorkspace",
-        "BackupManifest", "WorkspaceMarker", "Collection", "Document", "Revision", "RevisionRef",
-        "DocumentEvidenceRef", "CreateDocument", "WriteRevision", "RestoreRevision", "RevisionReceipt",
-        "RevisionContent", "RevisionPage", "DocumentPage", "LinkEdge", "EdgeList", "DocumentsError",
-    }
     missing = sorted(required - covered)
     if missing:
-        raise ValueError(f"documents examples lack an accepted case for: {', '.join(missing)}")
-    print(f"Documents contract: {counts[True]} valid and {counts[False]} rejected examples")
+        raise ValueError(f"{label} examples lack an accepted case for: {', '.join(missing)}")
+    return counts
 
 
 if __name__ == "__main__":
