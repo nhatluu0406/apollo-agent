@@ -1,6 +1,6 @@
 # Apollo v1.0.0 implementation plan
 
-Status on `dev/v1.0.0`: R0.1, Desktop Core, offline CLI adapter coverage, the D2.4b/D2.6/D2.7 renderer batch, D2.8–D2.11 and local verification cleanup are recorded below. The local development preview is at `f461a1d`. **Next: FD1.2a.** Live provider and exact-candidate release gates remain open. The [design coverage map](docs/v1-design-coverage.md) traces the accepted design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
+Status on `dev/v1.0.0`: R0.1, Desktop Core, offline CLI adapter coverage, the D2.4b/D2.6/D2.7 renderer batch, D2.8–D2.11 and local verification cleanup are recorded below. The local development preview is at `f461a1d`. **Next: WF1.1.** Live provider and exact-candidate release gates remain open. The [design coverage map](docs/v1-design-coverage.md) traces the accepted design to this plan. The [Core architecture](docs/core-architecture.md) links to the [v1 contracts](contracts/v1/). [STACK.md](STACK.md) defines ownership.
 
 ## Scope and non-goals
 
@@ -43,12 +43,12 @@ Track regressions and added scope as new items in the owning workstream, with a 
 
 ### Delivery snapshot
 
-Updated after D2.10, D2.11 and O1.8 were accepted at `530e0ac`. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. Report R1 by its exit conditions because the adapter path is conditional. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. Milestone exits are the release-readiness measure.
+Updated after FD1.2a, FD1.2b and WF1.0 were accepted at `f826cb6`. Count accepted mandatory checkbox rows, excluding optional O1.4 and research E1. Report R1 by its exit conditions because the adapter path is conditional. Update after accepted batches. Checkbox sizes vary and consolidation can change the denominator. Milestone exits are the release-readiness measure.
 
 | Scope | Accepted | State |
 | --- | --- | --- |
-| R1 preview | Open | D2.12, FD1.2, WF1 on a live adapter and the exact portable candidate gates remain open |
-| v1.0.0 checklist | 46 / 127 (36%) | Includes O1.8, WF1, later R2–R11 capabilities and stable gates |
+| R1 preview | Open | D2.12, WF1.1 and WF1.2, live adapter qualification and exact portable candidate gates remain open |
+| v1.0.0 checklist | 49 / 125 (39%) | Includes O1.8, WF1, later R2 through R11 capabilities and stable gates |
 | R1–R11 exit gates | 0 / 11 | R0.1 baseline accepted separately |
 | Local development preview | `f461a1d` | Clean frontend gate and exact-pair portable smoke passed on WebView2 `159.0.4402.72`. Open `apollo.exe`. The existing `data/` was preserved. Whole-frontend qualification remains open at D2.12 |
 
@@ -132,7 +132,7 @@ After X1.1. These headless prerequisites share Core contracts and migration owne
 1. **O1.6 + O1.7** passed the full hosted Windows gate at `9808cb3`. Require a green full hosted gate on the exact R1.2 candidate. **O1.8** passed local verification at `530e0ac`.
 2. **D2.3 → D2.4a → D2.5** delivered Core parity and the early portable preview over the qualified service at `e5985aa`.
 3. **FD1.1 → D2.4b → D2.6 → D2.7 → D2.8a** delivered the workspace contract, initial renderer coverage and local review host proof. D2.8b–D2.11 established the local review baseline and verified both screen groups with fixtures. Resume **D2.12** separately before R1 acceptance. Use the real bridge for qualified operations and the disposable synthetic fixture session for pending integrations.
-4. Deliver **FD1.2a–b → WF1.0 → WF1.1 → WF1.2**. Finish FD1.2b before R1.1a. Qualify W1 with its native consumer in R3 and S1 with its native consumer in R5.
+4. **FD1.2a, FD1.2b and WF1.0** were accepted at `f826cb6`. Continue with **WF1.1**, then **WF1.2**. Run eligible offline recovery and packaging preparation while live and interactive checks are pending. Qualify W1 in R3 and S1 in R5 with their native consumers.
 5. Qualify the first eligible live adapter for WF1 on its own approval. Preserve individual gates for **X1.2 Live, X1.3c, X1.4c, X1.5a–b** and **C5.3 → C5.6a → C5.6b**. A delayed account holds its own capability. Each live approval names the destination, synthetic input, model, call count and spend or quota ceiling. Propose the lowest-cost supported model that meets the checked output and latency criteria. Batch the native Agents and OpenAI Settings work when its prerequisites pass.
 6. **R1.0a → R1.0b + R1.1a–b → R1.2** qualify profile recovery, then packaging and rehearsal against one extracted candidate. **R2 → R11** integrate the remaining capabilities in the order of the [release milestones](#release-milestones). The [v1.0.0 stable release gate](#v100-stable-release-gate) follows R11.
 
@@ -161,11 +161,7 @@ Use Claude Code Sonnet for bounded implementation against accepted contracts, na
 | X1.5a | Claude Code Sonnet | Keep quota/readiness observations read-only, with one maintained implementation. Retire the O1.4 helper only after X1.5a reproduces its fixture results |
 | C5.6a and eligible OpenAI live verification | Claude Code Sonnet | Batch with C5.3 when its owner approval and account are available. Pause for acceptance of live evidence before exposing setup. Opus resolves new custody or approval boundaries |
 | X1.5b + C5.6b | Claude Code Sonnet | One Agents and OpenAI Settings batch once the service gates pass. Require native parity evidence |
-| WF1.0 | Claude Code Opus | Define the fixed pipeline, evidence checks and narrow report publication path |
-| WF1.1–WF1.2 | Claude Code Sonnet | Qualify the fixture pipeline, exact Files revision and first approved live run |
-| FD1.2a | Claude Code Opus | Own workspace and recovery invariants and qualify the service and CLI |
-| FD1.2b | Claude Code Opus in the current batch | Wire the qualified service to Desktop after FD1.2a and submit the combined candidate for review |
-| R1.0a | Claude Code Opus | Qualify backup and recovery after the portable-root default is accepted |
+| WF1.1, WF1.2 offline integration and R1.0a | Claude Code Opus | Qualify the fixture pipeline, exact Files revision, Desktop wiring and recovery in sequence. Record offline WF1.2 evidence separately from the first approved live run |
 | R1.0b + R1.1a–b | Claude Code Sonnet | Use the same extracted build for packaging, standard-user rehearsal and binary replacement |
 | R1.2 | Codex | Exact preview candidate and release evidence |
 
@@ -279,7 +275,7 @@ Agree the actual Rust minimum before inheriting a workspace `rust-version`. Trac
 
 R1 implementation after FD1.2. Use a fixed Writer and Reviewer pipeline with two configured profiles, which may use the same qualified adapter. Publish only a new project report at r1. Keep report updates and collection maintenance in their existing slices. Qualify a bounded admission queue separately if adopted. Preserve the typed over-cap response until that contract changes.
 
-- [ ] **WF1.0** Define an additive report workflow selection with existing comparison behavior as the default. Specify bounded pinned sources, inherited grants, receipt chaining, independent citation and structure checks, a Reviewer verdict on claim support, and a checked write of the exact report revision with `derived_from` evidence. Pin the approved destinations and bound spend across both steps.
+- [x] **WF1.0** Accepted the [reviewed-report contract](contracts/v1/workflows.md) at `f826cb6`. Defines pinned sources, Writer and Reviewer receipts, independent citation checks and exact r1 publication. Existing comparison stays the default.
 - [ ] **WF1.1** Qualify the fixed pipeline through service and CLI with fixture adapters. On success publish one r1. Reject invalid citations and unsupported claims without publication, and verify Stop, revocation and restart leave no duplicate revision. Use the FD1 store and extend its backup and restore checks for the filed result.
 - [ ] **WF1.2** Wire the report request and exact result link in Desktop. With at least one independently qualified live adapter and prior owner approval, verify on a disposable profile that two configured profiles write and review one cited report, and that the exact Files revision and approved sources reopen after restart.
 
@@ -308,8 +304,8 @@ The minimum common contract has five parts:
 
 - [x] **FD1.1** Accepted the [shared workspace and revision contract](contracts/v1/documents.md) at `5f38070`, covering binding, recovery, exact revision and evidence references, authorship, conflict and revocation. Its [policies](contracts/v1/documents.md#10-policy-choices) govern FD1.2 and D2.4b.
 - **FD1.2** Qualify the shared store and workspace. R1.0a qualifies the integrated portable backup and restore.
-  - [ ] **FD1.2a** Qualify workspace selection, locate, relocation, backup plan and restore through service and CLI, including denied roots, cancellation and restart recovery. Verify revision read/write, conflicts, external edits, restore-as-new, edge maintenance and revocation on disposable profiles. Accept this slice before W1.2 takes its store slot.
-  - [ ] **FD1.2b** After FD1.2a, wire the D2.4b workspace bridge and Storage controls. Verify fresh default confirmation, returning profile entry, missing external workspace recovery, operation progress and cancellation, and CLI parity for binding and next state. Keep document navigation gated by its integration. Finish before R1.1a.
+  - [x] **FD1.2a** Qualified workspace, revisions, backup and recovery through service and CLI at `f826cb6`. See the [service notes](docs/workspace-service-notes.md) for the cancelled-target reuse limit.
+  - [x] **FD1.2b** Qualified the Desktop workspace bridge and Storage flows at `f826cb6`. Native bridge and CLI journeys passed. General Files navigation stays gated by its integration.
 
 ### F1. Files and follow-ups
 
