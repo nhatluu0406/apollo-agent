@@ -219,10 +219,11 @@ Names are bridge command names owned here. Each command validates arguments into
 | `pick_folder` | `purpose?` (4.8) | Native dialog (4.3) | `Pick` | First grant, Settings |
 | `pick_sources` | `project_id` | Native dialog (4.3) | `Pick[]` | First grant, Settings |
 | `intent_create` | `kind`, `payload` (4.4) | — | `Intent` in state `ready` | Home, Chat, first grant |
-| `intent_send` | `intent_id` | `submit_task`, `retry_run`, `register_project`, `register_source` | `IntentResult` | Same |
+| `intent_send` | `intent_id` | `submit_task`, `submit_task_workflow`, `retry_run`, `register_project`, `register_source` | `IntentResult` | Same |
 | `intent_list`, `intent_discard` | —, `intent_id` | — | `Intent[]`, none | Reload restore |
 | `run_get` | `run_id` | `get_run` | Snapshot | Chat, details |
 | `run_summary_get` | `run_id` | `get_run_summary` | RunSummary | Chat header, details |
+| `run_step_get` (WF1.2) | `run_id`, `step` (`write` or `review`) | `get_run_step` | ExecutionReceipt, or `not_found` before the step is dispatched ([workflows](../contracts/v1/workflows.md)) | Report details |
 | `run_summaries_list` | Filters and cursor as [api-cli](../contracts/v1/api-cli.md#operations) | `list_run_summaries` | RunSummaryPage | Activity, Load more |
 | `run_stop` | `run_id` | `stop_run` | Snapshot, or the error `already_terminal` with the snapshot in `details` | Chat, Inbox |
 | `decision_answer` | `run_id`, `decision_id`, `response` (`DecisionResponse`) | `decide` | DecisionReceipt | Chat, Inbox |
@@ -301,14 +302,17 @@ A `revision_conflict` is a rejected result, never a resend. An unknown result of
 
 ### 4.4 Intent custody (G10)
 
-Submit, retry, project registration and source registration need an `Idempotency-Key` ([run identity](../contracts/v1/runs.md#identity-and-admission)). The bridge owns key and payload together:
+Submit, report submit, retry, project registration and source registration need an `Idempotency-Key` ([run identity](../contracts/v1/runs.md#identity-and-admission)). The bridge owns key and payload together:
 
 | `kind` | `payload` |
 | --- | --- |
 | `submit` | `project_id`, `goal`, `source_ids` |
+| `submit_report` (WF1.2, `features.reviewed_report`) | `project_id`, `goal`, 1 to 8 `source_ids`, and `workflow`: the `reviewed_report` selection without `kind` (`writer`, `reviewer`, `report`, `spend`) |
 | `retry` | `run_id` |
 | `register_project` | `project_id`, `pick_id`, `grant_read: true` |
 | `register_source` | `project_id`, `source_id`, `pick_id`, `grant_read: true` |
+
+`intent_create` refuses `submit_report` with `capability_unavailable` unless the attached runner advertises `features.reviewed_report`. Its summary names the goal, IDs, both profile IDs and the report path. The result link of a reviewed report is the snapshot's `workflow.published` revision. Its bytes read through `artifact_get` with the outcome's `report.ref_id`, which serves the retained copy of the published r1 while `features.documents` is off.
 
 1. `intent_create(kind, payload)` validates the payload, creates key `d1-<uuid-v4>` (valid against the key pattern), binds it to the canonical payload and the attach `profile_id`, and returns `{intent_id, kind, state: "ready", summary}`. The summary is display-safe: the goal, IDs, and the pick display names.
 2. `intent_send(intent_id)` sends once and returns `IntentResult {g, intent_id, state, data | error}`:

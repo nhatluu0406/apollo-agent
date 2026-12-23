@@ -717,6 +717,13 @@ struct RunArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct StepArgs {
+    run_id: Uuid,
+    step: apollo_core::workflows::StepName,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ContentArgs {
     run_id: Uuid,
     ref_id: Uuid,
@@ -771,6 +778,7 @@ pub(crate) fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static 
         source_get,
         run_get,
         run_summary_get,
+        run_step_get,
         run_summaries_list,
         artifact_get,
         evidence_get,
@@ -831,6 +839,7 @@ service_commands! { Read;
     }
     run_get(client, args: RunArgs) -> Snapshot { client.get_run(args.run_id) }
     run_summary_get(client, args: RunArgs) -> RunSummary { client.get_run_summary(args.run_id) }
+    run_step_get(client, args: StepArgs) -> serde_json::Value { client.get_run_step(args.run_id, args.step) }
     run_summaries_list(client, args: SummariesArgs) -> RunSummaryPage {
         client.list_run_summaries(&args.query())
     }

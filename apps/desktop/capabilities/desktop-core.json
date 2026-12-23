@@ -15,6 +15,7 @@
     "allow-source-get",
     "allow-run-get",
     "allow-run-summary-get",
+    "allow-run-step-get",
     "allow-run-summaries-list",
     "allow-artifact-get",
     "allow-evidence-get",

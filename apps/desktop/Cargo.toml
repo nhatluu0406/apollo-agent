@@ -47,6 +47,10 @@ name = "native_mutation_bridge"
 harness = false
 
 [[test]]
+name = "native_report_bridge"
+harness = false
+
+[[test]]
 name = "native_workspace_bridge"
 harness = false
 

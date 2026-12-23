@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use apollo_client::connect::ApiClient;
 use apollo_client::ClientError;
-use apollo_core::admission::validate_submit;
+use apollo_core::admission::{validate_submit, validate_submit_with_limit};
 use apollo_core::provisioning::{validate_register_project, validate_register_source};
 use apollo_core::sources::validate_markdown_extension;
 use apollo_core::wire::{RegisterProject, RegisterSource, Submit};
+use apollo_core::workflows::{ReviewedReportSelection, WorkflowSelection, MAX_WORKFLOW_SOURCES};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::watch;
@@ -114,6 +115,16 @@ pub(super) struct SubmitPayload {
     source_ids: Vec<OpaqueId>,
 }
 
+/// A reviewed report request (workflows contract 4): the submit fields and the selection.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReportPayload {
+    project_id: OpaqueId,
+    goal: String,
+    source_ids: Vec<OpaqueId>,
+    workflow: ReviewedReportSelection,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ProjectPayload {
@@ -141,6 +152,7 @@ pub(super) struct SourcePayload {
 )]
 pub(super) enum IntentArgs {
     Submit(SubmitPayload),
+    SubmitReport(ReportPayload),
     Retry(RunArgs),
     RegisterProject(ProjectPayload),
     RegisterSource(SourcePayload),
@@ -160,6 +172,7 @@ impl IntentArgs {
             | Self::WorkspaceRelocate(_)
             | Self::WorkspaceRestore(_)
             | Self::WorkspaceBackup(_) => Some("workspace"),
+            Self::SubmitReport(_) => Some("reviewed_report"),
             _ => None,
         }
     }
@@ -168,6 +181,7 @@ impl IntentArgs {
 /// The exact request of an intent. It never changes after creation.
 pub(super) enum Payload {
     Submit(Submit),
+    SubmitReport(Submit, WorkflowSelection),
     Retry(Uuid),
     RegisterProject(RegisterProject),
     RegisterSource(String, RegisterSource),
@@ -183,6 +197,7 @@ impl Payload {
     fn kind(&self) -> &'static str {
         match self {
             Self::Submit(_) => "submit",
+            Self::SubmitReport(..) => "submit_report",
             Self::Retry(_) => "retry",
             Self::RegisterProject(_) => "register_project",
             Self::RegisterSource(..) => "register_source",
@@ -193,6 +208,9 @@ impl Payload {
     fn body_len(&self) -> usize {
         let body = match self {
             Self::Submit(body) => serde_json::to_vec(body),
+            Self::SubmitReport(body, workflow) => {
+                serde_json::to_vec(&json!({ "submit": body, "workflow": workflow }))
+            }
             Self::Retry(_) => return 0,
             Self::RegisterProject(body) => serde_json::to_vec(body),
             Self::RegisterSource(_, body) => serde_json::to_vec(body),
@@ -205,6 +223,9 @@ impl Payload {
     pub(super) async fn send(&self, client: &ApiClient, key: &str) -> Result<Value, ClientError> {
         Ok(match self {
             Self::Submit(body) => json!(client.submit_task(key, body).await?.data),
+            Self::SubmitReport(body, workflow) => {
+                json!(client.submit_task_workflow(key, body, workflow).await?.data)
+            }
             Self::Retry(run_id) => json!(client.retry_run(*run_id, key).await?.data),
             Self::RegisterProject(body) => json!(client.register_project(key, body).await?.data),
             Self::RegisterSource(project_id, body) => {
@@ -442,6 +463,27 @@ impl Custody {
                 validate_submit(&submit).map_err(invalid)?;
                 let summary = json!(submit);
                 (Payload::Submit(submit), summary)
+            }
+            IntentArgs::SubmitReport(args) => {
+                let submit = Submit {
+                    project_id: args.project_id.0,
+                    goal: args.goal,
+                    source_ids: args.source_ids.into_iter().map(|id| id.0).collect(),
+                };
+                validate_submit_with_limit(&submit, MAX_WORKFLOW_SOURCES).map_err(invalid)?;
+                args.workflow.validate().map_err(invalid)?;
+                let summary = json!({
+                    "project_id": submit.project_id,
+                    "goal": submit.goal,
+                    "source_ids": submit.source_ids,
+                    "writer": args.workflow.writer.profile_id,
+                    "reviewer": args.workflow.reviewer.profile_id,
+                    "report_path": args.workflow.report.path,
+                });
+                (
+                    Payload::SubmitReport(submit, WorkflowSelection::ReviewedReport(args.workflow)),
+                    summary,
+                )
             }
             IntentArgs::Retry(RunArgs { run_id }) => {
                 (Payload::Retry(run_id), json!({ "run_id": run_id }))
@@ -691,6 +733,47 @@ mod tests {
         settle(&mut custody, next);
         assert_eq!(custody.list().len(), MAX_SETTLED_INTENTS);
         assert_eq!(custody.list().last().unwrap().intent_id, next);
+    }
+
+    fn report(writer: &str, sources: usize, extra: Option<(&str, Value)>) -> Value {
+        let mut workflow = json!({
+            "writer": { "profile_id": writer },
+            "reviewer": { "profile_id": "reviewer" },
+            "report": { "path": "q4.md" },
+            "spend": { "max_cost_micros_usd": null, "max_total_tokens": null, "max_requests": 2 },
+        });
+        if let Some((key, value)) = extra {
+            workflow[key] = value;
+        }
+        let source_ids: Vec<String> = (0..sources).map(|i| format!("s{i}")).collect();
+        json!({ "kind": "submit_report", "payload": {
+            "project_id": "p", "goal": "Summarize", "source_ids": source_ids, "workflow": workflow,
+        } })
+    }
+
+    #[test]
+    fn a_report_intent_needs_its_feature_and_a_valid_selection() {
+        let mut custody = Custody::default();
+        let now = Instant::now();
+        let ok: IntentArgs = args(report("writer", 8, None));
+        assert_eq!(ok.feature(), Some("reviewed_report"));
+        let view = custody.create(ok, LIMIT, now).unwrap();
+        assert_eq!(view.kind, "submit_report");
+        assert_eq!(view.summary["writer"], "writer");
+        assert_eq!(view.summary["report_path"], "q4.md");
+        let code = |result: Result<IntentView, BridgeError>| result.err().map(|err| err.code);
+        for refused in [
+            report("reviewer", 2, None),
+            report("writer", 9, None),
+            report("writer", 0, None),
+            report("writer", 2, Some(("report", json!({ "path": "q4.txt" })))),
+        ] {
+            let refused = code(custody.create(args(refused), LIMIT, now));
+            assert_eq!(refused.as_deref(), Some("invalid_request"));
+        }
+        let unknown: Result<IntentArgs, _> =
+            serde_json::from_value(report("writer", 2, Some(("execution", json!({})))));
+        assert!(unknown.is_err(), "unknown selection fields are refused");
     }
 
     #[test]

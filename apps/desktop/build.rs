@@ -8,6 +8,7 @@ const COMMANDS: &[&str] = &[
     "source_get",
     "run_get",
     "run_summary_get",
+    "run_step_get",
     "run_summaries_list",
     "artifact_get",
     "evidence_get",

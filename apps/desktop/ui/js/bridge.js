@@ -51,6 +51,8 @@ export const bridge = {
   /** One summary page. `args` are the `run_summaries_list` filters. */
   runSummariesQuery: (args) => call("run_summaries_list", args),
   runSummaryGet: (runId) => call("run_summary_get", { run_id: runId }),
+  /** A reviewed report step receipt (`write` or `review`); `not_found` before dispatch. */
+  runStepGet: (runId, step) => call("run_step_get", { run_id: runId, step }),
   /** The renderer reports which polled surfaces are visible (contract 4.5). */
   surfacesSet: (surfaces, visible) => call("surfaces_set", { surfaces, visible }),
   /** Follow one run. The bridge emits its snapshot and events on `WATCH_EVENT`. */
