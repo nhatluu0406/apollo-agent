@@ -107,18 +107,22 @@ fn bad(message: &str) -> Response {
     )
 }
 
-/// Authenticates, then runs `f` on a blocking thread and wraps the result as `{"data": ...}`.
-async fn run<T, F>(ctx: Arc<ApiContext>, headers: &HeaderMap, mutation: bool, f: F) -> Response
+/// Authentication, protocol and drain checks. Every handler runs this before it reads a header,
+/// a path parameter or the body, as the other API routes do.
+fn gate(ctx: &ApiContext, headers: &HeaderMap, mutation: bool) -> Result<(), Response> {
+    auth_and_version(ctx, headers, true).map(|_| ())?;
+    if mutation && (ctx.runtime.is_draining() || ctx.store.is_closed()) {
+        return Err(ws_error(WsError::ServiceDraining));
+    }
+    Ok(())
+}
+
+/// Runs `f` on a blocking thread after [`gate`] and wraps the result as `{"data": ...}`.
+async fn run<T, F>(ctx: Arc<ApiContext>, f: F) -> Response
 where
     T: Serialize + Send + 'static,
     F: FnOnce(Arc<Workspaces>) -> Result<T, WsError> + Send + 'static,
 {
-    if let Err(resp) = auth_and_version(&ctx, headers, true) {
-        return resp;
-    }
-    if mutation && (ctx.runtime.is_draining() || ctx.store.is_closed()) {
-        return ws_error(WsError::ServiceDraining);
-    }
     let ws = Arc::clone(&ctx.workspaces);
     match tokio::task::spawn_blocking(move || f(ws)).await {
         Ok(Ok(data)) => (StatusCode::OK, Json(json!({ "data": data }))).into_response(),
@@ -128,10 +132,22 @@ where
 }
 
 async fn body_json<T: DeserializeOwned>(body: Body) -> Result<T, Response> {
-    let bytes = to_bytes(body, MAX_REQUEST_BYTES)
+    body_json_within(body, MAX_REQUEST_BYTES).await
+}
+
+/// A document create or write carries up to 16 MiB of Markdown as base64 in JSON.
+const MAX_DOCUMENT_REQUEST_BYTES: usize = 24 * 1024 * 1024;
+
+async fn document_json<T: DeserializeOwned>(body: Body) -> Result<T, Response> {
+    body_json_within(body, MAX_DOCUMENT_REQUEST_BYTES).await
+}
+
+async fn body_json_within<T: DeserializeOwned>(body: Body, limit: usize) -> Result<T, Response> {
+    let bytes = to_bytes(body, limit)
         .await
-        .map_err(|_| bad("request body exceeds max_request_bytes"))?;
-    apollo_core::admission::parse_strict_request(&bytes, "request").map_err(|e| bad(&e))
+        .map_err(|_| bad("request body exceeds the limit of this route"))?;
+    apollo_core::admission::parse_strict_request_within(&bytes, limit, "request")
+        .map_err(|e| bad(&e))
 }
 
 async fn empty_body(body: Body) -> Result<(), Response> {
@@ -159,30 +175,35 @@ macro_rules! try_resp {
 }
 
 async fn get_status(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) -> Response {
-    run(ctx, &headers, false, |ws| ws.status()).await
+    try_resp!(gate(&ctx, &headers, false));
+    run(ctx, |ws| ws.status()).await
 }
 
 async fn check(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap, body: Body) -> Response {
+    try_resp!(gate(&ctx, &headers, true));
     let req: WorkspaceCheck = try_resp!(body_json(body).await);
-    run(ctx, &headers, true, move |ws| ws.check(&req.target)).await
+    run(ctx, move |ws| ws.check(&req.target)).await
 }
 
 async fn select(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap, body: Body) -> Response {
+    try_resp!(gate(&ctx, &headers, true));
     let k = try_resp!(key(&headers));
     let req: SelectWorkspace = try_resp!(body_json(body).await);
-    run(ctx, &headers, true, move |ws| ws.select(&k, &req)).await
+    run(ctx, move |ws| ws.select(&k, &req)).await
 }
 
 async fn locate(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap, body: Body) -> Response {
+    try_resp!(gate(&ctx, &headers, true));
     let k = try_resp!(key(&headers));
     let req: LocateWorkspace = try_resp!(body_json(body).await);
-    run(ctx, &headers, true, move |ws| ws.locate(&k, &req)).await
+    run(ctx, move |ws| ws.locate(&k, &req)).await
 }
 
 async fn relocate(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap, body: Body) -> Response {
+    try_resp!(gate(&ctx, &headers, true));
     let k = try_resp!(key(&headers));
     let req: RelocateWorkspace = try_resp!(body_json(body).await);
-    run(ctx, &headers, true, move |ws| ws.relocate(&k, &req)).await
+    run(ctx, move |ws| ws.relocate(&k, &req)).await
 }
 
 async fn backup_plan(
@@ -190,20 +211,23 @@ async fn backup_plan(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, true));
     let req: BackupPlanRequest = try_resp!(body_json(body).await);
-    run(ctx, &headers, true, move |ws| ws.backup_plan(&req)).await
+    run(ctx, move |ws| ws.backup_plan(&req)).await
 }
 
 async fn backup(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap, body: Body) -> Response {
+    try_resp!(gate(&ctx, &headers, true));
     let k = try_resp!(key(&headers));
     let req: CreateBackup = try_resp!(body_json(body).await);
-    run(ctx, &headers, true, move |ws| ws.backup(&k, &req)).await
+    run(ctx, move |ws| ws.backup(&k, &req)).await
 }
 
 async fn restore(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap, body: Body) -> Response {
+    try_resp!(gate(&ctx, &headers, true));
     let k = try_resp!(key(&headers));
     let req: RestoreWorkspace = try_resp!(body_json(body).await);
-    run(ctx, &headers, true, move |ws| ws.restore(&k, &req)).await
+    run(ctx, move |ws| ws.restore(&k, &req)).await
 }
 
 async fn get_operation(
@@ -211,8 +235,9 @@ async fn get_operation(
     headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, false));
     let id = try_resp!(uuid_param(&id));
-    run(ctx, &headers, false, move |ws| ws.operation(id)).await
+    run(ctx, move |ws| ws.operation(id)).await
 }
 
 async fn cancel(
@@ -221,13 +246,15 @@ async fn cancel(
     AxumPath(id): AxumPath<String>,
     body: Body,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, true));
     let id = try_resp!(uuid_param(&id));
     try_resp!(empty_body(body).await);
-    run(ctx, &headers, true, move |ws| ws.cancel(id)).await
+    run(ctx, move |ws| ws.cancel(id)).await
 }
 
 async fn list_collections(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) -> Response {
-    run(ctx, &headers, false, |ws| ws.list_collections()).await
+    try_resp!(gate(&ctx, &headers, false));
+    run(ctx, |ws| ws.list_collections()).await
 }
 
 async fn list_documents(
@@ -236,6 +263,7 @@ async fn list_documents(
     AxumPath(id): AxumPath<String>,
     uri: Uri,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, false));
     let id = try_resp!(uuid_param(&id));
     let q = uri.query();
     let dir = first_query_value(q, "dir");
@@ -244,7 +272,7 @@ async fn list_documents(
     if dir.is_some() && path.is_some() {
         return bad("dir and path are exclusive");
     }
-    run(ctx, &headers, false, move |ws| {
+    run(ctx, move |ws| {
         ws.list_documents(id, dir.as_deref(), path.as_deref(), cursor.as_deref())
     })
     .await
@@ -256,13 +284,11 @@ async fn create_document(
     AxumPath(id): AxumPath<String>,
     body: Body,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, true));
     let id = try_resp!(uuid_param(&id));
     let k = try_resp!(key(&headers));
-    let req: CreateDocument = try_resp!(body_json(body).await);
-    run(ctx, &headers, true, move |ws| {
-        ws.create_document(id, &k, &req)
-    })
-    .await
+    let req: CreateDocument = try_resp!(document_json(body).await);
+    run(ctx, move |ws| ws.create_document(id, &k, &req)).await
 }
 
 async fn get_document(
@@ -270,8 +296,9 @@ async fn get_document(
     headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, false));
     let id = try_resp!(uuid_param(&id));
-    run(ctx, &headers, false, move |ws| ws.get_document(id)).await
+    run(ctx, move |ws| ws.get_document(id)).await
 }
 
 async fn history(
@@ -280,12 +307,10 @@ async fn history(
     AxumPath(id): AxumPath<String>,
     uri: Uri,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, false));
     let id = try_resp!(uuid_param(&id));
     let cursor = first_query_value(uri.query(), "cursor");
-    run(ctx, &headers, false, move |ws| {
-        ws.history(id, cursor.as_deref())
-    })
-    .await
+    run(ctx, move |ws| ws.history(id, cursor.as_deref())).await
 }
 
 async fn write_revision(
@@ -294,13 +319,11 @@ async fn write_revision(
     AxumPath(id): AxumPath<String>,
     body: Body,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, true));
     let id = try_resp!(uuid_param(&id));
     let k = try_resp!(key(&headers));
-    let req: WriteRevision = try_resp!(body_json(body).await);
-    run(ctx, &headers, true, move |ws| {
-        ws.write_revision(id, &k, &req)
-    })
-    .await
+    let req: WriteRevision = try_resp!(document_json(body).await);
+    run(ctx, move |ws| ws.write_revision(id, &k, &req)).await
 }
 
 fn revision_param(raw: &str) -> Result<u64, Response> {
@@ -315,9 +338,10 @@ async fn get_revision(
     headers: HeaderMap,
     AxumPath((id, rev)): AxumPath<(String, String)>,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, false));
     let id = try_resp!(uuid_param(&id));
     let rev = try_resp!(revision_param(&rev));
-    run(ctx, &headers, false, move |ws| ws.get_revision(id, rev)).await
+    run(ctx, move |ws| ws.get_revision(id, rev)).await
 }
 
 async fn content(
@@ -326,6 +350,7 @@ async fn content(
     AxumPath((id, rev)): AxumPath<(String, String)>,
     uri: Uri,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, false));
     let id = try_resp!(uuid_param(&id));
     let rev = try_resp!(revision_param(&rev));
     let sha = first_query_value(uri.query(), "sha256");
@@ -338,10 +363,7 @@ async fn content(
             return bad("sha256 must be 64 lowercase hex characters");
         }
     }
-    run(ctx, &headers, false, move |ws| {
-        ws.content(id, rev, sha.as_deref())
-    })
-    .await
+    run(ctx, move |ws| ws.content(id, rev, sha.as_deref())).await
 }
 
 async fn restore_revision(
@@ -350,13 +372,11 @@ async fn restore_revision(
     AxumPath(id): AxumPath<String>,
     body: Body,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, true));
     let id = try_resp!(uuid_param(&id));
     let k = try_resp!(key(&headers));
     let req: RestoreRevision = try_resp!(body_json(body).await);
-    run(ctx, &headers, true, move |ws| {
-        ws.restore_revision(id, &k, &req)
-    })
-    .await
+    run(ctx, move |ws| ws.restore_revision(id, &k, &req)).await
 }
 
 async fn edges(
@@ -365,11 +385,12 @@ async fn edges(
     AxumPath(id): AxumPath<String>,
     uri: Uri,
 ) -> Response {
+    try_resp!(gate(&ctx, &headers, false));
     let id = try_resp!(uuid_param(&id));
     let inbound = match first_query_value(uri.query(), "direction").as_deref() {
         None | Some("out") => false,
         Some("in") => true,
         Some(_) => return bad("direction must be out or in"),
     };
-    run(ctx, &headers, false, move |ws| ws.edges(id, inbound)).await
+    run(ctx, move |ws| ws.edges(id, inbound)).await
 }

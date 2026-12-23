@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS workspace_operations (
     error_code TEXT,
     cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0, 1)),
     markers_pending INTEGER NOT NULL DEFAULT 0 CHECK (markers_pending IN (0, 1)),
+    -- Working files a committed restore still writes: JSON [[rel, sha256], ...].
+    rewrites_json TEXT,
     old_copy_id TEXT,
     old_root TEXT,
     seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),

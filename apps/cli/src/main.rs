@@ -1116,7 +1116,8 @@ fn exit_code_for_client_error(err: &apollo_client::ClientError) -> ExitCode {
         | "revision_conflict"
         | "path_occupied"
         | "revision_mismatch"
-        | "revision_unavailable" => ExitCode::from(5),
+        | "revision_unavailable"
+        | "user_section_modified" => ExitCode::from(5),
         "internal_error" | "shutdown_failed" => ExitCode::from(10),
         _ => ExitCode::from(3),
     }

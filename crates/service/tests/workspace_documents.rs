@@ -1047,26 +1047,43 @@ async fn restart_abandons_unfinished_operations_and_completes_committed_markers(
             Ok(c.query_row("SELECT copy_id FROM workspace_binding", [], |r| r.get(0))?)
         })
         .unwrap();
-    fsops::write_marker(
-        &target,
-        sel.workspace_id,
-        svc.profile_id,
-        Uuid::parse_str(&copy).unwrap(),
-        MarkerState::Staging,
-        Some(op2.operation_id),
-    )
-    .unwrap();
-    exec(
-        &svc,
-        &format!(
-            "UPDATE workspace_operations SET markers_pending = 1 WHERE operation_id = '{}'",
-            op2.operation_id
-        ),
+    let pending = format!(
+        "UPDATE workspace_operations SET markers_pending = 1 WHERE operation_id = '{}'",
+        op2.operation_id
+    );
+    let stage = || {
+        fsops::write_marker(
+            &target,
+            sel.workspace_id,
+            svc.profile_id,
+            Uuid::parse_str(&copy).unwrap(),
+            MarkerState::Staging,
+            Some(op2.operation_id),
+        )
+        .unwrap();
+        exec(&svc, &pending);
+    };
+    // A reader completes the marker rewrite before it reports state, so `committed` is never
+    // observed beside a `staging` target.
+    assert_eq!(
+        svc.workspaces.operation(op2.operation_id).unwrap().state,
+        OperationState::Committed
     );
     assert_eq!(
-        svc.workspaces.status().unwrap().reason,
-        Some(UnavailableReason::MarkerMismatch)
+        fsops::read_marker(&target).unwrap().state,
+        MarkerState::Bound
     );
+    stage();
+    assert_eq!(
+        svc.workspaces.status().unwrap().state,
+        WorkspaceState::Ready
+    );
+    assert_eq!(
+        fsops::read_marker(&target).unwrap().state,
+        MarkerState::Bound
+    );
+    // Start-up recovery completes it when no reader ran before the crash.
+    stage();
     svc.shutdown().await.unwrap();
     let svc = rig.start().await;
     let status = svc.workspaces.status().unwrap();
@@ -1279,6 +1296,43 @@ async fn backup_and_restore_keep_exact_history_without_rollback() {
         std::fs::read_to_string(target.join(r"files\wiki\a.md")).unwrap(),
         "v2\n"
     );
+    // A crash after the switch transaction leaves stale working files; the recorded rewrites
+    // complete before the restore is reported again (documents 5.3 step 5).
+    std::fs::write(target.join(r"files\wiki\a.md"), "stale\n").unwrap();
+    let copy: String = svc
+        .store
+        .with_connection(|c| {
+            Ok(c.query_row("SELECT copy_id FROM workspace_binding", [], |r| r.get(0))?)
+        })
+        .unwrap();
+    fsops::write_marker(
+        &target,
+        status.workspace_id.unwrap(),
+        svc.profile_id,
+        Uuid::parse_str(&copy).unwrap(),
+        MarkerState::Staging,
+        Some(op.operation_id),
+    )
+    .unwrap();
+    exec(
+        &svc,
+        &format!(
+            "UPDATE workspace_operations SET markers_pending = 1 WHERE operation_id = '{}'",
+            op.operation_id
+        ),
+    );
+    assert_eq!(
+        svc.workspaces.status().unwrap().state,
+        WorkspaceState::Ready
+    );
+    assert_eq!(
+        std::fs::read_to_string(target.join(r"files\wiki\a.md")).unwrap(),
+        "v2\n"
+    );
+    assert_eq!(
+        fsops::read_marker(&target).unwrap().state,
+        MarkerState::Bound
+    );
     assert_eq!(
         svc.workspaces.content(b.document_id, 1, None).unwrap_err(),
         WsError::RevisionUnavailable {
@@ -1472,6 +1526,28 @@ async fn http_routes_serve_typed_envelopes_and_advertise_workspace_only() {
         (code, cols["data"]["items"].as_array().unwrap().len()),
         (200, 2)
     );
+    // A document body over the general request limit is accepted up to the document limit.
+    let collection = cols["data"]["items"][0]["collection_id"].as_str().unwrap();
+    let big = "x".repeat(3 * 1024 * 1024) + "\n";
+    let create = serde_json::to_vec(&serde_json::json!({
+        "path": "big.md",
+        "encoding": "base64",
+        "bytes": b64(big.as_bytes()),
+        "sha256": fsops::sha256_hex(big.as_bytes()),
+    }))
+    .unwrap();
+    let (code, made) = client
+        .raw_at_version(
+            reqwest::Method::POST,
+            &format!("/v1/collections/{collection}/documents"),
+            v,
+            Some("http-big"),
+            Some(create),
+        )
+        .await
+        .unwrap();
+    assert_eq!(code, 200, "{made}");
+    assert_eq!(made["data"]["revision"], 1);
     assert_eq!(sel["data"]["binding_rev"], 1);
     let (code, err) = client
         .raw_at_version(

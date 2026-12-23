@@ -549,6 +549,7 @@ impl Workspaces {
 
     /// `GET /v1/workspace` (section 3.3). Never creates the bound root.
     pub fn status(&self) -> Result<WorkspaceStatus, WsError> {
+        self.settle_committed();
         let (binding, previous, setup, running, latest) = self.db(|conn| {
             let binding = Self::binding(conn)?;
             let previous = Self::previous(conn)?;
@@ -601,6 +602,7 @@ impl Workspaces {
 
     /// The bound workspace when it is `ready`, or the typed reason it is not (section 3.4).
     pub(crate) fn require_ready(&self, for_write: bool) -> Result<Bound, WsError> {
+        self.settle_committed();
         let (binding, running, setup) = self.db(|conn| {
             let binding = Self::binding(conn)?;
             let running = Self::running_move(conn)?;

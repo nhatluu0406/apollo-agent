@@ -404,7 +404,7 @@ pub async fn run(client: &ApiClient, feature: &str, call: Call) -> ExitCode {
         Ok(_) => {
             super::print_error_envelope(
                 "capability_unavailable",
-                "this runner does not offer workspace operations yet",
+                &format!("this runner does not offer {feature} operations yet"),
                 Some(json!({ "feature": feature })),
             );
             super::support_line("capability_unavailable");

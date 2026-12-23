@@ -29,6 +29,10 @@ pub const MANIFEST_NAME: &str = "manifest.json";
 pub const METADATA_NAME: &str = "metadata.json";
 const PLAN_TTL_SECS: i64 = 600;
 
+/// Serializes the post-commit steps of an operation between its worker and the readers that
+/// complete them, so a marker is never rewritten twice at once.
+static POST_COMMIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 // ---------------------------------------------------------------------- rows
 
 pub(crate) fn operation_state(conn: &Connection, id: Uuid) -> Result<Option<String>, WsError> {
@@ -547,6 +551,7 @@ impl Workspaces {
     }
 
     pub fn operation(&self, id: Uuid) -> Result<WorkspaceOperation, WsError> {
+        self.settle_committed();
         self.db(|c| load_op(c, id))?
             .ok_or_else(|| WsError::NotFound("operation not found".into()))
     }
@@ -798,10 +803,48 @@ impl Workspaces {
         }
     }
 
-    /// Rewrites the markers of a committed operation: the target becomes `bound`, a relocate
-    /// source becomes `retired`.
+    /// Completes the post-commit steps of every committed operation. A reader calls it before it
+    /// reports state, so `committed` is never observed before the target is bound on disk.
+    pub(crate) fn settle_committed(&self) {
+        let pending: Result<Vec<String>, WsError> = self.db(|c| {
+            let mut stmt = c.prepare(
+                "SELECT operation_id FROM workspace_operations WHERE markers_pending = 1",
+            )?;
+            let ids = stmt
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(ids)
+        });
+        for id in pending.unwrap_or_default() {
+            if let Ok(id) = parse_uuid(&id) {
+                let _ = self.finish_markers(id);
+            }
+        }
+    }
+
+    /// The post-commit steps of a committed operation, idempotent and safe to repeat after a
+    /// restart: a restore writes the working files recorded in the switch transaction, then the
+    /// target becomes `bound` and a relocate source becomes `retired`.
     #[allow(clippy::type_complexity)]
     fn finish_markers(&self, id: Uuid) -> Result<(), WsError> {
+        let _serial = POST_COMMIT.lock().unwrap_or_else(|e| e.into_inner());
+        let rewrites: Option<Option<String>> = self.db(|c| {
+            Ok(c.query_row(
+                "SELECT rewrites_json FROM workspace_operations WHERE operation_id = ?1 AND markers_pending = 1",
+                params![id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })?;
+        let Some(rewrites) = rewrites else {
+            return Ok(());
+        };
+        let rewrites: Vec<(String, String)> = match rewrites {
+            Some(json) => {
+                serde_json::from_str(&json).map_err(|e| WsError::Internal(e.to_string()))?
+            }
+            None => Vec::new(),
+        };
         let row: Option<(
             String,
             String,
@@ -830,6 +873,18 @@ impl Workspaces {
         let Some((kind, ws, new_copy, target, old_root, old_copy)) = row else {
             return Ok(());
         };
+        for (rel, sha) in &rewrites {
+            let dest = rel_to_path(Path::new(&target), rel);
+            if fsops::hash_file(&dest).as_deref() == Some(sha.as_str()) {
+                continue;
+            }
+            let bytes = fsops::read_object(Path::new(&target), sha)
+                .ok_or_else(|| WsError::Internal("restored object missing".into()))?;
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(super::io_err("create working folder"))?;
+            }
+            fsops::atomic_replace(&dest, &bytes).map_err(super::io_err("write working file"))?;
+        }
         let ws = parse_uuid(&ws)?;
         let new_copy = new_copy
             .as_deref()
@@ -1016,6 +1071,8 @@ impl Workspaces {
                 "the plan names another workspace".into(),
             ));
         }
+        // The destination may have changed since planning: check it again.
+        let destination = self.backup_destination(&destination, &bound)?;
         // Consistency point: detection on every working file, then one metadata read.
         self.detect_all(&bound)?;
         let (bytes, _, _, _) = self.measure(&bound)?;
@@ -1431,25 +1488,18 @@ impl Workspaces {
             }
             merge_metadata(tx, &meta)?;
             let rewrites = restore_heads(tx, manifest.workspace_id, &available, id)?;
+            let rewrites =
+                serde_json::to_string(&rewrites).map_err(|e| WsError::Internal(e.to_string()))?;
             let had_binding = Self::binding(tx)?.bound.is_some();
             Self::commit_binding(tx, &new, had_binding.then_some(BindingEnd::Restore))?;
             tx.execute(
                 "UPDATE workspace_operations SET state = 'committed', phase = 'done', finished_at = ?2,
-                     markers_pending = 1, seen = 0 WHERE operation_id = ?1",
-                params![id.to_string(), now_rfc3339()],
+                     markers_pending = 1, rewrites_json = ?3, seen = 0 WHERE operation_id = ?1",
+                params![id.to_string(), now_rfc3339(), rewrites],
             )?;
-            Ok(Some(rewrites))
+            Ok(Some(()))
         });
-        if let Ok(Some(rewrites)) = result {
-            for (rel, sha) in rewrites {
-                if let Some(bytes) = fsops::read_object(&target, &sha) {
-                    let dest = rel_to_path(&target, &rel);
-                    if let Some(parent) = dest.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    let _ = fsops::atomic_replace(&dest, &bytes);
-                }
-            }
+        if let Ok(Some(())) = result {
             let _ = self.finish_markers(id);
         } else if result.is_err() {
             self.fail(id, OperationErrorCode::TargetUnwritable);

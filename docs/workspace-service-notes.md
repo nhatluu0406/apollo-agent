@@ -31,7 +31,8 @@ Migration v8 (`DB_SCHEMA_VERSION = 8`) adds:
 
 ## Documents
 
-- A document is a `.md` file of valid UTF-8, at most 16 MiB.
+- A document is a `.md` file of valid UTF-8, at most 16 MiB. Document create and write requests accept JSON bodies up to 24 MiB, which covers 16 MiB in base64. Every other workspace route keeps the general request limit.
+- Every workspace route authenticates and checks the protocol version before it parses parameters or the body.
 - Creating a document over an unmanaged existing file is `invalid_request`.
 - Project collections are created through the service API (`Workspaces::ensure_project_collection`), not through HTTP.
 - Navigation by `path` adds `extra.working_file`: `present`, `missing` or `unavailable`.
@@ -49,3 +50,5 @@ Migration v8 (`DB_SCHEMA_VERSION = 8`) adds:
 - A metadata digest mismatch at restore creates an operation that ends `failed` with `digest_mismatch`.
 - `diverged`, `newer_schema`, `unknown_format` and `foreign` are rejected at request time with `backup_incompatible`.
 - At start-up, a running operation becomes `abandoned`. An operation that committed but did not finish its markers completes them.
+- A committed relocate or restore finishes its post-commit steps before any status, operation or document read reports state, so a reader never sees `committed` beside a `staging` target. The restore's working-file rewrites are recorded in the switch transaction and are completed by digest after a crash.
+- A backup checks its destination again when it starts, because the folder may have changed since the plan.

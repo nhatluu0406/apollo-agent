@@ -213,7 +213,16 @@ pub fn parse_strict_request<T: serde::de::DeserializeOwned>(
     bytes: &[u8],
     label: &str,
 ) -> Result<T, String> {
-    let value = parse_strict_json_object(bytes, MAX_REQUEST_BYTES, label)?;
+    parse_strict_request_within(bytes, MAX_REQUEST_BYTES, label)
+}
+
+/// As [`parse_strict_request`], for a route with its own body limit.
+pub fn parse_strict_request_within<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    max_bytes: usize,
+    label: &str,
+) -> Result<T, String> {
+    let value = parse_strict_json_object(bytes, max_bytes, label)?;
     serde_json::from_value(value).map_err(|err| format!("invalid {label} payload: {err}"))
 }
 
