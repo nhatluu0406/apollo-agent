@@ -575,7 +575,11 @@ impl Custody {
     /// The capability the intent's kind needs, when it exists.
     pub(super) fn feature_of(&self, intent_id: Uuid) -> Option<&'static str> {
         let intent = self.intents.iter().find(|i| i.intent_id == intent_id)?;
-        matches!(*intent.payload, Payload::Workspace { .. }).then_some("workspace")
+        match *intent.payload {
+            Payload::Workspace { .. } => Some("workspace"),
+            Payload::SubmitReport(..) => Some("reviewed_report"),
+            _ => None,
+        }
     }
 
     pub(super) fn list(&self) -> Vec<IntentView> {
@@ -759,6 +763,8 @@ mod tests {
         assert_eq!(ok.feature(), Some("reviewed_report"));
         let view = custody.create(ok, LIMIT, now).unwrap();
         assert_eq!(view.kind, "submit_report");
+        // A send or replay rechecks the feature on the runner attached at that moment.
+        assert_eq!(custody.feature_of(view.intent_id), Some("reviewed_report"));
         assert_eq!(view.summary["writer"], "writer");
         assert_eq!(view.summary["report_path"], "q4.md");
         let code = |result: Result<IntentView, BridgeError>| result.err().map(|err| err.code);

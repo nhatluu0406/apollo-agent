@@ -251,14 +251,12 @@ pub fn normalize_agy_usage(
     ) {
         return end(QuotaStatus::SignedOut, "not_signed_in");
     }
-    let failed = exit_code != Some(0);
-    let parsed: Option<Value> = serde_json::from_slice(stdout).ok();
-    let Some(parsed) = parsed else {
-        return if failed {
-            end(QuotaStatus::Unknown, "usage_exit_nonzero")
-        } else {
-            end(QuotaStatus::Error, "invalid_json_output")
-        };
+    // A failed read is never normalized, even when it printed JSON.
+    if exit_code != Some(0) {
+        return end(QuotaStatus::Unknown, "usage_exit_nonzero");
+    }
+    let Some(parsed) = serde_json::from_slice::<Value>(stdout).ok() else {
+        return end(QuotaStatus::Error, "invalid_json_output");
     };
     let groups = parsed
         .pointer("/command/data/groups")
@@ -515,6 +513,14 @@ mod tests {
         let obs = normalize_agy_usage("1.6.1", None, b"", b"", true);
         assert_eq!(obs.status, QuotaStatus::Error);
         assert_eq!(obs.reasons, ["usage_timeout"]);
+    }
+
+    #[test]
+    fn a_failed_read_with_json_is_not_normalized() {
+        let body = br#"{"command":{"data":{"groups":[{"name":"g","buckets":[{"window":"weekly","remaining_fraction":1.0}]}]}}}"#;
+        let obs = normalize_agy_usage("1.6.1", Some(2), body, b"", false);
+        assert_eq!(obs.status, QuotaStatus::Unknown);
+        assert!(obs.groups.is_empty());
     }
 
     #[test]

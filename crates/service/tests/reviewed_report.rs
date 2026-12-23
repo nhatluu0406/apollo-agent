@@ -320,12 +320,16 @@ impl Rig {
     }
 
     async fn restart(&mut self) {
+        self.restart_with(true).await;
+    }
+
+    async fn restart_with(&mut self, steps: bool) {
         if let Some(svc) = self.svc.take() {
             svc.shutdown().await.unwrap();
         }
         let svc = start_service_with_metrics(
             &self.data,
-            metrics(&self.writer, &self.reviewer, &self.hooks, true),
+            metrics(&self.writer, &self.reviewer, &self.hooks, steps),
         )
         .await
         .unwrap();
@@ -943,4 +947,111 @@ fn wait_op(
         assert!(Instant::now() < deadline, "operation did not finish");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn same_kind_profiles_share_one_slot_and_retry_keeps_the_gates() {
+    let mut rig = Rig::start().await;
+    rig.select_workspace();
+
+    // Two profiles of one CLI kind share its single-slot scope: the steps run in sequence.
+    let second = "reviewer-same-kind";
+    rig.store()
+        .exec_put_profile(&ProfileInput::new(second, WRITER_KIND))
+        .unwrap();
+    rig.client.probe_profile(second).await.unwrap();
+    let mut same = selection("same.md");
+    same.reviewer.profile_id = second.into();
+    let run_id = rig.submit_with("same-kind", same).await.expect("admitted");
+    let (snap, wf) = rig.finish(run_id).await;
+    assert_eq!(snap.state, RunState::Succeeded, "{:?}", snap.outcome);
+    assert_eq!(wf.steps[1].profile_id, second);
+    let period = apollo_core::execution::period_key(chrono::Utc::now());
+    assert_eq!(
+        rig.store()
+            .exec_ledger("cli:codex", &period)
+            .unwrap()
+            .active_slots,
+        0
+    );
+
+    // A live unresolved effect settles `interrupted`, keeps the slot and blocks retry until
+    // the effect is proven absent.
+    rig.writer.set(|_, _| {
+        Err(DispatchError::EffectUnresolved {
+            reason: "teardown_unproven",
+            usage: None,
+            resolved: None,
+        })
+    });
+    let (held, wf) = rig.run("unresolved", "held.md").await;
+    assert_eq!(held.state, RunState::Interrupted, "{:?}", held.outcome);
+    assert!(held.outcome.as_ref().unwrap().reconciliation_required);
+    assert_eq!(wf.steps[0].state, StepState::Failed);
+    assert_eq!(
+        rig.store()
+            .exec_ledger("cli:codex", &period)
+            .unwrap()
+            .active_slots,
+        1
+    );
+    assert_eq!(
+        api_code(
+            &rig.client
+                .retry_run(held.run_id, "retry-held")
+                .await
+                .unwrap_err()
+        ),
+        "reconciliation_required"
+    );
+    rig.store().exec_resolve_effect(held.run_id).unwrap();
+    assert_eq!(
+        rig.store()
+            .exec_ledger("cli:codex", &period)
+            .unwrap()
+            .active_slots,
+        0
+    );
+    rig.writer
+        .set(|request, _| Ok(serde_json::to_vec(&good_draft(request)).unwrap()));
+    let retried = rig
+        .client
+        .retry_run(held.run_id, "retry-held-2")
+        .await
+        .unwrap()
+        .data
+        .run_id;
+    let (snap, _) = rig.finish(retried).await;
+    assert_eq!(snap.state, RunState::Succeeded, "{:?}", snap.outcome);
+
+    // A failed run cannot be retried where the feature or the workspace is gone.
+    rig.reviewer.set(|request, _| {
+        Ok(serde_json::to_vec(&verdict_for(request, Support::Partial, Verdict::Reject)).unwrap())
+    });
+    let (failed, _) = rig.run("rejected", "rejected.md").await;
+    assert_eq!(failed.state, RunState::Failed);
+    rig.restart_with(false).await;
+    assert_eq!(
+        api_code(
+            &rig.client
+                .retry_run(failed.run_id, "retry-off")
+                .await
+                .unwrap_err()
+        ),
+        "capability_unavailable"
+    );
+    rig.restart().await;
+    let root = PathBuf::from(rig.svc().workspaces.status().unwrap().root.unwrap());
+    std::fs::rename(&root, rig.base.join("moved-away")).unwrap();
+    let code = api_code(
+        &rig.client
+            .retry_run(failed.run_id, "retry-gone")
+            .await
+            .unwrap_err(),
+    );
+    assert!(
+        code == "workspace_unavailable" || code == "workspace_unselected",
+        "{code}"
+    );
+    assert_eq!(rig.reports().len(), 2, "no revision from refused retries");
 }

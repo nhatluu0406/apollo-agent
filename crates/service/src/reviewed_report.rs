@@ -302,7 +302,10 @@ fn dispatch_step(
                 None,
                 true,
             );
-            settle(store, run_id, RunState::Failed, reason, checks.to_vec());
+            // As for a single attempt: `interrupted` with `reconciliation_required`, and the
+            // step keeps its slot until the effect is proven absent.
+            let _ = reason;
+            let _ = store.exec_settle_effect_unresolved(run_id);
             StepResult::Settled
         }
     }

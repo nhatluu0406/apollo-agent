@@ -368,6 +368,45 @@ async fn shutdown_service(
     (StatusCode::OK, Json(ShutdownAckEnvelope { data })).into_response()
 }
 
+/// A reviewed report needs a runner with a step adapter (`features.reviewed_report`).
+fn reviewed_report_feature(ctx: &ApiContext) -> Result<(), Response> {
+    if ctx.reviewed_report {
+        return Ok(());
+    }
+    Err(error_response(
+        StatusCode::CONFLICT,
+        "capability_unavailable",
+        "reviewed_report is not available on this runner",
+        json!({}),
+        false,
+    ))
+}
+
+/// The workspace must be ready (documents 3.3); admission rechecks the binding.
+async fn reviewed_report_workspace(ctx: &ApiContext) -> Result<(), Response> {
+    let workspaces = Arc::clone(&ctx.workspaces);
+    match tokio::task::spawn_blocking(move || workspaces.check_ready_for_workflow()).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => Err(error_response(
+            StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::CONFLICT),
+            match err.code() {
+                "workspace_busy" => "workspace_unavailable",
+                code => code,
+            },
+            &err.message(),
+            err.details(),
+            false,
+        )),
+        Err(err) => Err(error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("workspace check join error: {err}"),
+            json!({}),
+            false,
+        )),
+    }
+}
+
 async fn submit_task(
     State(ctx): State<Arc<ApiContext>>,
     headers: HeaderMap,
@@ -431,14 +470,8 @@ async fn submit_task(
             Err(err) => return admission_error_response(err),
         };
     if let Some(selection) = semantic_payload.reviewed_report() {
-        if !ctx.reviewed_report {
-            return error_response(
-                StatusCode::CONFLICT,
-                "capability_unavailable",
-                "reviewed_report is not available on this runner",
-                json!({}),
-                false,
-            );
+        if let Err(resp) = reviewed_report_feature(&ctx) {
+            return resp;
         }
         if let Err(err) = crate::workspace::docs::validate_doc_path(&selection.report.path) {
             return error_response(
@@ -463,33 +496,8 @@ async fn submit_task(
                 false,
             );
         }
-        // The workspace must be ready (documents 3.3); admission rechecks the binding.
-        let workspaces = Arc::clone(&ctx.workspaces);
-        let ready =
-            tokio::task::spawn_blocking(move || workspaces.check_ready_for_workflow()).await;
-        match ready {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => {
-                return error_response(
-                    StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::CONFLICT),
-                    match err.code() {
-                        "workspace_busy" => "workspace_unavailable",
-                        code => code,
-                    },
-                    &err.message(),
-                    err.details(),
-                    false,
-                )
-            }
-            Err(err) => {
-                return error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal_error",
-                    &format!("workspace check join error: {err}"),
-                    json!({}),
-                    false,
-                )
-            }
+        if let Err(resp) = reviewed_report_workspace(&ctx).await {
+            return resp;
         }
     }
 
@@ -1364,6 +1372,18 @@ async fn retry_run(
             json!({}),
             false,
         );
+    }
+
+    // A reviewed report retry needs the same feature and workspace as its submit.
+    let store = ctx.store.clone();
+    let workflow = tokio::task::spawn_blocking(move || store.wf_context(run_id)).await;
+    if matches!(workflow, Ok(Ok(Some(_)))) {
+        if let Err(resp) = reviewed_report_feature(&ctx) {
+            return resp;
+        }
+        if let Err(resp) = reviewed_report_workspace(&ctx).await {
+            return resp;
+        }
     }
 
     let caller = CallerContext {

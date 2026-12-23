@@ -182,6 +182,30 @@ fn approved_revision_in_tx(
     .map_err(|e| internal("load destination approval", e))
 }
 
+/// The ledger without this run's own slot. The Writer's slot already counts the run in its
+/// scope, and the Reviewer never runs beside it, so the Reviewer needs no second slot there.
+fn own_slot_excluded(
+    tx: &rusqlite::Transaction<'_>,
+    run_id: &str,
+    scope: &str,
+    profile_id: Option<&str>,
+    mut totals: apollo_core::execution::LedgerTotals,
+) -> Result<apollo_core::execution::LedgerTotals, AdmitFailure> {
+    let held: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM wf_steps
+             WHERE run_id = ?1 AND budget_scope = ?2 AND slot_held = 1
+               AND (?3 IS NULL OR profile_id = ?3)",
+            params![run_id, scope, profile_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| AdmitFailure::Internal(format!("count own slot: {e}")))?;
+    if held > 0 {
+        totals.active_slots -= 1;
+    }
+    Ok(totals)
+}
+
 /// Admits a reviewed report run in the shared submit/retry writer transaction (contract
 /// section 3): workspace and report path, both profiles, destinations and the spend
 /// reservation for both steps. Performs zero process, network or per-run file effects.
@@ -242,7 +266,13 @@ pub(crate) fn admit_reviewed_report_in_tx(
         let period = period_key(a.now);
         check_caps(
             "budget scope",
-            ledger_in_tx(tx, &scope.budget_scope, &period, None)?,
+            own_slot_excluded(
+                tx,
+                a.run_id,
+                &scope.budget_scope,
+                None,
+                ledger_in_tx(tx, &scope.budget_scope, &period, None)?,
+            )?,
             CapLimits {
                 max_concurrency: Some(scope.max_concurrency),
                 token_cap: scope.period_token_cap,
@@ -254,7 +284,13 @@ pub(crate) fn admit_reviewed_report_in_tx(
         if let Some(sub) = &profile.bounds.sub_caps {
             check_caps(
                 "profile",
-                ledger_in_tx(tx, &scope.budget_scope, &period, Some(&profile.profile_id))?,
+                own_slot_excluded(
+                    tx,
+                    a.run_id,
+                    &scope.budget_scope,
+                    Some(&profile.profile_id),
+                    ledger_in_tx(tx, &scope.budget_scope, &period, Some(&profile.profile_id))?,
+                )?,
                 CapLimits {
                     max_concurrency: sub.max_concurrency,
                     token_cap: sub.period_token_cap,

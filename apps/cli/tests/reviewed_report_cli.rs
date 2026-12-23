@@ -236,6 +236,32 @@ async fn cli_submits_waits_and_reads_reviewed_report_steps() {
     assert_eq!(code, Some(2), "missing --report-path");
     let (code, _, _) = apollo(
         &root,
+        &[
+            "submit",
+            "--project",
+            "policies",
+            "--goal",
+            "g",
+            "--source",
+            "policy-old",
+            "--key",
+            "u3",
+            "--max-requests",
+            "2",
+        ],
+    )
+    .await;
+    assert_eq!(
+        code,
+        Some(2),
+        "report options need the workflow, even the default value"
+    );
+    let mut with_profile = submit("u4", "g", "a.md");
+    with_profile.extend_from_slice(&["--profile", "writer"]);
+    let (code, _, _) = apollo(&root, &with_profile).await;
+    assert_eq!(code, Some(2), "reviewed_report takes no --profile");
+    let (code, _, _) = apollo(
+        &root,
         &["run", "step", &uuid::Uuid::nil().to_string(), "draft"],
     )
     .await;

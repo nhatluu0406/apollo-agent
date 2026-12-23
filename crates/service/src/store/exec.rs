@@ -515,10 +515,12 @@ fn ledger_in_tx(
         .map_err(|e| internal("sum usage ledger", e))?;
     let slots: i64 = tx
         .query_row(
-            "SELECT COUNT(*) FROM (SELECT budget_scope, profile_id, slot_held
-                                   FROM exec_usage_reservations
-                                   UNION ALL
-                                   SELECT budget_scope, profile_id, slot_held FROM wf_steps)
+            // A run holds at most one slot per scope: reviewed report steps run in sequence.
+            "SELECT COUNT(DISTINCT run_id)
+             FROM (SELECT run_id, budget_scope, profile_id, slot_held
+                   FROM exec_usage_reservations
+                   UNION ALL
+                   SELECT run_id, budget_scope, profile_id, slot_held FROM wf_steps)
              WHERE budget_scope = ?1 AND slot_held = 1 AND (?2 IS NULL OR profile_id = ?2)",
             params![scope, profile_id],
             |r| r.get(0),
@@ -1228,17 +1230,31 @@ pub(super) fn cleanup_stale_run_dirs(data_root: &Path) {
     }
 }
 
+/// The run's effect state. A reviewed report run has no `run_executions` row: an unresolved
+/// step makes the run unresolved, and a resolved one, with none unresolved, resolved.
 fn effect_state_in_tx(
     tx: &rusqlite::Transaction<'_>,
     run_id: &str,
 ) -> Result<Option<String>, RunError> {
+    let single: Option<String> = tx
+        .query_row(
+            "SELECT effect_state FROM run_executions WHERE run_id = ?1",
+            params![run_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| internal("load effect state", e))?;
+    if single.is_some() {
+        return Ok(single);
+    }
     tx.query_row(
-        "SELECT effect_state FROM run_executions WHERE run_id = ?1",
+        "SELECT CASE WHEN SUM(effect_state = 'unresolved') > 0 THEN 'unresolved'
+                     WHEN SUM(effect_state = 'resolved') > 0 THEN 'resolved' END
+         FROM wf_steps WHERE run_id = ?1",
         params![run_id],
         |r| r.get(0),
     )
-    .optional()
-    .map_err(|e| internal("load effect state", e))
+    .map_err(|e| internal("load step effect state", e))
 }
 
 /// True when a recovered effect on `run_id` was later positively proven absent.
@@ -2101,6 +2117,12 @@ impl StateStore {
                 params![&run_id_str],
             )
             .map_err(|e| internal("release held slot", e))?;
+            tx.execute(
+                "UPDATE wf_steps SET effect_state = 'resolved', slot_held = 0
+                 WHERE run_id = ?1 AND effect_state = 'unresolved'",
+                params![&run_id_str],
+            )
+            .map_err(|e| internal("release held step slot", e))?;
             Ok(())
         })
     }
@@ -2117,7 +2139,10 @@ impl StateStore {
         let held: Vec<(String, String)> = self.exec_read(|tx| {
             let mut stmt = tx
                 .prepare(
-                    "SELECT e.run_id, e.adapter_kind FROM run_executions e
+                    "SELECT e.run_id, e.adapter_kind
+                     FROM (SELECT run_id, adapter_kind, effect_state FROM run_executions
+                           UNION ALL
+                           SELECT run_id, adapter_kind, effect_state FROM wf_steps) e
                      JOIN runs r ON r.run_id = e.run_id
                      WHERE e.effect_state = 'unresolved' AND r.profile_id = ?1
                        AND (?2 IS NULL
@@ -2133,13 +2158,23 @@ impl StateStore {
                 .map_err(|e| internal("collect unresolved effects", e))?;
             Ok(rows)
         })?;
-        let mut released = 0;
+        // A run is released only when every unresolved effect it holds is proven absent.
+        let mut runs: Vec<(String, Vec<String>)> = Vec::new();
         for (run_id, kind) in held {
-            let (Ok(run_id), Some(kind)) = (Uuid::parse_str(&run_id), AdapterKind::parse(&kind))
-            else {
+            match runs.iter_mut().find(|(id, _)| *id == run_id) {
+                Some((_, kinds)) => kinds.push(kind),
+                None => runs.push((run_id, vec![kind])),
+            }
+        }
+        let mut released = 0;
+        for (run_id, kinds) in runs {
+            let Ok(run_id) = Uuid::parse_str(&run_id) else {
                 continue;
             };
-            if probe.confirm_unresolved_absent(kind, run_id) {
+            let proven = kinds.iter().all(|kind| {
+                AdapterKind::parse(kind).is_some_and(|k| probe.confirm_unresolved_absent(k, run_id))
+            });
+            if proven {
                 self.exec_resolve_effect(run_id)?;
                 released += 1;
             }

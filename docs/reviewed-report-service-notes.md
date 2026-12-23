@@ -13,7 +13,7 @@ Migration v9 (`DB_SCHEMA_VERSION = 9`) adds:
 - `wf_runs`: the immutable selection, pinned destination, retained draft, checks, verdict and publication receipt of each reviewed report run;
 - `wf_steps`: the `write` and `review` rows with state, input and output digests, slot and usage reservation, and the sealed `ExecutionReceipt` JSON and digest.
 
-Each step holds its own concurrency slot and usage reservation. The usage ledger counts `wf_steps` reservations beside ordinary attempts. A step settles its usage when it ends, so the Reviewer's spend bound sees the Writer's actual usage.
+Each step holds its own concurrency slot and usage reservation. The usage ledger counts `wf_steps` reservations beside ordinary attempts. A step settles its usage when it ends, so the Reviewer's spend bound sees the Writer's actual usage. Admission counts one slot per run in a scope: a run whose own step already holds the slot in a profile's scope is not counted against it, so Writer and Reviewer profiles of one adapter kind run in sequence. A step whose effect cannot be proven absent keeps its slot; the run settles `interrupted` with `reconciliation_required`, retry is refused, and reconciliation releases the slot only when every step and attempt effect of the run is proven absent. Retry rechecks the `reviewed_report` feature and the selected workspace.
 
 ## Admission and dispatch
 

@@ -55,7 +55,7 @@ enum Commands {
         #[arg(long = "profile-revision", requires = "profile")]
         profile_revision: Option<i64>,
         /// Workflow (protocol 1.1): `comparison` (default) or `reviewed_report`.
-        #[arg(long, conflicts_with = "profile")]
+        #[arg(long)]
         workflow: Option<String>,
         #[command(flatten)]
         report: ReportArgs,
@@ -139,8 +139,9 @@ struct ReportArgs {
     report_path: Option<String>,
     #[arg(long = "report-slug")]
     report_slug: Option<String>,
-    #[arg(long = "max-requests", default_value_t = 2)]
-    max_requests: i64,
+    /// Must be 2 when given (one request per step).
+    #[arg(long = "max-requests")]
+    max_requests: Option<i64>,
     #[arg(long = "max-total-tokens")]
     max_total_tokens: Option<i64>,
     #[arg(long = "max-cost-micros-usd")]
@@ -155,7 +156,7 @@ impl ReportArgs {
             || self.report_slug.is_some()
             || self.max_total_tokens.is_some()
             || self.max_cost_micros_usd.is_some()
-            || self.max_requests != 2
+            || self.max_requests.is_some()
     }
 }
 
@@ -163,6 +164,7 @@ impl ReportArgs {
 fn workflow_selection(
     workflow: Option<&str>,
     report: ReportArgs,
+    profile: bool,
 ) -> Result<Option<apollo_core::workflows::WorkflowSelection>, String> {
     use apollo_core::workflows::{
         ReportTarget, ReviewedReportSelection, SpendBound, WorkflowSelection,
@@ -173,7 +175,11 @@ fn workflow_selection(
         Some("comparison") if report.any() => {
             Err("report options require --workflow reviewed_report".into())
         }
-        Some("comparison") => Ok(Some(WorkflowSelection::Comparison)),
+        // Comparison is the default workflow; it keeps the optional `--profile` selection.
+        Some("comparison") => Ok(None),
+        Some("reviewed_report") if profile => {
+            Err("reviewed_report takes --writer and --reviewer, not --profile".into())
+        }
         Some("reviewed_report") => {
             let (Some(writer), Some(reviewer), Some(path)) =
                 (report.writer, report.reviewer, report.report_path)
@@ -198,7 +204,7 @@ fn workflow_selection(
                 spend: SpendBound {
                     max_cost_micros_usd: report.max_cost_micros_usd,
                     max_total_tokens: report.max_total_tokens,
-                    max_requests: report.max_requests,
+                    max_requests: report.max_requests.unwrap_or(2),
                 },
             };
             selection.validate().map_err(|e| e.to_string())?;
@@ -363,7 +369,7 @@ async fn main() -> ExitCode {
             profile_revision,
             workflow,
             report,
-        } => match workflow_selection(workflow.as_deref(), report) {
+        } => match workflow_selection(workflow.as_deref(), report, profile.is_some()) {
             Err(message) => {
                 eprintln!("{message}");
                 Ok(ExitCode::from(2))
