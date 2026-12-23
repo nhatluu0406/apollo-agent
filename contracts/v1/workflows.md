@@ -70,12 +70,16 @@ The run snapshot carries `workflow` (`ReviewedReportRun`). Its `steps` list hold
 
 - `step`, `profile_id`, `profile_revision`, `destination_id`, `approved_revision` and `budget_scope`;
 - `state`: `pending`, `running`, `succeeded`, `failed`, `skipped` or `cancelled`;
-- `input_sha256`: the SHA-256 of the step's canonical input (section 6.1);
+- `input_sha256`: the SHA-256 of the step's canonical input (section 6.1), or `null` while that input does not exist. A `running`, `succeeded` or `failed` step always has one. A queued run's `review` step, and a `review` step skipped after a failed `write` step or a failed check, have `null`;
 - `output_sha256`: the SHA-256 of the step's exact output bytes, or `null` before output;
 - `receipt_sha256`: the SHA-256 of the step's immutable `ExecutionReceipt` ([execution 1.4](execution.md#14-attempt-receipt-requested-vs-resolved-identity-and-cli-account-identity)), or `null` before dispatch;
-- `consumes`: `null` for `write`. For `review`, `{step: "write", receipt_sha256, output_sha256}`, which names the Writer step's receipt and its exact rendered draft.
+- `consumes`: `null` for `write`. For `review`, `{step: "write", receipt_sha256, output_sha256}` exactly when the step has an input, naming the succeeded Writer step's receipt and its exact rendered draft; otherwise `null`. No field is filled with a placeholder digest.
 
-The full `ExecutionReceipt` of each step is served at `GET /v1/runs/{run_id}/steps/{step}` and keeps the no-fabrication rule. The 1.1 snapshot's top-level `execution` is `null` for this workflow.
+The full `ExecutionReceipt` of each step is served at `GET /v1/runs/{run_id}/steps/{step}` and keeps the no-fabrication rule. Before a step is dispatched, or for a skipped step, that route returns `404 not_found`. The 1.1 snapshot's top-level `execution` is `null` for this workflow.
+
+A 1.0 client reads the run through the v1.0 projection ([execution 1.2](execution.md#12-protocol-version-negotiation-10-vs-11)): the frozen `Snapshot`, without `workflow` or `execution`. A 1.0 client cannot submit this workflow.
+
+Restart recovery follows [execution 3.2](execution.md#32-restart-recovery-durable-usage-observations-and-unresolved-effects). A step that was `running` is classified as execution classifies an attempt, and a failed step fails the run. A `review` step is never dispatched after a restart unless the `write` step had `succeeded` and every check had passed before the restart; Core reruns the deterministic checks from the stored draft bytes before it dispatches the review.
 
 ### 6.1 Canonical step inputs
 
@@ -108,7 +112,7 @@ The Writer step returns a `WriterDraft`. Core never publishes the adapter's own 
 - [<citation_id>] [<ref_id>:L<line_start>-L<line_end>] <excerpt>
 ```
 
-Sources appear in submitted order. Findings and citations appear in draft order. A draft holds 1 to 32 findings and 1 to 64 citations. Each finding cites at least one citation, and every citation is cited. A citation spans at most 20 lines. Its excerpt is the exact text of those lines in the pinned bytes, joined by `\n`.
+Sources appear in submitted order. Findings and citations appear in draft order. Finding text and titles are single-line: Core refuses a draft with a line break in them (`report_structure_invalid`) and escapes Markdown control characters (`\`, `*`, `_`, `[`, `]`, `` ` ``, `#`, `<`, `>`) in them with a backslash. A multi-line excerpt renders its second and later lines as continuation lines indented by two spaces, so the excerpt stays inside its list item; the `citation_resolves` check compares the excerpt before rendering. A draft holds 1 to 32 findings and 1 to 64 citations. Each finding cites at least one citation, and every citation is cited. A citation spans at most 20 lines. Its excerpt is the exact text of those lines in the pinned bytes, joined by `\n`.
 
 ### 6.3 Independent checks
 
@@ -145,14 +149,14 @@ Publication follows [outcomes](outcomes.md#publication-and-recovery), with the F
 
 1. With every check passed, the run persists a publication intent: run identity, report path, the rendered digest and the check records.
 2. In one profile transaction ([documents P1](documents.md#10-policy-choices)) the service confirms the intent, the active project and source grants, the pinned destinations, an active workspace binding, a free path and no winning Stop. It then commits the document, its revision 1, the run's success receipt, the outcome and the terminal event together. The working file follows through the pending-replace rule ([documents 6.3](documents.md#63-revisions-conflicts-and-external-edits)).
-3. The revision has `creator` `{kind: "run", run_id}`, every section authored `agent`, and the exact rendered bytes. Its `evidence` lists each pinned `source_snapshot` and the review verdict as `check_input`, with this run's `run_id`.
-4. The `PublicationReceipt` names the published `RevisionRef` (revision 1, the rendered digest) and `derived_from`: the `ref_id` of every pinned source snapshot. The outcome's `report` artifact carries the same digest.
+3. The revision has `creator` `{kind: "attempt", run_id}` ([documents](documents.md)), every section authored `agent`, and the exact rendered bytes. Its `evidence` lists each pinned `source_snapshot` and the review verdict as `check_input`, with this run's `run_id`.
+4. The `PublicationReceipt` names the published `RevisionRef` (revision 1, the rendered digest) and `derived_from`: the `ref_id` of every pinned source snapshot. The outcome's `report` artifact carries the same digest, so `Outcome.report` and the published r1 name identical bytes.
 
 If the path became occupied after admission, the run fails with `path_occupied` and publishes nothing. A Stop or revocation that wins the cutoff leaves no revision. Restart recovery classifies the intent as in outcomes. Because the revision and the receipt commit together, a recovered run never finds a revision without a receipt, and a retry never creates a second revision. A retry of a succeeded attempt returns `already_terminal`. A retry of a failed attempt is a new attempt that runs both steps again, and may publish r1 if the path is still free.
 
 ## 8. Outcome reasons and errors
 
-New run outcome reasons: `report_structure_invalid`, `citation_invalid`, `review_invalid` and `review_rejected`. Existing codes keep their meaning: `capability_unavailable`, `invalid_request`, `idempotency_conflict`, `grant_revoked`, `destination_not_approved`, `usage_cap_reached`, `profile_revision_mismatch`, `profile_disabled`, `workspace_unselected`, `workspace_unavailable` and `path_occupied`. The CLI maps the new reasons to exit code 5 when `wait` ends in a failed run, as it does for other failed outcomes.
+New run outcome reasons: `report_structure_invalid`, `citation_invalid`, `review_invalid` and `review_rejected`. Existing codes keep their meaning: `capability_unavailable`, `invalid_request`, `idempotency_conflict`, `grant_revoked`, `destination_not_approved`, `usage_cap_reached`, `profile_revision_mismatch`, `profile_disabled`, `workspace_unselected`, `workspace_unavailable` and `path_occupied`. When `wait` observes a failed run, the CLI exits 7 for these reasons, as it does for every failed outcome ([api-cli](api-cli.md)). A refusal at submit keeps its own exit code, such as 5 for `capability_unavailable`.
 
 ## 9. Verification
 
@@ -161,8 +165,8 @@ New run outcome reasons: `report_structure_invalid`, `citation_invalid`, `review
 1. `SubmitWorkflow`: a `reviewed_report` workflow has no top-level `execution`, and its writer and reviewer profiles differ.
 2. `WriterDraft`: claim and citation identifiers are unique, each finding cites only defined citations, every citation is cited, and `line_end - line_start` is from 0 to 19.
 3. `ReviewVerdict`: claim identifiers are unique, and `verdict` is `approve` exactly when every claim is `supported`.
-4. `StepReceipt`: `write` has `consumes: null`, and `review` names the `write` step.
-5. `ReviewedReportRun`: `steps` is `write` then `review`. The review step's `consumes` equals the write step's `receipt_sha256` and `output_sha256`. The step destinations appear in `destinations`. A non-null `published` requires every check `passed`, an `approve` verdict, revision 1, and a digest equal to the write step's `output_sha256`.
+4. `StepReceipt`: `write` has `consumes: null`. A `review` step names the `write` step exactly when its `input_sha256` is non-null.
+5. `ReviewedReportRun`: `steps` is `write` then `review`. A non-null review `consumes` requires a `succeeded` write step and equals its `receipt_sha256` and `output_sha256`. The step destinations appear in `destinations`. A non-null `published` requires every check `passed`, an `approve` verdict, revision 1, and a digest equal to the write step's `output_sha256`.
 6. `PublicationReceipt`: revision 1, `derived_from` lists exactly the `source_snapshot` evidence, the evidence holds the review verdict as its one `check_input`, and every `ref_id` is distinct.
 
 WF1.1 adds the service, CLI and fixture-adapter verifiers listed in PLAN.

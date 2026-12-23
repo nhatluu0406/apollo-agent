@@ -992,7 +992,63 @@
       "approved_revision": 3,
       "budget_scope": "cli:cli:claude",
       "state": "skipped",
-      "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+      "input_sha256": null,
+      "output_sha256": null,
+      "receipt_sha256": null,
+      "consumes": null
+    }
+  },
+  {
+    "name": "step-review-pending",
+    "definition": "StepReceipt",
+    "valid": true,
+    "value": {
+      "step": "review",
+      "profile_id": "claude-reviewer",
+      "profile_revision": 1,
+      "destination_id": "anthropic.claude.code",
+      "approved_revision": 3,
+      "budget_scope": "cli:cli:claude",
+      "state": "pending",
+      "input_sha256": null,
+      "output_sha256": null,
+      "receipt_sha256": null,
+      "consumes": null
+    }
+  },
+  {
+    "name": "step-rejects-running-without-input",
+    "definition": "StepReceipt",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "step": "write",
+      "profile_id": "openai-writer",
+      "profile_revision": 2,
+      "destination_id": "openai.api.responses",
+      "approved_revision": 1,
+      "budget_scope": "openai-main",
+      "state": "running",
+      "input_sha256": null,
+      "output_sha256": null,
+      "receipt_sha256": null,
+      "consumes": null
+    }
+  },
+  {
+    "name": "step-review-rejects-consumes-without-input",
+    "definition": "StepReceipt",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "step": "review",
+      "profile_id": "claude-reviewer",
+      "profile_revision": 1,
+      "destination_id": "anthropic.claude.code",
+      "approved_revision": 3,
+      "budget_scope": "cli:cli:claude",
+      "state": "pending",
+      "input_sha256": null,
       "output_sha256": null,
       "receipt_sha256": null,
       "consumes": {
@@ -1633,14 +1689,10 @@
           "approved_revision": 3,
           "budget_scope": "cli:cli:claude",
           "state": "skipped",
-          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "input_sha256": null,
           "output_sha256": null,
           "receipt_sha256": null,
-          "consumes": {
-            "step": "write",
-            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
-            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
-          }
+          "consumes": null
         }
       ],
       "checks": [
@@ -1781,6 +1833,182 @@
           ]
         }
       ],
+      "verdict": null,
+      "published": null
+    }
+  },
+  {
+    "name": "run-queued",
+    "definition": "ReviewedReportRun",
+    "valid": true,
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "pending",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": null,
+          "receipt_sha256": null,
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "pending",
+          "input_sha256": null,
+          "output_sha256": null,
+          "receipt_sha256": null,
+          "consumes": null
+        }
+      ],
+      "checks": [],
+      "verdict": null,
+      "published": null
+    }
+  },
+  {
+    "name": "run-write-failed-skips-review",
+    "definition": "ReviewedReportRun",
+    "valid": true,
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "failed",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": null,
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "skipped",
+          "input_sha256": null,
+          "output_sha256": null,
+          "receipt_sha256": null,
+          "consumes": null
+        }
+      ],
+      "checks": [],
+      "verdict": null,
+      "published": null
+    }
+  },
+  {
+    "name": "run-rejects-review-of-failed-write",
+    "definition": "ReviewedReportRun",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "kind": "reviewed_report",
+      "report": {
+        "path": "2026-12-24-retention.md"
+      },
+      "spend": {
+        "max_cost_micros_usd": 250000,
+        "max_total_tokens": 60000,
+        "max_requests": 2
+      },
+      "destinations": [
+        {
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1
+        },
+        {
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3
+        }
+      ],
+      "steps": [
+        {
+          "step": "write",
+          "profile_id": "openai-writer",
+          "profile_revision": 2,
+          "destination_id": "openai.api.responses",
+          "approved_revision": 1,
+          "budget_scope": "openai-main",
+          "state": "failed",
+          "input_sha256": "bcdf9e4146489af842173cce43d23f08f72b42a65a24b00e00f3badacdc0fef0",
+          "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f",
+          "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+          "consumes": null
+        },
+        {
+          "step": "review",
+          "profile_id": "claude-reviewer",
+          "profile_revision": 1,
+          "destination_id": "anthropic.claude.code",
+          "approved_revision": 3,
+          "budget_scope": "cli:cli:claude",
+          "state": "failed",
+          "input_sha256": "721a7cb771a3cd5dc2400df2f4800134d3235e2a4c1d4470a858569958123cf0",
+          "output_sha256": null,
+          "receipt_sha256": "59899ffbc49e8e854bb693a10b243773ccfc1a8a8ccb3ce794d7777480fa80d9",
+          "consumes": {
+            "step": "write",
+            "receipt_sha256": "81fe7a0a3f10e9b49f797bfb18fdf541489f155dc25adf158c4b92d9a674b60d",
+            "output_sha256": "4917edb81efd51392e5c1e24e0da5883a47ed8ec7bbc2b5cad5fea8fa117e90f"
+          }
+        }
+      ],
+      "checks": [],
       "verdict": null,
       "published": null
     }

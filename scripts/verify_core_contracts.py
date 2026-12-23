@@ -167,8 +167,9 @@ def workflows_semantic_error(definition, value):
                 return error
         write, review = steps
         consumes = review["consumes"]
-        if review["state"] not in ("pending", "skipped") and (
-            consumes["receipt_sha256"] != write["receipt_sha256"]
+        if consumes is not None and (
+            write["state"] != "succeeded"
+            or consumes["receipt_sha256"] != write["receipt_sha256"]
             or consumes["output_sha256"] != write["output_sha256"]
         ):
             return "the review step consumes the exact write receipt and draft"
@@ -200,8 +201,8 @@ def workflows_semantic_error(definition, value):
 def step_error(step):
     if step["step"] == "write" and step["consumes"] is not None:
         return "the write step consumes nothing"
-    if step["step"] == "review" and step["consumes"] is None:
-        return "the review step names the write step it consumes"
+    if step["step"] == "review" and (step["consumes"] is None) != (step["input_sha256"] is None):
+        return "a review step with an input names the write step it consumes, and only then"
     return None
 
 

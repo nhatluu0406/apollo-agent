@@ -159,6 +159,7 @@
       "additionalProperties": false
     },
     "StepReceipt": {
+      "description": "One step of a reviewed report run. `input_sha256` is null until the step's input exists. `consumes` is null for `write`, and for a `review` step without an input. Semantic rule 4 applies.",
       "type": "object",
       "properties": {
         "step": { "enum": ["write", "review"] },
@@ -168,7 +169,7 @@
         "approved_revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
         "budget_scope": { "type": "string", "minLength": 1, "maxLength": 160 },
         "state": { "enum": ["pending", "running", "succeeded", "failed", "skipped", "cancelled"] },
-        "input_sha256": { "$ref": "#/$defs/Sha256" },
+        "input_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256" }, { "type": "null" }] },
         "output_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256" }, { "type": "null" }] },
         "receipt_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256" }, { "type": "null" }] },
         "consumes": { "oneOf": [{ "$ref": "#/$defs/Consumes" }, { "type": "null" }] }
@@ -186,6 +187,10 @@
         {
           "if": { "properties": { "state": { "enum": ["pending", "skipped"] } } },
           "then": { "properties": { "output_sha256": { "type": "null" }, "receipt_sha256": { "type": "null" } } }
+        },
+        {
+          "if": { "properties": { "state": { "enum": ["running", "succeeded", "failed"] } } },
+          "then": { "properties": { "input_sha256": { "$ref": "#/$defs/Sha256" } } }
         }
       ]
     },
