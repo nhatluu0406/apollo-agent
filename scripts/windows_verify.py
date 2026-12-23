@@ -112,7 +112,8 @@ def inventory_gate() -> str:
         "  - cargo test --workspace --no-run, then stage the test CLI with its sha256",
         "  - cargo test --workspace",
         "  - codex_cli_headless (qualification-fixture)",
-        "  - verify_core_contracts, doctor --strict, sync_project_skills --check",
+        "  - verify_core_contracts, verify_execution_contract",
+        "  - doctor --strict, sync_project_skills --check",
         "  - git diff --check",
         "",
         "# Local focused slices (explicit --slices; no release build)",
@@ -377,6 +378,11 @@ def run_full(ci: bool) -> int:
         env,
     )
     run_step("Core contracts", (sys.executable, "scripts/verify_core_contracts.py"), env)
+    run_step(
+        "Execution contract",
+        (sys.executable, "scripts/verify_execution_contract.py"),
+        env,
+    )
     run_step("LeanLoop doctor", (sys.executable, "scripts/leanloop/doctor.py", "--strict"), env)
     run_step(
         "Skill sync check",
