@@ -477,7 +477,10 @@ pub fn read_retained_blob(
     }
 }
 
-fn write_immutable_evidence_file(path: &Path, bytes: &[u8]) -> Result<(), SourceResolutionError> {
+pub(crate) fn write_immutable_evidence_file(
+    path: &Path,
+    bytes: &[u8],
+) -> Result<(), SourceResolutionError> {
     if let Some(parent) = path.parent() {
         #[cfg(windows)]
         {

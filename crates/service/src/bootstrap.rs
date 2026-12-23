@@ -144,6 +144,8 @@ pub async fn start_service_with_metrics(
     if let Some(producer) = runner_diagnostics.producer() {
         executor_config.diagnostics = Some(producer);
     }
+    executor_config.workspaces = Some(Arc::clone(&workspaces));
+    let reviewed_report = !executor_config.report_steps.is_empty();
     let (executor_shutdown_tx, executor_shutdown_rx) = watch::channel(false);
     let executor_join = spawn_executor(
         store.clone(),
@@ -176,6 +178,7 @@ pub async fn start_service_with_metrics(
         execution,
         shutdown: Arc::clone(&shutdown),
         workspaces: Arc::clone(&workspaces),
+        reviewed_report,
     });
     let (drain_tx, drain_rx) = watch::channel(false);
     let data_root_for_task = session.data_root.clone();

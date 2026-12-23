@@ -383,6 +383,22 @@ impl StateStore {
             )
             .map_err(|e| AdmissionError::Internal(format!("insert receipt: {e}")))?;
 
+            if let Some(selection) = payload.reviewed_report() {
+                exec::workflow::admit_reviewed_report_in_tx(
+                    tx,
+                    &exec::workflow::WfAdmit {
+                        run_id: &run_id_str,
+                        project_id: &payload.project_id,
+                        goal_chars: payload.goal.chars().count(),
+                        now: self.inner.clock.now(),
+                        selection,
+                    },
+                )
+                .map_err(|failure| match failure {
+                    exec::AdmitFailure::Execution(err) => AdmissionError::Execution(err),
+                    exec::AdmitFailure::Internal(msg) => AdmissionError::Internal(msg),
+                })?;
+            }
             if let Some(selection) = &payload.execution {
                 exec::admit_selected_in_tx(
                     tx,
@@ -918,6 +934,10 @@ impl StateStore {
                             unresolved = !resolved;
                         }
                     }
+                    if exec::workflow::recover_running_steps_in_tx(tx, &run_id_str, snap.run_id, probe)?
+                    {
+                        unresolved = true;
+                    }
                     let (state, mut outcome) =
                         exec::apply_unresolved_override(state, outcome, unresolved);
                     if outcome.evidence.is_empty() {
@@ -1397,6 +1417,27 @@ impl StateStore {
             .map_err(|e| RunError::Internal(format!("insert retry receipt: {e}")))?;
 
             let prior_run_id = &task_run_ids[0];
+            if let Some(selection) = exec::workflow::prior_selection_in_tx(tx, prior_run_id)? {
+                if !execution_enabled {
+                    return Err(RunError::Execution(ExecutionError::CapabilityUnavailable(
+                        "retrying a reviewed report requires protocol 1.1".into(),
+                    )));
+                }
+                exec::workflow::admit_reviewed_report_in_tx(
+                    tx,
+                    &exec::workflow::WfAdmit {
+                        run_id: &new_run_id_str,
+                        project_id: &project_id,
+                        goal_chars: task_goal_chars,
+                        now: self.inner.clock.now(),
+                        selection: &selection,
+                    },
+                )
+                .map_err(|failure| match failure {
+                    exec::AdmitFailure::Execution(err) => RunError::Execution(err),
+                    exec::AdmitFailure::Internal(msg) => RunError::Internal(msg),
+                })?;
+            }
             if exec::run_has_execution_in_tx(tx, prior_run_id)? {
                 if !execution_enabled {
                     return Err(RunError::Execution(ExecutionError::CapabilityUnavailable(
@@ -4630,6 +4671,7 @@ fn run_immediate_run_tx<T>(
                 }
                 let result = f(&tx)?;
                 exec::sweep_terminal_usage(&tx)?;
+                exec::workflow::sweep_terminal_steps(&tx)?;
                 tx.commit().map_err(|e| {
                     if closed.load(Ordering::SeqCst) {
                         RunError::ServiceDraining
@@ -4978,6 +5020,13 @@ pub fn migrate(db: &mut Connection, profile_id: Uuid) -> Result<()> {
         tx.execute_batch(crate::workspace::db::V8_SQL)
             .context("apply v8 sqlite migration")?;
         tx.commit().context("commit v8 sqlite migration")?;
+    }
+
+    if current_version < 9 {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(exec::workflow::V9_SQL)
+            .context("apply v9 sqlite migration")?;
+        tx.commit().context("commit v9 sqlite migration")?;
     }
 
     Ok(())

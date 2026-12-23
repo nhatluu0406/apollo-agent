@@ -1,6 +1,6 @@
 # Reviewed report workflow contract (WF1.0)
 
-Status: defined by WF1.0. WF1.1 implements it through the service and CLI with fixture adapters. WF1.2 wires Desktop and runs the first approved live journey. Until WF1.1 serves it, the runner does not advertise `features.reviewed_report`, and a client must not send a `workflow` other than `comparison`.
+Status: defined by WF1.0 and implemented through the service and CLI by WF1.1 with fixture step adapters ([service notes](../../docs/reviewed-report-service-notes.md)). WF1.2 wires Desktop and runs the first approved live journey. The runner advertises `features.reviewed_report` only when a step adapter is registered. No production adapter is registered yet, so a production runner does not advertise it, and a client must not send a `workflow` other than `comparison` without it.
 
 The schema is [workflows.schema.json](workflows.schema.json). Examples are in [workflows.examples.json](workflows.examples.json). `scripts/verify_core_contracts.py` checks both (section 9).
 

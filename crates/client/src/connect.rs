@@ -260,6 +260,50 @@ impl ApiClient {
         }
     }
 
+    /// Submits a task with a `workflow` selection (workflows contract section 2, protocol
+    /// `1.1`). Callers check `features.reviewed_report` before selecting `reviewed_report`.
+    pub async fn submit_task_workflow(
+        &self,
+        idempotency_key: &str,
+        submit: &Submit,
+        workflow: &apollo_core::workflows::WorkflowSelection,
+    ) -> Result<AdmissionEnvelope, ClientError> {
+        apollo_core::admission::IdempotencyKey::parse(idempotency_key)
+            .map_err(|err| ClientError::api(err.code(), err.to_string()))?;
+        let state = self.state.lock().unwrap().clone_state();
+        if state.negotiated.minor < apollo_core::protocol::EXECUTION_MINOR {
+            return Err(ClientError::api(
+                "capability_unavailable",
+                "workflow selection requires protocol 1.1",
+            ));
+        }
+        #[derive(serde::Serialize)]
+        struct WorkflowSubmit<'a> {
+            #[serde(flatten)]
+            submit: &'a Submit,
+            workflow: &'a apollo_core::workflows::WorkflowSelection,
+        }
+        let body = WorkflowSubmit { submit, workflow };
+        match post_json_with_state(&state, "/v1/tasks", idempotency_key, &body).await {
+            Ok(env) => Ok(env),
+            Err(err) if Self::rediscovery_eligible(&err) => {
+                Err(self.handle_mutation_transport_loss(err).await)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Reads one reviewed report step's `ExecutionReceipt`
+    /// (`GET /v1/runs/{run_id}/steps/{step}`, protocol `1.1`).
+    pub async fn get_run_step(
+        &self,
+        run_id: Uuid,
+        step: apollo_core::workflows::StepName,
+    ) -> Result<apollo_core::wire::DataEnvelope<serde_json::Value>, ClientError> {
+        self.get_json(&format!("/v1/runs/{run_id}/steps/{}", step.as_str()))
+            .await
+    }
+
     /// Explicit local readiness probe for `profile_id` (no project input; protocol `1.1`).
     pub async fn probe_profile(
         &self,

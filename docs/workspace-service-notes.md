@@ -12,7 +12,9 @@ A fresh profile now opens Desktop on the first-use confirmation. Native scenes t
 
 ## Store
 
-Migration v8 (`DB_SCHEMA_VERSION = 8`) adds:
+Migration v8 adds the tables below. WF1.1 migration v9 adds the reviewed report tables ([reviewed report notes](reviewed-report-service-notes.md)), so backups now record `schema_version` 9.
+
+Migration v8 adds:
 
 - the singleton binding (`workspace_binding`, rev 0 when unselected) and up to 16 `workspace_previous` rows;
 - `workspace_operations`, with at most one running relocate or restore;

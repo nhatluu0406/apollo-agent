@@ -601,6 +601,13 @@ impl Workspaces {
     }
 
     /// The bound workspace when it is `ready`, or the typed reason it is not (section 3.4).
+    /// Workflow admission's readiness check (documents 3.3): a bound, available workspace with
+    /// no relocate or restore running.
+    pub fn check_ready_for_workflow(&self) -> Result<(), WsError> {
+        let _g = self.guard()?;
+        self.require_ready(true).map(|_| ())
+    }
+
     pub(crate) fn require_ready(&self, for_write: bool) -> Result<Bound, WsError> {
         self.settle_committed();
         let (binding, running, setup) = self.db(|conn| {

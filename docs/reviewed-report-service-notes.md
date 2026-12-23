@@ -1,0 +1,31 @@
+# Reviewed report service notes (WF1.1)
+
+These notes record how the service implements [the workflows contract](../contracts/v1/workflows.md) where the contract leaves a choice. A later contract revision may adopt or replace them.
+
+## Exposure
+
+The runner advertises `features.reviewed_report` under protocol 1.1 only when its executor holds a `ReportStepAdapter` (`crates/service/src/reviewed_report.rs`). No production step adapter exists yet, so production stays fail-closed and a `reviewed_report` submit returns `capability_unavailable` (CLI exit 5). Tests register fixture step adapters beside the readiness fakes. A live adapter registers only after its own qualification gate.
+
+## Store
+
+Migration v9 (`DB_SCHEMA_VERSION = 9`) adds:
+
+- `wf_runs`: the immutable selection, pinned destination, retained draft, checks, verdict and publication receipt of each reviewed report run;
+- `wf_steps`: the `write` and `review` rows with state, input and output digests, slot and usage reservation, and the sealed `ExecutionReceipt` JSON and digest.
+
+Each step holds its own concurrency slot and usage reservation. The usage ledger counts `wf_steps` reservations beside ordinary attempts. A step settles its usage when it ends, so the Reviewer's spend bound sees the Writer's actual usage.
+
+## Admission and dispatch
+
+- Admission checks the workspace, the report path in the project's `reports` collection (created on first use), both profiles' readiness and destinations, and the spend bound in one transaction. A refusal commits nothing.
+- The service pins source bytes once before the Writer step. Both steps receive the same pinned bytes, even if the file changes on disk.
+- Before each step it rechecks grants, the destination approval and readiness. A loss settles the run with the existing reason, and the unstarted step becomes `skipped`.
+- Every run transaction sweeps unstarted steps of a terminal run: `pending` becomes `skipped`, or `cancelled` when the run was cancelled. A running step of a terminal run becomes `failed` or `cancelled`.
+
+## Publication
+
+The document revision and the run's terminal receipt commit in one SQLite transaction (`Workspaces::publish_reviewed_report`). A Stop, revocation or occupied path detected inside it rolls back both, so a run never reports a revision that does not exist, and a revision never exists without its run receipt.
+
+## Restart
+
+Start-up recovery settles a running reviewed report run as `interrupted`. A running step that cannot prove its result becomes `unresolved`. A retry admits a new attempt with the stored selection, reruns both steps and publishes r1 once. A succeeded run cannot be retried, and its path stays occupied.

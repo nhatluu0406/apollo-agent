@@ -54,6 +54,11 @@ enum Commands {
         /// Pin an exact profile revision; requires `--profile`.
         #[arg(long = "profile-revision", requires = "profile")]
         profile_revision: Option<i64>,
+        /// Workflow (protocol 1.1): `comparison` (default) or `reviewed_report`.
+        #[arg(long, conflicts_with = "profile")]
+        workflow: Option<String>,
+        #[command(flatten)]
+        report: ReportArgs,
     },
     Show {
         run: Uuid,
@@ -114,6 +119,93 @@ enum Commands {
         #[command(subcommand)]
         action: documents::DocCommands,
     },
+}
+
+/// Reviewed report options; each needs `--workflow reviewed_report`.
+#[derive(clap::Args, Default)]
+struct ReportArgs {
+    /// Writer execution profile.
+    #[arg(long)]
+    writer: Option<String>,
+    #[arg(long = "writer-revision", requires = "writer")]
+    writer_revision: Option<i64>,
+    /// Reviewer execution profile; must differ from the Writer.
+    #[arg(long)]
+    reviewer: Option<String>,
+    #[arg(long = "reviewer-revision", requires = "reviewer")]
+    reviewer_revision: Option<i64>,
+    /// Report path under the project's reports collection, such as `q4.md`.
+    #[arg(long = "report-path")]
+    report_path: Option<String>,
+    #[arg(long = "report-slug")]
+    report_slug: Option<String>,
+    #[arg(long = "max-requests", default_value_t = 2)]
+    max_requests: i64,
+    #[arg(long = "max-total-tokens")]
+    max_total_tokens: Option<i64>,
+    #[arg(long = "max-cost-micros-usd")]
+    max_cost_micros_usd: Option<i64>,
+}
+
+impl ReportArgs {
+    fn any(&self) -> bool {
+        self.writer.is_some()
+            || self.reviewer.is_some()
+            || self.report_path.is_some()
+            || self.report_slug.is_some()
+            || self.max_total_tokens.is_some()
+            || self.max_cost_micros_usd.is_some()
+            || self.max_requests != 2
+    }
+}
+
+/// Resolve `--workflow` and its options; `Err` is a usage error (exit 2).
+fn workflow_selection(
+    workflow: Option<&str>,
+    report: ReportArgs,
+) -> Result<Option<apollo_core::workflows::WorkflowSelection>, String> {
+    use apollo_core::workflows::{
+        ReportTarget, ReviewedReportSelection, SpendBound, WorkflowSelection,
+    };
+    match workflow {
+        None if report.any() => Err("report options require --workflow reviewed_report".into()),
+        None => Ok(None),
+        Some("comparison") if report.any() => {
+            Err("report options require --workflow reviewed_report".into())
+        }
+        Some("comparison") => Ok(Some(WorkflowSelection::Comparison)),
+        Some("reviewed_report") => {
+            let (Some(writer), Some(reviewer), Some(path)) =
+                (report.writer, report.reviewer, report.report_path)
+            else {
+                return Err(
+                    "reviewed_report requires --writer, --reviewer and --report-path".into(),
+                );
+            };
+            let selection = ReviewedReportSelection {
+                writer: apollo_core::execution::ExecutionSelection {
+                    profile_id: writer,
+                    profile_revision: report.writer_revision,
+                },
+                reviewer: apollo_core::execution::ExecutionSelection {
+                    profile_id: reviewer,
+                    profile_revision: report.reviewer_revision,
+                },
+                report: ReportTarget {
+                    path,
+                    slug: report.report_slug,
+                },
+                spend: SpendBound {
+                    max_cost_micros_usd: report.max_cost_micros_usd,
+                    max_total_tokens: report.max_total_tokens,
+                    max_requests: report.max_requests,
+                },
+            };
+            selection.validate().map_err(|e| e.to_string())?;
+            Ok(Some(WorkflowSelection::ReviewedReport(selection)))
+        }
+        Some(other) => Err(format!("unknown workflow `{other}`")),
+    }
 }
 
 #[derive(Subcommand)]
@@ -195,6 +287,8 @@ enum RunCommands {
     },
     /// Read one run summary by run ID.
     Summary { run: Uuid },
+    /// Read a reviewed report step receipt (`write` or `review`).
+    Step { run: Uuid, step: String },
 }
 
 #[derive(Subcommand)]
@@ -265,20 +359,29 @@ async fn main() -> ExitCode {
             key,
             profile,
             profile_revision,
-        } => {
-            run_submit(
-                cli.data_dir.as_deref(),
-                &project,
-                &goal,
-                &sources,
-                &key,
-                profile.map(|profile_id| apollo_core::execution::ExecutionSelection {
-                    profile_id,
-                    profile_revision,
-                }),
-            )
-            .await
-        }
+            workflow,
+            report,
+        } => match workflow_selection(workflow.as_deref(), report) {
+            Err(message) => {
+                eprintln!("{message}");
+                Ok(ExitCode::from(2))
+            }
+            Ok(workflow) => {
+                run_submit(
+                    cli.data_dir.as_deref(),
+                    &project,
+                    &goal,
+                    &sources,
+                    &key,
+                    profile.map(|profile_id| apollo_core::execution::ExecutionSelection {
+                        profile_id,
+                        profile_revision,
+                    }),
+                    workflow,
+                )
+                .await
+            }
+        },
         Commands::Execution { action } => match action {
             ExecutionCommands::Probe { profile } => {
                 run_execution_probe(cli.data_dir.as_deref(), &profile).await
@@ -375,6 +478,9 @@ async fn main() -> ExitCode {
                 .await
             }
             RunCommands::Summary { run } => run_run_summary(cli.data_dir.as_deref(), run).await,
+            RunCommands::Step { run, step } => {
+                run_run_step(cli.data_dir.as_deref(), run, &step).await
+            }
         },
 
         Commands::Project { action } => match action {
@@ -562,6 +668,7 @@ async fn run_submit(
     sources: &[String],
     key: &str,
     selection: Option<apollo_core::execution::ExecutionSelection>,
+    workflow: Option<apollo_core::workflows::WorkflowSelection>,
 ) -> anyhow::Result<ExitCode> {
     let (_root, client) = match connect(data_dir).await {
         Ok(v) => v,
@@ -572,9 +679,10 @@ async fn run_submit(
         goal: goal.to_string(),
         source_ids: sources.to_vec(),
     };
-    let result = match &selection {
-        Some(selection) => client.submit_task_selected(key, &submit, selection).await,
-        None => client.submit_task(key, &submit).await,
+    let result = match (&selection, &workflow) {
+        (_, Some(workflow)) => client.submit_task_workflow(key, &submit, workflow).await,
+        (Some(selection), None) => client.submit_task_selected(key, &submit, selection).await,
+        (None, None) => client.submit_task(key, &submit).await,
     };
     match result {
         Ok(env) => {
@@ -912,6 +1020,32 @@ async fn run_run_summary(
     match client.get_run_summary(run).await {
         Ok(env) => {
             let _: &RunSummaryEnvelope = &env;
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_run_step(
+    data_dir: Option<&std::path::Path>,
+    run: Uuid,
+    step: &str,
+) -> anyhow::Result<ExitCode> {
+    let step = match step {
+        "write" => apollo_core::workflows::StepName::Write,
+        "review" => apollo_core::workflows::StepName::Review,
+        other => {
+            eprintln!("unknown step `{other}`; expected `write` or `review`");
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.get_run_step(run, step).await {
+        Ok(env) => {
             println!("{}", serde_json::to_string(&env)?);
             Ok(ExitCode::SUCCESS)
         }

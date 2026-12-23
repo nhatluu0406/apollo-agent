@@ -30,6 +30,8 @@ use crate::execution::{
     EffectProbe, ProbeObservation, ProfileBounds, ProfileRecord, READINESS_TTL_SECS,
 };
 
+pub(crate) mod workflow;
+
 pub(super) const V7_SQL: &str = "
 CREATE TABLE IF NOT EXISTS exec_budget_scopes (
     budget_scope TEXT PRIMARY KEY,
@@ -178,7 +180,7 @@ fn validate_optional_bounds(bounds: &ProfileBounds) -> Result<(), RunError> {
 }
 
 /// Admission failure inside the shared submit/retry transaction.
-pub(super) enum AdmitFailure {
+pub(crate) enum AdmitFailure {
     Execution(ExecutionError),
     Internal(String),
 }
@@ -499,7 +501,13 @@ fn ledger_in_tx(
         .query_row(
             "SELECT COALESCE(SUM(charge_tokens), 0), COALESCE(SUM(charge_cost_micros), 0),
                     COALESCE(SUM(charge_requests), 0)
-             FROM exec_usage_reservations
+             FROM (SELECT budget_scope, period_key, profile_id, charge_tokens,
+                          charge_cost_micros, charge_requests
+                   FROM exec_usage_reservations
+                   UNION ALL
+                   SELECT budget_scope, period_key, profile_id, charge_tokens,
+                          charge_cost_micros, charge_requests
+                   FROM wf_steps)
              WHERE budget_scope = ?1 AND period_key = ?2 AND (?3 IS NULL OR profile_id = ?3)",
             params![scope, period, profile_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -507,7 +515,10 @@ fn ledger_in_tx(
         .map_err(|e| internal("sum usage ledger", e))?;
     let slots: i64 = tx
         .query_row(
-            "SELECT COUNT(*) FROM exec_usage_reservations
+            "SELECT COUNT(*) FROM (SELECT budget_scope, profile_id, slot_held
+                                   FROM exec_usage_reservations
+                                   UNION ALL
+                                   SELECT budget_scope, profile_id, slot_held FROM wf_steps)
              WHERE budget_scope = ?1 AND slot_held = 1 AND (?2 IS NULL OR profile_id = ?2)",
             params![scope, profile_id],
             |r| r.get(0),
@@ -618,6 +629,77 @@ pub(super) fn run_has_execution_in_tx(
     Ok(n > 0)
 }
 
+/// Admission steps 5 and 6 for one profile: project destination approval and fresh local
+/// readiness with proven controls, sign-in and (for a retry) account continuity.
+fn check_destination_and_readiness_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    project_id: &str,
+    profile: &ProfileRecord,
+    now: DateTime<Utc>,
+    prior: Option<&PriorExecution>,
+) -> Result<ReadinessRow, AdmitFailure> {
+    // (5) project destination approval.
+    if !destination_approved_in_tx(tx, project_id, &profile.destination_id)? {
+        return Err(ExecutionError::DestinationNotApproved(format!(
+            "{} is not approved for project {}",
+            profile.destination_id, project_id
+        ))
+        .into());
+    }
+
+    // (6) local readiness: fresh, ready, controls, sign-in, account continuity.
+    let readiness = load_readiness_in_tx(tx, &profile.profile_id)?
+        .ok_or_else(|| ExecutionError::ReadinessUnknown("profile was never probed".into()))?;
+    if readiness.adapter_kind != profile.adapter_kind.as_str()
+        || !readiness_is_fresh(&readiness, now)
+    {
+        return Err(ExecutionError::ReadinessStale("readiness expired or drifted".into()).into());
+    }
+    let observation = &readiness.observation;
+    if unqualified_cli_image_without_diagnostics(profile.adapter_kind, observation) {
+        let control = observation
+            .required_controls
+            .first_unproven(profile.adapter_kind)
+            .unwrap_or("qualified_build");
+        return Err(ExecutionError::ControlUnverified(format!("{control} is not proven")).into());
+    }
+    if observation.capability_state != CapabilityState::Ready {
+        return Err(ExecutionError::CapabilityUnavailable(format!(
+            "adapter {} is {:?}",
+            profile.adapter_kind.as_str(),
+            observation.capability_state
+        ))
+        .into());
+    }
+    if let Some(control) = observation
+        .required_controls
+        .first_unproven(profile.adapter_kind)
+    {
+        return Err(ExecutionError::ControlUnverified(format!("{control} is not proven")).into());
+    }
+    match observation.sign_in_state {
+        SignInState::NotSignedIn => {
+            return Err(ExecutionError::NotSignedIn("sign-in or credential missing".into()).into())
+        }
+        SignInState::AuthUnknown => {
+            return Err(ExecutionError::AuthStatusUnknown("sign-in status unknown".into()).into())
+        }
+        SignInState::SignedIn | SignInState::NotApplicable => {}
+    }
+    if let Some(connection_id) = &profile.connection_id {
+        let connection = load_connection_in_tx(tx, connection_id)?
+            .ok_or_else(|| ExecutionError::CapabilityUnavailable("connection missing".into()))?;
+        if !connection.credential_configured {
+            return Err(ExecutionError::NotSignedIn("credential missing".into()).into());
+        }
+    }
+    if let Some(prior) = prior {
+        check_account_continuity(&prior.account, &observation.account_identity)?;
+    }
+
+    Ok(readiness)
+}
+
 /// Validates admission steps 4-7 (profile, destination, readiness, budget) and binds the
 /// attempt: inserts the pinned `run_executions` row and the usage reservation. Performs zero
 /// process, network or per-run file effects.
@@ -674,64 +756,14 @@ pub(super) fn admit_selected_in_tx(
         }
     }
 
-    // (5) project destination approval.
-    if !destination_approved_in_tx(tx, ctx.project_id, &profile.destination_id)? {
-        return Err(ExecutionError::DestinationNotApproved(format!(
-            "{} is not approved for project {}",
-            profile.destination_id, ctx.project_id
-        ))
-        .into());
-    }
-
-    // (6) local readiness: fresh, ready, controls, sign-in, account continuity.
-    let readiness = load_readiness_in_tx(tx, &profile_id)?
-        .ok_or_else(|| ExecutionError::ReadinessUnknown("profile was never probed".into()))?;
-    if readiness.adapter_kind != profile.adapter_kind.as_str()
-        || !readiness_is_fresh(&readiness, ctx.now)
-    {
-        return Err(ExecutionError::ReadinessStale("readiness expired or drifted".into()).into());
-    }
+    let readiness = check_destination_and_readiness_in_tx(
+        tx,
+        ctx.project_id,
+        &profile,
+        ctx.now,
+        prior.as_ref(),
+    )?;
     let observation = &readiness.observation;
-    if unqualified_cli_image_without_diagnostics(profile.adapter_kind, observation) {
-        let control = observation
-            .required_controls
-            .first_unproven(profile.adapter_kind)
-            .unwrap_or("qualified_build");
-        return Err(ExecutionError::ControlUnverified(format!("{control} is not proven")).into());
-    }
-    if observation.capability_state != CapabilityState::Ready {
-        return Err(ExecutionError::CapabilityUnavailable(format!(
-            "adapter {} is {:?}",
-            profile.adapter_kind.as_str(),
-            observation.capability_state
-        ))
-        .into());
-    }
-    if let Some(control) = observation
-        .required_controls
-        .first_unproven(profile.adapter_kind)
-    {
-        return Err(ExecutionError::ControlUnverified(format!("{control} is not proven")).into());
-    }
-    match observation.sign_in_state {
-        SignInState::NotSignedIn => {
-            return Err(ExecutionError::NotSignedIn("sign-in or credential missing".into()).into())
-        }
-        SignInState::AuthUnknown => {
-            return Err(ExecutionError::AuthStatusUnknown("sign-in status unknown".into()).into())
-        }
-        SignInState::SignedIn | SignInState::NotApplicable => {}
-    }
-    if let Some(connection_id) = &profile.connection_id {
-        let connection = load_connection_in_tx(tx, connection_id)?
-            .ok_or_else(|| ExecutionError::CapabilityUnavailable("connection missing".into()))?;
-        if !connection.credential_configured {
-            return Err(ExecutionError::NotSignedIn("credential missing".into()).into());
-        }
-    }
-    if let Some(prior) = &prior {
-        check_account_continuity(&prior.account, &observation.account_identity)?;
-    }
 
     // (7) budget scope and optional profile sub-caps, serialized by the writer transaction.
     let scope = load_scope_in_tx(tx, &profile.budget_scope)?
@@ -1678,8 +1710,13 @@ impl StateStore {
         let profile_str = self.inner.profile_id.to_string();
         let run_id_str = run_id.to_string();
         self.exec_read(|tx| {
-            let snapshot = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
+            let mut snapshot = read_snapshot_in_tx(tx, &profile_str, &run_id_str)?;
             let receipt = read_receipt_in_tx(tx, &profile_str, &run_id_str)?;
+            if let Some(run) = workflow::projection_in_tx(tx, &run_id_str)? {
+                let value =
+                    serde_json::to_value(run).map_err(|e| internal("encode workflow", e))?;
+                snapshot.extra.insert("workflow".into(), value);
+            }
             Ok((snapshot, receipt))
         })
     }

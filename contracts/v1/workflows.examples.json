@@ -527,6 +527,63 @@
     }
   },
   {
+    "name": "writer-draft-rejects-multiline-finding",
+    "definition": "WriterDraft",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "title": "Retention policy changes",
+      "findings": [
+        {
+          "claim_id": "c1",
+          "text": "A\nB",
+          "citations": [
+            "s1",
+            "s2"
+          ]
+        },
+        {
+          "claim_id": "c2",
+          "text": "Reviews moved from yearly to quarterly.",
+          "citations": [
+            "s3",
+            "s4"
+          ]
+        }
+      ],
+      "citations": [
+        {
+          "citation_id": "s1",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 30 days"
+        },
+        {
+          "citation_id": "s2",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 3,
+          "line_end": 3,
+          "excerpt": "Retention: 90 days"
+        },
+        {
+          "citation_id": "s3",
+          "ref_id": "c18293a4-b5c6-4d12-9de4-6f708192a3b4",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review yearly."
+        },
+        {
+          "citation_id": "s4",
+          "ref_id": "c28293a4-b5c6-4d12-9de4-6f708192a3b5",
+          "line_start": 4,
+          "line_end": 4,
+          "excerpt": "Review quarterly."
+        }
+      ]
+    }
+  },
+  {
     "name": "writer-draft-rejects-unknown-citation",
     "definition": "WriterDraft",
     "valid": false,

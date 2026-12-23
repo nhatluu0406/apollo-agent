@@ -1073,6 +1073,16 @@ async fn restart_abandons_unfinished_operations_and_completes_committed_markers(
         fsops::read_marker(&target).unwrap().state,
         MarkerState::Bound
     );
+    // An operation read of a staged target settles the marker before it reports `committed`.
+    stage();
+    assert_eq!(
+        svc.workspaces.operation(op2.operation_id).unwrap().state,
+        OperationState::Committed
+    );
+    assert_eq!(
+        fsops::read_marker(&target).unwrap().state,
+        MarkerState::Bound
+    );
     stage();
     assert_eq!(
         svc.workspaces.status().unwrap().state,

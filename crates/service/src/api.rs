@@ -7,7 +7,7 @@ use apollo_core::admission::{
     MAX_REQUEST_BYTES,
 };
 use apollo_core::comparison::parse_decision_response_json_strict;
-use apollo_core::execution::{parse_strict_submit_json_v11, ExecutionReceipt};
+use apollo_core::execution::ExecutionReceipt;
 use apollo_core::protocol::{negotiate, NegotiationError, Range, Version, PROTOCOL_RANGE};
 use apollo_core::provisioning::{
     parse_strict_register_project_json, parse_strict_register_source_json, validate_opaque_id,
@@ -129,6 +129,8 @@ pub struct ApiContext {
     pub execution: ExecutionRuntime,
     pub shutdown: Arc<ShutdownController>,
     pub workspaces: Arc<crate::workspace::Workspaces>,
+    /// True when a reviewed report step adapter is registered (WF1.1).
+    pub reviewed_report: bool,
 }
 
 pub fn router(ctx: ApiContext) -> Router {
@@ -159,6 +161,7 @@ pub fn router(ctx: ApiContext) -> Router {
         .route("/v1/run-summaries/{run_id}", get(get_run_summary))
         .route("/v1/runs/{run_id}", get(get_run))
         .route("/v1/runs/{run_id}/events", get(watch_run_events))
+        .route("/v1/runs/{run_id}/steps/{step}", get(get_run_step))
         .route(
             "/v1/runs/{run_id}/stop",
             post(stop_run).layer(DefaultBodyLimit::disable()),
@@ -255,6 +258,9 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
             if execution_negotiated(version) {
                 features.insert("execution_selection".into(), true);
                 features.insert("execution_readiness".into(), true);
+                if ctx.reviewed_report {
+                    features.insert("reviewed_report".into(), true);
+                }
             }
             let data = Capabilities {
                 protocol_version: version,
@@ -404,22 +410,84 @@ async fn submit_task(
         }
     };
 
-    let (submit, selection) = if execution_negotiated(version) {
-        match parse_strict_submit_json_v11(&body_bytes) {
+    let (submit, selection, workflow) = if execution_negotiated(version) {
+        match apollo_core::workflows::parse_strict_submit_workflow(&body_bytes) {
             Ok(parsed) => parsed,
             Err(err) => return admission_error_response(err),
         }
     } else {
         match parse_strict_submit_json(&body_bytes) {
-            Ok(submit) => (submit, None),
+            Ok(submit) => (submit, None, None),
             Err(err) => return admission_error_response(err),
         }
     };
     let semantic_payload =
-        match SemanticSubmitPayload::from_submit_with_execution(&submit, selection) {
+        match SemanticSubmitPayload::from_submit_with_workflow(&submit, selection, workflow) {
             Ok(payload) => payload,
             Err(err) => return admission_error_response(err),
         };
+    if let Some(selection) = semantic_payload.reviewed_report() {
+        if !ctx.reviewed_report {
+            return error_response(
+                StatusCode::CONFLICT,
+                "capability_unavailable",
+                "reviewed_report is not available on this runner",
+                json!({}),
+                false,
+            );
+        }
+        if let Err(err) = crate::workspace::docs::validate_doc_path(&selection.report.path) {
+            return error_response(
+                StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::BAD_REQUEST),
+                err.code(),
+                &err.message(),
+                err.details(),
+                false,
+            );
+        }
+        if selection
+            .report
+            .slug
+            .as_deref()
+            .is_some_and(|s| !crate::workspace::markdown::is_slug(s))
+        {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "invalid report slug",
+                json!({}),
+                false,
+            );
+        }
+        // The workspace must be ready (documents 3.3); admission rechecks the binding.
+        let workspaces = Arc::clone(&ctx.workspaces);
+        let ready =
+            tokio::task::spawn_blocking(move || workspaces.check_ready_for_workflow()).await;
+        match ready {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                return error_response(
+                    StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::CONFLICT),
+                    match err.code() {
+                        "workspace_busy" => "workspace_unavailable",
+                        code => code,
+                    },
+                    &err.message(),
+                    err.details(),
+                    false,
+                )
+            }
+            Err(err) => {
+                return error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    &format!("workspace check join error: {err}"),
+                    json!({}),
+                    false,
+                )
+            }
+        }
+    }
 
     let caller = CallerContext {
         profile_id: ctx.runtime.profile_id,
@@ -649,6 +717,63 @@ async fn get_run_summary(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal_error",
             &format!("get_run_summary join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
+}
+
+/// `GET /v1/runs/{run_id}/steps/{step}`: one reviewed report step's `ExecutionReceipt`.
+async fn get_run_step(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+    AxumPath((run_id_raw, step_raw)): AxumPath<(String, String)>,
+) -> Response {
+    let version = match auth_and_version(&ctx, &headers, true) {
+        Ok(version) => version,
+        Err(resp) => return resp,
+    };
+    if !execution_negotiated(version) {
+        return error_response(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "step receipts require protocol 1.1",
+            json!({}),
+            false,
+        );
+    }
+    let run_id = match parse_run_id_param(&run_id_raw) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let Some(step) = apollo_core::workflows::StepName::parse(&step_raw) else {
+        return error_response(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "unknown step",
+            json!({}),
+            false,
+        );
+    };
+    let caller = CallerContext {
+        profile_id: ctx.runtime.profile_id,
+        can_read_history: true,
+    };
+    let store = ctx.store.clone();
+    match tokio::task::spawn_blocking(move || store.wf_step_receipt(caller, run_id, step)).await {
+        Ok(Ok(Some(receipt))) => (StatusCode::OK, Json(json!({ "data": receipt }))).into_response(),
+        Ok(Ok(None)) => error_response(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "the step has not been dispatched",
+            json!({}),
+            false,
+        ),
+        Ok(Err(err)) => run_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("step receipt task join error: {err}"),
             json!({}),
             false,
         ),

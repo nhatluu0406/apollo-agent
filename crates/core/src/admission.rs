@@ -118,6 +118,11 @@ pub struct SemanticSubmitPayload {
     /// caller pinned it explicitly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<ExecutionSelection>,
+    /// Canonical workflow selection. A comparison workflow is stored as `None`, so an omitted
+    /// workflow and `{"kind": "comparison"}` replay identically and historical receipts keep
+    /// their byte shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<crate::workflows::WorkflowSelection>,
 }
 
 impl SemanticSubmitPayload {
@@ -139,11 +144,56 @@ impl SemanticSubmitPayload {
             goal: submit.goal.clone(),
             source_ids: submit.source_ids.clone(),
             execution,
+            workflow: None,
         })
+    }
+
+    /// Builds the canonical payload of a 1.1 submit that may select a workflow.
+    pub fn from_submit_with_workflow(
+        submit: &Submit,
+        execution: Option<ExecutionSelection>,
+        workflow: Option<crate::workflows::WorkflowSelection>,
+    ) -> Result<Self, AdmissionError> {
+        use crate::workflows::WorkflowSelection;
+        match workflow {
+            Some(WorkflowSelection::ReviewedReport(selection)) => {
+                if execution.is_some() {
+                    return Err(AdmissionError::InvalidRequest(
+                        "execution is not allowed with a reviewed_report workflow".into(),
+                    ));
+                }
+                validate_submit_with_limit(submit, crate::workflows::MAX_WORKFLOW_SOURCES)?;
+                selection.validate()?;
+                Ok(Self {
+                    version: SEMANTIC_SUBMIT_PAYLOAD_VERSION,
+                    project_id: submit.project_id.clone(),
+                    goal: submit.goal.clone(),
+                    source_ids: submit.source_ids.clone(),
+                    execution: None,
+                    workflow: Some(WorkflowSelection::ReviewedReport(selection)),
+                })
+            }
+            Some(WorkflowSelection::Comparison) | None => {
+                Self::from_submit_with_execution(submit, execution)
+            }
+        }
+    }
+
+    /// The reviewed report selection of this payload, if any.
+    pub fn reviewed_report(&self) -> Option<&crate::workflows::ReviewedReportSelection> {
+        self.workflow.as_ref().and_then(|w| w.reviewed_report())
     }
 }
 
 pub fn validate_submit(submit: &Submit) -> Result<(), AdmissionError> {
+    validate_submit_with_limit(submit, MAX_SUBMIT_SOURCES)
+}
+
+/// As [`validate_submit`], with an explicit source count limit.
+pub fn validate_submit_with_limit(
+    submit: &Submit,
+    max_sources: usize,
+) -> Result<(), AdmissionError> {
     let project_len = submit.project_id.chars().count();
     if project_len == 0 || project_len > MAX_PROJECT_ID_LEN {
         return Err(AdmissionError::InvalidRequest(
@@ -156,10 +206,10 @@ pub fn validate_submit(submit: &Submit) -> Result<(), AdmissionError> {
             "goal must be 1..=8192 characters".into(),
         ));
     }
-    if submit.source_ids.is_empty() || submit.source_ids.len() > MAX_SUBMIT_SOURCES {
-        return Err(AdmissionError::InvalidRequest(
-            "source_ids must contain 1..=2 items".into(),
-        ));
+    if submit.source_ids.is_empty() || submit.source_ids.len() > max_sources {
+        return Err(AdmissionError::InvalidRequest(format!(
+            "source_ids must contain 1..={max_sources} items"
+        )));
     }
     let mut seen = HashSet::with_capacity(submit.source_ids.len());
     for source_id in &submit.source_ids {

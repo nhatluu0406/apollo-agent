@@ -325,6 +325,15 @@ pub enum ExecutionError {
     UsageCapReached(String),
     #[error("concurrency limit reached: {0}")]
     ConcurrencyLimitReached(String),
+    /// Workflow admission (workflows contract section 3): no workspace is selected.
+    #[error("workspace unselected: {0}")]
+    WorkspaceUnselected(String),
+    /// Workflow admission: the bound workspace is not ready.
+    #[error("workspace unavailable: {0}")]
+    WorkspaceUnavailable(String),
+    /// Workflow admission: an active document already holds the report path.
+    #[error("path occupied: {0}")]
+    PathOccupied(String),
 }
 
 impl ExecutionError {
@@ -343,6 +352,9 @@ impl ExecutionError {
             Self::ControlUnverified(_) => "control_unverified",
             Self::UsageCapReached(_) => "usage_cap_reached",
             Self::ConcurrencyLimitReached(_) => "concurrency_limit_reached",
+            Self::WorkspaceUnselected(_) => "workspace_unselected",
+            Self::WorkspaceUnavailable(_) => "workspace_unavailable",
+            Self::PathOccupied(_) => "path_occupied",
         }
     }
 

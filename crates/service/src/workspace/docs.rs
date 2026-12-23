@@ -107,7 +107,7 @@ pub fn project_segment(project_id: &str) -> String {
     }
 }
 
-fn insert_collection(
+pub(crate) fn insert_collection(
     tx: &Connection,
     workspace_id: Uuid,
     kind: CollectionKind,
@@ -1333,6 +1333,134 @@ impl Workspaces {
         })?;
         self.finish_replace(&root, &collection, &req.path, &bytes, document_id)?;
         Ok(receipt)
+    }
+
+    /// Publishes a reviewed report as revision 1 of a new document (workflows contract
+    /// section 7). The document, its revision and the run's success receipt commit in one
+    /// profile transaction: `run_side` confirms the run's authority, commits its outcome and
+    /// returns the revision evidence, or a refusal reason that rolls everything back.
+    pub fn publish_reviewed_report(
+        &self,
+        run_id: Uuid,
+        collection_id: Uuid,
+        path: &str,
+        slug: Option<&str>,
+        bytes: &[u8],
+        run_side: impl FnOnce(
+            &rusqlite::Transaction<'_>,
+            &apollo_core::documents::RevisionRef,
+        ) -> Result<
+            Result<Vec<apollo_core::documents::DocumentEvidenceRef>, &'static str>,
+            WsError,
+        >,
+    ) -> Result<Result<apollo_core::documents::RevisionRef, &'static str>, WsError> {
+        validate_doc_path(path)?;
+        let slug = match slug {
+            Some(s) if markdown::is_slug(s) => s.to_string(),
+            Some(_) => return Err(WsError::InvalidRequest("invalid slug".into())),
+            None => {
+                let stem = path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("")
+                    .trim_end_matches(".md");
+                let s = markdown::slugify(stem);
+                if s.is_empty() {
+                    "report".into()
+                } else {
+                    s
+                }
+            }
+        };
+        let _g = self.guard()?;
+        let collection = self
+            .db(|c| load_collection(c, collection_id))?
+            .ok_or_else(|| WsError::NotFound("collection not found".into()))?;
+        let bound = match self.require_ready(true) {
+            Ok(bound) => bound,
+            Err(WsError::Unselected(_)) => return Ok(Err("workspace_unselected")),
+            Err(WsError::Unavailable { .. } | WsError::Busy { .. }) => {
+                return Ok(Err("workspace_unavailable"))
+            }
+            Err(other) => return Err(other),
+        };
+        if bound.workspace_id != collection.workspace_id {
+            return Ok(Err("workspace_unavailable"));
+        }
+        let root = PathBuf::from(&bound.root);
+        let occupied: Option<String> = self.db(|c| {
+            Ok(c.query_row(
+                "SELECT document_id FROM doc_documents WHERE collection_id = ?1 AND state = 'active'
+                     AND path = ?2 COLLATE NOCASE",
+                params![collection_id.to_string(), path],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })?;
+        if occupied.is_some()
+            || std::fs::symlink_metadata(working_path(&root, &collection, path)).is_ok()
+        {
+            return Ok(Err("path_occupied"));
+        }
+        fsops::place_object(&root, bytes).map_err(super::io_err("place object"))?;
+        let document_id = Uuid::new_v4();
+        let sections = markdown::authorship(&markdown::sections(bytes), &[], Author::Agent);
+        let now = now_rfc3339();
+        let doc = DocRow {
+            document_id,
+            collection: collection.clone(),
+            slug,
+            path: path.to_string(),
+            aliases: vec![],
+            state: DocumentState::Active,
+            head_revision: 1,
+            head_sha256: String::new(),
+            pending_replace: None,
+            pending_parent_sha256: None,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        let refused: std::cell::Cell<Option<&'static str>> = std::cell::Cell::new(None);
+        let outcome = self.tx(|tx| {
+            tx.execute(
+                "INSERT INTO doc_documents (document_id, collection_id, slug, path, aliases_json, state,
+                     head_revision, head_sha256, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, '[]', 'active', 1, '', ?5, ?5)",
+                params![document_id.to_string(), collection_id.to_string(), doc.slug, doc.path, now],
+            )?;
+            let creator = Creator::Attempt { run_id };
+            let sha = commit_revision(tx, &doc, 1, None, bytes, &creator, &sections, true)?;
+            let revision = apollo_core::documents::RevisionRef {
+                collection_id,
+                document_id,
+                revision: 1,
+                sha256: sha,
+            };
+            match run_side(tx, &revision)? {
+                Ok(evidence) => {
+                    tx.execute(
+                        "UPDATE doc_revisions SET evidence_json = ?1
+                         WHERE document_id = ?2 AND revision = 1",
+                        params![ser(&evidence)?, document_id.to_string()],
+                    )?;
+                    Ok(revision)
+                }
+                Err(reason) => {
+                    refused.set(Some(reason));
+                    Err(WsError::Internal("publication refused".into()))
+                }
+            }
+        });
+        match outcome {
+            Ok(revision) => {
+                self.finish_replace(&root, &collection, path, bytes, document_id)?;
+                Ok(Ok(revision))
+            }
+            Err(err) => match refused.get() {
+                Some(reason) => Ok(Err(reason)),
+                None => Err(err),
+            },
+        }
     }
 
     fn finish_replace(

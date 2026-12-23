@@ -7,6 +7,7 @@ pub mod execution;
 pub mod executor;
 pub mod profile;
 pub mod provider;
+pub mod reviewed_report;
 pub mod runtime;
 pub mod sources;
 pub mod store;

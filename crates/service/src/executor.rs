@@ -54,6 +54,11 @@ pub struct ExecutorConfig {
     /// Profile-selected execution adapters and fixture barriers (C6.2). Empty by default.
     pub execution: ExecutionRuntime,
     pub diagnostics: Option<apollo_client::diagnostics::DiagnosticsProducer>,
+    /// Reviewed report step adapters (WF1.1). Empty by default, so the runner does not
+    /// advertise `features.reviewed_report`.
+    pub report_steps: crate::reviewed_report::ReportStepRegistry,
+    /// The Files store that publishes reviewed reports. Set by the service at start-up.
+    pub workspaces: Option<Arc<crate::workspace::Workspaces>>,
 }
 
 impl Default for ExecutorConfig {
@@ -64,6 +69,8 @@ impl Default for ExecutorConfig {
             provider: None,
             execution: ExecutionRuntime::default(),
             diagnostics: None,
+            report_steps: Default::default(),
+            workspaces: None,
         }
     }
 }
@@ -185,6 +192,24 @@ fn execute_one_run(
             Ok(_) => {}
             Err(_) => return,
         }
+    }
+
+    // Reviewed report runs follow their own two-step pipeline (workflows contract).
+    match store.wf_context(run_id) {
+        Ok(Some(wf)) => {
+            crate::reviewed_report::execute(
+                store,
+                data_root,
+                run_id,
+                &ctx,
+                wf,
+                config,
+                shutdown_rx,
+            );
+            return;
+        }
+        Ok(None) => {}
+        Err(_) => return,
     }
 
     // 2. Ensure first source (order 0) is pinned — retaining any already-pinned revision

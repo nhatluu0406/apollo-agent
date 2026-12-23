@@ -14,13 +14,14 @@ Service lifecycle and the operations below ship on `apollo-runner.exe`. The Desk
 | `GET /v1/status` | `apollo-runner status` | Status |
 | `GET /v1/capabilities` | `apollo-runner capabilities` | Capabilities |
 | `POST /v1/service/shutdown` | `apollo-runner shutdown [--timeout-secs N]` | ShutdownAck |
-| `POST /v1/tasks` | `apollo-runner submit --project ID --goal TEXT [--source ID]... --key KEY [--profile ID [--profile-revision N]]` | Admission |
+| `POST /v1/tasks` | `apollo-runner submit --project ID --goal TEXT [--source ID]... --key KEY [--profile ID [--profile-revision N]]`; with [`workflow`](workflows.md) (1.1): `[--workflow comparison]` or `--workflow reviewed_report --writer ID [--writer-revision N] --reviewer ID [--reviewer-revision N] --report-path PATH [--report-slug SLUG] [--max-requests N] [--max-total-tokens N] [--max-cost-micros-usd N]`. Report options without `--workflow reviewed_report` exit 2 | Admission |
 | `PUT /v1/execution/profiles/{profile_id}` (1.1) | `apollo-runner execution profile put PROFILE --adapter KIND [--display-name TEXT] [--role TEXT] [--connection ID] [--model ID] [--budget-scope ID] [--timeout-ms N] [--disabled]` | ExecutionProfile |
 | `POST /v1/execution/profiles/{profile_id}/probe` (1.1) | `apollo-runner execution probe PROFILE` | ProfileStatus |
 | `PUT /v1/projects/{project_id}/destinations/{destination_id}` (1.1) | `apollo-runner execution destination set --project ID --destination ID (--approve \| --revoke) [--note TEXT]` | DestinationApproval |
 | `GET /v1/runs/{run_id}` | `apollo-runner show RUN`; `apollo-runner wait RUN` also uses watch | Snapshot |
 | `GET /v1/run-summaries` | `apollo-runner run list [--state STATE]... [--task-id UUID] [--pending-decisions] [--terminal-only] [--limit N] [--cursor CURSOR]` | RunSummaryPage |
 | `GET /v1/run-summaries/{run_id}` | `apollo-runner run summary RUN` | RunSummary |
+| `GET /v1/runs/{run_id}/steps/{step}` (1.1, `features.reviewed_report`) | `apollo-runner run step RUN (write \| review)` | ExecutionReceipt |
 | `GET /v1/runs/{run_id}/events?after=N` | `apollo-runner watch RUN [--after N]` | Event (SSE data) |
 | `POST /v1/runs/{run_id}/stop` | `apollo-runner stop RUN` | Snapshot |
 | `POST /v1/runs/{run_id}/retry` | `apollo-runner retry RUN --key KEY` | Admission |

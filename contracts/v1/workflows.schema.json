@@ -92,7 +92,7 @@
       "type": "object",
       "properties": {
         "claim_id": { "$ref": "#/$defs/LocalId" },
-        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000, "pattern": "^[^\\r\\n]+$" },
         "citations": {
           "type": "array",
           "items": { "$ref": "#/$defs/LocalId" },
