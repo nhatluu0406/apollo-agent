@@ -293,6 +293,9 @@ fn real_account_input_is_refused_before_a_process_exists() {
         "USERPROFILE",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "AGY_MODE",
+        "AUTH_HOME",
+        "TOKEN_DIR",
+        "SESSION_CONFIG_DIR",
     ] {
         let mut approval = stage_zero(vec![op("status", &["status"], false)]);
         approval.extra_env = vec![name.to_string()];
@@ -329,6 +332,20 @@ fn real_account_input_is_refused_before_a_process_exists() {
         synthetic("read %USERPROFILE%\\Documents"),
         synthetic(&format!("read C:\\Users\\{user}\\Documents")),
         synthetic(&format!("read {}\\..\\..\\.codex", sb.root.display())),
+        synthetic(&format!(
+            "read {}\\home\\..\\..\\..\\Documents\\x",
+            sb.root.display()
+        )),
+        synthetic(&format!(
+            "read {}\\.\\..\\..\\Documents\\x",
+            sb.root.display()
+        )),
+        synthetic("token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"),
+        synthetic("token 1//0gAbCdEfGhIjKlMnOpQrStUvWxYz"),
+        synthetic("Contact person@example.com."),
+        synthetic("Email person@example.com?"),
+        synthetic("Account person@example.com:"),
+        synthetic("Alert person@example.com!"),
     ] {
         let err = refusal(&sb, with_stdin(bad.clone()));
         assert!(
@@ -369,6 +386,42 @@ fn real_account_input_is_refused_before_a_process_exists() {
             "{arg}: {err:?}"
         );
     }
+
+    // The same secrets and traversals in a command and in an approved variable's value.
+    let jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk";
+    let (_d3, sb3) = sandbox();
+    for arg in [
+        jwt.to_string(),
+        "1//0gAbCdEfGhIjKlMnOpQrStUvWxYz".to_string(),
+        format!("{}\\home\\..\\..\\..\\Documents\\s.txt", sb3.root.display()),
+        format!("{}\\.\\..\\..\\Documents\\s.txt", sb3.root.display()),
+    ] {
+        let err = refusal(
+            &sb3,
+            stage_zero(vec![op("status", &["status", "--x", &arg], false)]),
+        );
+        assert!(
+            matches!(
+                err,
+                Some(Refusal::CredentialLikeEnv(_) | Refusal::RealProfileReference(_))
+            ),
+            "{arg}: {err:?}"
+        );
+    }
+    let in_sandbox_secret = format!("{home}\\{jwt}");
+    assert!(matches!(
+        probe
+            .run("status", &[("AGY_HOME", &in_sandbox_secret)])
+            .err(),
+        Some(Refusal::CredentialLikeEnv(_))
+    ));
+    let in_sandbox_refresh = format!("{home}\\1//0gAbCdEfGhIjKlMnOpQrStUvWxYz");
+    assert!(matches!(
+        probe
+            .run("status", &[("AGY_HOME", &in_sandbox_refresh)])
+            .err(),
+        Some(Refusal::CredentialLikeEnv(_))
+    ));
 
     // A command the approval does not list, and a real provider's zero-turn allowlist.
     assert_eq!(
@@ -465,6 +518,16 @@ fn stage_one_needs_a_pinned_model_proven_billing_and_a_stage_zero_without_turns(
         ]),
         s(&["turn", "--settings", &overlay, "--", "--model", MODEL]),
         s(&["turn", "--prompt", "--model", "--settings", &overlay]),
+        s(&[
+            "turn",
+            "--model",
+            MODEL,
+            "-mexpensive",
+            "--settings",
+            &overlay,
+        ]),
+        s(&["turn", "--prompt", "--model", MODEL, "--settings", &overlay]),
+        s(&["turn", "--model", MODEL, "-p", "--settings", &overlay]),
     ] {
         assert_eq!(
             refusal(&sb, one(vec![with_argv(argv.clone())])),
@@ -690,6 +753,20 @@ fn a_write_into_the_disposable_home_is_a_preservation_finding() {
             .unwrap()
             >= 1
     );
+}
+
+#[test]
+fn a_verbatim_sandbox_path_is_handled_like_a_plain_one() {
+    let (_dir, sb) = sandbox();
+    let verbatim = std::fs::canonicalize(&sb.root).unwrap();
+    assert!(verbatim.display().to_string().starts_with("\\\\?\\"));
+    let sb2 = Sandbox::new(&verbatim);
+    let mut probe = new_probe(&sb2, stage_zero(vec![op("status", &["status"], false)])).unwrap();
+    let inside = verbatim.join("home").join("agy").display().to_string();
+    assert!(probe.run("status", &[("AGY_HOME", &inside)]).is_ok());
+    // The plain spelling of the same long path is the same place.
+    let plain_home = inside.trim_start_matches("\\\\?\\").to_string();
+    assert!(probe.run("status", &[("AGY_HOME", &plain_home)]).is_ok());
 }
 
 #[test]

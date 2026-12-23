@@ -46,23 +46,6 @@ const SECRET_KEY_PARTS: [&str; 8] = [
     "COOKIE",
     "SESSION",
 ];
-/// Names the harness itself sets or that route traffic. An approval can never name them.
-const RESERVED_ENV: [&str; 14] = [
-    "SYSTEMROOT",
-    "SYSTEMDRIVE",
-    "WINDIR",
-    "PATH",
-    "PATHEXT",
-    "TEMP",
-    "TMP",
-    "USERPROFILE",
-    "HOME",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-];
 /// Path-shaped provider variables are the only extra environment an approval may name.
 const ALLOWED_ENV_SUFFIXES: [&str; 3] = ["_HOME", "_DIR", "_CONFIG_DIR"];
 /// Share mode of the handle that pins the approved image: writers and deleters are denied.
@@ -225,13 +208,19 @@ fn plain(text: &str) -> String {
 /// A path with `.` and `..` resolved lexically, lowercase, `\` separated, no trailing `\`.
 /// `None` when the path climbs above its start.
 fn clean(path: &str) -> Option<String> {
-    let text = plain(path);
-    let text = text.strip_prefix("\\\\?\\").unwrap_or(&text).to_string();
+    let raw = path.to_ascii_lowercase().replace('/', "\\");
+    let raw = raw.strip_prefix("\\\\?\\").unwrap_or(&raw);
+    let text = plain(raw);
+    let text = text.strip_prefix("?\\").unwrap_or(&text).to_string();
     let mut parts: Vec<&str> = Vec::new();
     for part in text.split('\\') {
         match part {
             "" | "." => {}
             ".." => {
+                // Never climb above the start, and never pop a drive letter.
+                if parts.len() == 1 && parts[0].ends_with(':') {
+                    return None;
+                }
                 parts.pop()?;
             }
             other => parts.push(other),
@@ -326,6 +315,7 @@ pub fn secret_like(text: &str) -> bool {
     }
     // An account id: local part, '@', a domain whose last label is alphabetic.
     for word in text.split(|c: char| c.is_whitespace() || "\"'<>,;()[]{}".contains(c)) {
+        let word = word.trim_matches(|c: char| ".?!:".contains(c));
         if let Some(i) = word.find('@') {
             let (local, domain) = (&word[..i], &word[i + 1..]);
             let tld = domain.rsplit('.').next().unwrap_or("");
@@ -369,8 +359,16 @@ pub fn secret_like(text: &str) -> bool {
 fn mentions_real_profile(text: &str, sandbox: &Path) -> Option<String> {
     let hay = plain(text);
     let sandbox_path = clean(&sandbox.to_string_lossy())?;
-    if hay.contains(&format!("{sandbox_path}\\..")) {
-        return Some("sandbox traversal".to_string());
+    // Any `..` component in the same token after the sandbox path may climb out of it.
+    for (at, _) in hay.match_indices(sandbox_path.as_str()) {
+        let tail = &hay[at + sandbox_path.len()..];
+        let token = tail
+            .split(|c: char| c.is_whitespace() || "\"'<>,;()[]{}".contains(c))
+            .next()
+            .unwrap_or("");
+        if token.split('\\').any(|part| part == "..") {
+            return Some("sandbox traversal".to_string());
+        }
     }
     let hay = hay.replace(&sandbox_path, "<sandbox>");
     if let Some(root) = real_profile_roots()
@@ -430,6 +428,18 @@ fn has_ambiguous_flags(argv: &[String]) -> bool {
             || a.starts_with("--model=")
             || a.starts_with("-m=")
             || a.starts_with("--settings=")
+            || (a.starts_with("-m") && !a.starts_with("--") && a.len() > 2)
+    })
+}
+
+/// A token that starts with `-` directly before `--model`, `-m` or `--settings` may take it as
+/// its value (`--prompt --model`), which would hide the flag from the checks. Stage 1 turns put
+/// the pinned flags after a plain word or after the previous flag's value.
+fn flag_before_pinned(argv: &[String]) -> bool {
+    argv.iter().enumerate().any(|(i, a)| {
+        matches!(a.as_str(), "--model" | "-m" | "--settings")
+            && i > 0
+            && argv[i - 1].starts_with('-')
     })
 }
 
@@ -458,9 +468,8 @@ fn check_approval(approval: &Approval, sandbox: &Path) -> Result<(), Refusal> {
     for name in &approval.extra_env {
         let upper = name.to_ascii_uppercase();
         let secret = SECRET_KEY_PARTS.iter().any(|p| upper.contains(p));
-        let reserved = RESERVED_ENV.contains(&upper.as_str());
         let path_shaped = ALLOWED_ENV_SUFFIXES.iter().any(|s| upper.ends_with(s));
-        if secret || reserved || !path_shaped {
+        if secret || !path_shaped {
             return Err(Refusal::CredentialLikeEnv(name.clone()));
         }
     }
@@ -469,7 +478,7 @@ fn check_approval(approval: &Approval, sandbox: &Path) -> Result<(), Refusal> {
         if let Some(root) = mentions_real_profile(&joined, sandbox) {
             return Err(Refusal::RealProfileReference(root));
         }
-        if secret_like(&without_sandbox(&joined, sandbox)) {
+        if secret_like(&joined) {
             return Err(Refusal::CredentialLikeEnv(op.name.to_string()));
         }
         if let Some(input) = &op.stdin {
@@ -502,7 +511,7 @@ fn check_stage_one(approval: &Approval) -> Result<(), Refusal> {
         return Err(Refusal::TurnBudgetExhausted);
     }
     for op in &turns {
-        if has_ambiguous_flags(&op.argv) {
+        if has_ambiguous_flags(&op.argv) || flag_before_pinned(&op.argv) {
             return Err(Refusal::ModelNotPinned);
         }
         // Exactly one model flag, and it names the approved model.
@@ -693,7 +702,7 @@ impl Probe {
                 }
                 return Err(Refusal::PathOutsideSandbox((*key).to_string()));
             }
-            if secret_like(&without_sandbox(value, &self.sandbox)) {
+            if secret_like(value) {
                 return Err(Refusal::CredentialLikeEnv((*key).to_string()));
             }
             env.push(((*key).to_string(), (*value).to_string()));
