@@ -663,7 +663,10 @@ pub(crate) fn revoked_final(dir: &Path) {
             let fixture = shared.lock().unwrap().clone().unwrap();
             fixture.reply(
                 "/v1/projects/fixture-notes/sources",
-                Reply::Json(200, json!({ "data": { "project_id": "fixture-notes", "sources": [] } })),
+                Reply::Json(
+                    200,
+                    json!({ "data": { "project_id": "fixture-notes", "sources": [] } }),
+                ),
             );
             ui.eval("document.getElementById('announce').textContent = '', true");
             press(ui, "send");
@@ -694,10 +697,16 @@ pub(crate) fn revoked_final(dir: &Path) {
             // No stale send: Enter in the goal and Send both ask for notes, never resend.
             let (created, sent) = (calls(ui, "intent_create"), calls(ui, "intent_send"));
             ui.eval("document.querySelector('[data-k=\"goal\"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), true");
-            ui.wait("document.querySelector('[data-k=\"notes-choose\"], [data-k=\"folder-choose\"]')");
+            ui.wait(
+                "document.querySelector('[data-k=\"notes-choose\"], [data-k=\"folder-choose\"]')",
+            );
             press(ui, "send");
             assert_eq!(calls(ui, "intent_create"), created, "no new intent");
-            assert_eq!(calls(ui, "intent_send"), sent, "the refused intent is not resent");
+            assert_eq!(
+                calls(ui, "intent_send"),
+                sent,
+                "the refused intent is not resent"
+            );
             assert_eq!(
                 ui.text("document.querySelector('[data-k=\"goal\"]').value"),
                 "Review the retention change"

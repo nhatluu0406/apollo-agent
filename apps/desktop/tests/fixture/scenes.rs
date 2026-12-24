@@ -54,7 +54,10 @@ pub const ALL: &[Scenario] = &[
     ("fixture_report_composer", workspace::report::composer),
     ("fixture_report_unavailable", workspace::report::unavailable),
     ("fixture_report_states", workspace::report::states),
-    ("fixture_report_revoked_final", workspace::report::revoked_final),
+    (
+        "fixture_report_revoked_final",
+        workspace::report::revoked_final,
+    ),
     ("fixture_workspace_restore", workspace::restore),
     ("fixture_workspace_unknown_send", workspace::unknown_send),
     ("fixture_workspace_unsupported", workspace::unsupported),
