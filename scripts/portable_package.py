@@ -18,7 +18,7 @@ fresh folder under `--work` (default `state/reports/r1-package/<UTC stamp>/`):
    pair), start, confirm the profile, then restore the first pair and confirm it again.
 5. Rehearse R1.0a on the extracted pair: a profile backup through the running service, an offline
    restore into a fresh `--data-dir`, the same profile identity there, no excluded category in the
-   backup, and a refused restore into a profile that is in use.
+   backup, and a refused restore into the existing profile.
 6. With `--older-apollo/--older-runner` (an earlier release pair, copied, never modified): start it
    on a fresh profile, keep a copy of that data, upgrade with the new pair (the schema migrates),
    refuse the older runner on the upgraded data, then roll back with the older pair and the copy.
@@ -306,8 +306,19 @@ def backup_restore(bundle: Path, work: Path) -> dict:
             report["restored_stop"] = stop(runner, elsewhere, process, restored)
     code, refused, err = cli(runner, elsewhere, ["profile", "restore", "--backup", str(folder), "--json"], data_dir=bundle / "data")
     reason = (refused or {}).get("error", {}).get("details", {}).get("reason") if isinstance(refused, dict) else None
-    report["restore_into_used_profile"] = {"exit": code, "reason": reason, "stderr": err}
+    report["restore_into_existing_profile"] = {"exit": code, "reason": reason, "stderr": err}
     return report
+
+
+def copy_profile(source: Path, target: Path) -> None:
+    """Copy a profile with its protected DACL (docs/windows-portable-data.md); a plain copy is refused."""
+    code, out, _ = run(
+        ["robocopy", str(source), str(target), "/E", "/COPY:DATS", "/DCOPY:DAT", "/R:0", "/W:0", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"],
+        cwd=source.parent,
+        timeout=120,
+    )
+    if code >= 8:
+        raise RuntimeError(f"robocopy exit {code}: {out.strip()[:300]}")
 
 
 def upgrade_rollback(older: tuple, newer: tuple, work: Path) -> dict:
@@ -338,7 +349,7 @@ def upgrade_rollback(older: tuple, newer: tuple, work: Path) -> dict:
     profile_id = ready.get("profile_id") if ready else None
     report["older_stop"] = stop(runner, elsewhere, process)
     saved = work / "upgrade" / "pre-upgrade data"
-    shutil.copytree(bundle / "data", saved)
+    copy_profile(bundle / "data", saved)
 
     install(newer)
     ready, process = start_status()
@@ -359,11 +370,17 @@ def upgrade_rollback(older: tuple, newer: tuple, work: Path) -> dict:
         report["downgrade"] = {"serve_exit": None, "refused_unsupported_schema": False}
 
     shutil.rmtree(bundle / "data")
-    shutil.copytree(saved, bundle / "data")
+    copy_profile(saved, bundle / "data")
     ready, process = start_status()
     report["rollback_same_profile"] = bool(ready) and ready.get("profile_id") == profile_id
     report["rollback_schema_version"] = ready.get("schema_version") if ready else None
     report["rollback_stop"] = stop(runner, elsewhere, process)
+    if not ready:
+        try:
+            code, out, err = run([str(runner), "serve"], cwd=elsewhere, timeout=30)
+            report["rollback_error"] = {"serve_exit": code, "output": (out + err).strip()[:400]}
+        except subprocess.TimeoutExpired:
+            report["rollback_error"] = {"serve_exit": None, "output": "serve kept running"}
     report["replace_attempts"] = tries
     return report
 
@@ -436,7 +453,7 @@ def main() -> int:
         and not b.get("backup_excluded_present")
         and b.get("restore_exit") == 0
         and b.get("restored_same_profile")
-        and b.get("restore_into_used_profile", {}).get("exit") == 5
+        and b.get("restore_into_existing_profile", {}).get("exit") == 5
     )
     if "upgrade" in report:
         u = report["upgrade"]
