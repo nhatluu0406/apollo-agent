@@ -6,3 +6,6 @@
 /.cursor/skills/** text=auto eol=lf
 /.leanloop/** text=auto eol=lf
 /scripts/leanloop/** text=auto eol=lf
+
+# Verbatim third-party license texts keep their original whitespace.
+/third_party/licenses/*.txt text eol=lf -whitespace

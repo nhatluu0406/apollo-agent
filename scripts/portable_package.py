@@ -4,7 +4,8 @@ The script never touches `artifacts/apollo-v1.0.0/` or any existing profile. It 
 fresh folder under `--work` (default `state/reports/r1-package/<UTC stamp>/`):
 
 1. Build `apollo-v<version>-windows-x64.zip` holding `apollo-v<version>/apollo.exe`,
-   `apollo-runner.exe` and `README.txt`, and inspect it: exact entries, digests equal to the inputs,
+   `apollo-runner.exe`, `README.txt` and `THIRD-PARTY-NOTICES.txt` (from
+   `scripts/third_party_notices.py`, which must report no problem), and inspect it: exact entries, digests equal to the inputs,
    no profile data, symbols or test binaries.
 2. Check version consistency: `apollo-runner.exe --version` and the `apollo.exe` file version.
 3. Extract the ZIP to a path with spaces and non-ASCII text in the user's temporary folder, whose
@@ -44,6 +45,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import third_party_notices  # noqa: E402
 VERSION = "1.0.0"
 README = """Apollo v{version} for Windows (portable)
 
@@ -51,6 +54,7 @@ Requires the Microsoft Edge WebView2 Runtime.
 
 Extract this folder to a writable local NTFS folder and open apollo.exe. It starts or connects to
 apollo-runner.exe beside it and keeps the profile in the data folder beside both executables.
+Third-party components and their licenses are listed in THIRD-PARTY-NOTICES.txt.
 The command line uses the same profile from any working directory:
 
     apollo-runner.exe status
@@ -118,14 +122,19 @@ def icon_groups(path: Path) -> int:
 
 def build_zip(apollo: Path, runner: Path, out: Path) -> dict:
     top = f"apollo-v{VERSION}"
+    notices = third_party_notices.inventory()
+    if notices["problems"]:
+        raise SystemExit("third-party notices incomplete: " + "; ".join(notices["problems"]))
+    notices_text = third_party_notices.render(notices).replace("\n", "\r\n")
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.write(apollo, f"{top}/apollo.exe")
         archive.write(runner, f"{top}/apollo-runner.exe")
         archive.writestr(f"{top}/README.txt", README.format(version=VERSION).replace("\n", "\r\n"))
+        archive.writestr(f"{top}/THIRD-PARTY-NOTICES.txt", notices_text.encode("utf-8"))
     with zipfile.ZipFile(out) as archive:
         names = sorted(archive.namelist())
         digests = {n: hashlib.sha256(archive.read(n)).hexdigest() for n in names}
-    expected = sorted(f"{top}/{n}" for n in ("apollo.exe", "apollo-runner.exe", "README.txt"))
+    expected = sorted(f"{top}/{n}" for n in ("apollo.exe", "apollo-runner.exe", "README.txt", "THIRD-PARTY-NOTICES.txt"))
     forbidden = [n for n in names if "/data/" in n or n.endswith((".pdb", ".d", ".sqlite"))]
     return {
         "zip": str(out.relative_to(ROOT)) if out.is_relative_to(ROOT) else str(out),
@@ -135,6 +144,8 @@ def build_zip(apollo: Path, runner: Path, out: Path) -> dict:
         "forbidden": forbidden,
         "apollo_matches_input": digests.get(f"{top}/apollo.exe") == sha256(apollo),
         "runner_matches_input": digests.get(f"{top}/apollo-runner.exe") == sha256(runner),
+        "notices_crates": len(notices["crates"]),
+        "notices_sha256": digests.get(f"{top}/THIRD-PARTY-NOTICES.txt"),
     }
 
 
