@@ -21,7 +21,7 @@ use apollo_core::execution::{
 use apollo_core::sources::sha256_hex;
 use apollo_core::wire::{RunState, Snapshot, Submit};
 use apollo_core::workflows::{
-    ReportTarget, ReviewedReportRun, ReviewedReportSelection, SpendBound, StepState,
+    ReportTarget, ReviewedReportRun, ReviewedReportSelection, SpendBound, StepName, StepState,
     WorkflowSelection,
 };
 use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics, RunningService};
@@ -31,9 +31,12 @@ use apollo_service::execution::cli_boundary::{
 use apollo_service::execution::codex::{
     CodexCliAdapter, CodexCliConfig, ACCOUNT_CLASS, BOUNDARY_REVISION,
 };
+use apollo_service::execution::DispatchError;
 use apollo_service::execution::{AdapterRegistry, ExecutionRuntime};
 use apollo_service::executor::ExecutorConfig;
-use apollo_service::reviewed_report::ReportStepRegistry;
+use apollo_service::reviewed_report::{
+    ReportStepAdapter, ReportStepRegistry, StepOutput, StepRequest,
+};
 use uuid::Uuid;
 
 const CODEX: AdapterKind = AdapterKind::CliCodex;
@@ -140,6 +143,7 @@ struct Rig {
     adapter: Arc<CodexCliAdapter>,
     svc: Option<RunningService>,
     client: ApiClient,
+    times: StepTimes,
 }
 
 fn canon(p: &Path) -> PathBuf {
@@ -147,11 +151,37 @@ fn canon(p: &Path) -> PathBuf {
     PathBuf::from(c.to_string_lossy().trim_start_matches(r"\\?\").to_string())
 }
 
-fn metrics(adapter: &Arc<CodexCliAdapter>) -> ListenerMetrics {
+/// Wall time of each step as the executor sees it: (run, step, started, ended).
+type StepTimes = Arc<std::sync::Mutex<Vec<(Uuid, StepName, Instant, Instant)>>>;
+
+/// The production Codex step adapter, timed from outside. It changes nothing it delegates.
+struct Timed(Arc<CodexCliAdapter>, StepTimes);
+
+impl ReportStepAdapter for Timed {
+    fn adapter_kind(&self) -> AdapterKind {
+        self.0.adapter_kind()
+    }
+
+    fn run_step(
+        &self,
+        request: &StepRequest<'_>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<StepOutput, DispatchError> {
+        let start = Instant::now();
+        let out = self.0.run_step(request, cancel);
+        self.1
+            .lock()
+            .unwrap()
+            .push((request.run_id, request.step, start, Instant::now()));
+        out
+    }
+}
+
+fn metrics(adapter: &Arc<CodexCliAdapter>, times: &StepTimes) -> ListenerMetrics {
     let mut adapters = AdapterRegistry::default();
     adapters.register(adapter.clone());
     let mut report_steps = ReportStepRegistry::default();
-    report_steps.register(adapter.clone());
+    report_steps.register(Arc::new(Timed(adapter.clone(), times.clone())));
     ListenerMetrics {
         executor_config: ExecutorConfig {
             execution: ExecutionRuntime {
@@ -197,7 +227,8 @@ impl Rig {
         } else {
             Vec::new()
         });
-        let svc = start_service_with_metrics(&data, metrics(&adapter))
+        let times = StepTimes::default();
+        let svc = start_service_with_metrics(&data, metrics(&adapter, &times))
             .await
             .unwrap();
         svc.store
@@ -226,6 +257,7 @@ impl Rig {
             adapter,
             svc: Some(svc),
             client,
+            times,
         };
         for (id, role, model) in [
             (WRITER, "Writer", "gpt-6-luna"),
@@ -350,7 +382,7 @@ impl Rig {
         if let Some(svc) = self.svc.take() {
             svc.shutdown().await.unwrap();
         }
-        let svc = start_service_with_metrics(&self.data, metrics(&self.adapter))
+        let svc = start_service_with_metrics(&self.data, metrics(&self.adapter, &self.times))
             .await
             .unwrap();
         self.svc = Some(svc);
@@ -555,5 +587,158 @@ async fn an_unqualified_codex_build_is_listed_but_starts_no_turn() {
     assert_eq!(rig.fixture.exec_count(), 0);
     assert_eq!(rig.adapter.dispatch_count(), 0);
     assert_eq!(rig.report_count(), 0);
+    rig.shutdown().await;
+}
+
+/// Median, minimum and maximum in milliseconds.
+fn spread(mut ms: Vec<f64>) -> String {
+    ms.sort_by(f64::total_cmp);
+    if ms.is_empty() {
+        return "n=0".into();
+    }
+    format!(
+        "n={} median={:.1} min={:.1} max={:.1}",
+        ms.len(),
+        ms[ms.len() / 2],
+        ms[0],
+        ms[ms.len() - 1]
+    )
+}
+
+fn millis(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+/// Performance observations for one synthetic job on the fixture Codex (C, WF1.2). Never live.
+/// Run with `cargo test -p apollo-service --test reviewed_report_codex -- --ignored --nocapture`;
+/// `APOLLO_PERF_N` sets the number of reports (default 5). Phases come from the service's own
+/// event timestamps; API calls are timed from the client over the real local HTTPS listener.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "measurement; prints timings"]
+async fn measure_fixture_reviewed_report_phases() {
+    use apollo_client::watch::WatchItem;
+    let n: usize = std::env::var("APOLLO_PERF_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5);
+    let started = Instant::now();
+    let mut rig = Rig::start(true).await;
+    let cold_start = started.elapsed();
+    let version = rig.client.negotiated_version();
+
+    let mut caps = Vec::new();
+    let mut profiles = Vec::new();
+    let mut probes = Vec::new();
+    for _ in 0..30 {
+        let t = Instant::now();
+        rig.client.capabilities(version).await.unwrap();
+        caps.push(millis(t.elapsed()));
+        let t = Instant::now();
+        rig.client.list_execution_profiles().await.unwrap();
+        profiles.push(millis(t.elapsed()));
+    }
+    for _ in 0..5 {
+        let t = Instant::now();
+        rig.client.probe_profile(WRITER).await.unwrap();
+        probes.push(millis(t.elapsed()));
+    }
+
+    let mut admit = Vec::new();
+    let mut end_to_end = Vec::new();
+    let mut reopen = Vec::new();
+    let mut queue = Vec::new();
+    let mut write = Vec::new();
+    let mut between = Vec::new();
+    let mut review = Vec::new();
+    let mut settle = Vec::new();
+    let mut sequence = Vec::new();
+    for i in 0..n {
+        let submitted = Instant::now();
+        let run_id = rig
+            .submit(
+                &format!("perf-{i}"),
+                "Summarize the unit price change",
+                &format!("perf-{i}.md"),
+            )
+            .await
+            .unwrap();
+        admit.push(millis(submitted.elapsed()));
+        let mut watcher = rig.client.watch_run(run_id, None);
+        let mut events = Vec::new();
+        while let Some(item) = watcher.next_item().await.unwrap() {
+            if let WatchItem::Event(ev) = item {
+                let terminal = ev.state.is_terminal();
+                events.push(ev.event_type.clone());
+                if terminal {
+                    break;
+                }
+            }
+        }
+        let seen = Instant::now();
+        end_to_end.push(millis(seen - submitted));
+        let (snap, wf) = rig.finish(run_id).await;
+        assert_eq!(snap.state, RunState::Succeeded, "{:?}", snap.outcome);
+        let t = Instant::now();
+        let _ = rig.report_text(&wf);
+        reopen.push(millis(t.elapsed()));
+        let steps: Vec<_> = rig
+            .times
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(run, ..)| *run == run_id)
+            .cloned()
+            .collect();
+        assert_eq!(steps.len(), 2, "one write and one review");
+        let (_, s0, w0, w1) = steps[0];
+        let (_, s1, r0, r1) = steps[1];
+        assert_eq!((s0, s1), (StepName::Write, StepName::Review));
+        queue.push(millis(w0 - submitted));
+        write.push(millis(w1 - w0));
+        between.push(millis(r0 - w1));
+        review.push(millis(r1 - r0));
+        settle.push(millis(seen - r1));
+        if i == 0 {
+            sequence = events;
+        }
+    }
+    let t = Instant::now();
+    rig.restart().await;
+    let restart = t.elapsed();
+
+    println!("PERF fixture-codex (synthetic, not live); reports={n}");
+    println!(
+        "PERF cold service start + setup: {:.1} ms (n=1)",
+        millis(cold_start)
+    );
+    println!("PERF restart + probe x2: {:.1} ms (n=1)", millis(restart));
+    println!("PERF GET capabilities: {}", spread(caps));
+    println!("PERF GET execution/profiles: {}", spread(profiles));
+    println!("PERF POST probe (fixture codex): {}", spread(probes));
+    println!("PERF submit until admitted: {}", spread(admit));
+    println!(
+        "PERF submit until terminal event seen: {}",
+        spread(end_to_end)
+    );
+    println!("PERF reopen published r1 (store): {}", spread(reopen));
+    println!(
+        "PERF submit -> Writer step starts (queue, marker): {}",
+        spread(queue)
+    );
+    println!(
+        "PERF Writer step (gate, spawn, turn, parse): {}",
+        spread(write)
+    );
+    println!(
+        "PERF Writer end -> Reviewer start (render draft, persist): {}",
+        spread(between)
+    );
+    println!("PERF Reviewer step: {}", spread(review));
+    println!(
+        "PERF Reviewer end -> terminal event seen (publish, settle, watch): {}",
+        spread(settle)
+    );
+    println!("PERF event sequence: {}", sequence.join(", "));
+    println!("PERF codex exec turns: {}", rig.fixture.exec_count());
     rig.shutdown().await;
 }
