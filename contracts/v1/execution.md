@@ -456,4 +456,19 @@ Per adapter:
 | `cli:codex` | App Server `account/rateLimits/read` | `unknown` with `codex_read_unqualified` until its auth and distribution model is qualified |
 | `cli:claude`, cloud adapters | None | `unknown` with `no_quota_read` |
 
-The O1.4 fixture cases (`scripts/dev/verify_quota_status.ps1`) are reproduced by `apollo_core::quota` unit tests and the `x15_*` service tests in `crates/service/tests/execution_agy_cli.rs`.
+X1.5a reproduces every O1.4 fixture case. The O1.4 developer helper and its verifier were retired after this parity. Their last run passed 10 of 10 cases, and they remain in Git at `19465e6`.
+
+| O1.4 case | X1.5a verifier |
+| --- | --- |
+| `agy_independent_windows_and_redaction` | core `independent_windows_are_limited_and_redacted`; service `x15_quota_read_is_bounded_redacted_and_changes_nothing` |
+| `agy_all_groups_blocked` | core `every_group_blocked_is_blocked` |
+| `agy_untouched_and_extra_unknown_keys` | core `untouched_windows_are_ready_and_extra_keys_are_dropped` |
+| `agy_missing_fields` (`missing_quota_groups`) | core `missing_fields_are_unknown` |
+| `agy_api_key_unavailable` | core `api_key_sign_in_has_no_quota_and_leaks_nothing`; service `x15_quota_read_…` |
+| `agy_signed_out_and_unknown_auth_shape` | core `signed_out_is_distinct_from_an_unknown_failure`; service `x15_quota_read_…` |
+| `agy_unsupported_version` | core `old_and_unparseable_versions_end_the_read`; service `x15_quota_read_…` |
+| `agy_non_json_stdout` | core `non_json_output_is_an_error_without_its_bytes`; service `x15_quota_read_…` |
+| `agy_subprocess_zero_model_calls_and_bounded_timeout` | service `x15_quota_read_…`: only `--version` and `usage --json` run, no model turn, `usage_timeout` within the deadline, and an unrelated process survives the teardown |
+| `codex_deferred_and_claude_unsupported` | service `ex09_readiness_approval_sign_in_and_control_rejections_spawn_nothing` (`codex_read_unqualified`, no child) and `a_quota_read_leaves_readiness_admission_and_dispatch_unchanged` (`no_quota_read`) |
+
+X1.5a also covers a nonzero exit that still prints JSON (`usage_exit_nonzero`, core `a_failed_read_with_json_is_not_normalized`) and a build without provenance (`qualified_build`, service `x15_quota_is_unknown_without_provenance`). A read admits no task and changes no readiness or capability. After a read, the next submit dispatches exactly once, as before. An observation is never stored: `observed_at` lets a consumer tell a stale observation from a fresh one, and the X1.5b views own that display.

@@ -927,6 +927,13 @@ async fn ex09_readiness_approval_sign_in_and_control_rejections_spawn_nothing() 
         .await
         .unwrap();
 
+    // X1.5a: the Codex quota read is unqualified, starts no child and leaves readiness cold.
+    let obs = rig.client.get_profile_quota(PROFILE).await.unwrap().data;
+    assert_eq!(obs.status, apollo_core::quota::QuotaStatus::Unknown);
+    assert_eq!(obs.reasons, ["codex_read_unqualified"]);
+    assert!(rig.fixture.invocations("exec").is_empty());
+    assert_eq!(rig.adapter.dispatch_count(), 0);
+
     // Never probed.
     reject("x12.cold", "readiness_unknown").await;
 

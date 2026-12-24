@@ -1164,7 +1164,12 @@ async fn x15_quota_read_is_bounded_redacted_and_changes_nothing() {
     assert_eq!(obs.status, QuotaStatus::UnsupportedVersion);
     assert_eq!(obs.cli_version.as_deref(), Some("1.5.21"));
 
-    // A hung read is torn down at its deadline.
+    // A hung read is torn down at its deadline, and only its own process tree goes (O1.4).
+    let mut sibling = std::process::Command::new("cmd")
+        .args(["/c", "ping", "-n", "60", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
     rig.fixture.conf(&["scenario=ok", "usage=timeout"]);
     let started = Instant::now();
     let obs = quota(&rig).await;
@@ -1172,6 +1177,19 @@ async fn x15_quota_read_is_bounded_redacted_and_changes_nothing() {
     assert_eq!(obs.reasons, ["usage_timeout"]);
     assert!(started.elapsed() < Duration::from_secs(30));
     assert!(rig.fixture.runs().is_empty());
+    let survived = sibling.try_wait().unwrap().is_none();
+    let _ = sibling.kill();
+    let _ = sibling.wait();
+    assert!(
+        survived,
+        "an unrelated process survives the read's teardown"
+    );
+
+    // No read admitted a task or changed readiness.
+    let listed = rig.client.list_run_summaries("limit=10").await.unwrap();
+    assert!(listed.data.items.is_empty(), "a quota read admits nothing");
+    let after = rig.store().exec_profile_status(PROFILE).unwrap();
+    assert_eq!(after.readiness_state, before.readiness_state);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

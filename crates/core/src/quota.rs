@@ -374,7 +374,8 @@ pub fn normalize_agy_usage(
 
 #[cfg(test)]
 mod tests {
-    //! The O1.4 fixture cases of `scripts/dev/verify_quota_status.ps1`, through this module.
+    //! The O1.4 fixture cases (retired helper at `19465e6`), through this module. Execution
+    //! contract 6 maps each case to its verifier.
     use super::*;
     use serde_json::json;
 
@@ -521,6 +522,7 @@ mod tests {
         let obs = normalize_agy_usage("1.6.1", Some(2), body, b"", false);
         assert_eq!(obs.status, QuotaStatus::Unknown);
         assert!(obs.groups.is_empty());
+        assert_eq!(obs.reasons, ["usage_exit_nonzero"]);
     }
 
     #[test]

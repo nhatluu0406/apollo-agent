@@ -752,3 +752,22 @@ async fn the_profile_list_reads_active_revisions_and_freshness() {
     );
     rig.shutdown().await;
 }
+
+/// X1.5a: an adapter without a quota read answers `no_quota_read`, and a read changes neither
+/// readiness nor admission or dispatch: the next submit runs exactly as before.
+#[tokio::test]
+async fn a_quota_read_leaves_readiness_admission_and_dispatch_unchanged() {
+    let rig = Rig::start(&[AdapterKind::CliClaude]).await;
+    rig.ready_cli("claude", AdapterKind::CliClaude).await;
+    let before = rig.store().exec_profile_status("claude").unwrap();
+    let obs = rig.client.get_profile_quota("claude").await.unwrap().data;
+    assert_eq!(obs.status, apollo_core::quota::QuotaStatus::Unknown);
+    assert_eq!(obs.reasons, ["no_quota_read"]);
+    let after = rig.store().exec_profile_status("claude").unwrap();
+    assert_eq!(after, before, "readiness and capability are unchanged");
+    assert_eq!(rig.adapter(AdapterKind::CliClaude).executions(), 0);
+    let snapshot = rig.run_to_terminal("x15.after-quota", "claude").await;
+    assert_eq!(snapshot.state, RunState::Succeeded, "{snapshot:?}");
+    assert_eq!(rig.adapter(AdapterKind::CliClaude).executions(), 1);
+    rig.shutdown().await;
+}

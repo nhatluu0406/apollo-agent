@@ -304,6 +304,39 @@ async fn cli_submits_waits_and_reads_reviewed_report_steps() {
     let (code, _, _) = apollo(&root, &submit("k2", "Summarize", "q4.md")).await;
     assert_eq!(code, Some(5), "path_occupied");
 
+    // The default workflow named explicitly keeps the comparison `--profile` selection.
+    let (code, cmp, err) = apollo(
+        &root,
+        &[
+            "submit",
+            "--project",
+            "policies",
+            "--goal",
+            "Compare",
+            "--source",
+            "policy-old",
+            "--source",
+            "policy-new",
+            "--key",
+            "c1",
+            "--workflow",
+            "comparison",
+            "--profile",
+            "writer",
+        ],
+    )
+    .await;
+    assert_eq!(code, Some(0), "{err}");
+    let compared = cmp["data"]["run_id"].as_str().unwrap().to_string();
+    let (code, done, _) = apollo(&root, &["wait", &compared]).await;
+    assert_eq!(code, Some(0), "{done}");
+    let (_, shown, _) = apollo(&root, &["show", &compared]).await;
+    assert_eq!(
+        shown["data"]["execution"]["profile_id"], "writer",
+        "{shown}"
+    );
+    assert!(shown["data"]["workflow"].is_null(), "{shown}");
+
     // A rejected review fails the run: wait exits 7 and nothing is published.
     let (code, adm, _) = apollo(&root, &submit("k3", "Please reject", "r.md")).await;
     assert_eq!(code, Some(0));
