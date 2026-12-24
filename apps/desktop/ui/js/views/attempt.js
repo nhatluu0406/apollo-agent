@@ -52,10 +52,12 @@ function progress(run, events) {
   );
 }
 
-function outcome(run) {
+function outcome(run, workflow) {
   const good = verified(run);
   const passed = run.checks.filter((check) => check.status === "passed").length;
-  const headline = good ? t("outcome.verified", { passed, total: run.checks.length }) : t(`run.${run.state}`);
+  // Only a reviewed report is a report; a comparison says what it is (WF1.2b).
+  const kind = workflow ? "outcome.verified" : "outcome.compared";
+  const headline = good ? t(kind, { passed, total: run.checks.length }) : t(`run.${run.state}`);
   return h(
     "section",
     { class: "card pad runner-card", "aria-labelledby": "outcome-title", "data-section": "outcome", "data-verified": String(good) },
@@ -288,7 +290,7 @@ export function attemptView(_actions, route) {
           })
         : null,
       stopNotice(run),
-      terminal(run) ? outcome(run) : null,
+      terminal(run) ? outcome(run, workflow) : null,
       reportSteps(run, workflow, revoked),
       preview(run, revoked),
       retrySection(run, latest),

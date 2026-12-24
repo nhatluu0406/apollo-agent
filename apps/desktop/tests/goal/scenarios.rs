@@ -17,6 +17,14 @@ use crate::ui::{english, Ui};
 
 pub const ALL: &[Scenario] = &[
     ("goal_send_once_opens_the_exact_attempt", send_once),
+    (
+        "goal_plain_request_is_a_report_not_a_comparison",
+        plain_request,
+    ),
+    (
+        "goal_comparison_shows_and_swaps_its_direction",
+        comparison_direction,
+    ),
     ("goal_draft_survives_reload_and_composition", draft),
     ("goal_lost_response_waits_for_send_again", lost_response),
     ("goal_refusals_keep_the_draft", refusals),
@@ -218,7 +226,28 @@ pub(crate) fn ready(ui: &Ui) {
     ui.wait("document.querySelector('[data-source]')");
 }
 
+/// Choose Compare notes when the runner also offers reviewed reports. A plain request is a
+/// reviewed report there (PLAN WF1.2b), so a comparison scene asks for one explicitly, as the
+/// owner would.
+pub(crate) fn choose_comparison(ui: &Ui) {
+    ui.eval(
+        "(() => { const b = document.querySelector('[data-k=\"workflow-comparison\"]');
+           if (b && b.getAttribute('aria-pressed') !== 'true') b.click(); })()",
+    );
+    ui.wait(
+        "!document.querySelector('[data-k=\"workflow-comparison\"]')
+           || document.querySelector('[data-k=\"workflow-comparison\"]').getAttribute('aria-pressed') === 'true'",
+    );
+}
+
+/// Type a comparison goal: Compare notes is chosen first where reports are offered.
 pub(crate) fn type_goal(ui: &Ui, text: &str) {
+    choose_comparison(ui);
+    type_goal_only(ui, text);
+}
+
+/// Type the goal without changing what Apollo does with it.
+pub(crate) fn type_goal_only(ui: &Ui, text: &str) {
     ui.eval(&format!(
         "(() => {{ const e = document.querySelector('[data-k=\"goal\"]');
            e.focus(); e.value = {}; e.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()",
@@ -257,6 +286,72 @@ pub(crate) fn attempt_shown(ui: &Ui) -> (String, String) {
     let task = ui.text("document.querySelector('[data-task-id]').textContent");
     assert_eq!(ui.text("location.hash"), format!("#/chat/{run}"));
     (run, task)
+}
+
+/// WF1.2b: on a runner that offers reviewed reports, a plain request is a report. Without a
+/// configured profile nothing is sent, the request is kept and the composer says what is missing.
+fn plain_request(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        ui.wait("document.querySelector('[data-k=\"workflow-reviewed_report\"]')");
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"workflow-reviewed_report\"]').getAttribute('aria-pressed')"),
+            "true",
+            "a plain request is a reviewed report"
+        );
+        type_goal_only(&ui, "Write to the vendor about the new prices");
+        ui.wait("document.querySelector('[data-report=\"empty\"], [data-report=\"few\"]')");
+        assert!(disabled(&ui, "send"), "no profile can write it yet");
+        // Enter belongs to the composer, and sends nothing either.
+        enter(&ui, "");
+        assert_eq!(sent.posts(), 0);
+        assert!(sent.runs(client).is_empty(), "no comparison ran instead");
+        assert_eq!(goal_value(&ui), "Write to the vendor about the new prices");
+        // The report name comes from the request until the owner types one.
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"report-path\"]').placeholder"),
+            "write-to-the-vendor-about-the-new-prices.md"
+        );
+        assert!(ui.eval("!document.querySelector('[data-direction]')") == true);
+    });
+}
+
+/// WF1.2b: Compare notes names Before and After, Swap turns them around, and the attempt reads
+/// the notes in the order shown.
+fn comparison_direction(dir: &Path) {
+    on_home(stage(dir), |page, client, sent, _| {
+        let ui = Ui(page);
+        choose_comparison(&ui);
+        ui.wait("document.querySelector('[data-direction]')");
+        assert_eq!(positions(&ui), ["new", "old"]);
+        assert_eq!(
+            ui.text("document.querySelector('[data-before]').dataset.before"),
+            "new"
+        );
+        assert_eq!(
+            ui.text("document.querySelector('[data-after]').dataset.after"),
+            "old"
+        );
+        ui.click("compare-swap");
+        ui.wait("document.querySelector('[data-before=\"old\"]')");
+        assert_eq!(positions(&ui), ["old", "new"]);
+        ui.wait_focus("compare-swap");
+        assert_eq!(
+            ui.text("document.querySelector('[data-direction]').innerText")
+                .replace('\n', " "),
+            "Before: old.md → After: new.md Swap"
+        );
+        type_goal_only(&ui, "Compare retention, oldest first");
+        assert!(!disabled(&ui, "send"));
+        ui.click("send");
+        attempt_shown(&ui);
+        let runs = sent.runs(client);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0]["submitted_source_ids"], json!(["old", "new"]));
+        for width in [720.0, 1280.0] {
+            ui.fits(width);
+        }
+    });
 }
 
 fn send_once(dir: &Path) {

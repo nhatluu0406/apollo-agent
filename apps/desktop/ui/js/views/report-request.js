@@ -5,8 +5,9 @@
 import { h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { focusAfterRender, rerender } from "../render.js";
-import { ineligible, loadProfiles, profilesStale, reportAvailable, reportPathError, reportUi, shownProfiles } from "../report-request.js";
-import { currentDraft, refusalAction, refusalSpot, refusalText, setReportPath, setRole, setWorkflow, submitUi, wantsReport } from "../submit.js";
+import { agentsUi, checkAgents, defaultReportPath, ineligible, loadProfiles, profilesStale, reportAvailable, reportPathError, reportUi, setupAgents, shownProfiles } from "../report-request.js";
+import { selectedProject } from "../submit.js";
+import { currentDraft, fillRoles, refusalAction, refusalSpot, refusalText, setReportPath, setRole, setWorkflow, submitUi, wantsReport } from "../submit.js";
 import { errorNotice } from "./common.js";
 
 const WORKFLOWS = ["comparison", "reviewed_report"];
@@ -38,7 +39,7 @@ export function refusalNotice(...spots) {
 
 /** The two workflows as a pressed-button group, like the other segmented choices. */
 export function workflowChoice() {
-  const current = currentDraft().workflow;
+  const current = wantsReport() ? "reviewed_report" : "comparison";
   return h(
     "div",
     { class: "field small muted", "data-field": "workflow" },
@@ -126,7 +127,7 @@ function pathField(onInput) {
     id: "report-path",
     "data-k": "report-path",
     value,
-    placeholder: t("report.path.placeholder"),
+    placeholder: defaultReportPath(currentDraft().goal),
     spellcheck: "false",
     autocomplete: "off",
     "aria-invalid": problem || refusal ? "true" : "false",
@@ -207,9 +208,41 @@ function profilesProblem() {
   }
   if (!profiles) return h("p", { class: "status-line", "data-report": "loading" }, h("span", { class: "spin", "aria-hidden": "true" }), t("report.profiles.loading"));
   const eligible = profiles.filter((item) => !ineligible(item, null));
-  if (!eligible.length) return h("div", { class: "notice off", "data-report": "empty" }, icon("off", "s"), h("div", { class: "grow" }, h("span", {}, t("report.profiles.empty"))));
-  if (eligible.length === 1) return h("p", { class: "hint", "data-report": "few" }, t("report.profiles.few"));
-  return null;
+  if (eligible.length >= 2) return null;
+  return agentSetup(profiles, eligible.length === 0 ? "empty" : "few");
+}
+
+/**
+ * WF1.2c: fewer than two agents can take a step. Without the two Codex profiles, one action sets
+ * them up; with profiles that are not ready, one action checks them again. Either keeps the request.
+ */
+function agentSetup(profiles, state) {
+  const project = selectedProject();
+  const missing = !["writer", "reviewer"].every((id) => profiles.some((item) => item.profile.profile_id === id));
+  const notReady = profiles.some((item) => item.profile.enabled && item.readiness_state !== "fresh");
+  const busy = agentsUi.busy;
+  const actions = [];
+  if (missing && project) {
+    actions.push(h("button", { class: "btn sm primary", type: "button", "data-k": "agents-setup", disabled: busy, onclick: async () => { await setupAgents(project.project_id); focusAfterRender("report-writer", "agents-check"); } }, t("agents.setup.action")));
+  }
+  if (profiles.length) {
+    actions.push(h("button", { class: "btn sm", type: "button", "data-k": "agents-check", disabled: busy, onclick: async () => { await checkAgents(); focusAfterRender("report-writer", "agents-check"); } }, t("agents.check.action")));
+  }
+  return h(
+    "div",
+    { class: "notice off", "data-report": state, "data-agents": missing ? "missing" : "not-ready" },
+    icon("off", "s"),
+    h(
+      "div",
+      { class: "grow stack" },
+      h("b", {}, t(state === "empty" ? "report.profiles.empty" : "report.profiles.few")),
+      missing ? h("span", {}, t("agents.setup.body")) : null,
+      !missing && notReady ? h("span", { "data-agents-hint": "not-ready" }, t("agents.not_ready")) : null,
+      busy ? h("span", { class: "status-line", "data-agents-busy": "" }, h("span", { class: "spin", "aria-hidden": "true" }), t("agents.setup.busy")) : null,
+      agentsUi.error ? errorNotice(agentsUi.error, { k: "agents-error" }) : null,
+      actions.length ? h("div", { class: "actions" }, actions) : null,
+    ),
+  );
 }
 
 /** The reviewed report fields, or nothing while Compare notes is chosen. `onInput` rechecks Send. */
@@ -222,6 +255,7 @@ export function reportFields(onInput) {
       rerender();
     });
   }
+  fillRoles();
   const problem = profilesProblem();
   const draft = currentDraft();
   return h(

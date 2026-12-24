@@ -126,11 +126,15 @@ const actions = {
   openPalette,
 };
 
-/** The surfaces on screen. The Inbox badge is part of the frame of every route inside the app. */
+/**
+ * The surfaces on screen. The frame of every route inside the app shows the Inbox badge, the
+ * running count and the Recent rail, which read the Inbox, running and recent pages.
+ */
+const FRAME_SURFACES = ["inbox_badge", "home_running", "home_recent"];
 function surfaces(name) {
   const spec = ROUTES[name];
   if (!attached() || spec?.bare) return [];
-  return name === "home" ? ["inbox_badge", ...HOME_SURFACES] : ["inbox_badge"];
+  return name === "home" ? ["inbox_badge", ...HOME_SURFACES] : FRAME_SURFACES;
 }
 
 /** Tell the bridge what is visible, and read the pages when a surface appears. */

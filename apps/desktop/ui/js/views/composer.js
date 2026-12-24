@@ -22,9 +22,11 @@ import {
   setGoal,
   submit,
   submitUi,
+  swapSources,
   toggleSource,
   wantsReport,
 } from "../submit.js";
+import { defaultReportPath, reportAvailable } from "../report-request.js";
 import { grantProject, grantSteps } from "./grant.js";
 import { projectItems, projectPicker } from "./project-picker.js";
 import { REFUSAL_ID, refusalNotice, reportFields, reportIntentLine, workflowChoice } from "./report-request.js";
@@ -87,6 +89,9 @@ function askGrant() {
 function updateSend() {
   const button = document.querySelector('[data-k="send"]');
   if (button) button.disabled = setupComplete() ? !canSend() : !attached() || !currentDraft().goal;
+  // The report name follows the request until the owner types one.
+  const path = document.querySelector('[data-k="report-path"]');
+  if (path) path.placeholder = defaultReportPath(currentDraft().goal);
 }
 
 function endComposition() {
@@ -216,6 +221,46 @@ function picker(project) {
     ),
     chosen.length === 1 && !wantsReport() ? h("p", { class: "hint", "data-hint": "one" }, t("composer.one")) : null,
     chosen.length === 0 ? h("p", { class: "hint", "data-hint": "none" }, t("composer.none")) : null,
+    comparisonDirection(project, sources, chosen),
+  );
+}
+
+/**
+ * A comparison reads the first note as Before and the second as After. Both are named, and Swap
+ * turns the direction around, so an older revision is never reported as the newer one by accident.
+ */
+function comparisonDirection(project, sources, chosen) {
+  if (wantsReport()) return null;
+  const only = reportAvailable() ? null : h("p", { class: "hint", "data-hint": "compare-only" }, t("composer.compare_only"));
+  if (chosen.length !== 2) return only;
+  const labels = sourceLabels(project, sources);
+  const name = (id) => labels.find((label) => label.source.source_id === id)?.name ?? id;
+  return h(
+    "div",
+    { class: "stack" },
+    only,
+    h(
+      "div",
+      { class: "row wrap", "data-direction": "" },
+      h("span", { class: "small", "data-before": chosen[0] }, t("composer.before", { name: name(chosen[0]) })),
+      h("span", { class: "small faint", "aria-hidden": "true" }, "→"),
+      h("span", { class: "small", "data-after": chosen[1] }, t("composer.after", { name: name(chosen[1]) })),
+      h(
+        "button",
+        {
+          class: "btn sm",
+          type: "button",
+          "data-k": "compare-swap",
+          disabled: submitUi.busy,
+          onclick: () => {
+            swapSources(project.project_id);
+            focusAfterRender("compare-swap");
+            rerender();
+          },
+        },
+        t("composer.swap"),
+      ),
+    ),
   );
 }
 

@@ -93,6 +93,9 @@ export const bridge = {
   /** The bytes of one exact revision. `sha256` makes the service refuse a different digest. */
   revisionContent: (documentId, revision, sha256) => call("revision_content_get", { document_id: documentId, revision, sha256 }),
   edgesList: (documentId) => call("edges_list", { document_id: documentId }),
+  /** WF1.2c: create the missing Codex Writer and Reviewer, approve Codex for the project and check both. */
+  agentsSetup: (projectId) => call("agents_setup", { project_id: projectId }),
+  profilesCheck: (profileIds) => call("profiles_check", { profile_ids: profileIds }),
   intentCreate: (kind, payload) => call("intent_create", { kind, payload }),
   intentSend: (intentId) => call("intent_send", { intent_id: intentId }),
   intentList: () => call("intent_list"),

@@ -225,12 +225,14 @@ Names are bridge command names owned here. Each command validates arguments into
 | `run_summary_get` | `run_id` | `get_run_summary` | RunSummary | Chat header, details |
 | `run_step_get` (WF1.2) | `run_id`, `step` (`write` or `review`) | `get_run_step` | ExecutionReceipt, or `not_found` before the step is dispatched ([workflows](../contracts/v1/workflows.md)) | Report details |
 | `profiles_list` (WF1.2) | — | `list_execution_profiles` | ProfileList: active revisions and readiness freshness, without account identity ([execution 1.3a](../contracts/v1/execution.md#13a-profile-list)) | Composer Writer and Reviewer |
+| `agents_setup` (WF1.2c, `features.reviewed_report`) | `project_id` | `put_execution_profile`, `set_destination_approval`, `probe_profile` | `{created: [profile_id], profiles: [{profile_id, readiness_state}]}` | Composer "Set up Codex agents": creates the missing `writer` and `reviewer` profiles on `cli:codex` with no model and never changes an existing one, approves the canonical Codex destination for that project, then probes both. The owner's click is the approval. |
+| `profiles_check` (WF1.2c, `features.reviewed_report`) | 1 to 8 `profile_ids` | `probe_profile` | `{profiles: [{profile_id, readiness_state}]}` | Composer "Check agents again" |
 | `run_summaries_list` | Filters and cursor as [api-cli](../contracts/v1/api-cli.md#operations) | `list_run_summaries` | RunSummaryPage | Activity, Load more |
 | `run_stop` | `run_id` | `stop_run` | Snapshot, or the error `already_terminal` with the snapshot in `details` | Chat, Inbox |
 | `decision_answer` | `run_id`, `decision_id`, `response` (`DecisionResponse`) | `decide` | DecisionReceipt | Chat, Inbox |
 | `artifact_get`, `evidence_get` | `run_id`, `ref_id` | `get_artifact`, `get_evidence` | Content | Report, evidence |
 | `watch_open`, `watch_close` | `run_id` | `watch_from_snapshot` / `open_watch` (4.6) | Subscription ID | Chat |
-| `surfaces_set` | Visible surfaces and window visibility (4.5) | — | — | Home, Inbox badge, Activity (surface id `history`) |
+| `surfaces_set` | Visible surfaces and window visibility (4.5) | — | — | Home, the app frame (Inbox badge, running count and Recent rail), Activity (surface id `history`) |
 | `diagnostics_get` | — | (`diagnostics.pref`, `logs/` metadata) | DiagnosticsView (4.7) | Settings, About |
 | `diagnostics_set` | `enabled` | (`diagnostics.pref`) | DiagnosticsView after the confirmed change, or `diagnostics_pref_busy`, `diagnostics_pref_unavailable`, `diagnostics_pref_unconfirmed` | Settings, About |
 | `diagnostics_copy` | — | (bridge state) | Redacted text (4.7) | About, error panels |

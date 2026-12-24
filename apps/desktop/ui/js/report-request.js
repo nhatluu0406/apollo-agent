@@ -1,5 +1,5 @@
-// The reviewed report choice of the composer (workflows contract 2, WF1.2). Comparison stays the
-// default. The runner lists the profiles, and admission checks every one of them again on send:
+// The reviewed report choice of the composer (workflows contract 2, WF1.2). A plain request is a
+// reviewed report; comparison is an explicit choice (WF1.2b). The runner lists the profiles, and admission checks every one of them again on send:
 // what the composer marks eligible only spares the owner a request that would be refused.
 
 import { bridge, BridgeError } from "./bridge.js";
@@ -108,10 +108,85 @@ export function ineligible(item, other) {
   return null;
 }
 
+/** The agent setup action in flight, and its last refusal. */
+export const agentsUi = { busy: false, error: null };
+
+async function runAgents(action) {
+  if (agentsUi.busy) return;
+  agentsUi.busy = true;
+  agentsUi.error = null;
+  rerender();
+  try {
+    await action();
+  } catch (error) {
+    agentsUi.error = error instanceof BridgeError ? error : new BridgeError(null);
+  } finally {
+    agentsUi.busy = false;
+    await loadProfiles(true);
+    rerender();
+  }
+}
+
+/** WF1.2c: create the missing Codex Writer and Reviewer for `projectId` and check both. */
+export function setupAgents(projectId) {
+  return runAgents(() => bridge.agentsSetup(projectId));
+}
+
+/** Check every listed profile that is not fresh again. */
+export function checkAgents() {
+  const ids = (shownProfiles() ?? []).filter((item) => item.readiness_state !== "fresh" && item.profile.enabled).map((item) => item.profile.profile_id).slice(0, 8);
+  if (!ids.length) return loadProfiles(true).then(rerender);
+  return runAgents(() => bridge.profilesCheck(ids));
+}
+
 /** A report name the runner accepts: a relative path with `/` separators that ends in `.md`. */
 export function reportPathError(path) {
   if (!path) return "empty";
   if (path.length > PATH_MAX || !/\.md$/i.test(path) || /^[/\\]|\\|\/\/|(^|\/)\.\.?(\/|$)|[<>:"|?*\u0000-\u001f]/.test(path)) return "invalid";
+  return null;
+}
+
+/**
+ * A report name made from the request: lowercase words joined by `-`, without accents, at most 48
+ * characters, so the owner need not name the file. An edited name wins.
+ */
+export function defaultReportPath(goal) {
+  const slug = (goal ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48)
+    .replace(/-+$/g, "");
+  return `${slug || "report"}.md`;
+}
+
+export function effectiveReportPath(draft) {
+  return draft.reportPath || defaultReportPath(draft.goal);
+}
+
+/**
+ * The Writer and Reviewer to preselect, or `null` when the choice is not obvious: a profile labelled
+ * Writer and one labelled Reviewer, or exactly two eligible profiles in list order. Chosen ones stay.
+ */
+export function defaultRoles(items, writer, reviewer) {
+  const eligible = items.filter((item) => !ineligible(item, null)).map((item) => item.profile);
+  if (eligible.length < 2) return null;
+  const labelled = (pattern) => {
+    const found = eligible.filter((p) => pattern.test(p.role_label ?? "") || pattern.test(p.profile_id));
+    return found.length === 1 ? found[0].profile_id : null;
+  };
+  const w = writer ?? labelled(/writ/i);
+  const r = reviewer ?? labelled(/review/i);
+  if (w && r && w !== r) return { writer: w, reviewer: r };
+  if (eligible.length === 2) {
+    const [a, b] = eligible.map((p) => p.profile_id);
+    const first = w ?? (r === a ? b : a);
+    return { writer: first, reviewer: r ?? (first === a ? b : a) };
+  }
   return null;
 }
 
@@ -121,12 +196,13 @@ export function reportSelection(draft) {
   const reviewer = draft.reviewer ? profileById(draft.reviewer) : null;
   if (!writer || !reviewer) return { error: "profiles" };
   if (ineligible(writer, null) || ineligible(reviewer, draft.writer)) return { error: "profiles" };
-  if (reportPathError(draft.reportPath)) return { error: "path" };
+  const path = effectiveReportPath(draft);
+  if (reportPathError(path)) return { error: "path" };
   return {
     workflow: {
       writer: { profile_id: writer.profile.profile_id, profile_revision: writer.profile.profile_revision },
       reviewer: { profile_id: reviewer.profile.profile_id, profile_revision: reviewer.profile.profile_revision },
-      report: { path: draft.reportPath },
+      report: { path },
       spend: { max_cost_micros_usd: null, max_total_tokens: null, max_requests: 2 },
     },
   };

@@ -350,8 +350,9 @@ fn late_refusals(ui: &Ui) {
     }
 }
 
-/// Compare notes stays the default. A reviewed report names two eligible, different profiles and
-/// a valid report name, keeps them across navigation and a refusal, and opens the exact attempt.
+/// A reviewed report is the default where the runner offers it, and Compare notes is an explicit
+/// choice. The report fills in the only two eligible profiles and a name from the request, refuses
+/// an invalid name, keeps the choices across navigation and a refusal, and opens the exact attempt.
 pub(crate) fn composer(dir: &Path) {
     let admission = json!({ "task_id": TASK, "run_id": RUN, "attempt_number": 1, "state": "queued", "replayed": false });
     let send = json!({ "submit_report": [
@@ -360,21 +361,18 @@ pub(crate) fn composer(dir: &Path) {
     let accepted = json!({ "submit_report": [{ "state": "settled", "data": admission }] });
     report_scene(dir, true, cfg(profiles(), send), |ui| {
         ui.wait("location.hash === '#/home'");
-        assert_eq!(ui.text("document.querySelector('[data-k=\"workflow-comparison\"]').getAttribute('aria-pressed')"), "true");
-        assert_eq!(ui.eval("!!document.querySelector('[data-report]')"), false);
-        assert_eq!(
-            calls(ui, "profiles_list"),
-            0,
-            "Compare notes reads no profiles"
-        );
-
+        ui.wait("document.querySelector('[data-k=\"workflow-reviewed_report\"]')?.getAttribute('aria-pressed') === 'true'");
+        assert_eq!(ui.text("document.querySelector('[data-k=\"workflow-comparison\"]').getAttribute('aria-pressed')"), "false");
         type_in(ui, "goal", "Review the retention change");
+        // Compare notes is one click away and drops the report fields.
+        ui.click("workflow-comparison");
+        ui.wait("!document.querySelector('[data-report]')");
         ui.click("workflow-reviewed_report");
         ui.wait(
             "document.querySelector('[data-k=\"report-writer\"] option[value=\"codex-writer\"]')",
         );
         ui.wait_focus("workflow-reviewed_report");
-        assert_eq!(calls(ui, "profiles_list"), 1);
+        assert!(calls(ui, "profiles_list") >= 1);
         // Labelled pickers: each select has its own label.
         for role in ["writer", "reviewer"] {
             assert_eq!(
@@ -392,15 +390,23 @@ pub(crate) fn composer(dir: &Path) {
             reasons(ui, "report-writer"),
             json!({ "codex-writer": null, "claude-reviewer": null, "cold": "readiness", "off": "disabled", "cloud": "metered" })
         );
-        assert!(send_disabled(ui), "no profiles chosen yet");
-        choose(ui, "report-writer", "codex-writer");
+        // The only two eligible profiles fill the roles, by their names.
+        ui.wait("document.querySelector('[data-k=\"report-writer\"]').value === 'codex-writer'");
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"report-reviewer\"]').value"),
+            "claude-reviewer"
+        );
         assert_eq!(
             reasons(ui, "report-reviewer")["codex-writer"],
             json!("same"),
             "the Writer cannot also review"
         );
-        choose(ui, "report-reviewer", "claude-reviewer");
-        assert!(send_disabled(ui), "a report name is still needed");
+        // The name follows the request until the owner types one.
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"report-path\"]').placeholder"),
+            "review-the-retention-change.md"
+        );
+        ui.wait("!document.querySelector('[data-k=\"send\"]').disabled");
         type_in(ui, "report-path", "..\\escape.md");
         ui.wait("document.querySelector('[data-path-problem=\"invalid\"]')");
         assert!(send_disabled(ui));
@@ -585,7 +591,7 @@ pub(crate) fn unavailable(dir: &Path) {
     });
 }
 
-/// A failed profile read offers Read again. An empty list says how to add profiles from the CLI.
+/// A failed profile read offers Read again. An empty list offers to set up the Codex agents.
 /// Refusals that belong to a picker, to Send or to Settings lead there, and a late one moves nothing.
 pub(crate) fn states(dir: &Path) {
     let mut config = cfg(json!([]), json!({}));
@@ -603,10 +609,8 @@ pub(crate) fn states(dir: &Path) {
         press(ui, "report-profiles-retry");
         ui.wait("document.querySelector('[data-report=\"empty\"]')");
         let text = visible_text(ui);
-        assert!(
-            text.contains("apollo-runner execution profile put"),
-            "{text}"
-        );
+        assert!(text.contains("No agent can write or review yet."), "{text}");
+        ui.wait("document.querySelector('[data-agents] [data-k=\"agents-setup\"]')");
         matrix(ui, "report-profiles-empty");
 
         // Profiles added from the CLI meanwhile appear when the window gains focus.

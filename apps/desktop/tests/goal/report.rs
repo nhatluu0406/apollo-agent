@@ -29,10 +29,16 @@ use serde_json::{json, Value};
 use crate::decisions::{go, headline, show, wait_state};
 use crate::page::{attach, with_bridge, Page, Scenario};
 use crate::results::content_state;
-use crate::scenarios::{attempt_shown, ready, stage_with, type_goal, Sent};
+use crate::scenarios::{attempt_shown, ready, stage_with, type_goal, type_goal_only, Sent};
 use crate::ui::{english, Ui};
 
-pub const ALL: &[Scenario] = &[("wf12_reviewed_report_journey_through_home", journey)];
+pub const ALL: &[Scenario] = &[
+    ("wf12_reviewed_report_journey_through_home", journey),
+    (
+        "wf12c_first_request_sets_up_agents_and_files_the_report",
+        first_request,
+    ),
+];
 
 const WRITER: AdapterKind = AdapterKind::CliCodex;
 const REVIEWER: AdapterKind = AdapterKind::CliClaude;
@@ -205,7 +211,7 @@ fn compose(ui: &Ui, goal: &str, path: &str) {
         "['old', 'new'].forEach((id) => { const e = document.querySelector(`[data-k=\"source-${id}\"]`); if (e && e.checked) e.click(); });
          ['old', 'new'].forEach((id) => { const e = document.querySelector(`[data-k=\"source-${id}\"]`); if (e && !e.checked) e.click(); })",
     );
-    type_goal(ui, goal);
+    type_goal_only(ui, goal);
     choose(ui, "report-writer", "writer");
     choose(ui, "report-reviewer", "reviewer");
     type_in(ui, "report-path", path);
@@ -326,7 +332,7 @@ fn journey(dir: &Path) {
             assert!(snapshot["workflow"]["steps"][1]["consumes"].is_object());
             open_exact(&ui, &run, &snapshot);
 
-            // 2. Compare notes stays the default workflow and still verifies a comparison.
+            // 2. Compare notes, chosen explicitly, still verifies a comparison and says so.
             go(&ui, "#/home");
             ready(&ui);
             ui.click("workflow-comparison");
@@ -336,7 +342,7 @@ fn journey(dir: &Path) {
             let (comparison, _) = attempt_shown(&ui);
             wait_state(&ui, "succeeded");
             assert!(
-                headline(&ui).starts_with("Verified report"),
+                headline(&ui).starts_with("Comparison checked"),
                 "{}",
                 headline(&ui)
             );
@@ -453,5 +459,122 @@ fn journey(dir: &Path) {
         },
     );
     let service = runner.lock().unwrap().take().unwrap();
+    runtime.block_on(service.shutdown()).unwrap();
+}
+
+/// Two Codex step fixtures behind a fake Codex execution adapter, so setup's readiness check is
+/// fresh without any CLI.
+fn codex_executor(control: &Arc<Control>) -> ExecutorConfig {
+    let mut adapters = AdapterRegistry::default();
+    adapters.register(FakeAdapter::new(WRITER));
+    let mut report_steps = ReportStepRegistry::default();
+    report_steps.register(Arc::new(Step(WRITER, control.clone())));
+    ExecutorConfig {
+        execution: ExecutionRuntime {
+            adapters,
+            barriers: None,
+        },
+        report_steps,
+        ..ExecutorConfig::default()
+    }
+}
+
+/// WF1.2b–d on a fresh profile: no agent yet, a plain request, one setup action that keeps the
+/// request, Writer and Reviewer preselected, the report named from the request, and the saved r1
+/// opened in read-only Files.
+fn first_request(dir: &Path) {
+    let control = Arc::new(Control::default());
+    let stage = stage_with(dir, codex_executor(&control));
+    let sent = stage.sent();
+    let root = stage.root.clone();
+    let runtime = stage.runtime;
+    let client = stage.client;
+    let service = stage.service;
+    let generation = runtime.block_on(attach(&root));
+    let discovery = generation.client.discovery();
+    with_bridge(
+        &root.clone(),
+        shell::context(),
+        Bridge::new(generation),
+        move |page: Page| {
+            let ui = Ui(&page);
+            ready(&ui);
+            english(&ui);
+            type_goal_only(&ui, "Summarize the retention change");
+            ui.wait(
+                "document.querySelector('[data-agents=\"missing\"] [data-k=\"agents-setup\"]')",
+            );
+            assert!(
+                ui.eval("document.querySelector('[data-k=\"send\"]').disabled") == true,
+                "nothing to send with yet"
+            );
+            ui.click("agents-setup");
+            ui.wait("document.querySelector('[data-k=\"report-writer\"]') && document.querySelector('[data-k=\"report-writer\"]').value === 'writer'");
+            ui.wait("document.querySelector('[data-k=\"report-reviewer\"]').value === 'reviewer'");
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+                "Summarize the retention change",
+                "the request survives setup"
+            );
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"report-path\"]').placeholder"),
+                "summarize-the-retention-change.md"
+            );
+            ui.wait("!document.querySelector('[data-k=\"send\"]').disabled");
+            ui.click("send");
+            let (run, _) = attempt_shown(&ui);
+            wait_state(&ui, "succeeded");
+            assert!(
+                headline(&ui).starts_with("Verified report"),
+                "{}",
+                headline(&ui)
+            );
+            let snapshot = show(&sent, &client, &run);
+            assert_eq!(
+                snapshot["workflow"]["report"]["path"],
+                "summarize-the-retention-change.md"
+            );
+            assert_eq!(snapshot["workflow"]["steps"][0]["profile_id"], "writer");
+            assert_eq!(snapshot["workflow"]["steps"][1]["profile_id"], "reviewer");
+            let published = snapshot["workflow"]["published"].clone();
+
+            // The rail follows the settled run instead of keeping it as running.
+            ui.wait("!document.querySelector('nav, aside').innerText.includes('running')");
+            // The report is listed in read-only Files and opens at its exact revision.
+            ui.wait("document.querySelector('[data-k=\"nav-files\"], a[href=\"#/files\"]')");
+            go(&ui, "#/files");
+            ui.wait("document.querySelector('[data-collection=\"reports\"]')");
+            ui.eval("document.querySelector('[data-collection=\"reports\"]').click()");
+            let doc = published["document_id"].as_str().unwrap().to_string();
+            ui.wait(&format!("document.querySelector('[data-row=\"f:{doc}\"]')"));
+            ui.eval(&format!(
+                "document.querySelector('[data-row=\"f:{doc}\"]').dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))"
+            ));
+            ui.wait(&format!(
+                "document.querySelector('[data-files=\"document\"][data-document=\"{doc}\"]')"
+            ));
+            ui.wait("document.querySelector('[data-section=\"history\"] [data-revision=\"1\"]')");
+            assert_eq!(published["revision"], 1);
+            ui.wait(&format!(
+                "document.querySelector('[data-k=\"rev-task-1\"][href=\"#/chat/{run}\"]')"
+            ));
+            assert!(
+                ui.text("document.querySelector('main').innerText")
+                    .contains("Summarize the retention change"),
+                "the saved report is shown"
+            );
+            assert_eq!(
+                ui.eval(
+                    "!document.querySelector('[data-k=\"doc-edit\"], [data-k^=\"rev-restore-\"]')"
+                ),
+                true,
+                "Files is read-only"
+            );
+            for width in [720.0, 1280.0] {
+                ui.fits(width);
+            }
+            page.assert_no_secret(&discovery);
+        },
+    );
     runtime.block_on(service.shutdown()).unwrap();
 }

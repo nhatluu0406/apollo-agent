@@ -149,7 +149,7 @@ fn success(dir: &Path) {
         let (run, _) = attempt_shown(&ui);
         wait_state(&ui, "succeeded");
         ui.wait("document.querySelector('[data-section=\"details\"] [data-check]')");
-        assert_eq!(headline(&ui), "Verified report, 5 of 5 checks passed");
+        assert_eq!(headline(&ui), "Comparison checked, 5 of 5 checks passed");
         // The goal leads, the preview follows the outcome and the codes stay in Details.
         ui.wait("document.querySelector('[data-section=\"preview\"] [data-preview-body]')");
         assert!(
@@ -230,7 +230,7 @@ fn success(dir: &Path) {
         ui.wait("document.documentElement.lang === 'vi'");
         assert_eq!(
             headline(&ui),
-            "B\u{e1}o c\u{e1}o \u{111}\u{e3} ki\u{1ec3}m ch\u{1ee9}ng, \u{111}\u{1ea1}t 5/5 ph\u{e9}p ki\u{1ec3}m tra"
+            "\u{110}\u{e3} so s\u{e1}nh, \u{111}\u{1ea1}t 5/5 ph\u{e9}p ki\u{1ec3}m tra"
         );
         for width in [720.0, 1280.0] {
             ui.fits(width);
@@ -292,7 +292,7 @@ fn shared_decision(dir: &Path) {
         ui.wait(&format!("location.hash === '#/chat/{run}'"));
         wait_state(&ui, "succeeded");
         assert!(ui.eval("!document.querySelector('[data-decision]')") == true);
-        assert_eq!(headline(&ui), "Verified report, 5 of 5 checks passed");
+        assert_eq!(headline(&ui), "Comparison checked, 5 of 5 checks passed");
         let runs = sent.runs(client);
         assert_eq!(runs.len(), 1, "no second attempt");
         assert_eq!(runs[0]["run_id"], run.as_str());
@@ -318,7 +318,7 @@ fn shared_decision(dir: &Path) {
         ui.click("option-new");
         ui.click("decision-answer");
         ui.wait_focus("outcome-title");
-        assert_eq!(headline(&ui), "Verified report, 5 of 5 checks passed");
+        assert_eq!(headline(&ui), "Comparison checked, 5 of 5 checks passed");
         assert!(
             ui.eval("!!document.querySelector('[data-section=\"progress\"] li[data-seq]')") == true
         );

@@ -7,7 +7,7 @@ import { confirmDialog } from "../dialog.js";
 import { announce, h, icon } from "../dom.js";
 import { dateTime, t } from "../i18n.js";
 import { sizeText } from "../format.js";
-import { contentOf, collectionById, discardIntent, ensureRevision, files, filesSupported, forgetFileContent, loadCollections, loadContent, loadDocument, moreRevisions, retryHistory, runIntent, sendIntent } from "../files.js";
+import { contentOf, collectionById, discardIntent, ensureRevision, files, filesSupported, filesWritable, forgetFileContent, loadCollections, loadContent, loadDocument, moreRevisions, retryHistory, runIntent, sendIntent } from "../files.js";
 import { renderMarkdown } from "../markdown.js";
 import { focusAfterRender, rerender } from "../render.js";
 import { workspace } from "../workspace.js";
@@ -151,7 +151,7 @@ function historyBlock(slot, document, shownRevision) {
             : [
                 revision.creator?.kind === "attempt" ? h("a", { class: "btn sm ghost", href: `#/chat/${revision.creator.run_id}`, "data-k": `rev-task-${revision.revision}` }, t("files.from_task")) : null,
                 h("a", { class: "btn sm", href: documentHref(document, revision.revision, revision.sha256), "data-k": `rev-open-${revision.revision}` }, t("files.open")),
-                current
+                current || !filesWritable()
                   ? null
                   : h("button", { class: "btn sm", type: "button", "data-k": `rev-restore-${revision.revision}`, disabled: edit.restoring || !canWrite(document), onclick: (event) => { document.__opener = () => event.currentTarget?.isConnected ? event.currentTarget : window.document.querySelector(`[data-k="rev-restore-${revision.revision}"]`); restore(document, revision, head); } }, icon("refresh", "xs"), t("files.restore.action")),
               ],
@@ -166,7 +166,7 @@ function historyBlock(slot, document, shownRevision) {
 /** Writes need a ready folder and a collection that is not a read-only source. */
 function canWrite(document) {
   const collection = collectionById(document.collection_id);
-  return Boolean(collection) && collection.kind !== "knowledge" && document.state === "active" && !document.redacted && workspace.status?.state === "ready";
+  return filesWritable() && Boolean(collection) && collection.kind !== "knowledge" && document.state === "active" && !document.redacted && workspace.status?.state === "ready";
 }
 
 async function save(document, head, text = edit.text) {

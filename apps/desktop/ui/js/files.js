@@ -21,8 +21,15 @@ export const files = {
 
 const MAX_DOCS = 5000;
 
+/** Files is shown read-only with `document_reads` (WF1.2d) and editable with `documents` (F1.3). */
 export function filesSupported() {
-  return attached() && store.attach?.features?.documents === true && workspaceSupported();
+  const features = store.attach?.features;
+  return attached() && (features?.documents === true || features?.document_reads === true) && workspaceSupported();
+}
+
+/** Whether Files may offer edit and restore: only a runner that advertises `documents`. */
+export function filesWritable() {
+  return attached() && store.attach?.features?.documents === true;
 }
 
 onProfileChange(() => {

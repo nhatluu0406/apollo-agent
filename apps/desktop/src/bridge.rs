@@ -3,7 +3,9 @@
 //! The command list is repeated in `build.rs` and `capabilities/desktop-core.json`. A command that
 //! is missing from either one is rejected before it reaches this module.
 
+mod agents;
 mod custody;
+mod documents;
 mod live;
 mod mutations;
 mod profile_backup;
@@ -813,6 +815,14 @@ pub(crate) fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static 
         workspace::workspace_backup_plan,
         workspace::workspace_operation_get,
         workspace::workspace_operation_cancel,
+        documents::collections_list,
+        documents::documents_list,
+        documents::document_get,
+        documents::revisions_list,
+        documents::revision_content_get,
+        documents::edges_list,
+        agents::agents_setup,
+        agents::profiles_check,
         profile_backup::profile_backup_plan,
         profile_backup::profile_backup_get,
         live::attach_get,

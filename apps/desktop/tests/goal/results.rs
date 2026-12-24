@@ -60,7 +60,7 @@ fn succeed(ui: &Ui, goal: &str) -> String {
     let run = attempt_shown(ui).0;
     wait_state(ui, "succeeded");
     assert!(
-        headline(ui).starts_with("Verified report"),
+        headline(ui).starts_with("Comparison checked"),
         "{}",
         headline(ui)
     );

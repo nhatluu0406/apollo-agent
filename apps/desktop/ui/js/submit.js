@@ -10,7 +10,7 @@ import { REPORT_ERRORS } from "./copy/report.js";
 import { announce } from "./dom.js";
 import { t } from "./i18n.js";
 import { focusAfterRender, rerender } from "./render.js";
-import { ineligible, loadProfiles, profileById, REPORT_MAX_SOURCES, reportAvailable, reportPathError, reportSelection, reportUi, shownProfiles } from "./report-request.js";
+import { defaultRoles, effectiveReportPath, ineligible, loadProfiles, profileById, REPORT_MAX_SOURCES, reportAvailable, reportPathError, reportSelection, reportUi, shownProfiles } from "./report-request.js";
 import { attached, load, loadIntents, sourcesOf, store } from "./state.js";
 import { errorText } from "./views/common.js";
 
@@ -74,12 +74,12 @@ export function currentDraft() {
         projectId: stored.projectId ?? null,
         sourceIds: Array.isArray(stored.sourceIds) ? stored.sourceIds : null,
         shown: selection(stored.shown),
-        workflow: stored.workflow === "reviewed_report" ? "reviewed_report" : "comparison",
+        workflow: stored.workflow === "reviewed_report" || stored.workflow === "comparison" ? stored.workflow : null,
         writer: text(stored.writer),
         reviewer: text(stored.reviewer),
         reportPath: text(stored.reportPath) ?? "",
       }
-    : { v: 1, profile, goal: "", projectId: null, sourceIds: null, shown: null, workflow: "comparison", writer: null, reviewer: null, reportPath: "" };
+    : { v: 1, profile, goal: "", projectId: null, sourceIds: null, shown: null, workflow: null, writer: null, reviewer: null, reportPath: "" };
   return draft;
 }
 
@@ -92,9 +92,34 @@ export function setGoal(goal) {
   saveDraft();
 }
 
-/** Whether the draft asks for a reviewed report. Comparison is the default. */
+/**
+ * Whether the draft asks for a reviewed report. A plain request is a reviewed report wherever the
+ * runner offers one (PLAN WF1.2b); a comparison runs only when the owner chose Compare notes, or on
+ * a runner without reports, where the composer says so and shows the direction.
+ */
 export function wantsReport() {
-  return currentDraft().workflow === "reviewed_report";
+  const { workflow } = currentDraft();
+  return workflow === "reviewed_report" || (workflow === null && reportAvailable());
+}
+
+/** Fill an empty Writer or Reviewer when the eligible profiles leave only one sensible choice. */
+export function fillRoles() {
+  const current = currentDraft();
+  if (current.writer && current.reviewer) return;
+  const roles = defaultRoles(shownProfiles() ?? [], current.writer, current.reviewer);
+  if (!roles) return;
+  if (!current.writer) current.writer = roles.writer;
+  if (!current.reviewer && roles.reviewer !== current.writer) current.reviewer = roles.reviewer;
+  saveDraft();
+}
+
+/** Swap the two notes of a comparison, so the earlier revision is Before and the later one After. */
+export function swapSources(projectId) {
+  const chosen = selectedSources(projectId);
+  if (chosen.length !== 2) return;
+  Object.assign(currentDraft(), { projectId, sourceIds: [chosen[1], chosen[0]] });
+  submitUi.error = null;
+  saveDraft();
 }
 
 export function setWorkflow(workflow) {
@@ -175,7 +200,7 @@ export function selectedSources(projectId) {
   if (held?.projectId === projectId && (currentDraft().sourceIds || selectionLost())) {
     return held.sourceIds.filter((id) => available.includes(id)).slice(0, maxSources());
   }
-  return available.slice(0, MAX_SOURCES);
+  return available.slice(0, maxSources());
 }
 
 /** The picker shows this selection, so a later loss of authority is measured against it. */
@@ -377,8 +402,8 @@ export async function submit() {
     source_ids: selectedSources(project.project_id),
   };
   const report = wantsReport();
-  const { writer, reviewer, reportPath } = currentDraft();
-  await run(report ? { ...payload, writer, reviewer, report_path: reportPath } : payload, async () => {
+  const { writer, reviewer } = currentDraft();
+  await run(report ? { ...payload, writer, reviewer, report_path: effectiveReportPath(currentDraft()) } : payload, async () => {
     let kind = "submit";
     let body = payload;
     let shown = payload;
