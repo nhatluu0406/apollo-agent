@@ -2053,19 +2053,13 @@ async fn x12_requested_model_is_one_pinned_flag_and_a_flag_like_model_starts_not
     assert_eq!(exec.args.last().map(String::as_str), Some("-"));
     assert!(exec.violations.is_empty(), "{exec:?}");
 
-    // A value that could read as a flag is refused before any child or per-run input.
+    // A value that could read as a flag is refused at the gate: no child, no per-run input.
     profile.requested_model = Some("--dangerously-bypass-approvals-and-sandbox".to_string());
     rig.client
         .put_execution_profile(PROFILE, &profile)
         .await
         .unwrap();
     rig.client.probe_profile(PROFILE).await.unwrap();
-    let execs = rig.fixture.invocations("exec").len();
-    let artifacts = rig.artifact_count();
-    let snap = rig.run("x12.model.flag", PROFILE).await;
-    assert_eq!(snap.state, RunState::Failed, "{snap:?}");
-    assert_eq!(outcome_reason(&snap).as_deref(), Some("provider_error"));
-    assert_eq!(rig.fixture.invocations("exec").len(), execs, "no exec");
-    assert_eq!(rig.artifact_count(), artifacts, "nothing published");
+    assert_refused_at_gate_with(&rig, "x12.model.flag", "provider_error").await;
     rig.shutdown().await;
 }

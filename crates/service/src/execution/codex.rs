@@ -697,6 +697,15 @@ impl ExecutionAdapter for CodexCliAdapter {
                 return Err("control_unverified");
             }
         }
+        // Refused before the service writes any per-run input (§4.3.9).
+        if request
+            .profile
+            .requested_model
+            .as_deref()
+            .is_some_and(|m| !model_name_ok(m))
+        {
+            return Err("provider_error");
+        }
         Ok(Box::new(GatedImage {
             run_id: request.run_id,
             version: version.to_string(),
@@ -743,7 +752,8 @@ impl ExecutionAdapter for CodexCliAdapter {
         );
         let exe = gate.image.launch_path.as_path();
 
-        // A pinned model is one `-m` value; anything that could read as a flag starts nothing.
+        // A pinned model is one `-m` value; the gate already refused anything that could read as
+        // a flag, and this repeats the check before the child starts.
         let model = request.profile.requested_model.as_deref();
         if model.is_some_and(|m| !model_name_ok(m)) {
             return Err(refused("provider_error"));
