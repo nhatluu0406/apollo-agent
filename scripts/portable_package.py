@@ -35,6 +35,7 @@ import datetime as dt
 import hashlib
 import json
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -79,6 +80,40 @@ def file_version(path: Path) -> str:
         cwd=path.parent,
     )
     return out.strip() if code == 0 else ""
+
+
+def icon_groups(path: Path) -> int:
+    """Counts RT_GROUP_ICON entries in a PE image's resource directory."""
+    data = path.read_bytes()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        return 0
+    sections = struct.unpack_from("<H", data, pe + 6)[0]
+    optional_size = struct.unpack_from("<H", data, pe + 20)[0]
+    optional = pe + 24
+    magic = struct.unpack_from("<H", data, optional)[0]
+    directories = optional + (112 if magic == 0x20B else 96)
+    rva = struct.unpack_from("<I", data, directories + 2 * 8)[0]
+    if not rva:
+        return 0
+    base = None
+    for i in range(sections):
+        entry = optional + optional_size + i * 40
+        vsize, va = struct.unpack_from("<II", data, entry + 8)
+        raw = struct.unpack_from("<I", data, entry + 20)[0]
+        if va <= rva < va + max(vsize, 1):
+            base = raw + (rva - va)
+            break
+    if base is None:
+        return 0
+    named, ids = struct.unpack_from("<HH", data, base + 12)
+    for k in range(named + ids):
+        name, offset = struct.unpack_from("<II", data, base + 16 + k * 8)
+        if not name & 0x80000000 and name == 14 and offset & 0x80000000:
+            sub = base + (offset & 0x7FFFFFFF)
+            n, m = struct.unpack_from("<HH", data, sub + 12)
+            return n + m
+    return 0
 
 
 def build_zip(apollo: Path, runner: Path, out: Path) -> dict:
@@ -415,6 +450,8 @@ def main() -> int:
     }
     code, out, _ = run([str(runner), "--version"], cwd=work)
     report["pair"]["runner"]["version_output"] = out.strip()
+    report["pair"]["apollo"]["icon_groups"] = icon_groups(apollo)
+    report["pair"]["runner"]["icon_groups"] = icon_groups(runner)
     report["version_consistent"] = (
         code == 0
         and VERSION in out
@@ -436,6 +473,7 @@ def main() -> int:
         "entries_exact": p["entries_exact"] and not p["forbidden"],
         "digests_match": p["apollo_matches_input"] and p["runner_matches_input"],
         "version_consistent": report["version_consistent"],
+        "icons": report["pair"]["apollo"]["icon_groups"] >= 1 and report["pair"]["runner"]["icon_groups"] >= 1,
         "fresh_bundle_has_no_data": r.get("data_before") is False,
         "unsafe_parent_refused": report["unsafe_parent"]["refused_profile_acl_unsafe"],
         "sibling_profile": bool(r.get("sibling_data_created") and r.get("same_profile_from_repo_cwd")),
