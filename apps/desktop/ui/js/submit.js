@@ -9,7 +9,7 @@ import { confirmDialog } from "./dialog.js";
 import { announce } from "./dom.js";
 import { t } from "./i18n.js";
 import { focusAfterRender, rerender } from "./render.js";
-import { loadProfiles, REPORT_MAX_SOURCES, reportAvailable, reportSelection } from "./report-request.js";
+import { loadProfiles, REPORT_MAX_SOURCES, reportAvailable, reportSelection, reportUi } from "./report-request.js";
 import { attached, load, loadIntents, sourcesOf, store } from "./state.js";
 
 const DRAFT_KEY = "apollo.draft";
@@ -305,7 +305,7 @@ export async function submit() {
     let body = payload;
     let shown = payload;
     if (report) {
-      await loadProfiles(true);
+      if (!(await loadProfiles(true))) return refuse(reportUi.error ?? new BridgeError(null));
       const chosen = reportSelection(currentDraft());
       if (chosen.error) return refuse(new BridgeError({ code: chosen.error === "path" ? "invalid_request" : "profile_unavailable", message: "" }));
       kind = "submit_report";

@@ -238,6 +238,19 @@ pub(crate) fn composer(dir: &Path) {
             "reports/retention-review.md"
         );
 
+        // A recheck that cannot read the profiles refuses Send instead of trusting the cached list.
+        let created = calls(ui, "intent_create");
+        ui.eval("window.__fx.cfg.profilesError = { code: 'runner_unavailable', disposition: 'unavailable' }, true");
+        ui.click("send");
+        ui.wait("document.querySelector('[data-error=\"runner_unavailable\"]')");
+        assert_eq!(
+            calls(ui, "intent_create"),
+            created,
+            "no intent after a failed recheck"
+        );
+        ui.eval("delete window.__fx.cfg.profilesError, true");
+        ui.wait("!document.querySelector('[data-k=\"send\"]').disabled");
+
         // A refusal keeps the draft and says what to change. Send read the profiles again first.
         let before = calls(ui, "profiles_list");
         ui.click("send");

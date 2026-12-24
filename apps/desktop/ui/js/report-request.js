@@ -38,14 +38,21 @@ let pending = null;
 /**
  * Read the profile list once per attached runner generation, or again when `force` is set. A forced
  * read that meets one in flight waits for it and then reads again, so Send sees the list as it is.
+ * Resolves true only when the list on screen was read from this runner generation without error,
+ * so Send refuses rather than trust a cached list after a failed recheck.
  */
 export async function loadProfiles(force = false) {
   if (pending) {
     await pending;
-    if (!force) return;
+    if (!force) return fresh(listKey());
   }
   const of = listKey();
-  if (!of || pending || (!force && reportUi.of === of && reportUi.profiles)) return;
+  if (!of) return false;
+  if (pending) {
+    await pending;
+    return fresh(of);
+  }
+  if (!force && reportUi.of === of && reportUi.profiles) return fresh(of);
   reportUi.loading = true;
   pending = (async () => {
     try {
@@ -65,6 +72,11 @@ export async function loadProfiles(force = false) {
   } finally {
     pending = null;
   }
+  return fresh(of);
+}
+
+function fresh(of) {
+  return of !== null && reportUi.of === of && !reportUi.error && Array.isArray(reportUi.profiles);
 }
 
 /**
