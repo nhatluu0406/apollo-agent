@@ -50,6 +50,8 @@ ACCEPTED = {
     "crlf": (stream(GOOD.replace("\n", "\r\n")), "PASS"),
     "progress_preamble": (stream(PREAMBLE + GOOD), "PASS"),
     "inline_mention_in_body": (stream(GOOD + "\nThe parser reads the `VERDICT:` line."), "PASS"),
+    "literal_markers_in_preamble": (stream("Running tests for `VERDICT:` and `SHA:` headers.\n" + GOOD), "PASS"),
+    "digest_and_commit_in_body": (stream(GOOD + f"\nSHA-256: {'ab' * 32}\nCommit {OTHER} was read."), "PASS"),
 }
 
 REJECTED = {
@@ -60,6 +62,15 @@ REJECTED = {
     "table_failure": stream(GOOD + "\n| VERDICT: FAIL | final |"),
     "bracketed_failure": stream(GOOD + "\n[VERDICT: FAIL]"),
     "table_sha": stream(GOOD + f"\n| SHA: {OTHER} |"),
+    "second_cell_failure": stream(GOOD + "\n| Scope 2 | VERDICT: FAIL |"),
+    "second_cell_sha": stream(GOOD + f"\n| Candidate | SHA: {OTHER} |"),
+    "prefixed_failure": stream(GOOD + "\nFinal VERDICT: FAIL"),
+    "prefixed_sha": stream(GOOD + f"\nCandidate SHA: {OTHER}"),
+    "braced_failure": stream(GOOD + "\n{VERDICT: FAIL}"),
+    "angled_failure": stream(GOOD + "\n<VERDICT: FAIL>"),
+    "code_label_failure": stream(GOOD + "\n`VERDICT:` FAIL"),
+    "code_label_cell_failure": stream(GOOD + "\n| `VERDICT:` | FAIL |"),
+    "code_label_sha": stream(GOOD + f"\n`SHA:` {OTHER}"),
     "sha_suffix": stream(GOOD + f"\nSHA: {SHA}00"),
     "sha_conflict": stream(GOOD + f"\nSHA: {OTHER} and {SHA}"),
     "wrong_sha": stream(GOOD.replace(SHA, OTHER)),

@@ -52,6 +52,8 @@ Start with these two plain lines, using one actual verdict:
 VERDICT: <PASS|FAIL|BLOCKED>
 SHA: $sha
 Then list the commands you actually ran, their results, and any findings or unrun checks.
+Write those two lines only once. Elsewhere, describe a verdict or SHA line in words and never
+write a marker, a colon and a result or digest together, even inside code.
 Use BLOCKED when you cannot execute a required check. A plan or a reported result from
 another agent does not count as execution. This response format overrides the brief.
 

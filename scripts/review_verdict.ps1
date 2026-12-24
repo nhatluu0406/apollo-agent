@@ -6,12 +6,11 @@ Accepts a short progress preamble before the verdict. Everything ambiguous is a 
 records BLOCKED and never infers a verdict.
 #>
 
-# A line that presents itself as a verdict or SHA line, including quoted, listed, emphasized,
-# table-cell and bracketed forms.
-# A code span naming the literal marker (e.g. `VERDICT:`) is ordinary review text.
-$script:MarkerPrefix = '^(?:[\s>*_`#+|\[(\x22\x27\-]|\d+[.)])*'
-$script:VerdictLike = $script:MarkerPrefix + 'VERDICT[\s*_`]*:(?!`)'
-$script:ShaLike = $script:MarkerPrefix + 'SHA[\s*_`]*:(?!`)'
+# A verdict or SHA claim anywhere on a line, through any markup between its parts: table cells,
+# brackets, quotes, emphasis, a prefix such as "Final", or a code span around the label. A label
+# that is not followed by a result word or a hex digest, such as `VERDICT:` alone, is ordinary text.
+$script:VerdictLike = '\bVERDICT\b[\W_]*:[\W_]*(?:PASS|FAIL|BLOCKED)\b'
+$script:ShaLike = '\bSHA\b[\W_]*:[\W_]*[0-9a-f]{7,}'
 $script:MaxPreambleLines = 5
 
 function New-ReviewBlocker([string]$Reason) {
@@ -38,7 +37,7 @@ function Read-ReviewResponse {
     if ($preamble.Count -gt $script:MaxPreambleLines) {
         return New-ReviewBlocker 'The text before the verdict is longer than a progress preamble.'
     }
-    if (@($preamble | Where-Object { $_ -match '```|~~~|\bVERDICT\s*:|\bSHA\s*:' }).Count -gt 0) {
+    if (@($preamble | Where-Object { $_ -match '```|~~~' -or $_ -match $script:VerdictLike -or $_ -match $script:ShaLike }).Count -gt 0) {
         return New-ReviewBlocker 'The text before the verdict makes it ambiguous.'
     }
 
