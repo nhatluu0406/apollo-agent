@@ -1231,10 +1231,11 @@ async fn list_execution_profiles(
     let result = tokio::task::spawn_blocking(move || {
         let rows = store.exec_list_profiles(apollo_core::execution::PROFILE_LIST_MAX)?;
         let mut items = Vec::with_capacity(rows.len());
-        for (record, readiness_state) in rows {
+        for (record, readiness_state, blocked) in rows {
             items.push(apollo_core::execution::ProfileListItem {
                 profile: profile_wire(&store, record)?,
                 readiness_state,
+                blocked: blocked.map(str::to_string),
             });
         }
         Ok::<_, RunError>(apollo_core::execution::ProfileList { items })

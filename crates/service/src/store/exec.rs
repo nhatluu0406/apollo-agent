@@ -472,6 +472,29 @@ fn load_readiness_in_tx(
 /// diagnostic child launches so its version cannot be observed (`CapabilityUnknown`), yet
 /// admission and pre-dispatch rechecks must still return `control_unverified` while reserving
 /// `capability_unavailable` for below-minimum versions and other capability failures.
+/// One listed profile: its active revision, readiness freshness and admission blocker (1.3a).
+pub type ListedProfile = (ProfileRecord, ReadinessState, Option<&'static str>);
+
+/// What the stored observation alone says about dispatch: the code admission and the pre-dispatch
+/// recheck return for it, or `None` when it shows no blocker. Freshness, the binding and
+/// connections are checked separately.
+fn observation_blocker(kind: AdapterKind, observation: &ProbeObservation) -> Option<&'static str> {
+    if unqualified_cli_image_without_diagnostics(kind, observation) {
+        return Some("control_unverified");
+    }
+    if observation.capability_state != CapabilityState::Ready {
+        return Some("capability_unavailable");
+    }
+    if observation.required_controls.first_unproven(kind).is_some() {
+        return Some("control_unverified");
+    }
+    match observation.sign_in_state {
+        SignInState::NotSignedIn => Some("not_signed_in"),
+        SignInState::AuthUnknown => Some("auth_status_unknown"),
+        _ => None,
+    }
+}
+
 fn unqualified_cli_image_without_diagnostics(
     kind: AdapterKind,
     observation: &ProbeObservation,
@@ -1718,10 +1741,7 @@ impl StateStore {
 
     /// The active revision of each profile with its readiness freshness, ordered by
     /// `profile_id`, at most `limit`, in one read transaction (contract 1.3a). Never probes.
-    pub fn exec_list_profiles(
-        &self,
-        limit: usize,
-    ) -> Result<Vec<(ProfileRecord, ReadinessState)>, RunError> {
+    pub fn exec_list_profiles(&self, limit: usize) -> Result<Vec<ListedProfile>, RunError> {
         let now = self.inner.clock.now();
         self.exec_read(|tx| {
             let ids: Vec<String> = {
@@ -1743,7 +1763,11 @@ impl StateStore {
                     continue;
                 };
                 let readiness = profile_status_in_tx(tx, &profile, now)?.readiness_state;
-                items.push((profile, readiness));
+                // The code admission would return for the stored observation (1.3a).
+                let blocked = load_readiness_in_tx(tx, &id)?
+                    .filter(|row| row.adapter_kind == profile.adapter_kind.as_str())
+                    .and_then(|row| observation_blocker(profile.adapter_kind, &row.observation));
+                items.push((profile, readiness, blocked));
             }
             Ok(items)
         })
@@ -1920,31 +1944,9 @@ impl StateStore {
                 {
                     return Ok(Some((RunState::Failed, "readiness_stale")));
                 }
-                if unqualified_cli_image_without_diagnostics(
-                    pinned.adapter_kind,
-                    &readiness.observation,
-                ) {
-                    return Ok(Some((RunState::Failed, "control_unverified")));
-                }
-                if readiness.observation.capability_state != CapabilityState::Ready {
-                    return Ok(Some((RunState::Failed, "capability_unavailable")));
-                }
-                if readiness
-                    .observation
-                    .required_controls
-                    .first_unproven(pinned.adapter_kind)
-                    .is_some()
+                if let Some(code) = observation_blocker(pinned.adapter_kind, &readiness.observation)
                 {
-                    return Ok(Some((RunState::Failed, "control_unverified")));
-                }
-                match readiness.observation.sign_in_state {
-                    SignInState::NotSignedIn => {
-                        return Ok(Some((RunState::Failed, "not_signed_in")))
-                    }
-                    SignInState::AuthUnknown => {
-                        return Ok(Some((RunState::Failed, "auth_status_unknown")))
-                    }
-                    _ => {}
+                    return Ok(Some((RunState::Failed, code)));
                 }
                 if let Some(connection_id) = &pinned.connection_id {
                     match load_connection_in_tx(tx, connection_id)? {

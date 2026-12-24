@@ -687,6 +687,10 @@ pub const PROFILE_LIST_MAX: usize = 256;
 pub struct ProfileListItem {
     pub profile: ExecutionProfile,
     pub readiness_state: ReadinessState,
+    /// The code admission would return for the stored probe observation, such as
+    /// `control_unverified` or `not_signed_in`; absent when it shows no blocker (1.3a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
 }
 
 /// The active revision of each profile, ordered by `profile_id` (contract 1.3a).

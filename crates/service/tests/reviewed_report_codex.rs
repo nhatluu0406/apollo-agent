@@ -419,6 +419,11 @@ async fn codex_writer_and_reviewer_publish_the_goal_specific_report_and_reopen_i
         .unwrap()
         .data;
     assert_eq!(caps.features.get("reviewed_report"), Some(&true));
+    let list = rig.client.list_execution_profiles().await.unwrap().data;
+    assert!(
+        list.items.iter().all(|item| item.blocked.is_none()),
+        "{list:?}"
+    );
 
     let (snap, wf) = rig
         .run("price", "Summarize the unit price change", "price.md")
@@ -579,6 +584,16 @@ async fn an_unqualified_codex_build_is_listed_but_starts_no_turn() {
         .unwrap()
         .data;
     assert_eq!(caps.features.get("reviewed_report"), Some(&true));
+    // The probe is fresh, but the list says what admission will answer (execution 1.3a).
+    let list = rig.client.list_execution_profiles().await.unwrap().data;
+    for item in &list.items {
+        assert_eq!(
+            item.readiness_state,
+            apollo_core::execution::ReadinessState::Fresh
+        );
+        assert_eq!(item.blocked.as_deref(), Some("control_unverified"));
+    }
+    assert_eq!(list.items.len(), 2);
     let err = rig
         .submit("blocked", "Summarize the unit price change", "blocked.md")
         .await

@@ -391,6 +391,14 @@
             "stale",
             "unknown"
           ]
+        },
+        "blocked": {
+          "enum": [
+            "capability_unavailable",
+            "control_unverified",
+            "not_signed_in",
+            "auth_status_unknown"
+          ]
         }
       },
       "required": [
