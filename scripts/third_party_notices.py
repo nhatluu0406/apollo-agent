@@ -48,6 +48,10 @@ def metadata() -> dict:
     return json.loads(out.stdout)
 
 
+def is_proc_macro(package: dict) -> bool:
+    return any("proc-macro" in t["kind"] for t in package["targets"])
+
+
 def shipped_packages(meta: dict) -> list[dict]:
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
@@ -59,6 +63,9 @@ def shipped_packages(meta: dict) -> list[dict]:
         if pid in seen:
             continue
         seen.add(pid)
+        # A procedural macro runs in the compiler: nothing it depends on is linked.
+        if is_proc_macro(packages[pid]):
+            continue
         for dep in nodes[pid]["deps"]:
             if any(k["kind"] is None for k in dep["dep_kinds"]):
                 stack.append(dep["pkg"])
@@ -67,7 +74,7 @@ def shipped_packages(meta: dict) -> list[dict]:
         package = packages[pid]
         if pid in workspace:
             continue
-        if any("proc-macro" in t["kind"] for t in package["targets"]):
+        if is_proc_macro(package):
             continue
         shipped.append(package)
     return sorted(shipped, key=lambda p: (p["name"], p["version"]))

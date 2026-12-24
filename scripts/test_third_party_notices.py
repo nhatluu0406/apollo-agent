@@ -31,8 +31,10 @@ class Inventory(unittest.TestCase):
         self.assertEqual(self.inv["problems"], [])
         names = {c["name"] for c in self.inv["crates"]}
         self.assertFalse(names & {"apollo-core", "apollo-service", "apollo-client", "apollo-desktop", "apollo-cli"})
-        # Procedural macros run at build time only.
+        # Procedural macros run at build time only, and so does everything only they depend on.
         self.assertNotIn("serde_derive", names)
+        # `syn` is reached only through macros. (`quote` stays: `tauri-utils` links it.)
+        self.assertNotIn("syn", names)
         self.assertIn("webview2-com-sys", names)
 
     def test_reviewed_texts_and_font_license_are_reproduced(self):
