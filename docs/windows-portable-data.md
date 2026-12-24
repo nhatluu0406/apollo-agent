@@ -6,6 +6,26 @@ Apollo keeps each profile in one protected folder. Without `--data-dir`, both `a
 - `--data-dir <absolute path>` selects a separate profile. A relative path, a path under a file, or an inaccessible folder fails with a typed error. Apollo never falls back to another root.
 - To refresh a bundle, replace the executables and keep the existing `data\` folder.
 
+## Back up and restore a profile
+
+While the runner is running and no task is active, back up the profile into a folder outside it:
+
+```powershell
+.\apollo-runner.exe profile backup plan --destination "D:\Backups"
+.\apollo-runner.exe profile backup create --plan <plan_id> --key backup-1
+.\apollo-runner.exe profile backup status <operation_id>
+```
+
+An external workspace joins the backup only with `--include-workspace` and `--reviewed-bytes` equal to the planned size. Credentials, logs, runtime files, WebView2 data and staging are never copied. Settings › Data starts the same backup from Desktop.
+
+Restore runs offline into a new, empty folder that no runner owns:
+
+```powershell
+.\apollo-runner.exe profile restore --backup "D:\Backups\apollo-profile-<id>-<time>" --data-dir "E:\Apollo\data"
+```
+
+Add `--workspace-root <new empty folder>` when the backup includes an external workspace. Restore never writes to the original workspace folder. Every connection needs its credential again, and schedules stay paused. The [profile backup contract](../contracts/v1/profile-backup.md) defines the checks and refusals.
+
 ## Profiles from earlier builds
 
 Builds before R1.0p defaulted the raw CLI to `%LOCALAPPDATA%\Apollo\data`. Apollo does not read, move or delete that folder. To keep using it, pass it explicitly:

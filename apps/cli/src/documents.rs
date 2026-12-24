@@ -184,7 +184,7 @@ pub struct Call {
     body: Option<Value>,
 }
 
-fn get(path: String) -> Call {
+pub(crate) fn get(path: String) -> Call {
     Call {
         method: Method::Get,
         path,
@@ -193,7 +193,7 @@ fn get(path: String) -> Call {
     }
 }
 
-fn post(path: String, key: Option<String>, body: Option<Value>) -> Call {
+pub(crate) fn post(path: String, key: Option<String>, body: Option<Value>) -> Call {
     Call {
         method: Method::Post,
         path,

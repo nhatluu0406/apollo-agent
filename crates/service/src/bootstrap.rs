@@ -99,6 +99,8 @@ pub struct ListenerMetrics {
     pub shutdown_drain_delay: Option<Duration>,
     /// Optional workspace operation synchronization hook (integration tests).
     pub workspace_hook: Option<Arc<dyn crate::workspace::OperationHook>>,
+    /// Optional profile backup hook (integration tests).
+    pub backup_hook: Option<Arc<dyn crate::backup::BackupHook>>,
 }
 
 pub async fn start_service(data_root: &Path) -> Result<RunningService> {
@@ -178,6 +180,12 @@ pub async fn start_service_with_metrics(
         execution,
         shutdown: Arc::clone(&shutdown),
         workspaces: Arc::clone(&workspaces),
+        backups: Arc::new(crate::backup::ProfileBackups::new(
+            store.clone(),
+            Arc::clone(&workspaces),
+            &session.data_root,
+            metrics.backup_hook.clone(),
+        )),
         reviewed_report,
     });
     let (drain_tx, drain_rx) = watch::channel(false);

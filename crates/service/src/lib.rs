@@ -1,4 +1,5 @@
 pub mod api;
+pub mod backup;
 pub mod bootstrap;
 pub mod credentials;
 pub mod diagnostics;

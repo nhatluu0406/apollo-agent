@@ -1,6 +1,6 @@
 # Integrated profile backup and restore (R1.0a proposal)
 
-Status: proposal. R1.0a reads "Agree and qualify". This page records what exists, the proposed design and the decisions the owner needs to make before implementation. Nothing here is implemented beyond the workspace backup of [documents 8.1](../contracts/v1/documents.md).
+Status: superseded by the [profile backup contract](../contracts/v1/profile-backup.md), which records the coordinator choices for the decisions below (section 9) and is implemented by the service, CLI and Settings. This page keeps the original analysis.
 
 ## What exists at `b4ddb11`
 

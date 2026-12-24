@@ -11,6 +11,7 @@ use apollo_core::wire::{
 use clap::{Parser, Subcommand};
 use uuid::Uuid;
 
+mod backup;
 mod documents;
 
 #[derive(Parser)]
@@ -118,6 +119,11 @@ enum Commands {
     Doc {
         #[command(subcommand)]
         action: documents::DocCommands,
+    },
+    /// Profile backup through the runner and offline restore (R1.0a).
+    Profile {
+        #[command(subcommand)]
+        action: backup::ProfileDataCommands,
     },
 }
 
@@ -554,6 +560,22 @@ async fn main() -> ExitCode {
             let call = documents::doc_call(action);
             run_documents(cli.data_dir.as_deref(), "documents", call).await
         }
+        Commands::Profile { action } => match action {
+            backup::ProfileDataCommands::Backup { action } => {
+                let call = backup::backup_call(action);
+                run_documents(cli.data_dir.as_deref(), "profile_backup", Ok(call)).await
+            }
+            backup::ProfileDataCommands::Restore {
+                backup: folder,
+                workspace_root,
+                json,
+            } => Ok(backup::run_restore(
+                cli.data_dir.as_deref(),
+                &folder,
+                workspace_root.as_deref(),
+                json,
+            )),
+        },
     };
     match result {
         Ok(code) => code,
@@ -1274,6 +1296,8 @@ fn exit_code_for_client_error(err: &apollo_client::ClientError) -> ExitCode {
         | "workspace_foreign"
         | "operation_committed"
         | "backup_plan_stale"
+        | "backup_busy"
+        | "profile_restore_refused"
         | "backup_incompatible"
         | "revision_conflict"
         | "path_occupied"

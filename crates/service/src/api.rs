@@ -36,6 +36,7 @@ use serde_json::json;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+mod profile_routes;
 mod workspace_routes;
 
 use crate::execution::ExecutionRuntime;
@@ -129,12 +130,14 @@ pub struct ApiContext {
     pub execution: ExecutionRuntime,
     pub shutdown: Arc<ShutdownController>,
     pub workspaces: Arc<crate::workspace::Workspaces>,
+    /// R1.0a profile backup (`contracts/v1/profile-backup.md`).
+    pub backups: Arc<crate::backup::ProfileBackups>,
     /// True when a reviewed report step adapter is registered (WF1.1).
     pub reviewed_report: bool,
 }
 
 pub fn router(ctx: ApiContext) -> Router {
-    workspace_routes::routes(Router::new())
+    profile_routes::routes(workspace_routes::routes(Router::new()))
         .route("/v1/status", get(status))
         .route("/v1/capabilities", get(capabilities))
         .route(
@@ -256,6 +259,7 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
             // Documents contract 8.1. `documents` stays off until the Desktop document commands
             // (bridge contract 4.8a) exist, so Files stays out of the navigation.
             features.insert("workspace".into(), true);
+            features.insert("profile_backup".into(), true);
             if ctx.runtime.shutdown_enabled() {
                 features.insert("shutdown".into(), true);
             }

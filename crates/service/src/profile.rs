@@ -186,3 +186,23 @@ fn write_json_atomic(tmp: &Path, dest: &Path, doc: &ProfileDocument) -> Result<(
 pub fn service_version() -> &'static str {
     SERVICE_VERSION
 }
+
+/// Writes `profile.json` for `profile_id` and the current Windows account (R1.0a restore).
+pub(crate) fn write_profile_document(data_root: &Path, profile_id: Uuid) -> Result<()> {
+    #[cfg(windows)]
+    let owner_sid = apollo_client::profile::win::current_user_sid_string()?;
+    #[cfg(not(windows))]
+    let owner_sid = "unknown".to_string();
+    let doc = ProfileDocument {
+        profile_id,
+        owner_sid,
+        profile_schema_version: PROFILE_SCHEMA_VERSION,
+    };
+    let path = data_root.join("profile.json");
+    write_json_atomic(&path.with_extension("tmp"), &path, &doc)
+}
+
+/// Opens the profile's exclusive owner lock without starting a session (R1.0a restore).
+pub(crate) fn lock_profile_root(data_root: &Path) -> Result<File> {
+    acquire_owner_lock(&data_root.join("runtime").join("owner.lock"))
+}

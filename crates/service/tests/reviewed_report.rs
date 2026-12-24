@@ -885,6 +885,119 @@ async fn restart_and_retry_publish_exactly_once_and_survive_restore() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_profile_restore_reopens_the_exact_report_and_its_citations() {
+    let mut rig = Rig::start().await;
+    rig.select_workspace();
+    let (snap, wf) = rig.run("r1", "q4.md").await;
+    assert_eq!(snap.state, RunState::Succeeded, "{:?}", snap.outcome);
+    let run_id = snap.run_id;
+    let published = wf.published.clone().unwrap();
+    let outcome = snap.outcome.clone().unwrap();
+    let ws = rig.svc().workspaces.clone();
+    let content = ws.content(published.document_id, 1, None).unwrap();
+    let revision = ws.get_revision(published.document_id, 1).unwrap();
+    let version = rig.client.negotiated_version();
+    let mut reads = vec![format!(
+        "/v1/runs/{run_id}/artifacts/{}",
+        outcome.report.as_ref().unwrap().ref_id
+    )];
+    for e in &outcome.evidence {
+        reads.push(format!("/v1/runs/{run_id}/evidence/{}", e.ref_id));
+    }
+    reads.push(format!("/v1/runs/{run_id}/steps/write"));
+    reads.push(format!("/v1/runs/{run_id}/steps/review"));
+    let mut before = Vec::new();
+    for path in &reads {
+        let (status, v) = rig
+            .client
+            .raw_at_version(reqwest::Method::GET, path, version, None, None)
+            .await
+            .unwrap();
+        assert_eq!(status, 200, "{path}: {v}");
+        before.push(v["data"].clone());
+    }
+
+    // Profile backup through the service, then an offline restore into a fresh folder.
+    let dest = rig.base.join("profile-backups");
+    std::fs::create_dir_all(&dest).unwrap();
+    let body = serde_json::json!({ "destination_root": dest.to_string_lossy(), "include_workspace": false });
+    let (status, plan) = rig
+        .client
+        .raw_at_version(
+            reqwest::Method::POST,
+            "/v1/profile/backup-plans",
+            version,
+            None,
+            Some(serde_json::to_vec(&body).unwrap()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(status, 200, "{plan}");
+    let body = serde_json::json!({ "plan_id": plan["data"]["plan_id"] });
+    let (status, op) = rig
+        .client
+        .raw_at_version(
+            reqwest::Method::POST,
+            "/v1/profile/backups",
+            version,
+            Some("pb-1"),
+            Some(serde_json::to_vec(&body).unwrap()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(status, 200, "{op}");
+    let op_path = format!(
+        "/v1/profile/backups/{}",
+        op["data"]["operation_id"].as_str().unwrap()
+    );
+    let mut done = op["data"].clone();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while done["state"] == "running" {
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let (_, v) = rig
+            .client
+            .raw_at_version(reqwest::Method::GET, &op_path, version, None, None)
+            .await
+            .unwrap();
+        done = v["data"].clone();
+    }
+    assert_eq!(done["state"], "committed", "{done}");
+    let folder = dest.join(done["backup_name"].as_str().unwrap());
+    rig.svc.take().unwrap().shutdown().await.unwrap();
+    let restored = rig.base.join("restored-profile");
+    apollo_service::backup::restore(
+        &apollo_service::backup::RestoreRequest {
+            backup: &folder,
+            data_dir: &restored,
+            workspace_root: None,
+        },
+        None,
+    )
+    .unwrap();
+
+    // The restored profile reopens r1 by identity with the same revision, evidence and receipts.
+    rig.data = restored;
+    rig.restart().await;
+    let (snap_after, wf_after) = rig.finish(run_id).await;
+    assert_eq!(snap_after.state, RunState::Succeeded);
+    assert_eq!(wf_after.published.as_ref(), Some(&published));
+    let ws = rig.svc().workspaces.clone();
+    assert_eq!(ws.content(published.document_id, 1, None).unwrap(), content);
+    assert_eq!(ws.get_revision(published.document_id, 1).unwrap(), revision);
+    for (path, want) in reads.iter().zip(&before) {
+        let (status, v) = rig
+            .client
+            .raw_at_version(reqwest::Method::GET, path, version, None, None)
+            .await
+            .unwrap();
+        assert_eq!(status, 200, "{path}: {v}");
+        assert_eq!(&v["data"], want, "{path}");
+    }
+    assert_eq!(rig.reports().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn runner_without_step_adapters_refuses_the_workflow() {
     let rig = Rig::start_with(false).await;
     rig.select_workspace();

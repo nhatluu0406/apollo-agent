@@ -4925,6 +4925,14 @@ fn query_source_grant(
 }
 
 pub fn migrate(db: &mut Connection, profile_id: Uuid) -> Result<()> {
+    migrate_through(db, profile_id, DB_SCHEMA_VERSION)
+}
+
+/// Applies the real migrations up to and including `target` (at most the current schema).
+/// Tests use it to build a genuine older profile; the runner always migrates to the current one.
+#[doc(hidden)]
+pub fn migrate_through(db: &mut Connection, profile_id: Uuid, target: i64) -> Result<()> {
+    let target = target.min(DB_SCHEMA_VERSION);
     db.execute_batch(
         "PRAGMA foreign_keys = ON;
          PRAGMA journal_mode = WAL;
@@ -4981,7 +4989,7 @@ pub fn migrate(db: &mut Connection, profile_id: Uuid) -> Result<()> {
         );
     }
 
-    if current_version < 1 {
+    if current_version < 1 && target >= 1 {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO meta (key, value) VALUES ('db_schema_version', '1')
@@ -4991,38 +4999,38 @@ pub fn migrate(db: &mut Connection, profile_id: Uuid) -> Result<()> {
         tx.commit()?;
     }
 
-    if current_version < 2 {
+    if current_version < 2 && target >= 2 {
         apply_v2_migration(db)?;
     }
 
-    if current_version < 3 {
+    if current_version < 3 && target >= 3 {
         apply_v3_migration(db)?;
     }
 
-    if current_version < 4 {
+    if current_version < 4 && target >= 4 {
         apply_v4_migration(db)?;
     }
 
-    if current_version < 5 {
+    if current_version < 5 && target >= 5 {
         apply_v5_migration(db)?;
     }
 
-    if current_version < 6 {
+    if current_version < 6 && target >= 6 {
         apply_v6_migration(db)?;
     }
 
-    if current_version < 7 {
+    if current_version < 7 && target >= 7 {
         apply_v7_migration(db)?;
     }
 
-    if current_version < 8 {
+    if current_version < 8 && target >= 8 {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(crate::workspace::db::V8_SQL)
             .context("apply v8 sqlite migration")?;
         tx.commit().context("commit v8 sqlite migration")?;
     }
 
-    if current_version < 9 {
+    if current_version < 9 && target >= 9 {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(exec::workflow::V9_SQL)
             .context("apply v9 sqlite migration")?;

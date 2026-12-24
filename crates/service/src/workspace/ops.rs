@@ -450,16 +450,16 @@ fn diverged(conn: &Connection, meta: &MetadataExport) -> Result<bool, WsError> {
 // ---------------------------------------------------------------------- work items
 
 #[derive(Debug, Clone)]
-struct WorkingFile {
-    rel: String,
-    sha256: String,
+pub(crate) struct WorkingFile {
+    pub(crate) rel: String,
+    pub(crate) sha256: String,
 }
 
 fn working_rel(collection_path: &str, doc_path: &str) -> String {
     format!("{collection_path}/{doc_path}")
 }
 
-fn rel_to_path(base: &Path, rel: &str) -> PathBuf {
+pub(crate) fn rel_to_path(base: &Path, rel: &str) -> PathBuf {
     let mut p = base.to_path_buf();
     for part in rel.split('/') {
         p.push(part);
@@ -467,7 +467,10 @@ fn rel_to_path(base: &Path, rel: &str) -> PathBuf {
     p
 }
 
-fn working_files(conn: &Connection, workspace_id: Uuid) -> Result<Vec<WorkingFile>, WsError> {
+pub(crate) fn working_files(
+    conn: &Connection,
+    workspace_id: Uuid,
+) -> Result<Vec<WorkingFile>, WsError> {
     let mut stmt = conn.prepare(
         "SELECT c.path, d.path, d.head_sha256 FROM doc_documents d
          JOIN doc_collections c ON c.collection_id = d.collection_id
@@ -928,7 +931,11 @@ impl Workspaces {
 
     // ------------------------------------------------------------------ backup
 
-    fn backup_destination(&self, raw: &str, bound: &Bound) -> Result<String, WsError> {
+    pub(crate) fn backup_destination(
+        &self,
+        raw: &str,
+        bound: Option<&Bound>,
+    ) -> Result<String, WsError> {
         let norm = fsops::classify_lexical(raw).map_err(WsError::RootInvalid)?;
         let opened = fsops::open_root(&norm).map_err(WsError::RootInvalid)?;
         if !opened.exists {
@@ -955,7 +962,7 @@ impl Workspaces {
         {
             return Err(WsError::RootInvalid(CheckReason::OverlapsProject));
         }
-        if fsops::overlaps(&root, &bound.root) {
+        if bound.is_some_and(|b| fsops::overlaps(&root, &b.root)) {
             // A backup never writes into the workspace it copies.
             return Err(WsError::RootInvalid(CheckReason::NotEmpty));
         }
@@ -994,7 +1001,7 @@ impl Workspaces {
     /// `POST /v1/workspace/backup-plans` (section 5.2).
     pub fn backup_plan(&self, req: &BackupPlanRequest) -> Result<BackupPlan, WsError> {
         let bound = self.require_ready(true)?;
-        let destination = self.backup_destination(&req.destination_root, &bound)?;
+        let destination = self.backup_destination(&req.destination_root, Some(&bound))?;
         let (bytes, documents, revisions, objects) = self.measure(&bound)?;
         let now = chrono::Utc::now();
         let plan = BackupPlan {
@@ -1072,7 +1079,7 @@ impl Workspaces {
             ));
         }
         // The destination may have changed since planning: check it again.
-        let destination = self.backup_destination(&destination, &bound)?;
+        let destination = self.backup_destination(&destination, Some(&bound))?;
         // Consistency point: detection on every working file, then one metadata read.
         self.detect_all(&bound)?;
         let (bytes, _, _, _) = self.measure(&bound)?;

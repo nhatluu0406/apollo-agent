@@ -269,7 +269,7 @@ The same cancel and interruption rules as relocate apply.
 
 - R1.0a includes the portable default workspace in the profile backup as a workspace backup taken at the same consistency point.
 - An external workspace joins a profile backup only after the plan and size review in section 5.2. Otherwise the profile backup records the binding and states that the workspace was not included.
-- A restored profile whose external workspace was not included opens with state `unavailable` and reason `missing`. If the old root is still present, the state is `ready` only when its marker passes the full match in section 3.3. Otherwise it is `marker_mismatch`, and Locate, reuse or restore applies. A newer-schema profile backup is refused by R1.0a before FD1 sees it.
+- A restored profile whose external workspace was not included opens with state `unavailable` and reason `missing` when the old root is gone. Profile restore gives the binding a new `copy_id`, so an old root that is still present reads as `marker_mismatch` until the owner explicitly locates, reuses or restores it ([profile backup](profile-backup.md#6-offline-restore), choice B5). A newer-schema profile backup is refused by R1.0a before FD1 sees it.
 
 ## 6. Documents and revisions
 
