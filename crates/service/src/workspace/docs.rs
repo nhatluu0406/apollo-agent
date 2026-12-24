@@ -704,23 +704,37 @@ fn parent_sections(rev: &RevRow) -> Vec<(String, String, Author)> {
         .collect()
 }
 
-fn read_working(path: &Path) -> Result<Option<Vec<u8>>, WsError> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if !meta.is_file() {
-                return Ok(None);
-            }
-            if meta.len() > MAX_DOC_BYTES {
-                return Err(WsError::Internal(
-                    "working file exceeds the document size limit".into(),
-                ));
-            }
-            std::fs::read(path)
-                .map(Some)
-                .map_err(super::io_err("read working file"))
-        }
-        Err(_) => Ok(None),
+/// Reads a working file. A file that is absent, not regular, or reached through a reparse
+/// point reads as `None`, so detection never imports bytes from outside the workspace.
+fn read_working(
+    root: &Path,
+    collection: &CollectionRow,
+    doc_path: &str,
+) -> Result<Option<Vec<u8>>, WsError> {
+    let mut rel: Vec<&str> = collection.path.split('/').collect();
+    let doc_parts: Vec<&str> = doc_path.split('/').collect();
+    rel.extend(&doc_parts[..doc_parts.len() - 1]);
+    if !fsops::no_reparse_below(root, &rel) {
+        return Ok(None);
     }
+    let path = working_path(root, collection, doc_path);
+    let mut file = match fsops::open_regular(&path) {
+        Ok(file) => file,
+        Err(_) => return Ok(None),
+    };
+    let len = file
+        .metadata()
+        .map_err(super::io_err("read working file"))?
+        .len();
+    if len > MAX_DOC_BYTES {
+        return Err(WsError::Internal(
+            "working file exceeds the document size limit".into(),
+        ));
+    }
+    let mut bytes = Vec::with_capacity(len as usize);
+    std::io::Read::read_to_end(&mut file, &mut bytes)
+        .map_err(super::io_err("read working file"))?;
+    Ok(Some(bytes))
 }
 
 fn write_working(
@@ -758,8 +772,7 @@ impl Workspaces {
         let Some(_pending) = doc.pending_replace else {
             return Ok(None);
         };
-        let path = working_path(root, &doc.collection, &doc.path);
-        let current = read_working(&path)?;
+        let current = read_working(root, &doc.collection, &doc.path)?;
         let digest = current.as_deref().map(sha256_hex);
         let mut recorded = None;
         if digest.as_deref() == Some(doc.head_sha256.as_str()) {
@@ -820,8 +833,7 @@ impl Workspaces {
         if doc.pending_replace.is_some() {
             return self.settle_pending(root, doc);
         }
-        let path = working_path(root, &doc.collection, &doc.path);
-        let Some(bytes) = read_working(&path)? else {
+        let Some(bytes) = read_working(root, &doc.collection, &doc.path)? else {
             return Ok(None);
         };
         if sha256_hex(&bytes) == doc.head_sha256 {

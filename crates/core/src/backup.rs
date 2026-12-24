@@ -108,6 +108,7 @@ pub enum BackupOpErrorCode {
     DigestMismatch,
     FileMissing,
     Interrupted,
+    ReparsePoint,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -183,7 +183,8 @@
             "target_unwritable",
             "digest_mismatch",
             "file_missing",
-            "interrupted"
+            "interrupted",
+            "reparse_point"
           ]
         }
       },

@@ -527,6 +527,67 @@ pub fn bound_root_reason(
     }
 }
 
+/// Marks an open refused because the path is a reparse point.
+#[derive(Debug)]
+pub struct ReparseRefused;
+
+impl std::fmt::Display for ReparseRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("reparse point")
+    }
+}
+
+impl std::error::Error for ReparseRefused {}
+
+pub fn reparse_refused() -> std::io::Error {
+    std::io::Error::other(ReparseRefused)
+}
+
+pub fn is_reparse_refusal(e: &std::io::Error) -> bool {
+    e.get_ref()
+        .is_some_and(|inner| inner.is::<ReparseRefused>())
+}
+
+/// Opens a regular file for reading without following a final reparse point, and refuses
+/// one, so a link swapped in after listing is never read through.
+pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT
+        opts.custom_flags(0x0020_0000);
+    }
+    #[cfg(not(windows))]
+    {
+        if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+            return Err(reparse_refused());
+        }
+    }
+    let file = opts.open(path)?;
+    let meta = file.metadata()?;
+    if meta_is_reparse(&meta) || !meta.is_file() {
+        return Err(reparse_refused());
+    }
+    Ok(file)
+}
+
+fn meta_is_reparse(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Rejects a path whose existing components inside `base` are reparse points or non-directories.
 pub fn no_reparse_below(base: &Path, rel_dirs: &[&str]) -> bool {
     let mut cur = base.to_path_buf();
@@ -873,5 +934,30 @@ mod tests {
         assert_eq!(classify_lexical(r"relative\ws"), Err(CheckReason::NotLocal));
         assert_eq!(classify_lexical(r"C:\a\..\b"), Err(CheckReason::NotLocal));
         assert_eq!(classify_lexical(r"C:\"), Err(CheckReason::DriveRoot));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn open_regular_reads_files_and_refuses_folders_and_junctions() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.md");
+        std::fs::write(&file, b"bytes").unwrap();
+        assert!(open_regular(&file).is_ok());
+        let target = dir.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        assert!(open_regular(&target).is_err());
+        let link = dir.path().join("link");
+        let ok = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "junction");
+        assert!(open_regular(&link).is_err());
+        assert!(!no_reparse_below(dir.path(), &["link"]));
+        assert!(no_reparse_below(dir.path(), &["target"]));
     }
 }

@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::store::StateStore;
+use crate::workspace::fsops::{is_reparse_refusal, open_regular};
 use crate::workspace::ops::{rel_to_path, working_files};
 use crate::workspace::{docs, fsops, Bound, Workspaces, WsError};
 
@@ -140,13 +141,33 @@ struct Receipt {
     operation_id: Uuid,
 }
 
-/// One file the backup copies: its source, its path in the backup and, for an object, the
-/// digest its bytes must have.
+/// One file the backup copies: its source, the root it must stay inside and its path below
+/// that root, its path in the backup and, for an object, the digest its bytes must have.
 #[derive(Debug, Clone)]
 struct Item {
     source: PathBuf,
+    base: PathBuf,
+    inner: String,
     rel: String,
     expect: Option<String>,
+}
+
+impl Item {
+    fn new(base: &Path, inner: String, rel: String, expect: Option<String>) -> Self {
+        Item {
+            source: rel_to_path(base, &inner),
+            base: base.to_path_buf(),
+            inner,
+            rel,
+            expect,
+        }
+    }
+
+    /// No folder between the root and the file is a reparse point.
+    fn parents_plain(&self) -> bool {
+        let parts: Vec<&str> = self.inner.split('/').collect();
+        fsops::no_reparse_below(&self.base, &parts[..parts.len().saturating_sub(1)])
+    }
 }
 
 pub struct ProfileBackups {
@@ -204,6 +225,9 @@ fn now_rfc3339() -> String {
 /// skipped: the profile never creates one, and a backup never follows one.
 fn list_blobs(base: &Path, dir: &str) -> Vec<(PathBuf, String, u64)> {
     let mut out = Vec::new();
+    if !fsops::no_reparse_below(base, &[dir]) {
+        return out;
+    }
     let mut stack = vec![(base.join(dir), dir.to_string())];
     while let Some((path, rel)) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&path) else {
@@ -312,21 +336,18 @@ impl ProfileBackups {
         if let Ok(meta) = std::fs::symlink_metadata(&pref) {
             if meta.is_file() && !is_reparse(&meta) {
                 bytes += meta.len();
-                items.push(Item {
-                    source: pref,
-                    rel: DIAGNOSTICS_PREF_NAME.into(),
-                    expect: None,
-                });
+                items.push(Item::new(
+                    &self.data_root,
+                    DIAGNOSTICS_PREF_NAME.into(),
+                    DIAGNOSTICS_PREF_NAME.into(),
+                    None,
+                ));
             }
         }
         for dir in BLOB_DIRS {
-            for (source, rel, len) in list_blobs(&self.data_root, dir) {
+            for (_, rel, len) in list_blobs(&self.data_root, dir) {
                 bytes += len;
-                items.push(Item {
-                    source,
-                    rel,
-                    expect: None,
-                });
+                items.push(Item::new(&self.data_root, rel.clone(), rel, None));
             }
         }
         Ok((items, bytes))
@@ -345,23 +366,27 @@ impl ProfileBackups {
         let mut bytes = 0;
         for (sha, len) in &objects {
             bytes += len;
-            items.push(Item {
-                source: fsops::object_path(&root, sha),
-                rel: format!("workspace/objects/{}/{sha}", &sha[..2]),
-                expect: Some(sha.clone()),
-            });
+            items.push(Item::new(
+                &root,
+                fsops::object_rel(sha),
+                format!("workspace/objects/{}/{sha}", &sha[..2]),
+                Some(sha.clone()),
+            ));
         }
         let object_count = objects.len() as u64;
         for f in files {
-            let source = rel_to_path(&root, &f.rel);
-            if let Ok(meta) = std::fs::metadata(&source) {
-                bytes += meta.len();
+            let item = Item::new(
+                &root,
+                f.rel.clone(),
+                format!("workspace/working/{}", f.rel),
+                None,
+            );
+            if let Ok(meta) = std::fs::symlink_metadata(&item.source) {
+                if meta.is_file() && !is_reparse(&meta) {
+                    bytes += meta.len();
+                }
             }
-            items.push(Item {
-                source,
-                rel: format!("workspace/working/{}", f.rel),
-                expect: None,
-            });
+            items.push(item);
         }
         Ok((items, bytes, object_count))
     }
@@ -481,9 +506,17 @@ impl ProfileBackups {
                 current: 0,
             });
         }
-        // Cheap refusal before the locks, so a busy profile never sees a new folder.
+        // Cheap refusals before the locks, so a busy profile or an expired plan never sees a
+        // new folder. The plan is checked again after the snapshot.
         if let Some(reason) = self.db(busy_reason)? {
             return Err(BackupError::Busy(reason));
+        }
+        if expired(&plan.expires_at) {
+            return Err(BackupError::PlanStale {
+                plan_id: plan.plan_id,
+                reviewed: req.reviewed_bytes.unwrap_or(plan.bytes),
+                current: plan.bytes,
+            });
         }
         let destination = self
             .workspaces
@@ -535,7 +568,7 @@ impl ProfileBackups {
         let mut total: u64 = snapshot_len
             + items
                 .iter()
-                .filter_map(|i| std::fs::metadata(&i.source).ok())
+                .filter_map(|i| std::fs::symlink_metadata(&i.source).ok())
                 .map(|m| m.len())
                 .sum::<u64>();
         if let Some((ws_items, ws_bytes, _)) = ws_part {
@@ -619,8 +652,12 @@ impl ProfileBackups {
         let mut done = 1;
         for item in items {
             let to = folder.join(item.rel.replace('/', "\\"));
+            if !item.parents_plain() {
+                return Err(BackupOpErrorCode::ReparsePoint);
+            }
             let (sha, len) = match copy_hashed(&item.source, &to, false) {
                 Ok(v) => v,
+                Err(e) if is_reparse_refusal(&e) => return Err(BackupOpErrorCode::ReparsePoint),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     return Err(BackupOpErrorCode::FileMissing)
                 }
@@ -727,7 +764,7 @@ fn hex(bytes: &[u8]) -> String {
 /// Copies `from` to `to` (creating parents), hashing what it reads. With `create_new` the
 /// target must not exist, so restore never overwrites a file.
 fn copy_hashed(from: &Path, to: &Path, create_new: bool) -> std::io::Result<(String, u64)> {
-    let mut src = std::fs::File::open(from)?;
+    let mut src = open_regular(from)?;
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }

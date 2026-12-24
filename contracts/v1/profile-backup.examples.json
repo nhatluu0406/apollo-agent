@@ -385,6 +385,49 @@
     }
   },
   {
+    "name": "operation_failed_reparse_point",
+    "definition": "ProfileBackupOperation",
+    "valid": true,
+    "value": {
+      "operation_id": "4d5e6f7a-8b9c-4dae-8f01-2b3c4d5e6f70",
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "state": "failed",
+      "phase": "copying",
+      "bytes_done": 1024,
+      "bytes_total": 6144,
+      "files_done": 2,
+      "files_total": 6,
+      "backup_name": "apollo-profile-6f1d2c3b-20261224T093000Z",
+      "error": {
+        "code": "reparse_point"
+      },
+      "started_at": "2026-12-24T09:30:00Z",
+      "finished_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "operation_failed_unknown_code",
+    "definition": "ProfileBackupOperation",
+    "valid": false,
+    "value": {
+      "operation_id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "state": "failed",
+      "phase": "copying",
+      "bytes_done": 1024,
+      "bytes_total": 6144,
+      "files_done": 2,
+      "files_total": 6,
+      "backup_name": "apollo-profile-6f1d2c3b-20261224T093000Z",
+      "error": {
+        "code": "symlink_followed"
+      },
+      "started_at": "2026-12-24T09:30:00Z",
+      "finished_at": "2026-12-24T09:40:00Z"
+    },
+    "rejects": "schema"
+  },
+  {
     "name": "operation_committed_short",
     "definition": "ProfileBackupOperation",
     "valid": false,

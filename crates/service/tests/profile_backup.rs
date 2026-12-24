@@ -876,3 +876,127 @@ async fn an_older_schema_backup_restores_and_migrates_on_first_start() {
     );
     svc.shutdown().await.unwrap();
 }
+
+/// Finds `name` below `root`, without following links.
+fn find_file(root: &Path, name: &str) -> PathBuf {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let meta = std::fs::symlink_metadata(entry.path()).unwrap();
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if entry.file_name() == name {
+                return entry.path();
+            }
+        }
+    }
+    panic!("{name} not found");
+}
+
+/// Plans and runs one backup that must fail, returning its error code.
+async fn failed_backup(client: &ApiClient, destination: &Path, key: &str) -> String {
+    let (status, p) = plan(client, destination, true).await;
+    assert_eq!(status, 200, "{p}");
+    let reviewed = p["data"]["requires_review"]
+        .as_bool()
+        .unwrap()
+        .then(|| p["data"]["bytes"].as_u64().unwrap());
+    let (status, op) = create(client, key, &p, reviewed).await;
+    assert_eq!(status, 200, "{op}");
+    let done = wait_backup(client, &op).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    done["error"]["code"].as_str().unwrap().to_string()
+}
+
+/// True when any file below `root` holds `needle`.
+fn holds_bytes(root: &Path, needle: &[u8]) -> bool {
+    if !root.exists() {
+        return false;
+    }
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let meta = std::fs::symlink_metadata(entry.path()).unwrap();
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if let Ok(bytes) = std::fs::read(entry.path()) {
+                if bytes.windows(needle.len()).any(|w| w == needle) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_backup_never_reads_through_a_reparse_point_in_the_workspace() {
+    let rig = Rig::new();
+    let svc = start_service(&rig.data).await.unwrap();
+    let external = rig.path("external-ws");
+    select(
+        &svc,
+        WorkspaceTarget::External {
+            root: external.to_string_lossy().into_owned(),
+        },
+    );
+    wiki_doc(&svc, "notes.md", "# Notes\n");
+    let client = ApiClient::connect(&rig.data).await.unwrap();
+    let dest = rig.path("backups");
+    let working = find_file(&external, "notes.md");
+    let folder = working.parent().unwrap().to_path_buf();
+    let secret: &[u8] = b"outside-secret-bytes";
+    let outside = rig.path("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("notes.md"), secret).unwrap();
+
+    // A folder between the root and a working file becomes a junction.
+    let aside = folder.with_file_name("wiki-aside");
+    std::fs::rename(&folder, &aside).unwrap();
+    let ok = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&folder)
+        .arg(&outside)
+        .output()
+        .unwrap()
+        .status
+        .success();
+    assert!(ok, "junction");
+    assert_eq!(failed_backup(&client, &dest, "j-1").await, "reparse_point");
+    assert!(
+        !holds_bytes(&dest, secret),
+        "the backup read through a junction"
+    );
+    std::fs::remove_dir(&folder).unwrap();
+    std::fs::rename(&aside, &folder).unwrap();
+
+    // The working file itself becomes a symbolic link. Creating one needs the symbolic-link
+    // right, which a standard account may lack; the junction case above always runs.
+    std::fs::rename(&working, folder.join("notes-aside.md")).unwrap();
+    let linked = Command::new("cmd")
+        .args(["/C", "mklink"])
+        .arg(&working)
+        .arg(outside.join("notes.md"))
+        .output()
+        .unwrap()
+        .status
+        .success();
+    if linked {
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        assert_eq!(failed_backup(&client, &dest, "l-1").await, "reparse_point");
+        assert!(
+            !holds_bytes(&dest, secret),
+            "the backup read through a link"
+        );
+        std::fs::remove_file(&working).unwrap();
+    } else {
+        eprintln!("file symbolic links are not permitted here; the leaf case was skipped");
+    }
+    std::fs::rename(folder.join("notes-aside.md"), &working).unwrap();
+
+    // With the links gone the same workspace backs up.
+    // A failed backup keeps its partial folder, and folder names have one-second resolution.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    backup(&client, &dest, true, "ok-1").await;
+    svc.shutdown().await.unwrap();
+}

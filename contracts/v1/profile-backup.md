@@ -56,14 +56,14 @@ The plan validates the destination with documents rules 1, 2, 4, 5 and 6, and re
 1. **Busy check.** The service refuses with `backup_busy` while another profile backup runs (`backup_running`), a workspace relocate, restore or backup runs (`workspace_operation`), or any run is not terminal (`active_runs`). It does not stop, pause or cancel work.
 2. **Consistency point.** The service holds the workspace lock and the store connection, so no admission, run transition or document write commits meanwhile. It runs external-edit detection on the working files, repeats the busy check, writes `VACUUM INTO` to the destination folder and lists the evidence, artifact, object and working files. Then it releases both locks. Work admitted later is not in the backup.
 3. **Staleness.** A plan that has expired, or an external plan whose size at the consistency point exceeds `reviewed_bytes` by more than 10 percent, returns `backup_plan_stale` with the current size.
-4. **Copy.** It copies each listed file, hashing it as it reads. Evidence, artifacts and objects are immutable. An object whose bytes do not match its name fails the backup with `digest_mismatch`. A listed file that disappeared fails it with `file_missing`.
+4. **Copy.** It copies each listed file, hashing it as it reads. Evidence, artifacts and objects are immutable. An object whose bytes do not match its name fails the backup with `digest_mismatch`. A listed file that disappeared fails it with `file_missing`. The copy never follows a reparse point: a listed file, or a folder between it and the profile or workspace root, that is a symbolic link or junction fails the backup with `reparse_point`.
 5. **Commit.** It writes `profile-manifest.json` last, so a folder without a manifest is not a backup.
 
 The backup folder is `apollo-profile-<first 8 hex of profile_id>-<UTC yyyymmddThhmmssZ>/` under the destination. The operation is held in memory. After a runner restart its ID returns `not_found`, and a folder it left has no manifest. Failure leaves the partial folder in place and names it in `backup_name`, so the owner can delete it. Nothing outside that folder is written.
 
 ### 3.3 Operation
 
-`ProfileBackupOperation.state` is `running`, `committed` or `failed`. `phase` moves through `snapshot`, `copying`, `verifying` and `done`. `bytes_done` and `files_done` report progress against the totals fixed at the consistency point. `error.code` is one of `target_unwritable`, `digest_mismatch`, `file_missing` or `interrupted`.
+`ProfileBackupOperation.state` is `running`, `committed` or `failed`. `phase` moves through `snapshot`, `copying`, `verifying` and `done`. `bytes_done` and `files_done` report progress against the totals fixed at the consistency point. `error.code` is one of `target_unwritable`, `digest_mismatch`, `file_missing`, `interrupted` or `reparse_point`.
 
 ## 4. Manifest
 
