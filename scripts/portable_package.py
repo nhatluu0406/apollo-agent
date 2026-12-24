@@ -279,7 +279,61 @@ def rehearse(zip_path: Path, work: Path, next_pair) -> dict:
     finally:
         report["rollback_stop"] = stop(runner, elsewhere, rolled)
     report["bundle_entries_after"] = sorted(p.name for p in bundle.iterdir())
+    report["diagnostics"] = diagnostics_scan(bundle / "data", work)
+    report["registration"] = registration_scan()
     return report
+
+
+def diagnostics_scan(data: Path, work: Path) -> dict:
+    """The extracted runner's local diagnostics exist and name no local path or account."""
+    home = Path.home()
+    needles = {str(work), str(data), str(home), home.name, "thử nghiệm"}
+    needles |= {n.replace("\\", "\\\\") for n in list(needles)}
+    needles |= {n.replace("\\", "/") for n in list(needles)}
+    files, lines, leaks = 0, 0, set()
+    logs = data / "logs"
+    for path in sorted(logs.rglob("*")) if logs.is_dir() else []:
+        if not path.is_file():
+            continue
+        files += 1
+        text = path.read_text(encoding="utf-8", errors="replace")
+        lines += text.count("\n")
+        lowered = text.lower()
+        for needle in needles:
+            if needle and needle.lower() in lowered:
+                # Record which kind of value leaked, never the value itself.
+                leaks.add("user_name" if needle == home.name else "path")
+    return {"files": files, "lines": lines, "leaks": sorted(leaks)}
+
+
+def registration_scan() -> dict:
+    """Read-only: no startup entry, Installed Apps registration or service names Apollo."""
+    import winreg
+
+    found = []
+    keys = [
+        (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run"),
+        (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\RunOnce"),
+        (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Run"),
+        (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services"),
+    ]
+    for hive, sub in keys:
+        try:
+            with winreg.OpenKey(hive, sub) as key:
+                count_keys, count_values, _ = winreg.QueryInfoKey(key)
+                names = [winreg.EnumKey(key, i) for i in range(count_keys)]
+                for i in range(count_values):
+                    name, value, _ = winreg.EnumValue(key, i)
+                    names.append(f"{name}={value}")
+        except OSError:
+            continue
+        found += [sub.rsplit("\\", 1)[-1] for n in names if "apollo" in n.lower()]
+    startup = Path.home() / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    if startup.is_dir() and any("apollo" in p.name.lower() for p in startup.iterdir()):
+        found.append("Startup folder")
+    return {"apollo_entries": sorted(set(found))}
 
 
 def cli(runner: Path, cwd: Path, args: list, data_dir: Path | None = None, timeout=120):
@@ -491,6 +545,8 @@ def main() -> int:
         "separate_profile": bool(r.get("separate_profile_distinct") and r.get("separate_profile_outside_bundle")),
         "replacement": bool(r.get("replacement_same_profile")),
         "rollback": bool(r.get("rollback_same_profile")),
+        "diagnostics_redacted": r.get("diagnostics", {}).get("files", 0) >= 1 and not r.get("diagnostics", {}).get("leaks"),
+        "no_registration": r.get("registration", {}).get("apollo_entries") == [],
         "clean_stops": all(
             r.get(k, {}).get("runner_exit") == 0 and not r.get(k, {}).get("forced")
             for k in ("first_stop", "separate_stop", "replacement_stop", "rollback_stop")
