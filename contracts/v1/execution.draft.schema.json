@@ -379,6 +379,42 @@
         }
       ]
     },
+    "ProfileListItem": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "$ref": "#/$defs/ExecutionProfile"
+        },
+        "readiness_state": {
+          "enum": [
+            "fresh",
+            "stale",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "profile",
+        "readiness_state"
+      ],
+      "additionalProperties": false
+    },
+    "ProfileList": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/ProfileListItem"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
     "DestinationApproval": {
       "type": "object",
       "properties": {

@@ -103,6 +103,10 @@ Exact request/response transport payloads, credential-store integration, rate-ta
 - **`cloud:gemini`** (`google.gemini.api`): Distinct from `agy` CLI and `gemini` CLI; API-key header auth (never URL query string); record returned `modelVersion` (or mark `model_version` unknown for rolling aliases) and `usageMetadata` token counts.
 - **`cloud:deepseek`** (`deepseek.api.chat`): Prompt-guided JSON mode requires strict local JSON Schema validation and rejection of whitespace-only fallback responses; record response ID, returned `model`, optional `system_fingerprint`, and prompt/completion/cache token counts.
 
+### 1.3a Profile List
+
+`GET /v1/execution/profiles` (1.1) returns `{data: ProfileList}`: `items` holds the active revision of each profile as `{profile: ExecutionProfile, readiness_state}`, ordered by `profile_id`, at most 256. The CLI form is `apollo-runner execution profile list`, which prints the same envelope. `readiness_state` is the stored freshness of the current revision (`fresh`, `stale` or `unknown`), as a probe would report it, without probing. The list carries no account identity, credential or quota and changes nothing. A client uses it to offer profiles; admission still checks the profile, its revision, its readiness and its destination when a run is submitted. Under 1.0 the route is `capability_unavailable`.
+
 ## 2. Authority, Readiness, Dispatch Linearization, and Rejections
 
 ### 2.1 Project Grants and Approved Destinations

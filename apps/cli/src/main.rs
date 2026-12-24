@@ -240,6 +240,8 @@ enum ExecutionCommands {
 
 #[derive(Subcommand)]
 enum ProfileCommands {
+    /// List the active revision of each profile with its readiness freshness. Changes nothing.
+    List,
     /// Create or update a profile; identical settings keep the active revision.
     Put {
         profile: String,
@@ -403,6 +405,9 @@ async fn main() -> ExitCode {
             ExecutionCommands::Quota { profile } => {
                 run_execution_quota(cli.data_dir.as_deref(), &profile).await
             }
+            ExecutionCommands::Profile {
+                action: ProfileCommands::List,
+            } => run_profile_list(cli.data_dir.as_deref()).await,
             ExecutionCommands::Profile {
                 action:
                     ProfileCommands::Put {
@@ -752,6 +757,20 @@ async fn run_execution_quota(
         Err(code) => return Ok(code),
     };
     match client.get_profile_quota(profile).await {
+        Ok(env) => {
+            println!("{}", serde_json::to_string(&env)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Ok(map_client_error(&err)),
+    }
+}
+
+async fn run_profile_list(data_dir: Option<&std::path::Path>) -> anyhow::Result<ExitCode> {
+    let (_root, client) = match connect(data_dir).await {
+        Ok(v) => v,
+        Err(code) => return Ok(code),
+    };
+    match client.list_execution_profiles().await {
         Ok(env) => {
             println!("{}", serde_json::to_string(&env)?);
             Ok(ExitCode::SUCCESS)

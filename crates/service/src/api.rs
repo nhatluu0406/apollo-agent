@@ -148,6 +148,7 @@ pub fn router(ctx: ApiContext) -> Router {
             "/v1/tasks",
             post(submit_task).layer(DefaultBodyLimit::disable()),
         )
+        .route("/v1/execution/profiles", get(list_execution_profiles))
         .route(
             "/v1/execution/profiles/{profile_id}",
             put(put_execution_profile).layer(DefaultBodyLimit::disable()),
@@ -1195,6 +1196,63 @@ fn profile_unchanged(
         && current.bounds == input.bounds
         && current.enabled == input.enabled
         && expected_scope.is_none_or(|scope| scope == current.budget_scope)
+}
+
+/// `GET /v1/execution/profiles` (1.1, contract 1.3a): active revisions and readiness freshness.
+async fn list_execution_profiles(
+    State(ctx): State<Arc<ApiContext>>,
+    headers: HeaderMap,
+) -> Response {
+    let version = match auth_and_version(&ctx, &headers, true) {
+        Ok(version) => version,
+        Err(resp) => return resp,
+    };
+    if !execution_negotiated(version) {
+        return error_response(
+            StatusCode::CONFLICT,
+            "capability_unavailable",
+            "the profile list requires protocol 1.1",
+            json!({}),
+            false,
+        );
+    }
+    if ctx.runtime.is_draining() || ctx.store.is_closed() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_draining",
+            "service draining",
+            json!({}),
+            false,
+        );
+    }
+    let store = ctx.store.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let rows = store.exec_list_profiles(apollo_core::execution::PROFILE_LIST_MAX)?;
+        let mut items = Vec::with_capacity(rows.len());
+        for (record, readiness_state) in rows {
+            items.push(apollo_core::execution::ProfileListItem {
+                profile: profile_wire(&store, record)?,
+                readiness_state,
+            });
+        }
+        Ok::<_, RunError>(apollo_core::execution::ProfileList { items })
+    })
+    .await;
+    match result {
+        Ok(Ok(data)) => (
+            StatusCode::OK,
+            Json(apollo_core::execution::ProfileListEnvelope { data }),
+        )
+            .into_response(),
+        Ok(Err(err)) => run_error_response(err),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            &format!("profile list task join error: {err}"),
+            json!({}),
+            false,
+        ),
+    }
 }
 
 async fn put_execution_profile(

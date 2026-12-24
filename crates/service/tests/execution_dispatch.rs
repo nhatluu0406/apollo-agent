@@ -695,3 +695,60 @@ async fn ex09_cold_stale_unapproved_signin_and_control_rejections_have_zero_effe
     assert_eq!(adapter.executions(), 1);
     rig.shutdown().await;
 }
+
+/// Contract 1.3a: the profile list reads active revisions and readiness without probing.
+#[tokio::test]
+async fn the_profile_list_reads_active_revisions_and_freshness() {
+    let rig = Rig::start(&[CODEX, AdapterKind::CloudOpenai]).await;
+    let (status, body) = get_json(&rig, V11, "/v1/execution/profiles").await;
+    assert_eq!(
+        (status, &body["data"]["items"]),
+        (200, &json!([])),
+        "{body}"
+    );
+
+    rig.ready_cli("b-codex", CODEX).await;
+    rig.ready_cloud("a-cloud", AdapterKind::CloudOpenai, "conn-a")
+        .await;
+    let mut unprobed = ProfileInput::new("c-cold", CODEX);
+    unprobed.display_name = "Cold".into();
+    rig.store().exec_put_profile(&unprobed).unwrap();
+    unprobed.display_name = "Cold, renamed".into();
+    rig.store().exec_put_profile(&unprobed).unwrap();
+
+    let (status, body) = get_json(&rig, V11, "/v1/execution/profiles").await;
+    assert_eq!(status, 200, "{body}");
+    let items = body["data"]["items"].as_array().unwrap();
+    let ids: Vec<_> = items.iter().map(|i| &i["profile"]["profile_id"]).collect();
+    assert_eq!(
+        ids,
+        [&json!("a-cloud"), &json!("b-codex"), &json!("c-cold")]
+    );
+    let fresh: Vec<_> = items.iter().map(|i| &i["readiness_state"]).collect();
+    assert_eq!(fresh, [&json!("fresh"), &json!("fresh"), &json!("unknown")]);
+    assert_eq!(items[0]["profile"]["credential_configured"], true);
+    assert_eq!(
+        (
+            &items[2]["profile"]["profile_revision"],
+            &items[2]["profile"]["display_name"]
+        ),
+        (&json!(2), &json!("Cold, renamed"))
+    );
+    let text = body.to_string();
+    for private in ["credential_binding", "account", "quota"] {
+        assert!(
+            !text.contains(private),
+            "{private} reached the list: {text}"
+        );
+    }
+    let typed = rig.client.list_execution_profiles().await.unwrap();
+    assert_eq!(typed.data.items.len(), 3);
+
+    let (status, body) = get_json(&rig, V10, "/v1/execution/profiles").await;
+    assert_eq!(
+        (status, error_code(&body).as_str()),
+        (409, "capability_unavailable"),
+        "{body}"
+    );
+    rig.shutdown().await;
+}

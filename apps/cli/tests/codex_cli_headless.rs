@@ -237,6 +237,19 @@ async fn x12_codex_cli_headless_profile_probe_submit_wait_and_reopen() {
     .await;
     assert_eq!(code, Some(2), "unknown adapter kind");
 
+    // The profile list reads the active revision without probing or exposing account identity.
+    let (code, list, err) = apollo(&root, &["execution", "profile", "list"]).await;
+    assert_eq!(code, Some(0), "{err}");
+    let items = list["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{list}");
+    assert_eq!(items[0]["profile"], profile["data"]);
+    assert_eq!(items[0]["readiness_state"], "unknown");
+    assert!(!list.to_string().contains("account"), "{list}");
+    assert!(
+        std::fs::read_dir(bin.join("log")).map_or(0, |rd| rd.count()) == 0,
+        "the list never runs the CLI"
+    );
+
     // Unapproved destination exits 4 with zero spawns; cold readiness exits 5.
     let (code, _, _) = apollo(&root, &submit_args("x12.cli.unapproved")).await;
     assert_eq!(code, Some(4));

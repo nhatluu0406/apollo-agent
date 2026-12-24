@@ -1716,6 +1716,39 @@ impl StateStore {
         })
     }
 
+    /// The active revision of each profile with its readiness freshness, ordered by
+    /// `profile_id`, at most `limit`, in one read transaction (contract 1.3a). Never probes.
+    pub fn exec_list_profiles(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(ProfileRecord, ReadinessState)>, RunError> {
+        let now = self.inner.clock.now();
+        self.exec_read(|tx| {
+            let ids: Vec<String> = {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT DISTINCT profile_id FROM exec_profiles
+                         ORDER BY profile_id LIMIT ?1",
+                    )
+                    .map_err(|e| internal("list execution profiles", e))?;
+                let rows = stmt
+                    .query_map(params![limit as i64], |r| r.get(0))
+                    .map_err(|e| internal("list execution profiles", e))?;
+                rows.collect::<Result<_, _>>()
+                    .map_err(|e| internal("list execution profiles", e))?
+            };
+            let mut items = Vec::with_capacity(ids.len());
+            for id in ids {
+                let Some(profile) = load_profile_in_tx(tx, &id, None)? else {
+                    continue;
+                };
+                let readiness = profile_status_in_tx(tx, &profile, now)?.readiness_state;
+                items.push((profile, readiness));
+            }
+            Ok(items)
+        })
+    }
+
     /// Reads a run snapshot and its execution receipt in one SQLite read transaction.
     pub fn get_run_snapshot_with_execution(
         &self,

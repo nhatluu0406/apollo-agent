@@ -293,8 +293,14 @@ impl ApiClient {
         }
     }
 
-    /// Reads one reviewed report step's `ExecutionReceipt`
-    /// (`GET /v1/runs/{run_id}/steps/{step}`, protocol `1.1`).
+    /// The active revision of each profile with its readiness freshness
+    /// (`GET /v1/execution/profiles`, protocol `1.1`, contract 1.3a).
+    pub async fn list_execution_profiles(
+        &self,
+    ) -> Result<apollo_core::execution::ProfileListEnvelope, ClientError> {
+        self.get_json("/v1/execution/profiles").await
+    }
+
     /// The advisory quota observation of a profile's adapter (X1.5a).
     pub async fn get_profile_quota(
         &self,
@@ -307,6 +313,8 @@ impl ApiClient {
             .await
     }
 
+    /// Reads one reviewed report step's `ExecutionReceipt`
+    /// (`GET /v1/runs/{run_id}/steps/{step}`, protocol `1.1`).
     pub async fn get_run_step(
         &self,
         run_id: Uuid,
@@ -1149,12 +1157,17 @@ async fn put_json_with_state<B: serde::Serialize, T: serde::de::DeserializeOwned
 
 /// Documents and profile backup routes only, so these helpers cannot reach another API family.
 fn check_documents_path(path: &str) -> Result<(), ClientError> {
-    let allowed = ["/v1/workspace", "/v1/collections", "/v1/documents", "/v1/profile"]
-        .iter()
-        .any(|prefix| {
-            path.strip_prefix(prefix)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
-        });
+    let allowed = [
+        "/v1/workspace",
+        "/v1/collections",
+        "/v1/documents",
+        "/v1/profile",
+    ]
+    .iter()
+    .any(|prefix| {
+        path.strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
+    });
     if allowed && !path.contains("..") {
         Ok(())
     } else {

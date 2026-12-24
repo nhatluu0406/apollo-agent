@@ -995,5 +995,128 @@
       },
       "provider_request_id": null
     }
+  },
+  {
+    "name": "profile-list-two",
+    "definition": "ProfileList",
+    "valid": true,
+    "value": {
+      "items": [
+        {
+          "profile": {
+            "profile_id": "codex-coder",
+            "profile_revision": 1,
+            "display_name": "Codex CLI (Coder)",
+            "role_label": "coder",
+            "adapter_kind": "cli:codex",
+            "destination_id": "openai.codex.cloud",
+            "connection_id": null,
+            "requested_model": null,
+            "credential_configured": false,
+            "budget_scope": "cli:codex",
+            "tool_policy": "disabled",
+            "bounds": {
+              "timeout_ms": 180000,
+              "max_output_tokens": null,
+              "sub_caps": null
+            },
+            "enabled": true
+          },
+          "readiness_state": "fresh"
+        },
+        {
+          "profile": {
+            "profile_id": "openai-compare",
+            "profile_revision": 2,
+            "display_name": "OpenAI Responses (Pinned Mini)",
+            "role_label": "general",
+            "adapter_kind": "cloud:openai",
+            "destination_id": "openai.api.responses",
+            "connection_id": "openai-primary",
+            "requested_model": "gpt-5.4-mini-2026-03-17",
+            "credential_configured": true,
+            "budget_scope": "conn:openai-primary",
+            "tool_policy": "disabled",
+            "bounds": {
+              "timeout_ms": 60000,
+              "max_output_tokens": 4096,
+              "sub_caps": {
+                "max_concurrency": 1,
+                "period_token_cap": 1000000,
+                "period_cost_micros_usd_cap": null,
+                "period_request_cap": null
+              }
+            },
+            "enabled": true
+          },
+          "readiness_state": "unknown"
+        }
+      ]
+    }
+  },
+  {
+    "name": "profile-list-empty",
+    "definition": "ProfileList",
+    "valid": true,
+    "value": {
+      "items": []
+    }
+  },
+  {
+    "name": "profile-list-rejects-account-identity",
+    "definition": "ProfileListItem",
+    "valid": false,
+    "value": {
+      "profile": {
+        "profile_id": "codex-coder",
+        "profile_revision": 1,
+        "display_name": "Codex CLI (Coder)",
+        "role_label": "coder",
+        "adapter_kind": "cli:codex",
+        "destination_id": "openai.codex.cloud",
+        "connection_id": null,
+        "requested_model": null,
+        "credential_configured": false,
+        "budget_scope": "cli:codex",
+        "tool_policy": "disabled",
+        "bounds": {
+          "timeout_ms": 180000,
+          "max_output_tokens": null,
+          "sub_caps": null
+        },
+        "enabled": true
+      },
+      "readiness_state": "fresh",
+      "account_identity": {
+        "kind": "unknown"
+      }
+    }
+  },
+  {
+    "name": "profile-list-rejects-unknown-readiness",
+    "definition": "ProfileListItem",
+    "valid": false,
+    "value": {
+      "profile": {
+        "profile_id": "codex-coder",
+        "profile_revision": 1,
+        "display_name": "Codex CLI (Coder)",
+        "role_label": "coder",
+        "adapter_kind": "cli:codex",
+        "destination_id": "openai.codex.cloud",
+        "connection_id": null,
+        "requested_model": null,
+        "credential_configured": false,
+        "budget_scope": "cli:codex",
+        "tool_policy": "disabled",
+        "bounds": {
+          "timeout_ms": 180000,
+          "max_output_tokens": null,
+          "sub_caps": null
+        },
+        "enabled": true
+      },
+      "readiness_state": "ready"
+    }
   }
 ]

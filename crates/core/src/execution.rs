@@ -678,6 +678,26 @@ pub struct ExecutionProfile {
 
 pub type ExecutionProfileEnvelope = crate::wire::DataEnvelope<ExecutionProfile>;
 
+/// Most profiles one `GET /v1/execution/profiles` returns (contract 1.3a).
+pub const PROFILE_LIST_MAX: usize = 256;
+
+/// One active profile and its readiness freshness, without account identity (contract 1.3a).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileListItem {
+    pub profile: ExecutionProfile,
+    pub readiness_state: ReadinessState,
+}
+
+/// The active revision of each profile, ordered by `profile_id` (contract 1.3a).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileList {
+    pub items: Vec<ProfileListItem>,
+}
+
+pub type ProfileListEnvelope = crate::wire::DataEnvelope<ProfileList>;
+
 /// Operator request body for `PUT /v1/execution/profiles/{profile_id}` (1.1 additive).
 /// Omitted optional fields take service defaults; the destination follows `adapter_kind`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
