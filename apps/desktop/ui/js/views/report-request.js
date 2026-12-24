@@ -233,7 +233,7 @@ function notReadyHint() {
 function agentSetup(profiles, state) {
   const project = selectedProject();
   const missing = !["writer", "reviewer"].every((id) => profiles.some((item) => item.profile.profile_id === id));
-  const notReady = profiles.some((item) => item.profile.enabled && item.readiness_state !== "fresh");
+  const notReady = profiles.some((item) => item.profile.enabled && (item.readiness_state !== "fresh" || item.blocked));
   const busy = agentsUi.busy;
   const actions = [];
   if (missing && project) {

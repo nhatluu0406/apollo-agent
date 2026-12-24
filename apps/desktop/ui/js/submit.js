@@ -329,7 +329,7 @@ export function refusalSpot() {
   const draft = currentDraft();
   if (!wantsReport() || !reportAvailable()) return "send";
   const badName = error.code === "path_occupied" || (error.code === "invalid_request" && reportPathError(sent.report_path));
-  if (badName && draft.reportPath === sent.report_path) return "report-path";
+  if (badName && effectiveReportPath(draft) === sent.report_path) return "report-path";
   if (PROFILE_ERRORS.includes(error.code) && shownProfiles()?.length && draft.writer === sent.writer && draft.reviewer === sent.reviewer) return refusedRole(draft);
   return "send";
 }

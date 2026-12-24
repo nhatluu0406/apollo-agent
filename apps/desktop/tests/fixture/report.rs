@@ -614,13 +614,20 @@ pub(crate) fn states(dir: &Path) {
         // With the ordinary ZIP the production table qualifies no Codex build: setup creates both
         // profiles, the check says this version is not qualified, and nothing can be sent.
         type_in(ui, "goal", "Review the retention change");
-        let unqualified = |id: &str| json!({ "profile_id": id, "readiness_state": "unknown", "capability_state": "unsupported_version", "sign_in_state": "signed_in" });
+        // As the runner answers for a signed-in codex-cli 0.172.0 and an empty table: the check
+        // is fresh and the CLI looks ready, but admission would answer control_unverified.
+        let unqualified = |id: &str| json!({ "profile_id": id, "readiness_state": "fresh", "capability_state": "ready", "sign_in_state": "signed_in" });
+        let blocked = |id: &str, name: &str| {
+            let mut entry = item(id, name, "cli:codex", "fresh", true);
+            entry["blocked"] = json!("control_unverified");
+            entry
+        };
         set(
             ui,
             "agentsProfiles",
             json!([
-                item("reviewer", "Codex reviewer", "cli:codex", "unknown", true),
-                item("writer", "Codex writer", "cli:codex", "unknown", true),
+                blocked("reviewer", "Codex reviewer"),
+                blocked("writer", "Codex writer")
             ]),
         );
         set(
@@ -644,7 +651,16 @@ pub(crate) fn states(dir: &Path) {
         );
         ui.wait("document.querySelector('[data-k=\"agents-check\"]')");
         ui.wait_focus("agents-check");
+        assert_eq!(
+            reasons(ui, "report-writer"),
+            json!({ "reviewer": "blocked", "writer": "blocked" }),
+            "a fresh but blocked profile cannot be chosen"
+        );
         matrix(ui, "report-agents-unqualified");
+        // Check again probes the blocked profiles, not only the stale ones.
+        press(ui, "agents-check");
+        ui.wait("document.querySelector('[data-agents-hint=\"unqualified\"]')");
+        assert_eq!(calls(ui, "profiles_check"), 1);
         matrix(ui, "report-profiles-empty");
 
         // Profiles added from the CLI meanwhile appear when the window gains focus.

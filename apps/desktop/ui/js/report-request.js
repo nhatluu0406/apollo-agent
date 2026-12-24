@@ -4,7 +4,7 @@
 
 import { bridge, BridgeError } from "./bridge.js";
 import { rerender } from "./render.js";
-import { attached, store } from "./state.js";
+import { attached, onProfileChange, store } from "./state.js";
 
 /** Most notes one reviewed report reads (workflows contract 2). */
 export const REPORT_MAX_SOURCES = 8;
@@ -96,7 +96,8 @@ export function profileById(id) {
 /**
  * Why a profile cannot take a step, or `null`. A token-metered cloud profile needs a cost limit,
  * which this composer does not set, so it stays with the CLI. A profile without a fresh readiness
- * check would be refused at admission.
+ * check, or whose fresh check shows a blocker (`blocked`, execution 1.3a), would be refused at
+ * admission.
  */
 export function ineligible(item, other) {
   const { profile } = item;
@@ -104,22 +105,32 @@ export function ineligible(item, other) {
   if (profile.tool_policy !== "disabled") return "tools";
   if (profile.adapter_kind.startsWith("cloud:")) return "metered";
   if (item.readiness_state !== "fresh") return "readiness";
+  if (item.blocked) return "blocked";
   if (other && other === profile.profile_id) return "same";
   return null;
 }
 
 /** The agent setup action in flight, its last refusal and the last check of each profile. */
 export const agentsUi = { busy: false, error: null, checked: {} };
+onProfileChange(() => {
+  Object.assign(agentsUi, { busy: false, error: null, checked: {} });
+});
+
+/** Enabled CLI profiles whose stored check is stale or shows a blocker. */
+function unusableAgents() {
+  return (shownProfiles() ?? []).filter((item) => item.profile.enabled && item.profile.adapter_kind.startsWith("cli:") && (item.readiness_state !== "fresh" || item.blocked));
+}
 
 /**
- * Why the checked profiles cannot take a step yet: `not_installed`, `unqualified` (this CLI
- * version is not qualified, so Apollo sends it nothing) or `sign_in`. Null before any check.
+ * Why the listed agents cannot take a step yet, from the runner's own blocker codes: `not_installed`
+ * (the last check found no CLI), `unqualified` (this CLI version or its controls are not
+ * qualified, so Apollo sends it nothing) or `sign_in`. Null when nothing is blocked.
  */
 export function agentsReason() {
-  const checked = Object.values(agentsUi.checked).filter((item) => item.readiness_state !== "fresh");
-  if (!checked.length) return null;
-  if (checked.some((item) => item.capability_state === "not_installed")) return "not_installed";
-  if (checked.some((item) => item.capability_state && item.capability_state !== "ready")) return "unqualified";
+  const items = unusableAgents();
+  if (!items.length) return null;
+  if (items.some((item) => agentsUi.checked[item.profile.profile_id]?.capability_state === "not_installed")) return "not_installed";
+  if (items.some((item) => item.blocked === "control_unverified" || item.blocked === "capability_unavailable")) return "unqualified";
   return "sign_in";
 }
 
@@ -147,7 +158,7 @@ export function setupAgents(projectId) {
 
 /** Check every listed profile that is not fresh again. */
 export function checkAgents() {
-  const ids = (shownProfiles() ?? []).filter((item) => item.readiness_state !== "fresh" && item.profile.enabled).map((item) => item.profile.profile_id).slice(0, 8);
+  const ids = unusableAgents().map((item) => item.profile.profile_id).slice(0, 8);
   if (!ids.length) return loadProfiles(true).then(rerender);
   return runAgents(() => bridge.profilesCheck(ids));
 }
