@@ -302,9 +302,9 @@ Intent kind `profile_backup` takes `plan_id`, and `reviewed_bytes` when the plan
 
 Until FD1.2, the fixture scenes in `apps/desktop/tests/fixture/` replace the matching methods of the renderer's `bridge` module in the test page. Tauri freezes `__TAURI_INTERNALS__.invoke`, so the module object is the seam. No fixture code ships.
 
-### 4.8a Document commands (FD1.1, D2.6; implemented by F1.3)
+### 4.8a Document commands (FD1.1, D2.6; reads by WF1.2d, writes by F1.3)
 
-Reads: `collections_list`, `documents_list(collection_id, cursor?)`, `document_get`, `revisions_list`, `revision_content_get(document_id, revision, sha256)` and `edges_list`. Writes go through intents only. The renderer calls them only when `AttachView.features.documents` is true. Intent kinds and payloads:
+Reads: `collections_list`, `documents_list(collection_id, cursor?)`, `document_get`, `revisions_list(document_id, cursor?)`, `revision_content_get(document_id, revision, sha256)` and `edges_list`. Each is one `GET` on the documents API with the arguments as path and query parts, through the shared client. The renderer calls them when `AttachView.features.document_reads` or `features.documents` is true. `document_reads` shows Files read-only: the generated reports of each project, their history and exact revision bytes, with no edit, restore or create action. Writes go through intents only and need `features.documents`, which stays off until F1.3 qualifies them. Intent kinds and payloads:
 
 - `document_write {document_id, expected_parent, text}`
 - `document_restore {document_id, revision, expected_parent}`

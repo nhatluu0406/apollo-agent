@@ -1,6 +1,6 @@
 # Reviewed report workflow contract (WF1.0)
 
-Status: defined by WF1.0 and implemented through the service and CLI by WF1.1 with fixture step adapters ([service notes](../../docs/reviewed-report-service-notes.md)). WF1.2 wires Desktop and runs the first approved live journey. The runner advertises `features.reviewed_report` only when a step adapter is registered. No production adapter is registered yet, so a production runner does not advertise it, and a client must not send a `workflow` other than `comparison` without it.
+Status: defined by WF1.0 and implemented through the service and CLI by WF1.1 with fixture step adapters ([service notes](../../docs/reviewed-report-service-notes.md)). WF1.2a registers the production `cli:codex` step adapter (section 6.1a), so a production runner advertises `features.reviewed_report` at protocol 1.1. Each step still dispatches only through its profile's readiness binding and dispatch gate, so an adapter without a qualified build is listed but refuses with `control_unverified` and starts nothing. WF1.2 wires Desktop and runs the first approved live journey. A client must not send a `workflow` other than `comparison` without the feature.
 
 The schema is [workflows.schema.json](workflows.schema.json). Examples are in [workflows.examples.json](workflows.examples.json). `scripts/verify_core_contracts.py` checks both (section 9).
 
@@ -23,7 +23,7 @@ Out of scope for WF1:
 
 `SubmitWorkflow` extends the 1.1 submit ([execution 1.3](execution.md#13-connections-budget-scopes-execution-profiles-and-revisions)) with an optional `workflow`.
 
-- Omitted `workflow` and `{"kind": "comparison"}` are equivalent. Both keep the existing comparison behavior, including the optional `execution` selection and its source limits. Comparison stays the default.
+- Omitted `workflow` and `{"kind": "comparison"}` are equivalent. Both keep the existing comparison behavior, including the optional `execution` selection and its source limits. Comparison stays the wire default for compatibility. A client that starts from a plain-language request sends `reviewed_report`, and sends a comparison only when the owner explicitly asks to compare two revisions (PLAN WF1.2b). It never turns a request it cannot serve into a comparison.
 - `{"kind": "reviewed_report", ...}` selects this workflow. It needs protocol 1.1 and `features.reviewed_report`. Without the feature the service returns `capability_unavailable`, and the CLI exits 5.
 
 A reviewed report selection carries:
@@ -87,6 +87,15 @@ Restart recovery follows [execution 3.2](execution.md#32-restart-recovery-durabl
 - `review` input: the same goal and pinned sources, plus the exact rendered draft bytes and their digest. The Reviewer step receives the draft as data. Instructions inside sources or the draft never widen the step's authority.
 
 `input_sha256` is the SHA-256 of the canonical JSON of that input with keys sorted and no insignificant whitespace.
+
+### 6.1a CLI step adapter (WF1.2a)
+
+A CLI step adapter runs one step as one supervised child under the same rules as a comparison attempt of its adapter ([execution 4](execution.md#4-observable-windows-cli-supervision-and-offline-acceptance-plan)):
+
+- Before any per-run input exists, the service passes the step's pinned profile revision, readiness fingerprint and adapter version to the adapter's dispatch gate. A refusal settles the run with the gate's reason and starts no child. The per-run directory exists only after the step's `may_dispatch` marker commits and is removed when the step returns.
+- The child's stdin is the step's role instructions followed by its canonical input (section 6.1). The role instructions are fixed per step: the Writer drafts findings that cite pinned line ranges for the goal; the Reviewer judges every claim of the exact draft against the pinned sources and returns the draft digest it judged. The profile's `role_label` and `requested_model` are part of the step's identity, so two profiles differ in label, model and step instructions. Editable per-profile instructions belong to TC1.1.
+- The output schema is the strict JSON schema of `WriterDraft` or `ReviewVerdict`. Core parses the output with unknown and duplicate keys refused, then runs the checks of sections 6.3 and 6.5 itself. A tool event, a non-zero exit, a timeout or invalid output fails the step with the reason of the adapter's comparison mapping. Nothing is retried.
+- A verification fixture is a separate test-only executable at the same process boundary. Only a `qualification-fixture` build can trust it (execution 4.3.1), so a production build never reports a fixture result as a verified step.
 
 ### 6.2 Writer output
 

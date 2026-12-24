@@ -416,7 +416,7 @@ Each [Q] check is a separate owner decision per provider naming the account, syn
 | CX-Q0 | No | `--version`, `login status` (sign-in mode `chatgpt`) and captured `exec --help` on the exact image, which pin the flag bundle and `boundary_revision`; the local managed-policy sources of §4.3.9 absent; `CODEX_HOME` byte-identical apart from credential metadata |
 | CX-Q1 | Yes | One synthetic comparison under the bundle with the pinned model: structured output, tool and skill prevention, `--ephemeral` with no session residue in a `CODEX_HOME` diff, Job Object teardown with no escaped child; plus whatever establishes the account class, server-managed exclusion and the probe-to-spawn binding (§4.3.9), or a record that none exists |
 
-Open items that keep both adapters blocked: agy home relocation (A1), mode pinning (A2), prevention rather than soft denial (A3; if impossible, `cli:agy` cannot meet `tool_policy: "disabled"` in v1.0.0 and the release scope needs an owner decision), `--no-server` ownership (A4), overlay precedence for `useG1Credits`; claude quota behaviour, account-level server-managed exclusion, the exact-build `~/.claude.json` key set and `~/.claude/` paths (a `projects` entry for the per-run directory needs a coordinator decision), `--settings` under `--safe-mode`, and a mechanism that binds the spawned process to the approved account and effective policy (an unresolved production gate, not a residual risk). The same three account and policy items keep `cli:codex` blocked (§4.3.9).
+Open items that keep both adapters blocked: agy home relocation (A1), mode pinning (A2), prevention rather than soft denial (A3; if impossible, `cli:agy` cannot meet `tool_policy: "disabled"` in v1.0.0 and the release scope needs an owner decision), `--no-server` ownership (A4), overlay precedence for `useG1Credits`; claude quota behaviour, account-level server-managed exclusion, the exact-build `~/.claude.json` key set and `~/.claude/` paths (a `projects` entry for the per-run directory needs a coordinator decision), `--settings` under `--safe-mode`, and a mechanism that binds the spawned process to the approved account and effective policy (an unresolved production gate, not a residual risk). For `cli:codex`, §4.3.9a settles those three items under the personal-use profile; the CX-Q0 and CX-Q1 evidence remains open.
 
 #### 4.3.9 Codex (`cli:codex`)
 
@@ -432,6 +432,21 @@ Open items that keep both adapters blocked: agy home relocation (A1), mode pinni
 - **Probe and gate.** Only a matching entry with that evidence and absent local policy sets `non_interactive`, `structured_output`, `tool_disable_verified`, `skill_disable_verified` and `sign_in_probe_readonly` to `verified`; `process_tree_kill_verified` still comes from the host. Otherwise the probe adds `qualified_build` to `unknown_fields` and nothing else changes. The dispatch gate repeats the lookup with the locked image, the boundary, the account class observed by the readiness probe that produced the pinned binding, and a fresh policy observation. No match → `control_unverified`, zero spawns. The config fingerprint covers `config.toml` content, `auth.json` metadata through an attribute-only handle (never contents) and every policy observation, so a change between probe and gate, or between gate and spawn → `readiness_stale`, zero spawns. Dispatch runs no vendor diagnostic.
 - **No widening.** Configuration, environment variables, registry values, a CLI self-report and the test-only fixture pin cannot add, widen or extend an entry. A synthetic entry applies only to an image that trusted test wiring pins and that attests the fixture identity at the probe and again at the gate.
 - **Qualification launcher.** Real-build evidence is collected by a separate test-only launcher that production code cannot construct or call. Its output is evidence for review, never a table entry.
+
+#### 4.3.9a Personal-use profile (`cli:codex`)
+
+Apollo v1 is a single-owner product on the owner's personal desktop (PLAN binding decisions). For `cli:codex` this revision replaces the open account and policy items of §4.3.9 with a proportionate personal-use rule. It changes no schema, reason code or CLI exit.
+
+| Item | Rule |
+| --- | --- |
+| Account class | Sign-in mode `chatgpt` from `login status`, observed by the readiness probe that produced the pinned binding. The owner's recorded personal-use decision stands in for consumer-versus-organization evidence. `api_key` and `unknown` never match |
+| Managed policy | Every local source of §4.3.9 absent at the probe and at the gate. Enterprise-managed delivery to a personal sign-in is outside the personal-use profile; a turn that reports managed requirements, a changed effective model or any tool event fails the step |
+| Probe-to-spawn binding | The config fingerprint (credential metadata, `config.toml`, policy observations) and the locked image unchanged from probe to gate to spawn. A sign-in change between them → `readiness_stale` |
+| Spend | Subscription quota only. The owner keeps automatic credit reload disabled outside Apollo. Apollo neither reads nor records plan, pricing, organization or credit state, never treats a quota reading as proof of zero spend, and never retries, changes model or falls back to an API key |
+| Quota | Displayed from X1.5a observations only. Unknown stays unknown and never gates or enables dispatch |
+| Entry | A production entry still needs CX-Q0 and CX-Q1 on the exact image and a reviewed commit; its `evidence_record` names the accepted evidence digest. An entry with an empty `evidence_record` never matches. Unproven flags or an unavailable model keep the adapter blocked |
+
+The [Q] turns are counted in the approval that authorizes them. The test-only launcher of §4.3.9 collects CX-Q0 and CX-Q1 and never writes the table.
 
 ## 5. Read-Only CLI Capability Hints
 
