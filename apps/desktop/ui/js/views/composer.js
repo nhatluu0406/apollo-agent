@@ -96,6 +96,16 @@ function endComposition() {
   if (held) setTimeout(rerender);
 }
 
+/**
+ * Whether a refusal stands under the goal. The full composer shows every goal refusal there. The
+ * grant composer shows only a revoked grant, the refusal that brought it back, so the owner sees
+ * why the notes are gone and not an older reason.
+ */
+function goalRefused() {
+  if (refusalSpot() !== "goal") return false;
+  return setupComplete() || submitUi.error?.code === "grant_revoked";
+}
+
 function goalField() {
   if (!goal) {
     goal = h("textarea", { class: "goal", id: "goal", "data-k": "goal", rows: "3" });
@@ -125,8 +135,7 @@ function goalField() {
   if (!composing && goal.value !== value) goal.value = value;
   goal.placeholder = t("composer.placeholder");
   // A refusal shown under the goal describes it, like the other fields a refusal belongs to.
-  // Only the full composer renders that notice: the grant composer has none to point to.
-  if (setupComplete() && refusalSpot() === "goal") goal.setAttribute("aria-describedby", REFUSAL_ID);
+  if (goalRefused()) goal.setAttribute("aria-describedby", REFUSAL_ID);
   else goal.removeAttribute("aria-describedby");
   return goal;
 }
@@ -246,6 +255,7 @@ function grantComposer() {
     { class: "composer card pad", "aria-labelledby": "composer-title", "data-composer": "grant" },
     h("h2", { class: "h2", id: "composer-title" }, h("label", { for: "goal" }, t("composer.title"))),
     goalField(),
+    goalRefused() ? refusalNotice("goal") : null,
     h("p", { class: "hint" }, t("composer.grant.hint")),
     open ? grantSteps() : null,
     h(

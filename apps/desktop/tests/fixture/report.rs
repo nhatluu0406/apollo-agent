@@ -631,3 +631,78 @@ pub(crate) fn states(dir: &Path) {
         );
     });
 }
+
+/// A report refused because the final grant was revoked: the composer falls back to the grant
+/// composer, keeps the draft, shows and announces the reason under the goal with focus there, and
+/// neither Send nor Enter can resend the refused intent; both ask for notes again.
+pub(crate) fn revoked_final(dir: &Path) {
+    let shared: std::sync::Arc<std::sync::Mutex<Option<ApiFixture>>> = Default::default();
+    let keep = shared.clone();
+    let config = cfg(profiles(), json!({}));
+    scene_with(
+        dir,
+        move |fixture| advertise(fixture, true),
+        move |fixture| {
+            two_notes(fixture);
+            report_run(fixture);
+            surfaces(fixture, vec![], vec![], vec![]);
+            *keep.lock().unwrap() = Some(fixture.clone());
+        },
+        move |ui| {
+            ui.wait("document.getElementById('app').dataset.state");
+            english(ui);
+            install(ui, &config);
+            ui.wait("document.querySelector('[data-k=\"workflow-comparison\"]')");
+            ui.click("workflow-reviewed_report");
+            choose(ui, "report-writer", "codex-writer");
+            choose(ui, "report-reviewer", "claude-reviewer");
+            type_in(ui, "goal", "Review the retention change");
+            type_in(ui, "report-path", "reports/retention-review.md");
+            GRANT_REVOKED.arm(ui);
+            // The runner revoked the last note: its list now holds no active source.
+            let fixture = shared.lock().unwrap().clone().unwrap();
+            fixture.reply(
+                "/v1/projects/fixture-notes/sources",
+                Reply::Json(200, json!({ "data": { "project_id": "fixture-notes", "sources": [] } })),
+            );
+            ui.eval("document.getElementById('announce').textContent = '', true");
+            press(ui, "send");
+            ui.wait("document.querySelector('[data-composer=\"grant\"]')");
+            ui.wait(&format!(
+                "document.getElementById('announce').textContent === {}",
+                json!(GRANT_REVOKED.en)
+            ));
+            ui.wait_focus("goal");
+            let state = ui.eval(
+                "(() => {
+                   const goal = document.querySelector('[data-k=\"goal\"]');
+                   const notice = document.querySelector('[data-k=\"submit-error\"]');
+                   const ids = (goal.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean);
+                   return { value: goal.value,
+                            notice: notice ? notice.dataset.error : null,
+                            text: notice?.querySelector('.grow > span')?.textContent ?? null,
+                            dangling: ids.filter((id) => !document.getElementById(id)),
+                            tied: notice !== null && ids.includes(notice.id),
+                            pickers: !!document.querySelector('[data-k=\"report-writer\"]') };
+                 })()",
+            );
+            assert_eq!(
+                state,
+                json!({ "value": "Review the retention change", "notice": "grant_revoked",
+                        "text": GRANT_REVOKED.en, "dangling": [], "tied": true, "pickers": false }),
+            );
+            // No stale send: Enter in the goal and Send both ask for notes, never resend.
+            let (created, sent) = (calls(ui, "intent_create"), calls(ui, "intent_send"));
+            ui.eval("document.querySelector('[data-k=\"goal\"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), true");
+            ui.wait("document.querySelector('[data-k=\"notes-choose\"], [data-k=\"folder-choose\"]')");
+            press(ui, "send");
+            assert_eq!(calls(ui, "intent_create"), created, "no new intent");
+            assert_eq!(calls(ui, "intent_send"), sent, "the refused intent is not resent");
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+                "Review the retention change"
+            );
+            matrix(ui, "report-revoked-final");
+        },
+    );
+}
