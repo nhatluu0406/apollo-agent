@@ -284,6 +284,32 @@ async fn matrix_5_stale_port_rogue_tls_rejects_client() {
 
     let (peer, rogue) = spawn_rogue_tls_listener(port);
 
+    // The killed runner's process is gone: the client fails at once and opens no connection.
+    let started = Instant::now();
+    let err = ApiClient::connect(&root)
+        .await
+        .err()
+        .expect("a gone runner must fail");
+    assert_eq!(err.code(), "transport_interrupted");
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "no 2 s connect"
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        peer.tcp_accepted.load(Ordering::SeqCst),
+        0,
+        "no TCP to the old port"
+    );
+
+    // An ID reused by another process looks alive, so the TLS pin must reject the rogue peer.
+    let mut reused = stale.clone();
+    reused.pid = std::process::id();
+    apollo_client::profile::win::write_protected_file(
+        &root.join("runtime").join("endpoint.json"),
+        &serde_json::to_vec_pretty(&reused).unwrap(),
+    )
+    .expect("rewrite discovery");
     let err = ApiClient::connect(&root)
         .await
         .err()

@@ -129,6 +129,22 @@ mod win {
         TimedOut,
     }
 
+    /// Whether `pid` names no running process: no process has that ID, or its handle is already
+    /// signalled. Any other answer, such as access denied or an ID reused by another program,
+    /// counts as running, so the caller falls back to connecting.
+    pub fn process_gone(pid: u32) -> bool {
+        use windows::Win32::Foundation::ERROR_INVALID_PARAMETER;
+        match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+            Ok(handle) if !handle.is_invalid() => {
+                let handle = ProcessHandle(handle);
+                let waited = unsafe { WaitForSingleObject(handle.0, 0) };
+                waited == WAIT_OBJECT_0
+            }
+            Ok(_) => false,
+            Err(err) => err.code() == ERROR_INVALID_PARAMETER.to_hresult(),
+        }
+    }
+
     pub fn wait_process_exit(
         handle: &ProcessHandle,
         timeout: Duration,
@@ -162,7 +178,15 @@ mod win {
 }
 
 #[cfg(windows)]
-pub use win::{open_process_for_shutdown, wait_process_exit, ProcessHandle, WaitOutcome};
+pub use win::{
+    open_process_for_shutdown, process_gone, wait_process_exit, ProcessHandle, WaitOutcome,
+};
+
+/// Off Windows nothing is known about the process, so callers connect as before.
+#[cfg(not(windows))]
+pub fn process_gone(_pid: u32) -> bool {
+    false
+}
 
 #[cfg(not(windows))]
 pub struct ProcessHandle;
@@ -281,5 +305,24 @@ mod tests {
         };
         let err = verify_shutdown_ack(&attachment, &ack).unwrap_err();
         assert_eq!(err.code(), "invalid_request");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod liveness_tests {
+    use super::process_gone;
+
+    #[test]
+    fn a_running_process_is_not_gone_and_an_exited_one_is() {
+        assert!(!process_gone(std::process::id()));
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        drop(child);
+        assert!(process_gone(pid), "pid {pid} has exited");
+        assert!(process_gone(0), "no process is opened for id 0");
     }
 }

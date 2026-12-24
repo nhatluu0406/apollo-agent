@@ -44,6 +44,15 @@ struct ClientState {
 impl ApiClient {
     pub async fn connect(data_root: &std::path::Path) -> Result<Self, ClientError> {
         let discovery = profile::read_discovery(data_root)?;
+        // A runner that was killed, or stopped by a reboot, leaves its discovery file behind. On
+        // Windows a connect to its closed loopback port takes about 2 s, so a gone process fails
+        // at once with the code a refused connect has.
+        if crate::process::process_gone(discovery.pid) {
+            return Err(ClientError::api(
+                "transport_interrupted",
+                "the runner named by discovery is not running",
+            ));
+        }
         Self::bootstrap(data_root, discovery).await
     }
 
