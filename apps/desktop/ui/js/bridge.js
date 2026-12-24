@@ -79,6 +79,8 @@ export const bridge = {
   workspaceGet: () => call("workspace_get"),
   workspaceCheck: (target) => call("workspace_check", { target }),
   workspaceBackupPlan: (pickId) => call("workspace_backup_plan", { pick_id: pickId }),
+  profileBackupPlan: (pickId, includeWorkspace) => call("profile_backup_plan", { pick_id: pickId, include_workspace: includeWorkspace }),
+  profileBackupGet: (operationId) => call("profile_backup_get", { operation_id: operationId }),
   workspaceOperationGet: (operationId) => call("workspace_operation_get", { operation_id: operationId }),
   workspaceOperationCancel: (operationId) => call("workspace_operation_cancel", { operation_id: operationId }),
   /** Document reads (documents contract 8.1). Offered only when the runner advertises `features.documents`. */

@@ -34,6 +34,8 @@
     "allow-workspace-backup-plan",
     "allow-workspace-operation-get",
     "allow-workspace-operation-cancel",
+    "allow-profile-backup-plan",
+    "allow-profile-backup-get",
     "allow-attach-get",
     "allow-attach-retry",
     "allow-runner-start",

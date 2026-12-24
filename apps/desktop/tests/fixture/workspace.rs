@@ -98,7 +98,7 @@ fn selection(rev: u32) -> Value {
 pub(super) fn advertise_with(fixture: &ApiFixture, documents: bool) {
     let capabilities = json!({ "data": {
         "protocol_version": { "major": 1, "minor": 0 },
-        "features": { "projects": true, "run_summaries": true, "workspace": true, "documents": documents },
+        "features": { "projects": true, "run_summaries": true, "workspace": true, "documents": documents, "profile_backup": true },
         "limits": { "max_request_bytes": 65536 },
     }});
     fixture.reply("/v1/capabilities", Reply::Json(200, capabilities));
@@ -758,6 +758,114 @@ pub(super) fn backup(dir: &Path) {
             created["payload"],
             json!({ "plan_id": "d4444444-4444-4444-8444-444444444444", "reviewed_bytes": 52_428_800u64 })
         );
+    });
+}
+
+fn pb_plan(include: bool) -> Value {
+    let ws_bytes: u64 = if include { 41_943_040 } else { 0 };
+    json!({
+        "plan_id": if include { "e5555555-5555-4555-8555-555555555555" } else { "e6666666-6666-4666-8666-666666666666" },
+        "profile_id": "f7777777-7777-4777-8777-777777777777",
+        "destination_root": "I:\\Backups\\Apollo profile backups for the quarterly migration of the finance team workstation",
+        "profile_bytes": 10_485_760u64, "profile_files": 27,
+        "workspace": { "state": if include { "included" } else { "not_included" }, "kind": "external", "workspace_id": WS_ID,
+                       "bytes": ws_bytes, "objects": if include { 40 } else { 0 }, "files": if include { 12 } else { 0 } },
+        "bytes": 10_485_760u64 + ws_bytes, "requires_review": include,
+        "excluded": ["credentials", "logs", "runtime", "webview", "staging"],
+        "created_at": STAMP, "expires_at": "2026-01-02T04:04:05Z",
+    })
+}
+
+fn pb_op(state: &str, phase: &str, done: u64) -> Value {
+    let total: u64 = 52_428_800;
+    json!({
+        "operation_id": "e8888888-8888-4888-8888-888888888888", "plan_id": "e5555555-5555-4555-8555-555555555555",
+        "state": state, "phase": phase, "bytes_done": done, "bytes_total": total, "files_done": done / 1_000_000, "files_total": 80,
+        "backup_name": "apollo-profile-f7777777-20260102T030405Z", "error": null,
+        "started_at": STAMP, "finished_at": if state == "running" { Value::Null } else { json!(STAMP) },
+    })
+}
+
+/// R1.0a Settings backup: the size, the workspace part and the exclusions before confirmation, the
+/// external review, a busy refusal with Try again, progress and success with the folder name.
+pub(super) fn profile_backup(dir: &Path) {
+    let long = "I:\\Backups\\Apollo profile backups for the quarterly migration of the finance team workstation";
+    let cfg = json!({
+        "status": status("ready", "complete", 1, Value::Null, json!([])),
+        "checks": {}, "picks": [pick("pk-pb", "Apollo profile backups for the quarterly migration of the finance team workstation", long)],
+        "pbPlans": { "pk-pb": { "without": pb_plan(false), "with": pb_plan(true) } },
+        "pbOps": [pb_op("running", "copying", 26_214_400), pb_op("committed", "done", 52_428_800)],
+        "send": { "profile_backup": [
+            { "state": "rejected", "error": { "code": "backup_busy", "details": { "reason": "active_runs" } } },
+            { "state": "settled", "data": pb_op("running", "copying", 1_048_576) },
+        ] },
+    });
+    ws_scene(dir, cfg, true, |ui| {
+        ui.eval("location.hash = '#/settings/storage', true");
+        ui.wait("document.querySelector('[data-profile-backup=\"idle\"]')");
+        let text = visible_text(ui);
+        assert!(text.contains("How to restore a profile backup"), "{text}");
+        press(ui, "pb-start");
+        ui.wait("document.querySelector('[data-flow=\"profile_backup\"]')");
+        press(ui, "pb-choose");
+        assert_eq!(
+            last_args(ui, "pick_folder"),
+            json!({ "purpose": "backup_destination" })
+        );
+        ui.wait("document.querySelector('[data-pb-plan=\"not_included\"]')");
+        assert_eq!(
+            last_args(ui, "profile_backup_plan"),
+            json!({ "pick_id": "pk-pb", "include_workspace": false })
+        );
+        let text = visible_text(ui);
+        assert!(
+            text.contains("Not included. Your chosen document folder stays where it is."),
+            "{text}"
+        );
+        assert!(text.contains("Saved keys and sign-ins"), "{text}");
+        assert!(text.contains("About 10 MB"), "{text}");
+        // Including the external folder needs the size review before confirmation.
+        ui.eval("(() => { const c = document.querySelector('[data-k=\"pb-include\"]'); c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        ui.wait("document.querySelector('[data-pb-plan=\"included\"]')");
+        assert_eq!(
+            last_args(ui, "profile_backup_plan"),
+            json!({ "pick_id": "pk-pb", "include_workspace": true })
+        );
+        assert_eq!(
+            ui.eval("document.querySelector('[data-k=\"pb-confirm\"]').disabled"),
+            true
+        );
+        ui.eval("(() => { const c = document.querySelector('[data-k=\"pb-reviewed\"]'); c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        ui.wait("!document.querySelector('[data-k=\"pb-confirm\"]').disabled");
+        matrix(ui, "profile-backup-review");
+        // Active work: the refusal keeps the review and offers Try again. Nothing was stopped.
+        ui.click("pb-confirm");
+        ui.wait(
+            "document.querySelector('[data-error=\"backup_busy\"][data-reason=\"active_runs\"]')",
+        );
+        let text = visible_text(ui);
+        assert!(
+            text.contains("Apollo does not stop it for a backup"),
+            "{text}"
+        );
+        matrix(ui, "profile-backup-busy");
+        press(ui, "pb-retry");
+        ui.wait("document.querySelector('[data-pb-op=\"running\"]')");
+        let created = last_args(ui, "intent_create");
+        assert_eq!(created["kind"], "profile_backup");
+        assert_eq!(
+            created["payload"],
+            json!({ "plan_id": "e5555555-5555-4555-8555-555555555555", "reviewed_bytes": 52_428_800u64 })
+        );
+        ui.wait("document.querySelector('[data-pb-op=\"committed\"]')");
+        let text = visible_text(ui);
+        assert!(
+            text.contains("apollo-profile-f7777777-20260102T030405Z"),
+            "{text}"
+        );
+        matrix(ui, "profile-backup-done");
+        press(ui, "pb-cancel");
+        ui.wait("document.querySelector('[data-profile-backup=\"idle\"]') && document.activeElement?.dataset.k === 'pb-start'");
     });
 }
 

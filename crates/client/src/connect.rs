@@ -1147,9 +1147,9 @@ async fn put_json_with_state<B: serde::Serialize, T: serde::de::DeserializeOwned
     resp.json().await.map_err(ClientError::from)
 }
 
-/// Documents routes only, so these helpers cannot reach another API family.
+/// Documents and profile backup routes only, so these helpers cannot reach another API family.
 fn check_documents_path(path: &str) -> Result<(), ClientError> {
-    let allowed = ["/v1/workspace", "/v1/collections", "/v1/documents"]
+    let allowed = ["/v1/workspace", "/v1/collections", "/v1/documents", "/v1/profile"]
         .iter()
         .any(|prefix| {
             path.strip_prefix(prefix)

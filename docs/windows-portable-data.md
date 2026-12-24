@@ -16,7 +16,7 @@ While the runner is running and no task is active, back up the profile into a fo
 .\apollo-runner.exe profile backup status <operation_id>
 ```
 
-An external workspace joins the backup only with `--include-workspace` and `--reviewed-bytes` equal to the planned size. Credentials, logs, runtime files, WebView2 data and staging are never copied. Settings › Data starts the same backup from Desktop.
+An external workspace joins the backup only with `--include-workspace` and `--reviewed-bytes` equal to the planned size. Credentials, logs, runtime files, WebView2 data and staging are never copied. Settings › Storage starts the same backup from Desktop.
 
 Restore runs offline into a new, empty folder that no runner owns:
 

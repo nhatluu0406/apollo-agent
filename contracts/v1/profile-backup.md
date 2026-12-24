@@ -113,13 +113,13 @@ No error detail contains file bytes, an account identifier or a path outside the
 
 ## 8. Desktop
 
-Settings › Data adds **Back up profile**. The bridge adds:
+Settings › Storage adds **Back up profile**. The renderer calls these only when `AttachView.features.profile_backup` is true. The bridge adds:
 
 | Command | Arguments | Service call | Result |
 | --- | --- | --- | --- |
 | `profile_backup_plan` | `pick_id` of a `backup_destination` pick, `include_workspace` | `POST /v1/profile/backup-plans` | ProfileBackupPlan |
 | `intent_create` kind `profile_backup` | `plan_id`, `reviewed_bytes` when the plan requires review | — | `Intent` |
-| `intent_confirm` of that intent | — | `POST /v1/profile/backups` | ProfileBackupOperation |
+| `intent_send` of that intent | — | `POST /v1/profile/backups` | ProfileBackupOperation |
 | `profile_backup_get` | `operation_id` | `GET /v1/profile/backups/{id}` | ProfileBackupOperation |
 
 The renderer shows the size, the workspace part and the excluded categories before confirmation, progress while running, `backup_busy` with Try again, success with the backup folder name, and errors by code without paths. Restore is offline only: Settings shows the `apollo-runner profile restore` instructions.

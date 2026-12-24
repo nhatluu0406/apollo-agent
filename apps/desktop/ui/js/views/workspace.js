@@ -29,6 +29,8 @@ import {
   workspaceSupported,
 } from "../workspace.js";
 import { errorNotice, title } from "./common.js";
+import { profileBackupCard } from "./profile-backup.js";
+import { profileBackup } from "../profile-backup.js";
 
 const LAYOUT = ["wiki", "digest", "projects", "knowledge"];
 const CHIP = { ready: "ok", unselected: "off", unavailable: "err", busy: "warn" };
@@ -528,12 +530,16 @@ export function storageSection() {
       : h("p", { class: "faint small", "data-pending": "workspace" }, t("loading.generic"));
   }
   const parts = [h("p", { class: "hint" }, t("workspace.storage.intro"))];
-  if (workspace.flow) {
+  if (profileBackup.flow) {
+    // One flow at a time: the profile backup owns the section until it closes.
+    parts.push(profileBackupCard());
+  } else if (workspace.flow) {
     parts.push(flowCard());
   } else {
     parts.push(statusCard());
     if (workspace.operation) parts.push(operationCard(workspace.operation));
     if (workspace.status.state !== "unselected" || (workspace.status.previous ?? []).length) parts.push(previousList());
+    parts.push(profileBackupCard());
   }
   return h("div", { class: "stack gap-16", "data-storage": workspace.status.state }, parts);
 }

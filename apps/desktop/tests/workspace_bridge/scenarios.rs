@@ -30,6 +30,7 @@ pub const ALL: &[Scenario] = &[
         "fd12b_relocate_progress_cancel_and_backup",
         relocate_and_backup,
     ),
+    ("r10a_profile_backup_through_the_bridge", profile_backup),
 ];
 
 /// Holds the first copied item of an operation until the scenario releases it.
@@ -419,6 +420,55 @@ fn relocate_and_backup(dir: &Path) {
         let operation = settle(&page, "workspace_backup", payload);
         let done = wait_operation(&page, &operation["operation_id"]);
         assert_eq!(done["state"], "committed", "{done}");
+    });
+    runtime.block_on(shutdown_service(service));
+}
+
+/// R1.0a: the Settings backup through the bridge against a real runner. The destination comes from
+/// a `backup_destination` pick, the external workspace needs its reviewed size, and the operation
+/// is followed with `profile_backup_get` until the manifest is written.
+fn profile_backup(dir: &Path) {
+    let source = protected(dir, "source");
+    let backups = protected(dir, "profile backups");
+    let (runtime, root, service) = runner(dir, None);
+    bind_with_document(&service, &source);
+    let generation = runtime.block_on(attach(&root));
+    let bridge = Bridge::new(generation);
+    let folder = backups.clone();
+    with_bridge(&root, bridge_context(), bridge, move |page| {
+        let workspace_pick = pick(&page, "workspace", &source);
+        let wrong = page.error(
+            "profile_backup_plan",
+            json!({ "pick_id": workspace_pick["pick_id"], "include_workspace": false }),
+        );
+        assert_eq!(wrong["code"], "invalid_request");
+        let destination = pick(&page, "backup_destination", &folder);
+        let without = page.data(
+            "profile_backup_plan",
+            json!({ "pick_id": destination["pick_id"], "include_workspace": false }),
+        );
+        assert_eq!(
+            (&without["workspace"]["state"], &without["requires_review"]),
+            (&json!("not_included"), &json!(false)),
+            "{without}"
+        );
+        let plan = page.data(
+            "profile_backup_plan",
+            json!({ "pick_id": destination["pick_id"], "include_workspace": true }),
+        );
+        assert_eq!(plan["requires_review"], true, "{plan}");
+        let payload = json!({ "plan_id": plan["plan_id"], "reviewed_bytes": plan["bytes"] });
+        let operation = settle(&page, "profile_backup", payload);
+        let args = json!({ "operation_id": operation["operation_id"] });
+        let mut done = Value::Null;
+        until("the profile backup settled", || {
+            done = page.data("profile_backup_get", args.clone());
+            done["state"] != "running"
+        });
+        assert_eq!(done["state"], "committed", "{done}");
+        let name = done["backup_name"].as_str().unwrap();
+        assert!(folder.join(name).join("profile-manifest.json").is_file());
+        assert!(!folder.join(name).join("credentials").exists());
     });
     runtime.block_on(shutdown_service(service));
 }

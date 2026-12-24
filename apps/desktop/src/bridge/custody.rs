@@ -161,6 +161,7 @@ pub(super) enum IntentArgs {
     WorkspaceRelocate(RelocatePayload),
     WorkspaceRestore(RestorePayload),
     WorkspaceBackup(BackupPayload),
+    ProfileBackup(BackupPayload),
 }
 
 impl IntentArgs {
@@ -172,6 +173,7 @@ impl IntentArgs {
             | Self::WorkspaceRelocate(_)
             | Self::WorkspaceRestore(_)
             | Self::WorkspaceBackup(_) => Some("workspace"),
+            Self::ProfileBackup(_) => Some(super::profile_backup::FEATURE),
             Self::SubmitReport(_) => Some("reviewed_report"),
             _ => None,
         }
@@ -569,6 +571,14 @@ impl Custody {
                 let summary = json!({ "plan_id": args.plan_id });
                 workspace("workspace_backup", "/v1/workspace/backups", body, summary)
             }
+            IntentArgs::ProfileBackup(args) => {
+                let mut body = json!({ "plan_id": args.plan_id });
+                if let Some(bytes) = args.reviewed_bytes {
+                    body["reviewed_bytes"] = json!(bytes);
+                }
+                let summary = json!({ "plan_id": args.plan_id });
+                workspace("profile_backup", "/v1/profile/backups", body, summary)
+            }
         })
     }
 
@@ -576,6 +586,10 @@ impl Custody {
     pub(super) fn feature_of(&self, intent_id: Uuid) -> Option<&'static str> {
         let intent = self.intents.iter().find(|i| i.intent_id == intent_id)?;
         match *intent.payload {
+            Payload::Workspace {
+                kind: "profile_backup",
+                ..
+            } => Some(super::profile_backup::FEATURE),
             Payload::Workspace { .. } => Some("workspace"),
             Payload::SubmitReport(..) => Some("reviewed_report"),
             _ => None,

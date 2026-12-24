@@ -6,6 +6,7 @@
 mod custody;
 mod live;
 mod mutations;
+mod profile_backup;
 mod runner;
 mod support;
 mod watch;
@@ -412,6 +413,20 @@ impl BridgeError {
                 Some(Value::String(found)) => json!({ "found": found }),
                 _ => json!({}),
             },
+            // Profile backup refusals (profile-backup contract 7): an enum and two sizes only.
+            ("backup_busy", Some(details)) => match details.get("reason") {
+                Some(Value::String(reason))
+                    if ["active_runs", "workspace_operation", "backup_running"]
+                        .contains(&reason.as_str()) =>
+                {
+                    json!({ "reason": reason })
+                }
+                _ => json!({}),
+            },
+            ("backup_plan_stale", Some(details)) => json!({
+                "reviewed_bytes": details.get("reviewed_bytes").and_then(Value::as_u64),
+                "current_bytes": details.get("current_bytes").and_then(Value::as_u64),
+            }),
             _ => json!({}),
         };
         let (message, disposition) = match unavailable_message(code) {
@@ -797,6 +812,8 @@ pub(crate) fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static 
         workspace::workspace_backup_plan,
         workspace::workspace_operation_get,
         workspace::workspace_operation_cancel,
+        profile_backup::profile_backup_plan,
+        profile_backup::profile_backup_get,
         live::attach_get,
         live::attach_retry,
         live::surfaces_set,

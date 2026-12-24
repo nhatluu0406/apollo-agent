@@ -27,6 +27,8 @@ const COMMANDS: &[&str] = &[
     "workspace_backup_plan",
     "workspace_operation_get",
     "workspace_operation_cancel",
+    "profile_backup_plan",
+    "profile_backup_get",
     "attach_get",
     "attach_retry",
     "runner_start",

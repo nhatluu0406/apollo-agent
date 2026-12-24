@@ -50,6 +50,7 @@ pub const ALL: &[Scenario] = &[
     ),
     ("fixture_workspace_busy", workspace::busy),
     ("fixture_workspace_backup", workspace::backup),
+    ("fixture_profile_backup", workspace::profile_backup),
     ("fixture_workspace_restore", workspace::restore),
     ("fixture_workspace_unknown_send", workspace::unknown_send),
     ("fixture_workspace_unsupported", workspace::unsupported),

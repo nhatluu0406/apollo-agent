@@ -13,7 +13,7 @@ import("./js/bridge.js").then((module) => {
   const log = (command, args) => fx.calls.push({ command, args: clone(args) });
   const reading = (data) => Promise.resolve({ g: 1, data: clone(data) });
   const fail = (error) => Promise.reject(new BridgeError({ code: error.code, message: error.message ?? error.code, details: error.details ?? {}, disposition: error.disposition ?? "rejected" }));
-  const mine = (kind) => typeof kind === "string" && kind.startsWith("workspace_");
+  const mine = (kind) => typeof kind === "string" && (kind.startsWith("workspace_") || kind === "profile_backup");
   const real = { ...bridge };
 
   bridge.workspaceGet = () => {
@@ -36,6 +36,17 @@ import("./js/bridge.js").then((module) => {
   bridge.workspaceBackupPlan = (pickId) => {
     log("workspace_backup_plan", { pick_id: pickId });
     return fx.cfg.plans[pickId] ? reading(fx.cfg.plans[pickId]) : fail({ code: "invalid_request" });
+  };
+  bridge.profileBackupPlan = (pickId, include) => {
+    log("profile_backup_plan", { pick_id: pickId, include_workspace: include });
+    const plan = fx.cfg.pbPlans?.[pickId]?.[include ? "with" : "without"];
+    return plan ? reading(plan) : fail({ code: "invalid_request" });
+  };
+  bridge.profileBackupGet = (operationId) => {
+    log("profile_backup_get", { operation_id: operationId });
+    const queue = fx.cfg.pbOps ?? [];
+    const op = queue.length > 1 ? queue.shift() : queue[0];
+    return op ? reading(op) : fail({ code: "not_found" });
   };
   bridge.workspaceOperationGet = (operationId) => {
     log("workspace_operation_get", { operation_id: operationId });

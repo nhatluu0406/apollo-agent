@@ -288,6 +288,17 @@ Intent kinds (4.4) and their payloads. Each `pick_id` is replaced by its path wh
 
 `target` is `{kind: "portable_default"}` or `{kind: "external", pick_id}` with a `workspace` pick. A rejected result removes the intent. An uncertain result keeps it for Send again and Discard, and the bridge never sends it again by itself. Relocate, restore and backup settle with the `WorkspaceOperation`, which the renderer follows with `workspace_operation_get` while it runs.
 
+### 4.8b Profile backup commands (R1.0a)
+
+The renderer calls them only when `AttachView.features.profile_backup` is true. [Profile backup 8](../contracts/v1/profile-backup.md#8-desktop) owns the shapes.
+
+| Command | Arguments | Service call | Result |
+| --- | --- | --- | --- |
+| `profile_backup_plan` | `pick_id` of a `backup_destination` pick, `include_workspace` | `POST /v1/profile/backup-plans` | ProfileBackupPlan |
+| `profile_backup_get` | `operation_id` | `GET /v1/profile/backups/{id}` | ProfileBackupOperation |
+
+Intent kind `profile_backup` takes `plan_id`, and `reviewed_bytes` when the plan `requires_review`, and sends `POST /v1/profile/backups`. Error details reach the renderer only for `backup_busy` (`reason`) and `backup_plan_stale` (sizes). Restore has no command: it runs offline through `apollo-runner profile restore`.
+
 Until FD1.2, the fixture scenes in `apps/desktop/tests/fixture/` replace the matching methods of the renderer's `bridge` module in the test page. Tauri freezes `__TAURI_INTERNALS__.invoke`, so the module object is the seam. No fixture code ships.
 
 ### 4.8a Document commands (FD1.1, D2.6; implemented by F1.3)
