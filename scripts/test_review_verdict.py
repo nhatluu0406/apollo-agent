@@ -12,7 +12,7 @@ from pathlib import Path
 
 PARSER = Path(__file__).resolve().parent / "review_verdict.ps1"
 SHELL = shutil.which("powershell") or shutil.which("pwsh")
-SHA = "ad14cf41fe7b04b3f1fa2051c02901d6d65fea11"
+SHA = "a1b2" * 10
 OTHER = "c76019f1795ee74f50a9fe5d8faacd2bff9b273f"
 BODY = "## Commands\n\n1. `git rev-parse HEAD`: passed and matches the candidate."
 GOOD = f"VERDICT: PASS\nSHA: {SHA}\n\n{BODY}"
@@ -40,6 +40,9 @@ def stream(response, status="SUCCESS"):
 
 
 ACCEPTED = {
+    "filename": (stream("Running scripts/test_review_verdict.py\n" + GOOD), "PASS"),
+    "literal_markers": (stream(GOOD + "\n- `VERDICT:` is followed by a result\n- `SHA:` pins it."), "PASS"),
+    "trailing_space": (stream(GOOD.replace("PASS\n", "PASS  \n").replace(SHA, SHA + "\t")), "PASS"),
     "plain": (stream(GOOD), "PASS"),
     "fail": (stream(GOOD.replace("PASS", "FAIL")), "FAIL"),
     "blocked": (stream(GOOD.replace("PASS", "BLOCKED")), "BLOCKED"),
@@ -50,6 +53,11 @@ ACCEPTED = {
 
 REJECTED = {
     "no_verdict": stream(BODY),
+    "numbered_failure": stream(GOOD + "\n1. VERDICT: FAIL"),
+    "quoted_failure": stream(GOOD + '\n"VERDICT: FAIL"'),
+    "quoted_backtick": stream(GOOD + "\n- `VERDICT: FAIL`"),
+    "sha_suffix": stream(GOOD + f"\nSHA: {SHA}00"),
+    "sha_conflict": stream(GOOD + f"\nSHA: {OTHER} and {SHA}"),
     "wrong_sha": stream(GOOD.replace(SHA, OTHER)),
     "short_sha": stream(GOOD.replace(SHA, SHA[:7])),
     "missing_sha": stream(f"VERDICT: PASS\n\n{BODY}"),

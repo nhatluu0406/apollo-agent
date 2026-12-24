@@ -7,8 +7,10 @@ records BLOCKED and never infers a verdict.
 #>
 
 # A line that presents itself as a verdict or SHA line, including quoted, listed and emphasized forms.
-$script:VerdictLike = '^[\s>*_`#+\-]*VERDICT[\s*_`]*:'
-$script:ShaLike = '^[\s>*_`#+\-]*SHA[\s*_`]*:'
+# A code span naming the literal marker (e.g. `VERDICT:`) is ordinary review text.
+$script:MarkerPrefix = '^(?:[\s>*_`#+\x22\x27\-]|\d+[.)])*'
+$script:VerdictLike = $script:MarkerPrefix + 'VERDICT[\s*_`]*:(?!`)'
+$script:ShaLike = $script:MarkerPrefix + 'SHA[\s*_`]*:(?!`)'
 $script:MaxPreambleLines = 5
 
 function New-ReviewBlocker([string]$Reason) {
@@ -26,7 +28,7 @@ function Read-ReviewResponse {
     if ($verdicts.Count -gt 1) { return New-ReviewBlocker 'The response has more than one verdict line.' }
 
     $at = $verdicts[0]
-    if ($lines[$at] -cnotmatch '\AVERDICT: (PASS|FAIL|BLOCKED)\z') {
+    if ($lines[$at].TrimEnd() -cnotmatch '\AVERDICT: (PASS|FAIL|BLOCKED)\z') {
         return New-ReviewBlocker 'The verdict line is malformed or quoted.'
     }
     $verdict = $Matches[1]
@@ -35,16 +37,18 @@ function Read-ReviewResponse {
     if ($preamble.Count -gt $script:MaxPreambleLines) {
         return New-ReviewBlocker 'The text before the verdict is longer than a progress preamble.'
     }
-    if (@($preamble | Where-Object { $_ -match '```|~~~|VERDICT|\bSHA\s*:' }).Count -gt 0) {
+    if (@($preamble | Where-Object { $_ -match '```|~~~|\bVERDICT\s*:|\bSHA\s*:' }).Count -gt 0) {
         return New-ReviewBlocker 'The text before the verdict makes it ambiguous.'
     }
 
-    if ($at + 1 -ge $lines.Count -or $lines[$at + 1] -cne "SHA: $Sha") {
+    if ($at + 1 -ge $lines.Count -or $lines[$at + 1].TrimEnd() -cne "SHA: $Sha") {
         return New-ReviewBlocker 'The verdict does not name this SHA on the next line.'
     }
-    $otherSha = @($lines | Where-Object { $_ -match $script:ShaLike -and $_ -notmatch [regex]::Escape($Sha) })
-    if ($otherSha.Count -gt 0) { return New-ReviewBlocker 'The response names another SHA.' }
+    $headers = @($lines | Where-Object { $_ -match $script:ShaLike })
+    if ($headers.Count -ne 1) { return New-ReviewBlocker 'The response has ambiguous SHA lines.' }
 
+    $lines[$at] = $lines[$at].TrimEnd()
+    $lines[$at + 1] = $lines[$at + 1].TrimEnd()
     $body = if ($at + 2 -lt $lines.Count) { ($lines[($at + 2)..($lines.Count - 1)] -join "`n").Trim() } else { '' }
     if (($body -replace '[^\p{L}\p{Nd}]', '').Length -lt 20) {
         return New-ReviewBlocker 'The verdict has no review body.'
