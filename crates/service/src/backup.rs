@@ -1284,8 +1284,17 @@ fn write_restore(
         if let Some(parent) = to.parent() {
             created.dir(parent).map_err(write_failed)?;
         }
-        let (sha, len) = copy_hashed(&backup.join(f.path.replace('/', "\\")), &to, true)
-            .map_err(write_failed)?;
+        let (sha, len) =
+            copy_hashed(&backup.join(f.path.replace('/', "\\")), &to, true).map_err(|e| {
+                if is_reparse_refusal(&e) {
+                    refuse(
+                        RestoreRefusal::ReparsePoint,
+                        "a backup file became a reparse point",
+                    )
+                } else {
+                    write_failed(e)
+                }
+            })?;
         created.file(&to);
         if sha != f.sha256 {
             return Err(refuse(

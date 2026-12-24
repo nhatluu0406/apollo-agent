@@ -565,7 +565,16 @@ pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
             return Err(reparse_refused());
         }
     }
-    let file = opts.open(path)?;
+    let file = match opts.open(path) {
+        Ok(file) => file,
+        // A folder link at the leaf cannot be opened as a file; name it as the reparse point.
+        Err(e) => {
+            return Err(match std::fs::symlink_metadata(path) {
+                Ok(meta) if meta_is_reparse(&meta) => reparse_refused(),
+                _ => e,
+            })
+        }
+    };
     let meta = file.metadata()?;
     if meta_is_reparse(&meta) || !meta.is_file() {
         return Err(reparse_refused());
@@ -956,7 +965,8 @@ mod tests {
             .status
             .success();
         assert!(ok, "junction");
-        assert!(open_regular(&link).is_err());
+        assert!(open_regular(&link).is_err_and(|e| is_reparse_refusal(&e)));
+        assert!(!open_regular(&target).is_err_and(|e| is_reparse_refusal(&e)));
         assert!(!no_reparse_below(dir.path(), &["link"]));
         assert!(no_reparse_below(dir.path(), &["target"]));
     }
