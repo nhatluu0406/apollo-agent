@@ -180,6 +180,20 @@ const USAGE_CAP: Refusal = Refusal {
     en: "Sending this would pass a usage limit, so nothing was sent.",
     vi: "Gửi yêu cầu này sẽ vượt giới hạn sử dụng nên chưa có gì được gửi.",
 };
+/// Revoked access while sending a report: the reason sits under the goal, which keeps the draft.
+const GRANT_REVOKED: Refusal = Refusal {
+    code: "grant_revoked",
+    focus: "goal",
+    en: "Access to these notes was revoked.",
+    vi: "Quyền truy cập các ghi chú này đã bị thu hồi.",
+};
+/// A code with its own owner-facing text elsewhere: the notice shows the announced sentence.
+const SCOPE_ESCAPE: Refusal = Refusal {
+    code: "scope_escape",
+    focus: "send",
+    en: "Apollo could not finish this.",
+    vi: "Apollo không thể hoàn tất việc này.",
+};
 const NO_WORKSPACE: Refusal = Refusal {
     code: "workspace_unselected",
     focus: "submit-storage",
@@ -607,5 +621,13 @@ pub(crate) fn states(dir: &Path) {
         USAGE_CAP.matrix(ui, None);
         NO_WORKSPACE.matrix(ui, None);
         late_refusals(ui);
+        for refusal in [&SCOPE_ESCAPE, &GRANT_REVOKED] {
+            refusal.arm(ui);
+            refusal.send(ui, "en", "1280 light en");
+        }
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+            "Review the retention change"
+        );
     });
 }

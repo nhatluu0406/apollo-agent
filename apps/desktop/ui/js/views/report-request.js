@@ -28,7 +28,8 @@ export function refusalNotice(...spots) {
   const actions = [];
   if (action === "storage") actions.push(h("a", { class: "btn sm", href: "#/settings/storage", "data-k": "submit-storage" }, t("workspace.action.open_storage")));
   if (action === "comparison") actions.push(h("button", { class: "btn sm", type: "button", "data-k": "submit-comparison", onclick: useComparison }, t("report.unavailable.use_comparison")));
-  const notice = errorNotice({ code: submitUi.error.code, message: refusalText(), disposition: "rejected" }, { k: "submit-error", actions });
+  // The sentence on screen is the one that was announced, for every code.
+  const notice = errorNotice({ code: submitUi.error.code, disposition: "rejected" }, { k: "submit-error", actions, text: refusalText() });
   notice.id = REFUSAL_ID;
   // It takes focus itself only when no control can.
   notice.tabIndex = -1;

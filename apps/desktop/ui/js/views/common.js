@@ -26,7 +26,8 @@ export function errorText(error, vars = {}) {
   return error.message || t("error.generic");
 }
 
-export function errorNotice(error, { vars, actions = [], k } = {}) {
+/** `text` replaces the owner-facing sentence when the caller has already resolved it. */
+export function errorNotice(error, { vars, actions = [], k, text } = {}) {
   return h(
     "div",
     { class: "notice err", "data-error": error.code, "data-k": k },
@@ -34,7 +35,7 @@ export function errorNotice(error, { vars, actions = [], k } = {}) {
     h(
       "div",
       { class: "grow" },
-      h("span", {}, errorText(error, vars)),
+      h("span", {}, text ?? errorText(error, vars)),
       h("span", { class: "xs faint" }, t("error.code", { code: error.code })),
       actions.length ? h("div", { class: "actions" }, actions) : null,
     ),

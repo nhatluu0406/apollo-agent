@@ -124,6 +124,9 @@ function goalField() {
   const value = currentDraft().goal;
   if (!composing && goal.value !== value) goal.value = value;
   goal.placeholder = t("composer.placeholder");
+  // A refusal shown under the goal describes it, like the other fields a refusal belongs to.
+  if (refusalSpot() === "goal") goal.setAttribute("aria-describedby", REFUSAL_ID);
+  else goal.removeAttribute("aria-describedby");
   return goal;
 }
 
