@@ -9,8 +9,10 @@ records BLOCKED and never infers a verdict.
 # A verdict or SHA claim anywhere on a line, through any markup between its parts: table cells,
 # brackets, quotes, emphasis, a prefix such as "Final", or a code span around the label. A label
 # that is not followed by a result word or a hex digest, such as `VERDICT:` alone, is ordinary text.
-$script:VerdictLike = '\bVERDICT\b[\W_]*:[\W_]*(?:PASS|FAIL|BLOCKED)\b'
-$script:ShaLike = '\bSHA\b[\W_]*:[\W_]*[0-9a-f]{7,}'
+# The edges are letters and digits only: `_` is a word character in .NET, so `\b` would miss
+# underscore emphasis around a marker or a result word.
+$script:VerdictLike = '(?<![\p{L}\p{Nd}])VERDICT(?![\p{L}\p{Nd}])[\W_]*:[\W_]*(?:PASS|FAIL|BLOCKED)(?![\p{L}\p{Nd}])'
+$script:ShaLike = '(?<![\p{L}\p{Nd}])SHA(?![\p{L}\p{Nd}])[\W_]*:[\W_]*[0-9a-f]{7,}'
 $script:MaxPreambleLines = 5
 
 function New-ReviewBlocker([string]$Reason) {
