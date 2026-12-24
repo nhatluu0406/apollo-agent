@@ -57,7 +57,7 @@ export const REPORT_COPY = {
     "report.path.hint": "Saved as a new document in this project's Reports.",
     "report.path.invalid": "Use a name that ends in .md, with / between folders and without \\, .. or any of < > : \" | ? *.",
     "report.unavailable.title": "Reviewed reports are not available on this runner",
-    "report.unavailable.body": "No Writer or Reviewer adapter has passed qualification in this version, so Apollo cannot run this workflow yet. Compare notes still works.",
+    "report.unavailable.body": "This version has no Writer or Reviewer adapter that Apollo has verified, so it cannot run this workflow yet. Compare notes still works.",
     "report.unavailable.use_comparison": "Use Compare notes",
     "report.profiles.loading": "Reading the profiles…",
     "report.profiles.empty": "No profile can write or review yet. Add two with apollo-runner execution profile put, then check each with apollo-runner execution probe.",
