@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
-from pathlib import Path
 
-from _leanloop_state import active_task
+from _leanloop_state import active_task, project_root
 
 
 def main() -> int:
@@ -18,7 +16,7 @@ def main() -> int:
         return 0
     model = (d.get("model") or {}).get("display_name") or "?"
     parts = [model]
-    task = active_task(Path(d.get("cwd") or os.getcwd()).resolve())
+    task = active_task(project_root(d.get("cwd")))
     if task:
         parts.append(f"task {task}")
     cw = d.get("context_window") or d.get("context") or {}

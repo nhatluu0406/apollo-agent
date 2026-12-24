@@ -19,23 +19,45 @@ def active_task(root: Path) -> str | None:
     return value if SLUG_RE.fullmatch(value) else None
 
 
-def project_root(cwd: str | os.PathLike[str] | None = None) -> Path:
+def _script_checkout() -> Path:
+    """Return the checkout that holds these hooks.
+
+    The hooks live at ``.claude/hooks`` in the LeanLoop source checkout and at
+    ``.leanloop/kit/.claude/hooks`` in an installed project.
+    """
+    root = Path(__file__).resolve().parents[2]
+    if root.name == "kit" and root.parent.name == ".leanloop":
+        return root.parent.parent
+    return root
+
+
+def _is_leanloop_root(candidate: Path) -> bool:
+    if not (candidate / ".git").exists():
+        return False
+    return (candidate / ".leanloop").is_dir() or (candidate / ".claude/hooks/_leanloop_state.py").is_file()
+
+
+def project_root(cwd: object = None) -> Path:
     """Return the LeanLoop checkout or worktree that contains ``cwd``.
 
     A hook may run from a nested directory such as ``state/reports``. Walk up to
     the nearest directory holding both a Git marker (``.git`` directory or
-    worktree file) and ``.leanloop``. Fall back to the checkout that holds this
-    script so state never lands in an arbitrary nested folder.
+    worktree file) and LeanLoop (an installed ``.leanloop`` directory or the
+    source hooks). Fall back to the checkout that holds this script so state
+    never lands in an arbitrary nested or unrelated folder.
     """
     try:
-        start = Path(cwd or os.getcwd()).resolve()
-    except OSError:
+        start = Path(cwd if isinstance(cwd, (str, os.PathLike)) and cwd else os.getcwd()).resolve()
+    except (OSError, TypeError, ValueError):
         start = None
     if start is not None:
         for candidate in (start, *start.parents):
-            if (candidate / ".git").exists() and (candidate / ".leanloop").is_dir():
-                return candidate
-    return Path(__file__).resolve().parents[4]
+            try:
+                if _is_leanloop_root(candidate):
+                    return candidate
+            except OSError:
+                continue
+    return _script_checkout()
 
 
 def state_dir(root: Path) -> Path:

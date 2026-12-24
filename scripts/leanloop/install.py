@@ -198,13 +198,15 @@ def choose_python_command(explicit: str | None = None) -> str:
 
 def desired_hook_commands(python_command: str, hook_prefix: str) -> dict[str, tuple[str, str]]:
     # Anchor hook scripts at the project directory so a session whose working
-    # directory is nested (for example state/reports) still finds them. Claude
-    # Code runs shell-form hooks in Git Bash on Windows and sh elsewhere.
-    root = '"$CLAUDE_PROJECT_DIR"'
+    # directory is nested (for example state/reports) still finds them. This is
+    # the documented shell-form placeholder, wrapped in double quotes.
+    def command(name: str) -> str:
+        return f'{python_command} "${{CLAUDE_PROJECT_DIR}}/{hook_prefix}/{name}"'
+
     return {
-        "PreCompact": ("", f"{python_command} {root}/{hook_prefix}/precompact_checkpoint.py"),
-        "SessionStart": ("", f"{python_command} {root}/{hook_prefix}/session_start.py"),
-        "PreToolUse": ("Read", f"{python_command} {root}/{hook_prefix}/read_guard.py"),
+        "PreCompact": ("", command("precompact_checkpoint.py")),
+        "SessionStart": ("", command("session_start.py")),
+        "PreToolUse": ("Read", command("read_guard.py")),
     }
 
 
@@ -267,7 +269,7 @@ def merge_claude_settings(
             entries.append({"matcher": matcher, "hooks": [{"type": "command", "command": command}]})
         installed_commands.append(command)
 
-    desired_status = f"{python_command} .leanloop/kit/.claude/hooks/statusline.py"
+    desired_status = f'{python_command} "${{CLAUDE_PROJECT_DIR}}/.leanloop/kit/.claude/hooks/statusline.py"'
     previous_status = previous_meta.get("status_line_command")
     previous_installed = bool(previous_meta.get("status_line_installed"))
     current_status = data.get("statusLine")

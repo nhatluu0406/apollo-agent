@@ -1,4 +1,8 @@
 {
+  "statusLine": {
+    "type": "command",
+    "command": "python \"${CLAUDE_PROJECT_DIR}/.leanloop/kit/.claude/hooks/statusline.py\""
+  },
   "hooks": {
     "PreCompact": [
       {
@@ -6,7 +10,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR\"/.leanloop/kit/.claude/hooks/precompact_checkpoint.py"
+            "command": "python \"${CLAUDE_PROJECT_DIR}/.leanloop/kit/.claude/hooks/precompact_checkpoint.py\""
           }
         ]
       }
@@ -17,7 +21,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR\"/.leanloop/kit/.claude/hooks/session_start.py"
+            "command": "python \"${CLAUDE_PROJECT_DIR}/.leanloop/kit/.claude/hooks/session_start.py\""
           }
         ]
       }
@@ -28,14 +32,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR\"/.leanloop/kit/.claude/hooks/read_guard.py"
+            "command": "python \"${CLAUDE_PROJECT_DIR}/.leanloop/kit/.claude/hooks/read_guard.py\""
           }
         ]
       }
     ]
-  },
-  "statusLine": {
-    "type": "command",
-    "command": "python .leanloop/kit/.claude/hooks/statusline.py"
   }
 }

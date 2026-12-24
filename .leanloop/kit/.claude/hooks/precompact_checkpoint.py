@@ -2,8 +2,9 @@
 """PreCompact: persist a task-scoped checkpoint and print keep/drop guidance.
 
 Claude Code uses plain stdout from a PreCompact hook that exits 0 as extra
-instructions for the compaction summary. This hook always exits 0 and never
-blocks compaction; checkpoint failures only drop the checkpoint pointer.
+instructions for the compaction summary; PreCompact does not accept
+``hookSpecificOutput``. This hook always exits 0 and never blocks compaction;
+checkpoint failures only drop the checkpoint pointer.
 """
 from __future__ import annotations
 
@@ -46,7 +47,6 @@ def main() -> int:
             data = {}
     except Exception:
         data = {}
-    rel = None
     try:
         rel = write_checkpoint(data)
     except Exception:

@@ -11,6 +11,8 @@ from _leanloop_state import active_task, project_root, state_dir
 def main() -> int:
     try:
         data = json.load(sys.stdin)
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         data = {}
     try:
