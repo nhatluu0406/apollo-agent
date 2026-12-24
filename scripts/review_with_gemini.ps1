@@ -15,6 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'review_verdict.ps1')
 $brief = Get-Content -LiteralPath $BriefPath -Raw -Encoding UTF8
 if ([string]::IsNullOrWhiteSpace($brief)) {
     throw 'The review brief is empty.'
@@ -94,25 +95,12 @@ $brief
     } elseif (-not $blocker -and $runExit -ne 0) {
         $blocker = "Antigravity exited with code $runExit. See agy-stderr.log."
     } elseif (-not $blocker) {
-        try {
-            $results = @(Get-Content -LiteralPath $stdout -Encoding UTF8 | ForEach-Object {
-                $event = ConvertFrom-Json -InputObject $_
-                if ($event.event -eq 'result') { $event.result }
-            })
-        } catch {
-            $blocker = 'Antigravity returned a malformed event stream. See agy-events.jsonl and agy-stderr.log.'
-        }
-        if (-not $blocker) {
-            $pattern = "\AVERDICT: (PASS|FAIL|BLOCKED)\r?\nSHA: $sha\r?\n\s*\S"
-            if ($results.Count -gt 1) {
-                $blocker = 'Antigravity returned multiple terminal results for one review. See agy-events.jsonl.'
-            } elseif ($results.Count -eq 0 -or $results[0].status -ne 'SUCCESS' -or
-                ([string]$results[0].response).Trim() -cnotmatch $pattern) {
-                $blocker = 'Gemini did not return a complete review for this SHA. See agy-events.jsonl and agy-stderr.log.'
-            } else {
-                $verdict = $Matches[1]
-                $results[0].response.Trim() | Set-Content -LiteralPath $report -Encoding UTF8
-            }
+        $review = Read-ReviewEvents -Lines @(Get-Content -LiteralPath $stdout -Encoding UTF8) -Sha $sha
+        if ($review.Blocker) {
+            $blocker = "$($review.Blocker) See agy-events.jsonl and agy-stderr.log."
+        } else {
+            $verdict = $review.Verdict
+            $review.Report | Set-Content -LiteralPath $report -Encoding UTF8
         }
     }
 
