@@ -246,7 +246,8 @@ function render() {
     if (element) element.scrollTop = scroll[index];
   });
 
-  const requested = takeFocusRequest();
+  const request = takeFocusRequest();
+  const requested = request?.key;
   // The opener may appear only once its content has been read, after the route's first render.
   const opener = pendingReturn && app.querySelector(`[data-k="${CSS.escape(pendingReturn)}"]`);
   // Only while focus has not moved on from where the route put it.
@@ -259,7 +260,13 @@ function render() {
     ((navigated || enteredBlock) && booted && app.querySelector("[data-title]")) ||
     (activeKey && app.querySelector(`[data-k="${CSS.escape(activeKey)}"]`));
   // A row that Back returns to scrolls into view.
-  if (target && !dialogOpen()) target.focus({ preventScroll: !requested && target !== back });
+  if (target && !dialogOpen()) {
+    target.focus({ preventScroll: !requested && target !== back });
+    // Only with the focus it explains: a page that moved on is not scrolled.
+    if (request?.reveal && target.dataset.k === requested) {
+      app.querySelector(`[data-k="${CSS.escape(request.reveal)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
   if (booted) {
     reportSurfaces();
     reconcileSubmit();

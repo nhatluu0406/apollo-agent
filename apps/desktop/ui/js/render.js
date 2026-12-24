@@ -11,13 +11,17 @@ export function rerender() {
   renderer();
 }
 
-/** Move focus to the element with this `data-k` after the next render. */
-export function focusAfterRender(key) {
-  pendingFocus = key;
+/**
+ * Move focus to the element with this `data-k` after the next render. `reveal` is the `data-k` of a
+ * message that explains the focus: it scrolls into view too.
+ */
+export function focusAfterRender(key, reveal = null) {
+  pendingFocus = { key, reveal };
 }
 
+/** The pending `{ key, reveal }`, or `null`. */
 export function takeFocusRequest() {
-  const key = pendingFocus;
+  const request = pendingFocus;
   pendingFocus = null;
-  return key;
+  return request;
 }

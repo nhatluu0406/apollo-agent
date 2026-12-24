@@ -1,6 +1,5 @@
 // The goal composer and the scoped source picker (screen contract 4.2).
 
-import { REPORT_ERRORS } from "../copy/report.js";
 import { h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { focusAfterRender, rerender } from "../render.js";
@@ -15,6 +14,7 @@ import {
   maxSources,
   noteShown,
   openSubmit,
+  refusalSpot,
   selectedProject,
   selectedSources,
   selectionLost,
@@ -25,10 +25,9 @@ import {
   toggleSource,
   wantsReport,
 } from "../submit.js";
-import { errorNotice } from "./common.js";
 import { grantProject, grantSteps } from "./grant.js";
 import { projectItems, projectPicker } from "./project-picker.js";
-import { reportFields, reportIntentLine, workflowChoice } from "./report-request.js";
+import { REFUSAL_ID, refusalNotice, reportFields, reportIntentLine, workflowChoice } from "./report-request.js";
 
 export function lastPart(path) {
   const parts = (path ?? "").split(/[\\/]/).filter(Boolean);
@@ -235,14 +234,6 @@ function intentNotice(intent) {
   );
 }
 
-/** A refusal with owner-facing copy for the codes a submit can meet, neutral for any other. */
-function refusal(error) {
-  if (REPORT_ERRORS.includes(error.code)) return errorNotice({ code: error.code, message: t(`error.${error.code}`), disposition: "rejected" }, { k: "submit-error" });
-  const known = error.code === "grant_revoked" || error.code === "invalid_request" || error.disposition === "unavailable";
-  const shown = known ? error : { code: error.code, message: "", disposition: "rejected" };
-  return errorNotice(shown, { k: "submit-error" });
-}
-
 /** No readable note yet: the goal is written first, and Send asks for the folder and notes. */
 function grantComposer() {
   const open = grantAsked || store.intents.some((intent) => intent.kind === "register_project" || intent.kind === "register_source");
@@ -275,6 +266,7 @@ export function composer() {
     { class: "composer card pad", "aria-labelledby": "composer-title" },
     h("h2", { class: "h2", id: "composer-title" }, h("label", { for: "goal" }, t("composer.title"))),
     goalField(),
+    refusalNotice("goal"),
     h(
       "div",
       { class: "field small muted", "data-field": "project" },
@@ -292,14 +284,30 @@ export function composer() {
     picker(project),
     reportFields(updateSend),
     h("p", { class: "hint" }, t("composer.permission")),
+    refusalNotice("send"),
     h(
       "div",
       { class: "actions" },
       h("span", { class: "hint grow" }, t("composer.keys")),
       sending ? h("span", { class: "status-line", "data-status": "submit" }, h("span", { class: "spin", "aria-hidden": "true" }), t("composer.sending")) : null,
-      h("button", { class: "btn primary", type: "button", "data-k": "send", disabled: !canSend(), onclick: () => submit() }, icon("play", "s"), t("composer.send")),
+      h(
+        "button",
+        {
+          class: "btn primary",
+          type: "button",
+          "data-k": "send",
+          "aria-describedby": refusalSpot() === "send" ? REFUSAL_ID : false,
+          disabled: !canSend(),
+          onclick: () => submit(),
+          // Focus may come here from the goal after a refusal: an Enter still held must not send again.
+          onkeydown: (event) => {
+            if (event.key === "Enter" && event.repeat) event.preventDefault();
+          },
+        },
+        icon("play", "s"),
+        t("composer.send"),
+      ),
     ),
-    submitUi.error ? refusal(submitUi.error) : null,
     intent ? intentNotice(intent) : null,
   );
 }

@@ -6,10 +6,34 @@ import { h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { focusAfterRender, rerender } from "../render.js";
 import { ineligible, loadProfiles, profilesStale, reportAvailable, reportPathError, reportUi, shownProfiles } from "../report-request.js";
-import { currentDraft, setReportPath, setRole, setWorkflow, submitUi, wantsReport } from "../submit.js";
+import { currentDraft, refusalAction, refusalSpot, refusalText, setReportPath, setRole, setWorkflow, submitUi, wantsReport } from "../submit.js";
 import { errorNotice } from "./common.js";
 
 const WORKFLOWS = ["comparison", "reviewed_report"];
+/** Product names of the adapters. Another kind shows as the runner names it. */
+const ADAPTERS = { "cli:codex": "Codex CLI", "cli:claude": "Claude Code", "cli:agy": "Antigravity CLI", "cloud:openai": "OpenAI API" };
+/** The one refusal on screen, for the control that it describes. */
+export const REFUSAL_ID = "submit-error";
+
+function useComparison() {
+  setWorkflow("comparison");
+  focusAfterRender("workflow-comparison");
+  rerender();
+}
+
+/** The refused Send, when it belongs to one of `spots`: the whole reason, its code and any action. */
+export function refusalNotice(...spots) {
+  if (!spots.includes(refusalSpot())) return null;
+  const action = spots.includes("send") ? refusalAction() : null;
+  const actions = [];
+  if (action === "storage") actions.push(h("a", { class: "btn sm", href: "#/settings/storage", "data-k": "submit-storage" }, t("workspace.action.open_storage")));
+  if (action === "comparison") actions.push(h("button", { class: "btn sm", type: "button", "data-k": "submit-comparison", onclick: useComparison }, t("report.unavailable.use_comparison")));
+  const notice = errorNotice({ code: submitUi.error.code, message: refusalText(), disposition: "rejected" }, { k: "submit-error", actions });
+  notice.id = REFUSAL_ID;
+  // It takes focus itself only when no control can.
+  notice.tabIndex = -1;
+  return notice;
+}
 
 /** The two workflows as a pressed-button group, like the other segmented choices. */
 export function workflowChoice() {
@@ -45,7 +69,7 @@ export function workflowChoice() {
 function optionText(item, reason) {
   const { profile } = item;
   const state = t(`report.state.${["fresh", "stale", "unknown"].includes(item.readiness_state) ? item.readiness_state : "unknown"}`);
-  const text = t("report.option", { name: profile.display_name, adapter: profile.adapter_kind, state });
+  const text = t("report.option", { name: profile.display_name, adapter: ADAPTERS[profile.adapter_kind] ?? profile.adapter_kind, state });
   return reason ? `${text} (${t(`report.why.${reason}`)})` : text;
 }
 
@@ -53,7 +77,10 @@ function rolePicker(role, other) {
   const id = `report-${role}`;
   const chosen = currentDraft()[role];
   const items = shownProfiles() ?? [];
-  return h(
+  const selected = items.find((item) => item.profile.profile_id === chosen);
+  const refused = refusalSpot() === id;
+  const described = [refused ? REFUSAL_ID : null, selected ? `${id}-chosen` : null].filter(Boolean).join(" ");
+  const field = h(
     "div",
     { class: "field small muted report-role", "data-field": role },
     h("label", { for: id }, t(`report.${role}`)),
@@ -63,6 +90,8 @@ function rolePicker(role, other) {
         class: "input sel grow",
         id,
         "data-k": id,
+        "aria-invalid": refused ? "true" : false,
+        "aria-describedby": described || false,
         disabled: submitUi.busy,
         onchange: (event) => {
           setRole(role, event.currentTarget.value);
@@ -77,11 +106,20 @@ function rolePicker(role, other) {
       }),
     ),
   );
+  // The closed select cuts a long name off, so the whole choice is written out below it.
+  return h(
+    "div",
+    { class: "stack" },
+    field,
+    selected ? h("p", { class: "hint xs wrap-any", id: `${id}-chosen`, "data-chosen": role }, optionText(selected, ineligible(selected, other))) : null,
+  );
 }
 
 function pathField(onInput) {
   const value = currentDraft().reportPath;
-  const problem = value ? reportPathError(value) : null;
+  const refusal = refusalNotice("report-path");
+  // The refusal already names a problem with the same name.
+  const problem = value && !refusal ? reportPathError(value) : null;
   const input = h("input", {
     class: "input",
     id: "report-path",
@@ -90,11 +128,17 @@ function pathField(onInput) {
     placeholder: t("report.path.placeholder"),
     spellcheck: "false",
     autocomplete: "off",
-    "aria-invalid": problem ? "true" : "false",
-    "aria-describedby": "report-path-hint",
+    "aria-invalid": problem || refusal ? "true" : "false",
+    "aria-describedby": refusal ? `${REFUSAL_ID} report-path-hint` : "report-path-hint",
     disabled: submitUi.busy,
     oninput: (event) => {
       setReportPath(event.currentTarget.value);
+      // The refusal was about the old name. The field stays in place, so the caret does too.
+      if (refusal?.isConnected) {
+        refusal.remove();
+        input.setAttribute("aria-invalid", "false");
+        input.setAttribute("aria-describedby", "report-path-hint");
+      }
       onInput();
     },
     onchange: () => {
@@ -107,6 +151,7 @@ function pathField(onInput) {
     { class: "stack report-path", "data-field": "report-path" },
     h("label", { class: "small muted", for: "report-path" }, t("report.path")),
     input,
+    refusal,
     h("p", { class: problem ? "hint path-problem" : "hint", id: "report-path-hint", "data-path-problem": problem ?? false }, problem ? t("report.path.invalid") : t("report.path.hint")),
   );
 }
@@ -131,11 +176,7 @@ function unavailable() {
             class: "btn sm",
             type: "button",
             "data-k": "report-use-comparison",
-            onclick: () => {
-              setWorkflow("comparison");
-              focusAfterRender("workflow-comparison");
-              rerender();
-            },
+            onclick: useComparison,
           },
           t("report.unavailable.use_comparison"),
         ),
@@ -189,6 +230,7 @@ export function reportFields(onInput) {
     h("p", { class: "hint" }, t("report.workflow.hint")),
     problem,
     shownProfiles()?.length ? h("div", { class: "report-roles" }, rolePicker("writer", null), rolePicker("reviewer", draft.writer)) : null,
+    refusalNotice("report-writer", "report-reviewer"),
     shownProfiles()?.length ? h("p", { class: "hint xs" }, t("report.roles.hint")) : null,
     pathField(onInput),
   );

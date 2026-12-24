@@ -183,6 +183,8 @@ li.stoppable > .notice { flex-basis: 100%; }
 .report-role select { flex: 1 1 auto; width: 100%; min-width: 0; text-overflow: ellipsis; }
 .report-path { display: grid; gap: 4px; }
 .path-problem { color: var(--err); }
+/* A refused Send scrolls to its reason, clear of the edge of the view. */
+#submit-error { scroll-margin: 12px; }
 .report-steps-card { display: grid; gap: 10px; }
 .report-steps-card > p { margin: 0; }
 .picker { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 6px; }
@@ -338,6 +340,8 @@ summary { cursor: pointer; font-weight: 600; }
 .field > label { color: var(--text-2); }
 /* The inline size is set by the layout, never by a long name inside it. */
 .pick { position: relative; min-width: 0; max-width: 100%; width: 360px; flex: 0 1 360px; contain: inline-size; }
+/* A note row of the composer spans its list, so the position tags line up at the end. */
+.composer .pick-list .pick { width: auto; flex: 1 1 0; }
 .pick-btn { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--ctl); padding: 0 8px 0 10px; border: 1px solid var(--line-control); border-radius: var(--r); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs); text-align: left; cursor: pointer; }
 .pick-btn:hover { background: var(--panel-2); }
 .pick-btn[disabled] { opacity: .5; cursor: not-allowed; }

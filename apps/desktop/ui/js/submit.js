@@ -6,11 +6,13 @@
 
 import { bridge, BridgeError } from "./bridge.js";
 import { confirmDialog } from "./dialog.js";
+import { REPORT_ERRORS } from "./copy/report.js";
 import { announce } from "./dom.js";
 import { t } from "./i18n.js";
 import { focusAfterRender, rerender } from "./render.js";
-import { loadProfiles, REPORT_MAX_SOURCES, reportAvailable, reportSelection, reportUi } from "./report-request.js";
+import { ineligible, loadProfiles, profileById, REPORT_MAX_SOURCES, reportAvailable, reportPathError, reportSelection, reportUi, shownProfiles } from "./report-request.js";
 import { attached, load, loadIntents, sourcesOf, store } from "./state.js";
+import { errorText } from "./views/common.js";
 
 const DRAFT_KEY = "apollo.draft";
 const PROJECT_KEY = "apollo.lastProject";
@@ -18,8 +20,14 @@ export const MAX_SOURCES = 2;
 /** How often to look again at a send that an earlier page started. */
 const SENDING_POLL_MS = 500;
 
-/** `error` is the last definite refusal. `replayed` is the run that an earlier send had admitted. */
-export const submitUi = { busy: false, error: null, replayed: null };
+/**
+ * `error` is the last definite refusal and `sent` the summary of the request it answers. `replayed`
+ * is the run that an earlier send had admitted.
+ */
+export const submitUi = { busy: false, error: null, sent: null, replayed: null };
+
+/** Refusals that another Writer or Reviewer, or a new check of the chosen one, resolves. */
+const PROFILE_ERRORS = ["profile_unavailable", "profile_not_found", "profile_disabled", "profile_revision_mismatch", "readiness_unknown", "readiness_stale", "not_signed_in"];
 
 let draft = null;
 /** Receipts this page already took, so one that stays listed is not handled in a loop. */
@@ -105,6 +113,8 @@ export function setRole(role, profileId) {
 }
 
 export function setReportPath(path) {
+  // A refused name is answered by the edit. Any other refusal stays until its own cause changes.
+  if (refusalSpot() === "report-path") submitUi.error = null;
   currentDraft().reportPath = path;
   saveDraft();
 }
@@ -265,23 +275,90 @@ async function settle(intentId, payload) {
     return refuse(error);
   }
   announce(t("intent.unknown"));
-  focusAfterRender("submit-again");
 }
 
 function refuse(error) {
   submitUi.error = error instanceof BridgeError ? error : new BridgeError(null);
-  announce(t("error.code", { code: submitUi.error.code }));
-  focusAfterRender("goal");
+  announce(refusalText());
 }
 
-async function run(action) {
+/** The whole reason of the last refusal in the owner's language, as shown and as announced. */
+export function refusalText() {
+  const { error, sent } = submitUi;
+  if (REPORT_ERRORS.includes(error.code)) return t(`error.${error.code}`);
+  if (error.code === "invalid_request" && sent?.report_path) return t(reportPathError(sent.report_path) ? "report.path.invalid" : "report.refused.invalid");
+  if (error.code === "grant_revoked" || error.code === "invalid_request" || error.disposition === "unavailable") return errorText(error);
+  // Any other code is open vocabulary: a neutral sentence, with the code beside it.
+  return t("error.generic");
+}
+
+/**
+ * The part of the composer that the last refusal belongs to, or `null` without one: `report-path`,
+ * `report-writer` or `report-reviewer` for that field, `goal` for a comparison or a lost note, and
+ * `send` for the rest. A field counts only while it still holds what was refused.
+ */
+export function refusalSpot() {
+  const { error, sent } = submitUi;
+  if (!error) return null;
+  if (!sent?.report_path || error.code === "grant_revoked") return "goal";
+  const draft = currentDraft();
+  if (!wantsReport() || !reportAvailable()) return "send";
+  const badName = error.code === "path_occupied" || (error.code === "invalid_request" && reportPathError(sent.report_path));
+  if (badName && draft.reportPath === sent.report_path) return "report-path";
+  if (PROFILE_ERRORS.includes(error.code) && shownProfiles()?.length && draft.writer === sent.writer && draft.reviewer === sent.reviewer) return refusedRole(draft);
+  return "send";
+}
+
+/** The Reviewer when only the Reviewer cannot take its step any more, else the Writer. */
+function refusedRole(draft) {
+  const usable = (id, other) => {
+    const item = profileById(id);
+    return item !== null && ineligible(item, other) === null;
+  };
+  return usable(draft.writer, null) && !usable(draft.reviewer, draft.writer) ? "report-reviewer" : "report-writer";
+}
+
+/** What resolves a refusal shown beside Send: `storage`, `comparison` or nothing but another Send. */
+export function refusalAction() {
+  const code = submitUi.error?.code;
+  if (code === "workspace_unselected" || code === "workspace_unavailable") return "storage";
+  return code === "capability_unavailable" && wantsReport() ? "comparison" : null;
+}
+
+function refusalFocus() {
+  const spot = refusalSpot();
+  if (spot !== "send") return spot;
+  const action = refusalAction();
+  if (action) return `submit-${action}`;
+  return canSend() ? "send" : "submit-error";
+}
+
+/**
+ * Whether an answer may still move focus. The page must be the one that sent, with focus where the
+ * send left it: nowhere, because its control was disabled, or in the goal it was sent from.
+ */
+function focusStayed(from, goal) {
+  if (location.hash !== from) return false;
+  const active = document.activeElement;
+  if (!active || active === document.body) return true;
+  return active.dataset.k === "goal" && currentDraft().goal === goal;
+}
+
+/** Send `sent`, the summary of the request. Only this page's own answer moves focus. */
+async function run(sent, action) {
+  const from = location.hash;
   submitUi.busy = true;
   submitUi.error = null;
+  submitUi.sent = sent;
   rerender();
   try {
     await action();
   } finally {
     submitUi.busy = false;
+    if (focusStayed(from, sent.goal)) {
+      if (submitUi.error) focusAfterRender(refusalFocus(), "submit-error");
+      else if (openSubmit()?.state === "unknown") focusAfterRender("submit-again");
+    }
     rerender();
   }
 }
@@ -300,7 +377,8 @@ export async function submit() {
     source_ids: selectedSources(project.project_id),
   };
   const report = wantsReport();
-  await run(async () => {
+  const { writer, reviewer, reportPath } = currentDraft();
+  await run(report ? { ...payload, writer, reviewer, report_path: reportPath } : payload, async () => {
     let kind = "submit";
     let body = payload;
     let shown = payload;
@@ -326,7 +404,7 @@ export async function submit() {
 /** The owner's explicit repeat: the same intent, so the same key and payload. */
 export async function sendAgain(intent) {
   if (submitUi.busy || !attached()) return;
-  await run(() => settle(intent.intent_id, intent.summary));
+  await run(intent.summary, () => settle(intent.intent_id, intent.summary));
 }
 
 export async function discardSubmit(intent) {

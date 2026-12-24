@@ -154,14 +154,196 @@ fn send_disabled(ui: &Ui) -> bool {
     ui.eval("document.querySelector('[data-k=\"send\"]').disabled") == true
 }
 
+/// One refused Send: how the bridge stand-in refuses it, where focus must land and what it says.
+struct Refusal {
+    code: &'static str,
+    focus: &'static str,
+    en: &'static str,
+    vi: &'static str,
+}
+
+const PATH_OCCUPIED: Refusal = Refusal {
+    code: "path_occupied",
+    focus: "report-path",
+    en: "A report with this name already exists. Choose another name.",
+    vi: "Đã có báo cáo trùng tên này. Hãy chọn tên khác.",
+};
+const READINESS_STALE: Refusal = Refusal {
+    code: "readiness_stale",
+    focus: "report-writer",
+    en: "A chosen profile's check is too old. Check it again, then send.",
+    vi: "Lần kiểm tra của một hồ sơ đã chọn đã quá cũ. Hãy kiểm tra lại rồi gửi.",
+};
+const USAGE_CAP: Refusal = Refusal {
+    code: "usage_cap_reached",
+    focus: "send",
+    en: "Sending this would pass a usage limit, so nothing was sent.",
+    vi: "Gửi yêu cầu này sẽ vượt giới hạn sử dụng nên chưa có gì được gửi.",
+};
+const NO_WORKSPACE: Refusal = Refusal {
+    code: "workspace_unselected",
+    focus: "submit-storage",
+    en: "Choose where Apollo keeps documents in Settings, Storage first.",
+    vi: "Hãy chọn nơi Apollo giữ tài liệu trong Cài đặt, Lưu trữ trước.",
+};
+
+impl Refusal {
+    /// Every following send is refused with this code.
+    fn arm(&self, ui: &Ui) {
+        let send =
+            json!({ "submit_report": [{ "state": "rejected", "error": { "code": self.code } }] });
+        set(ui, "send", send);
+    }
+
+    /// Send from the top of the page with no earlier refusal on screen, then check the answer.
+    fn send(&self, ui: &Ui, lang: &str, at: &str) {
+        // Choosing the workflow again drops the last refusal and keeps the draft.
+        ui.click("workflow-reviewed_report");
+        ui.wait("!document.querySelector('[data-k=\"submit-error\"]') && !document.querySelector('[data-k=\"send\"]').disabled");
+        ui.eval("document.getElementById('announce').textContent = '', document.querySelector('.view').scrollTop = 0, true");
+        ui.click("send");
+        ui.wait(&format!(
+            "document.querySelector('[data-k=\"submit-error\"][data-error=\"{}\"]')",
+            self.code
+        ));
+        ui.wait_focus(self.focus);
+        self.visible(ui, lang, at);
+        let sentence = json!(if lang == "vi" { self.vi } else { self.en });
+        ui.wait(&format!(
+            "document.getElementById('announce').textContent === {sentence}"
+        ));
+    }
+
+    /// The whole reason and the focused control lie inside the view on both axes, and the reason
+    /// describes a focused field.
+    fn visible(&self, ui: &Ui, lang: &str, at: &str) {
+        let shown = ui.eval(
+            "(() => {
+               const view = document.querySelector('.view');
+               const v = view.getBoundingClientRect();
+               const right = Math.min(v.left + view.clientWidth, innerWidth), bottom = Math.min(v.top + view.clientHeight, innerHeight);
+               const inside = (e) => { const r = e.getBoundingClientRect();
+                 return r.width > 0 && r.height > 0 && r.left >= v.left - 1 && r.right <= right + 1 && r.top >= v.top - 1 && r.bottom <= bottom + 1; };
+               const notice = document.querySelector('[data-k=\"submit-error\"]');
+               const active = document.activeElement;
+               return { notices: document.querySelectorAll('[data-k=\"submit-error\"]').length,
+                        notice: inside(notice), focus: inside(active), focused: active.dataset.k ?? null,
+                        text: notice.querySelector('.grow > span').textContent,
+                        tied: notice.contains(active) || (active.getAttribute('aria-describedby') ?? '').split(' ').includes(notice.id) };
+             })()",
+        );
+        let text = if lang == "vi" { self.vi } else { self.en };
+        assert_eq!(
+            shown,
+            json!({ "notices": 1, "notice": true, "focus": true, "focused": self.focus, "text": text, "tied": true }),
+            "{} at {at}",
+            self.code
+        );
+    }
+
+    /// A fresh refusal at every matrix width in both languages. The matrix's own controls and
+    /// resizes move focus and reflow the page, so one refusal cannot stand for all of them. With
+    /// `name`, both themes run and each of the 16 cells is captured as the refusal left it. Without
+    /// it only Light runs, because a theme does not change the layout.
+    fn matrix(&self, ui: &Ui, name: Option<&str>) {
+        self.arm(ui);
+        let folder = name
+            .and_then(|_| std::env::var_os("APOLLO_FRONTEND_CAPTURES"))
+            .map(std::path::PathBuf::from);
+        if let Some(folder) = &folder {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let themes: &[&str] = if name.is_some() {
+            &["light", "dark"]
+        } else {
+            &["light"]
+        };
+        let was = ui.text("document.documentElement.dataset.theme");
+        for lang in ["en", "vi"] {
+            for &theme in themes {
+                show(ui, lang, theme);
+                for width in WIDTHS {
+                    let at = format!("{width} {theme} {lang}");
+                    ui.fits(width);
+                    activity_entry(ui, lang);
+                    self.send(ui, lang, &at);
+                    // The refusal itself must not widen the page.
+                    ui.fits(width);
+                    if let (Some(folder), Some(name)) = (&folder, name) {
+                        ui.0.window
+                            .set_size(tauri::LogicalSize::new(width, 760.0))
+                            .unwrap();
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        self.visible(ui, lang, &at);
+                        write_cell(ui, folder, name, width, theme, lang);
+                    }
+                }
+            }
+        }
+        show(ui, "en", &was);
+    }
+}
+
+fn focused(ui: &Ui) -> Value {
+    ui.eval("document.activeElement?.dataset?.k ?? null")
+}
+
+/// The next `intent_send` waits for `window.__release()`.
+fn hold_send(ui: &Ui) {
+    let held = ui.0.settle(
+        "import('./js/bridge.js').then(({ bridge }) => { const real = bridge.intentSend; delete window.__release;
+           bridge.intentSend = (id) => new Promise((resolve) => { window.__release = () => { bridge.intentSend = real; resolve(real(id)); }; }); })",
+    );
+    assert!(held.get("ok").is_some(), "{held}");
+}
+
+/// A refusal that arrives after the owner moved on is announced and moves nothing: neither on
+/// another page nor to another control of the same page.
+fn late_refusals(ui: &Ui) {
+    PATH_OCCUPIED.arm(ui);
+    let announced = format!(
+        "document.getElementById('announce').textContent === {}",
+        json!(PATH_OCCUPIED.en)
+    );
+    for leave in [true, false] {
+        ui.click("workflow-reviewed_report");
+        ui.wait("!document.querySelector('[data-k=\"submit-error\"]') && !document.querySelector('[data-k=\"send\"]').disabled");
+        ui.eval("document.getElementById('announce').textContent = '', true");
+        hold_send(ui);
+        ui.click("send");
+        ui.wait("window.__release");
+        if leave {
+            ui.eval("location.hash = '#/settings', true");
+            ui.wait("!document.querySelector('.composer')");
+        } else {
+            ui.eval("document.querySelector('[data-k=\"pref-lang\"]').focus(), true");
+        }
+        let before = focused(ui);
+        assert!(before.is_string(), "focus has a place to stay: {before}");
+        ui.eval("window.__release(), true");
+        ui.wait(&announced);
+        assert_eq!(
+            focused(ui),
+            before,
+            "a late refusal took focus, left: {leave}"
+        );
+        if leave {
+            // Back on Home the reason still stands at its field, without taking focus.
+            ui.eval("location.hash = '#/home', true");
+            ui.wait("document.querySelector('[data-field=\"report-path\"] [data-error=\"path_occupied\"]')");
+            assert_ne!(focused(ui), json!("report-path"));
+        }
+    }
+}
+
 /// Compare notes stays the default. A reviewed report names two eligible, different profiles and
 /// a valid report name, keeps them across navigation and a refusal, and opens the exact attempt.
 pub(crate) fn composer(dir: &Path) {
     let admission = json!({ "task_id": TASK, "run_id": RUN, "attempt_number": 1, "state": "queued", "replayed": false });
     let send = json!({ "submit_report": [
         { "state": "rejected", "error": { "code": "path_occupied" } },
-        { "state": "settled", "data": admission },
     ] });
+    let accepted = json!({ "submit_report": [{ "state": "settled", "data": admission }] });
     report_scene(dir, true, cfg(profiles(), send), |ui| {
         ui.wait("location.hash === '#/home'");
         assert_eq!(ui.text("document.querySelector('[data-k=\"workflow-comparison\"]').getAttribute('aria-pressed')"), "true");
@@ -220,6 +402,19 @@ pub(crate) fn composer(dir: &Path) {
             ui.eval("(() => { const l = document.querySelector('.composer .picker .pick-list'); return getComputedStyle(l).position === 'static' && l.querySelectorAll('li').length === 2 && l.getBoundingClientRect().height > 40; })()"),
             true
         );
+        // The notes carry their place in the request, lined up at the end of the row.
+        assert_eq!(
+            ui.eval("(() => { const tags = [...document.querySelectorAll('.composer .pick-list .tag')]; const right = tags.map((e) => Math.round(e.getBoundingClientRect().right)); return { text: tags.map((e) => e.textContent), aligned: new Set(right).size === 1 }; })()"),
+            json!({ "text": ["Note 1", "Note 2"], "aligned": true })
+        );
+        // A closed select cuts a long name off, so the whole choice is written out below it.
+        assert_eq!(
+            ui.eval("[...document.querySelectorAll('[data-chosen]')].map((e) => e.textContent)"),
+            json!([
+                "Codex writer · Codex CLI · ready",
+                format!("{LONG_NAME} · Claude Code · ready")
+            ])
+        );
         matrix(ui, "report-composer");
 
         // The draft and both selections survive navigation.
@@ -248,6 +443,8 @@ pub(crate) fn composer(dir: &Path) {
             created,
             "no intent after a failed recheck"
         );
+        // Sending again is what resolves it, so focus returns to Send with the reason above it.
+        ui.wait_focus("send");
         ui.eval("delete window.__fx.cfg.profilesError, true");
         ui.wait("!document.querySelector('[data-k=\"send\"]').disabled");
 
@@ -282,9 +479,25 @@ pub(crate) fn composer(dir: &Path) {
                 },
             } })
         );
-        matrix(ui, "report-composer-error");
+        // The refused name is marked at its own field until it is edited.
+        ui.wait_focus("report-path");
+        let marked =
+            "document.querySelector('[data-k=\"report-path\"]').getAttribute('aria-invalid')";
+        assert_eq!(ui.text(marked), "true");
+        ui.eval("(() => { const f = document.querySelector('[data-k=\"report-path\"]'); f.dispatchEvent(new Event('input', { bubbles: true })); })(), true");
+        assert_eq!(ui.text(marked), "false");
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-k=\"submit-error\"]')"),
+            false,
+            "typing answers the refusal at once"
+        );
+
+        // In view, focused and announced in full in every matrix cell. `states` covers the refusals
+        // that belong elsewhere, so that each scene stays within its time limit.
+        PATH_OCCUPIED.matrix(ui, Some("report-composer-error"));
 
         // The accepted send opens its exact attempt with both steps and the saved revision.
+        set(ui, "send", accepted);
         type_in(ui, "report-path", "reports/retention-review-2.md");
         press(ui, "send");
         ui.wait(&format!("location.hash === '#/chat/{RUN}'"));
@@ -343,6 +556,13 @@ pub(crate) fn unavailable(dir: &Path) {
             text.contains("Reviewed reports are not available on this runner"),
             "{text}"
         );
+        // The exact current sentence, so a capture of older copy cannot pass for this candidate.
+        assert!(
+            text.contains(
+                "This version has no Writer or Reviewer adapter that Apollo has verified"
+            ),
+            "{text}"
+        );
         matrix(ui, "report-unavailable");
         press(ui, "report-use-comparison");
         ui.wait_focus("workflow-comparison");
@@ -352,6 +572,7 @@ pub(crate) fn unavailable(dir: &Path) {
 }
 
 /// A failed profile read offers Read again. An empty list says how to add profiles from the CLI.
+/// Refusals that belong to a picker, to Send or to Settings lead there, and a late one moves nothing.
 pub(crate) fn states(dir: &Path) {
     let mut config = cfg(json!([]), json!({}));
     config["profilesError"] = json!({ "code": "runner_unavailable", "disposition": "unavailable" });
@@ -373,5 +594,18 @@ pub(crate) fn states(dir: &Path) {
             "{text}"
         );
         matrix(ui, "report-profiles-empty");
+
+        // Profiles added from the CLI meanwhile appear when the window gains focus.
+        set(ui, "profiles", profiles());
+        ui.eval("window.dispatchEvent(new Event('focus')), true");
+        choose(ui, "report-writer", "codex-writer");
+        choose(ui, "report-reviewer", "claude-reviewer");
+        type_in(ui, "goal", "Review the retention change");
+        type_in(ui, "report-path", "reports/retention-review.md");
+        // A refusal goes to the picker, the Send button or the link that resolves it.
+        READINESS_STALE.matrix(ui, None);
+        USAGE_CAP.matrix(ui, None);
+        NO_WORKSPACE.matrix(ui, None);
+        late_refusals(ui);
     });
 }
