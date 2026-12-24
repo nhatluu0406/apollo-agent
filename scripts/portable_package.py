@@ -16,11 +16,18 @@ fresh folder under `--work` (default `state/reports/r1-package/<UTC stamp>/`):
    under an owner-only folder that check fails honestly after its 30 s deadline.
 4. Rehearse binary replacement and rollback: stop, swap in the `--next-*` pair (default: the same
    pair), start, confirm the profile, then restore the first pair and confirm it again.
+5. Rehearse R1.0a on the extracted pair: a profile backup through the running service, an offline
+   restore into a fresh `--data-dir`, the same profile identity there, no excluded category in the
+   backup, and a refused restore into a profile that is in use.
+6. With `--older-apollo/--older-runner` (an earlier release pair, copied, never modified): start it
+   on a fresh profile, keep a copy of that data, upgrade with the new pair (the schema migrates),
+   refuse the older runner on the upgraded data, then roll back with the older pair and the copy.
 
 Only processes this script starts are stopped, by their process ID. Usage:
 
     python scripts/portable_package.py --apollo target/release/apollo.exe \
-        --runner target/release/apollo-runner.exe [--next-apollo X --next-runner Y]
+        --runner target/release/apollo-runner.exe [--next-apollo X --next-runner Y] \
+        [--older-apollo OLD/apollo.exe --older-runner OLD/apollo-runner.exe]
 """
 
 import argparse
@@ -229,6 +236,138 @@ def rehearse(zip_path: Path, work: Path, next_pair) -> dict:
     return report
 
 
+def cli(runner: Path, cwd: Path, args: list, data_dir: Path | None = None, timeout=120):
+    full = [str(runner)] + (["--data-dir", str(data_dir)] if data_dir else []) + args
+    code, out, err = run(full, cwd=cwd, timeout=timeout)
+    try:
+        data = json.loads(out.splitlines()[0])
+    except (ValueError, IndexError):
+        data = None
+    return code, data, err.strip()[:300]
+
+
+EXCLUDED_NAMES = ("credentials", "logs", "runtime", "webview2", "EBWebView", "staging")
+
+
+def backup_restore(bundle: Path, work: Path) -> dict:
+    """R1.0a on the extracted pair: back up through the service, then restore offline."""
+    runner = bundle / "apollo-runner.exe"
+    elsewhere = work / "other cwd"
+    backups = work / "profile backups"
+    backups.mkdir()
+    restored = work / "restored profile"
+    report = {}
+    process = serve(runner, cwd=elsewhere)
+    try:
+        ready = wait_ready(runner, elsewhere)
+        profile_id = ready.get("profile_id") if ready else None
+        code, plan, err = cli(runner, elsewhere, ["profile", "backup", "plan", "--destination", str(backups)])
+        report["plan_exit"] = code
+        if code != 0 or not plan:
+            report["plan_error"] = err
+            return report
+        plan_id = plan["data"]["plan_id"]
+        report["plan_bytes"] = plan["data"].get("bytes")
+        code, created, err = cli(runner, elsewhere, ["profile", "backup", "create", "--plan", plan_id, "--key", "r1-rehearsal"])
+        report["create_exit"] = code
+        if code != 0 or not created:
+            report["create_error"] = err
+            return report
+        operation_id = created["data"]["operation_id"]
+        deadline = time.monotonic() + 120
+        state = created["data"]
+        while state.get("state") == "running" and time.monotonic() < deadline:
+            time.sleep(0.5)
+            _, polled, _ = cli(runner, elsewhere, ["profile", "backup", "status", operation_id])
+            state = polled["data"] if polled else state
+        report["backup_state"] = state.get("state")
+        name = state.get("backup_name")
+    finally:
+        report["backup_stop"] = stop(runner, elsewhere, process)
+    if report.get("backup_state") != "committed" or not name:
+        return report
+    folder = backups / name
+    entries = [p.relative_to(folder).as_posix() for p in folder.rglob("*")]
+    report["backup_entries"] = len(entries)
+    report["backup_has_manifest"] = (folder / "profile-manifest.json").is_file()
+    report["backup_excluded_present"] = [
+        e for e in entries if any(part.lower() == x.lower() for part in e.split("/") for x in EXCLUDED_NAMES)
+    ]
+    code, restored_report, err = cli(runner, elsewhere, ["profile", "restore", "--backup", str(folder), "--json"], data_dir=restored)
+    report["restore_exit"] = code
+    report["restore_error"] = err if code != 0 else ""
+    if code == 0:
+        process = serve(runner, cwd=elsewhere, data_dir=restored)
+        try:
+            ready = wait_ready(runner, elsewhere, restored)
+            report["restored_same_profile"] = bool(ready) and ready.get("profile_id") == profile_id
+            report["restored_schema_version"] = ready.get("schema_version") if ready else None
+        finally:
+            report["restored_stop"] = stop(runner, elsewhere, process, restored)
+    code, refused, err = cli(runner, elsewhere, ["profile", "restore", "--backup", str(folder), "--json"], data_dir=bundle / "data")
+    reason = (refused or {}).get("error", {}).get("details", {}).get("reason") if isinstance(refused, dict) else None
+    report["restore_into_used_profile"] = {"exit": code, "reason": reason, "stderr": err}
+    return report
+
+
+def upgrade_rollback(older: tuple, newer: tuple, work: Path) -> dict:
+    """Upgrade a profile created by an older release pair, refuse the downgrade, then roll back."""
+    bundle = work / "upgrade" / f"apollo-v{VERSION}"
+    bundle.mkdir(parents=True)
+    elsewhere = work / "other cwd"
+    runner = bundle / "apollo-runner.exe"
+    tries = []
+    report = {"older": {"apollo": sha256(older[0]), "runner": sha256(older[1])}}
+
+    def install(pair):
+        for source, name in zip(pair, ("apollo.exe", "apollo-runner.exe")):
+            replace_file(source, bundle / name, tries)
+
+    def start_status():
+        process = serve(runner, cwd=elsewhere)
+        try:
+            return wait_ready(runner, elsewhere), process
+        except Exception:
+            process.kill()
+            raise
+
+    install(older)
+    ready, process = start_status()
+    report["older_start"] = bool(ready)
+    report["older_schema_version"] = ready.get("schema_version") if ready else None
+    profile_id = ready.get("profile_id") if ready else None
+    report["older_stop"] = stop(runner, elsewhere, process)
+    saved = work / "upgrade" / "pre-upgrade data"
+    shutil.copytree(bundle / "data", saved)
+
+    install(newer)
+    ready, process = start_status()
+    report["upgraded_same_profile"] = bool(ready) and ready.get("profile_id") == profile_id
+    report["upgraded_schema_version"] = ready.get("schema_version") if ready else None
+    report["upgraded_stop"] = stop(runner, elsewhere, process)
+
+    install(older)
+    try:
+        code, out, err = run([str(runner), "serve"], cwd=elsewhere, timeout=30)
+        text = out + err
+        report["downgrade"] = {
+            "serve_exit": code,
+            "refused_unsupported_schema": code != 0 and "unsupported_schema_version" in text,
+        }
+    except subprocess.TimeoutExpired:
+        # `run` killed the serve child it started; an older runner serving newer data failed the check.
+        report["downgrade"] = {"serve_exit": None, "refused_unsupported_schema": False}
+
+    shutil.rmtree(bundle / "data")
+    shutil.copytree(saved, bundle / "data")
+    ready, process = start_status()
+    report["rollback_same_profile"] = bool(ready) and ready.get("profile_id") == profile_id
+    report["rollback_schema_version"] = ready.get("schema_version") if ready else None
+    report["rollback_stop"] = stop(runner, elsewhere, process)
+    report["replace_attempts"] = tries
+    return report
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--apollo", type=Path, required=True)
@@ -236,6 +375,8 @@ def main() -> int:
     parser.add_argument("--next-apollo", type=Path)
     parser.add_argument("--next-runner", type=Path)
     parser.add_argument("--work", type=Path)
+    parser.add_argument("--older-apollo", type=Path)
+    parser.add_argument("--older-runner", type=Path)
     args = parser.parse_args()
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     work = (args.work or ROOT / "state" / "reports" / "r1-package" / stamp).resolve()
@@ -266,6 +407,11 @@ def main() -> int:
     report["unsafe_parent"] = unsafe_parent_refused(zip_path, work)
     with tempfile.TemporaryDirectory(prefix="apollo-r1-") as tmp:
         report["rehearsal"] = rehearse(zip_path, Path(tmp), next_pair)
+        bundle = Path(tmp) / "Apollo thử nghiệm" / f"apollo-v{VERSION}"
+        report["backup_restore"] = backup_restore(bundle, Path(tmp))
+        if args.older_apollo and args.older_runner:
+            older = (args.older_apollo.resolve(), args.older_runner.resolve())
+            report["upgrade"] = upgrade_rollback(older, (apollo, runner), Path(tmp))
     r = report["rehearsal"]
     p = report["package"]
     checks = {
@@ -283,6 +429,25 @@ def main() -> int:
             for k in ("first_stop", "separate_stop", "replacement_stop", "rollback_stop")
         ),
     }
+    b = report["backup_restore"]
+    checks["profile_backup_restore"] = bool(
+        b.get("backup_state") == "committed"
+        and b.get("backup_has_manifest")
+        and not b.get("backup_excluded_present")
+        and b.get("restore_exit") == 0
+        and b.get("restored_same_profile")
+        and b.get("restore_into_used_profile", {}).get("exit") == 5
+    )
+    if "upgrade" in report:
+        u = report["upgrade"]
+        checks["upgrade_rollback"] = bool(
+            u.get("older_start")
+            and u.get("upgraded_same_profile")
+            and (u.get("older_schema_version") or 0) < (u.get("upgraded_schema_version") or 0)
+            and u.get("downgrade", {}).get("refused_unsupported_schema")
+            and u.get("rollback_same_profile")
+            and u.get("rollback_schema_version") == u.get("older_schema_version")
+        )
     report["checks"] = checks
     report["passed"] = all(checks.values())
     out_file = work / "report.json"
