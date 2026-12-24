@@ -790,84 +790,121 @@ pub(super) fn alt_digits(dir: &Path) {
     );
 }
 
-/// A maximized Windows window is wider than the 1280 CSS px of the matrix. Every main route draws
-/// without overflow in both languages and themes, then restoring the window returns the narrow layout.
-pub(super) fn maximized(dir: &Path) {
-    full_scene(
-        dir,
-        &[
-            "knowledge",
-            "agents",
-            "usage",
-            "notifications",
-            "schedules",
-            "skills",
-            "mcp",
-            "labs",
-            "documentFormats",
-        ],
-        |ui| {
-            let folder = std::env::var_os("APOLLO_FRONTEND_CAPTURES").map(std::path::PathBuf::from);
-            if let Some(folder) = &folder {
-                std::fs::create_dir_all(folder).unwrap();
-            }
-            ui.0.window.maximize().unwrap();
-            ui.wait("window.innerWidth > 1280");
-            let width = ui.eval("window.innerWidth").as_f64().unwrap();
-            println!("maximized window: {width} CSS px");
-            let was = ui.text("document.documentElement.dataset.theme");
-            for lang in ["en", "vi"] {
-                for theme in ["light", "dark"] {
-                    show(ui, lang, theme);
-                    for route in [
-                        "home",
-                        "chat",
-                        "inbox",
-                        "activity",
-                        "files",
-                        "knowledge",
-                        "agents",
-                        "usage",
-                        "schedules",
-                        "notifications",
-                        "skills",
-                        "mcp",
-                        "labs",
-                        "settings/general",
-                    ] {
-                        go(ui, &format!("#/{route}"));
-                        std::thread::sleep(std::time::Duration::from_millis(200));
-                        let overflow = ui.eval(
-                            "[document.documentElement, ...document.querySelectorAll('.view, .topbar, .chat-main, .wpanel, .panel-body')]
-                               .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName)",
-                        );
-                        assert_eq!(
-                            overflow,
-                            serde_json::json!([]),
-                            "{route} overflows when maximized ({lang}, {theme}, {width} px)"
-                        );
-                        if let Some(folder) = &folder {
-                            let name = format!("maximized-{}", route.replace('/', "-"));
-                            write_cell(ui, folder, &name, width, theme, lang);
-                        }
-                    }
+/// The surfaces that put every main route in the sidebar.
+const ROUTE_SOURCES: &[&str] = &[
+    "knowledge",
+    "agents",
+    "usage",
+    "notifications",
+    "schedules",
+    "skills",
+    "mcp",
+    "labs",
+    "documentFormats",
+];
+
+/// Every main route draws without overflow at the current size in both languages and themes. The
+/// page ends in English with the theme it had.
+fn routes_fit(ui: &Ui, name: &str) {
+    let folder = std::env::var_os("APOLLO_FRONTEND_CAPTURES").map(std::path::PathBuf::from);
+    if let Some(folder) = &folder {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let width = ui.eval("window.innerWidth").as_f64().unwrap();
+    let was = ui.text("document.documentElement.dataset.theme");
+    for lang in ["en", "vi"] {
+        for theme in ["light", "dark"] {
+            show(ui, lang, theme);
+            for route in [
+                "home",
+                "chat",
+                "inbox",
+                "activity",
+                "files",
+                "knowledge",
+                "agents",
+                "usage",
+                "schedules",
+                "notifications",
+                "skills",
+                "mcp",
+                "labs",
+                "settings/general",
+            ] {
+                go(ui, &format!("#/{route}"));
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                let overflow = ui.eval(
+                    "[document.documentElement, ...document.querySelectorAll('.view, .topbar, .chat-main, .wpanel, .panel-body')]
+                       .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName)",
+                );
+                assert_eq!(
+                    overflow,
+                    serde_json::json!([]),
+                    "{route} overflows when {name} ({lang}, {theme}, {width} px)"
+                );
+                if let Some(folder) = &folder {
+                    let cell = format!("{name}-{}", route.replace('/', "-"));
+                    write_cell(ui, folder, &cell, width, theme, lang);
                 }
             }
-            show(ui, "en", &was);
-            ui.0.window.unmaximize().unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while ui.0.window.is_maximized().unwrap() && std::time::Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            assert!(
-                !ui.0.window.is_maximized().unwrap(),
-                "the window leaves the maximized state"
-            );
-            // The restore settles before a new size is asked for.
-            std::thread::sleep(std::time::Duration::from_millis(600));
-            ui.fits(1024.0);
-        },
-    );
+        }
+    }
+    show(ui, "en", &was);
+}
+
+/// Wait until the native window has the wanted maximized state and the page has laid out at the
+/// client width Windows gave it. Returns that width in physical px.
+fn window_settles(ui: &Ui, maximized: bool) -> f64 {
+    let window = &ui.0.window;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let state = window.is_maximized().unwrap();
+        let client = f64::from(window.inner_size().unwrap().width);
+        let scale = window.scale_factor().unwrap();
+        let page = ui.eval("window.innerWidth").as_f64().unwrap();
+        if state == maximized && (page - client / scale).abs() <= 1.0 {
+            println!("maximized={state} client={client} px scale={scale} page={page} CSS px");
+            return client;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "wanted maximized={maximized}: state={state} client={client} px scale={scale} page={page} CSS px"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// A maximized window fills the width of its monitor's work area, whatever that is on this host, and
+/// every main route fits it. `wide` covers the layout above 1280 CSS px on its own.
+pub(super) fn maximized(dir: &Path) {
+    full_scene(dir, ROUTE_SOURCES, |ui| {
+        window_settles(ui, false);
+        ui.0.window.maximize().unwrap();
+        let client = window_settles(ui, true);
+        let monitor = ui.0.window.current_monitor().unwrap().expect("a monitor");
+        let work = f64::from(monitor.work_area().size.width);
+        assert!(
+            (client - work).abs() <= 2.0,
+            "the maximized client is {client} px in a work area of {work} px"
+        );
+        ui.wait(
+            "document.getElementById('app').classList.contains('mini') === (window.innerWidth < 1180)",
+        );
+        routes_fit(ui, "maximized");
+        ui.0.window.unmaximize().unwrap();
+        window_settles(ui, false);
+        ui.fits(1024.0);
+    });
+}
+
+/// The layout above the 1280 CSS px of the matrix, at a set width that does not depend on the host's
+/// screen.
+pub(super) fn wide(dir: &Path) {
+    full_scene(dir, ROUTE_SOURCES, |ui| {
+        ui.fits(1440.0);
+        routes_fit(ui, "wide");
+        ui.fits(1024.0);
+    });
 }
 
 /// Each screen of the second group opens from the sidebar and Back returns to where it was left with
