@@ -5,6 +5,12 @@
 //! `APOLLO_CODEX_FIXTURE_SCENARIO` overrides the scenario when present. Every invocation
 //! writes `<exe_dir>/log/<mode>-<pid>.log` so tests can audit arguments, `cwd` and the
 //! environment key names it received.
+//!
+//! A reviewed report step prompt (workflows 6.1a) gets a `WriterDraft` or `ReviewVerdict`
+//! built from the canonical step input, and the prompt is kept as `log/prompt-<pid>.txt` so
+//! tests can check the role instructions and the exact draft the Reviewer saw. Step scenarios:
+//! `reject` (the Reviewer marks the first claim unsupported), `bad_citation` (an excerpt that
+//! does not match its lines) and `fake_approve` (an approval of a different draft digest).
 
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -269,8 +275,24 @@ fn run_exec(conf: &Conf, args: &[String], exe: &Path, dir: &Path) -> ExitCode {
     let Some(output) = value_of(args, "-o") else {
         return ExitCode::from(4);
     };
+    let step = prompt.contains("<<<APOLLO STEP INPUT>>>");
+    if step {
+        let _ = std::fs::write(
+            dir.join("log")
+                .join(format!("prompt-{}.txt", std::process::id())),
+            &prompt,
+        );
+    }
     let body = if conf.scenario == "bad_json" {
         "{\"summary\": not json".to_string()
+    } else if step {
+        match step_json(&prompt, &conf.scenario) {
+            Some(body) => body,
+            None => {
+                eprintln!("prompt did not contain a step input");
+                return ExitCode::from(5);
+            }
+        }
     } else {
         match comparison_json(&prompt) {
             Some(body) => body,
@@ -500,4 +522,264 @@ fn comparison_json(prompt: &str) -> Option<String> {
         lines_json(&added),
         citations.join(",")
     ))
+}
+
+/// A minimal JSON value: the fixture stays std-only, so `apps/cli` can build it with `rustc`.
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+enum Json {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    Arr(Vec<Json>),
+    Obj(Vec<(String, Json)>),
+}
+
+impl Json {
+    fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Obj(items) => items.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+    fn as_array(&self) -> Option<&[Json]> {
+        match self {
+            Json::Arr(items) => Some(items),
+            _ => None,
+        }
+    }
+}
+
+struct Parser<'a> {
+    s: &'a [u8],
+    i: usize,
+}
+
+impl Parser<'_> {
+    fn ws(&mut self) {
+        while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
+            self.i += 1;
+        }
+    }
+    fn eat(&mut self, c: u8) -> Option<()> {
+        self.ws();
+        (self.s.get(self.i) == Some(&c)).then(|| self.i += 1)
+    }
+    fn value(&mut self) -> Option<Json> {
+        self.ws();
+        match *self.s.get(self.i)? {
+            b'{' => {
+                self.i += 1;
+                let mut items = Vec::new();
+                if self.eat(b'}').is_some() {
+                    return Some(Json::Obj(items));
+                }
+                loop {
+                    self.ws();
+                    let Json::Str(key) = self.value()? else {
+                        return None;
+                    };
+                    self.eat(b':')?;
+                    items.push((key, self.value()?));
+                    if self.eat(b',').is_none() {
+                        self.eat(b'}')?;
+                        return Some(Json::Obj(items));
+                    }
+                }
+            }
+            b'[' => {
+                self.i += 1;
+                let mut items = Vec::new();
+                if self.eat(b']').is_some() {
+                    return Some(Json::Arr(items));
+                }
+                loop {
+                    items.push(self.value()?);
+                    if self.eat(b',').is_none() {
+                        self.eat(b']')?;
+                        return Some(Json::Arr(items));
+                    }
+                }
+            }
+            b'"' => {
+                self.i += 1;
+                let mut out: Vec<u8> = Vec::new();
+                loop {
+                    let c = *self.s.get(self.i)?;
+                    self.i += 1;
+                    match c {
+                        b'"' => return String::from_utf8(out).ok().map(Json::Str),
+                        b'\\' => {
+                            let e = *self.s.get(self.i)?;
+                            self.i += 1;
+                            let ch = match e {
+                                b'n' => '\n',
+                                b'r' => '\r',
+                                b't' => '\t',
+                                b'b' => '\u{8}',
+                                b'f' => '\u{c}',
+                                b'u' => {
+                                    let hex = std::str::from_utf8(self.s.get(self.i..self.i + 4)?)
+                                        .ok()?;
+                                    self.i += 4;
+                                    char::from_u32(u32::from_str_radix(hex, 16).ok()?)?
+                                }
+                                other => other as char,
+                            };
+                            let mut buf = [0u8; 4];
+                            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                        }
+                        other => out.push(other),
+                    }
+                }
+            }
+            b't' => {
+                self.i += 4;
+                Some(Json::Bool(true))
+            }
+            b'f' => {
+                self.i += 5;
+                Some(Json::Bool(false))
+            }
+            b'n' => {
+                self.i += 4;
+                Some(Json::Null)
+            }
+            _ => {
+                let start = self.i;
+                while self.i < self.s.len()
+                    && matches!(
+                        self.s[self.i],
+                        b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'
+                    )
+                {
+                    self.i += 1;
+                }
+                std::str::from_utf8(&self.s[start..self.i])
+                    .ok()?
+                    .parse()
+                    .ok()
+                    .map(Json::Num)
+            }
+        }
+    }
+}
+
+/// The canonical step input between the step markers.
+fn step_input(prompt: &str) -> Option<Json> {
+    let start = prompt.find("<<<APOLLO STEP INPUT>>>\n")? + "<<<APOLLO STEP INPUT>>>\n".len();
+    let end = prompt[start..].find("\n<<<END STEP INPUT>>>")? + start;
+    Parser {
+        s: &prompt.as_bytes()[start..end],
+        i: 0,
+    }
+    .value()
+}
+
+fn words(goal: &str) -> Vec<String> {
+    goal.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 4)
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// A Writer draft: per source, the first non-empty line that shares a word of four or more
+/// letters with the goal, else its first non-empty line. A different goal picks different lines.
+fn writer_json(input: &Json, scenario: &str) -> Option<String> {
+    let goal = input.get("goal")?.as_str()?;
+    let keys = words(goal);
+    let mut findings = Vec::new();
+    let mut citations = Vec::new();
+    for (i, source) in input.get("sources")?.as_array()?.iter().enumerate() {
+        let ref_id = source.get("ref_id")?.as_str()?;
+        let source_id = source.get("source_id")?.as_str()?;
+        let text = source.get("bytes")?.as_str()?;
+        let lines: Vec<&str> = text.lines().collect();
+        let pick = lines
+            .iter()
+            .position(|l| {
+                let lower = l.to_lowercase();
+                !l.trim().is_empty() && keys.iter().any(|k| lower.contains(k.as_str()))
+            })
+            .or_else(|| lines.iter().position(|l| !l.trim().is_empty()))?;
+        let line = lines[pick];
+        let excerpt = if scenario == "bad_citation" {
+            format!("{line} (altered)")
+        } else {
+            line.to_string()
+        };
+        let n = pick + 1;
+        citations.push(format!(
+            "{{\"citation_id\":\"c{k}\",\"ref_id\":{},\"line_start\":{n},\"line_end\":{n},\"excerpt\":{}}}",
+            json_str(ref_id),
+            json_str(&excerpt),
+            k = i + 1
+        ));
+        findings.push(format!(
+            "{{\"claim_id\":\"f{k}\",\"text\":{},\"citations\":[\"c{k}\"]}}",
+            json_str(&format!("{source_id} line {n} says: {}", line.trim())),
+            k = i + 1
+        ));
+    }
+    let title: String = format!("Report: {goal}").chars().take(200).collect();
+    Some(format!(
+        "{{\"title\":{},\"findings\":[{}],\"citations\":[{}]}}",
+        json_str(&title),
+        findings.join(","),
+        citations.join(",")
+    ))
+}
+
+/// A Reviewer verdict over the exact draft: its claim ids come from the draft's Findings.
+fn review_json(input: &Json, scenario: &str) -> Option<String> {
+    let draft = input.get("draft")?.as_str()?;
+    let digest = input.get("draft_sha256")?.as_str()?;
+    let findings = draft
+        .split("\n## Findings\n")
+        .nth(1)?
+        .split("\n## ")
+        .next()?;
+    let ids: Vec<&str> = findings
+        .lines()
+        .filter_map(|l| l.strip_prefix("- [")?.split(']').next())
+        .collect();
+    let reject = scenario == "reject";
+    let claims: Vec<String> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let support = if reject && i == 0 { "unsupported" } else { "supported" };
+            format!(
+                "{{\"claim_id\":{},\"support\":\"{support}\",\"note\":\"checked against the pinned lines\"}}",
+                json_str(id)
+            )
+        })
+        .collect();
+    let digest = if scenario == "fake_approve" {
+        "0".repeat(64)
+    } else {
+        digest.to_string()
+    };
+    let verdict = if reject { "reject" } else { "approve" };
+    Some(format!(
+        "{{\"draft_sha256\":{},\"verdict\":\"{verdict}\",\"claims\":[{}]}}",
+        json_str(&digest),
+        claims.join(",")
+    ))
+}
+
+fn step_json(prompt: &str, scenario: &str) -> Option<String> {
+    let input = step_input(prompt)?;
+    if input.get("draft").is_some() {
+        review_json(&input, scenario)
+    } else {
+        writer_json(&input, scenario)
+    }
 }

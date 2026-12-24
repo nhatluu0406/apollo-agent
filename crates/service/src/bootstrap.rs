@@ -114,7 +114,10 @@ pub async fn start_service_with_metrics(
     let data_root = prepare_data_root(data_root)?;
     let clock: Arc<dyn Clock> = metrics.clock.unwrap_or_else(|| Arc::new(SystemClock));
     let mut executor_config = metrics.executor_config;
-    crate::execution::register_production_adapters(&mut executor_config.execution.adapters);
+    crate::execution::register_production(
+        &mut executor_config.execution.adapters,
+        &mut executor_config.report_steps,
+    );
     let execution = executor_config.execution.clone();
     let probe: Arc<dyn crate::execution::EffectProbe> = Arc::new(execution.adapters.clone());
     let session = acquire_session_with_probe(data_root.clone(), clock, Some(probe))?;

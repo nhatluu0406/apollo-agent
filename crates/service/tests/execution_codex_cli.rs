@@ -1875,11 +1875,8 @@ async fn x12_live_any_key_mismatch_or_missing_evidence_stays_unverified() {
     e.account_class = "chatgpt-enterprise".to_string();
     check("x12.live.account", Some(e)).await;
     let mut e = base.clone();
-    e.probe_to_spawn_binding_accepted = None;
-    check("x12.live.no_binding", Some(e)).await;
-    let mut e = base.clone();
-    e.server_managed_excluded = Some(false);
-    check("x12.live.server_managed", Some(e)).await;
+    e.evidence_record = String::new();
+    check("x12.live.no_evidence", Some(e)).await;
 
     // An API-key sign-in never matches, even with an entry naming that class.
     let mut e = base.clone();
@@ -1935,6 +1932,15 @@ async fn x12_live_any_key_mismatch_or_missing_evidence_stays_unverified() {
         ControlVerification::Unverified
     );
     assert_eq!(rig.fixture.invocations("doctor").len(), doctors);
+
+    // Under the personal-use profile (4.3.9a) the Claude-only binding and server-managed
+    // fields play no part for Codex: an entry without them still qualifies.
+    let mut personal = base.clone();
+    personal.probe_to_spawn_binding_accepted = None;
+    personal.server_managed_excluded = Some(false);
+    qualify_real(&rig, "ok", Some(personal));
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert!(all_verified(&status), "{status:?}");
 
     // Restored, the same profile qualifies and runs once.
     qualify_real(&rig, "ok", Some(base));

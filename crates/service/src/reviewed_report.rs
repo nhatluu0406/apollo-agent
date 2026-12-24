@@ -24,6 +24,7 @@ use uuid::Uuid;
 use crate::execution::DispatchError;
 use crate::executor::ExecutorConfig;
 use crate::sources::{read_retained_blob, resolve_and_pin_source};
+pub use crate::store::exec::workflow::StepBinding;
 use crate::store::exec::workflow::{StepDenial, StepFinish, WfContext, WfPublication};
 use crate::store::{PinnedEvidenceRecord, RunExecutionContext, StateStore};
 
@@ -41,6 +42,21 @@ pub struct StepRequest<'a> {
     /// The canonical step input whose digest is the step's `input_sha256`.
     pub input: &'a [u8],
     pub timeout: Duration,
+    /// The pinned profile revision, readiness digest and adapter version, read when the step's
+    /// marker committed. A CLI adapter passes them to its dispatch gate (workflows 6.1a).
+    pub binding: &'a StepBinding,
+    /// Fresh per-run directory `tmp/exec-{run_id}`, created only after the marker committed
+    /// and removed when the step returns.
+    pub work_dir: &'a Path,
+}
+
+/// The parts of a step request known before its marker commits.
+struct StepPlan<'a> {
+    goal: &'a str,
+    report_path: &'a str,
+    sources: &'a [PinnedSource],
+    draft: Option<&'a [u8]>,
+    input: &'a [u8],
 }
 
 /// A step's raw structured output: a `WriterDraft` or `ReviewVerdict` JSON object.
@@ -52,9 +68,9 @@ pub struct StepOutput {
     pub provider_request_id: Option<String>,
 }
 
-/// The adapter boundary for reviewed report steps. Only fixture adapters implement it until a
-/// live adapter qualifies for WF1.2, so the runner advertises `features.reviewed_report` only
-/// when an adapter is registered.
+/// The adapter boundary for reviewed report steps. The production `cli:codex` adapter and test
+/// fixtures implement it; the runner advertises `features.reviewed_report` only when one is
+/// registered.
 pub trait ReportStepAdapter: Send + Sync {
     fn adapter_kind(&self) -> AdapterKind;
     /// Runs one step. Called at most once per `(run_id, step)`, only after its marker commits.
@@ -170,10 +186,11 @@ enum StepResult {
 #[allow(clippy::too_many_arguments)]
 fn dispatch_step(
     store: &StateStore,
+    data_root: &Path,
     run_id: Uuid,
     wf: &WfContext,
     step: StepName,
-    request: StepRequest<'_>,
+    plan: StepPlan<'_>,
     config: &ExecutorConfig,
     shutdown_rx: &watch::Receiver<bool>,
     checks: &[Check],
@@ -182,15 +199,15 @@ fn dispatch_step(
         StepName::Write => &wf.write,
         StepName::Review => &wf.review,
     };
-    let input_sha = sha256_hex(request.input);
-    match store.wf_begin_step(run_id, step, &input_sha) {
-        Ok(Ok(())) => {}
+    let input_sha = sha256_hex(plan.input);
+    let binding = match store.wf_begin_step(run_id, step, &input_sha) {
+        Ok(Ok(binding)) => binding,
         Ok(Err(denial)) => {
             settle_denial(store, run_id, denial, checks.to_vec());
             return StepResult::Settled;
         }
         Err(_) => return StepResult::Settled,
-    }
+    };
     let finish = |state: StepState,
                   output: Option<&str>,
                   usage: Option<&UsageObservation>,
@@ -224,9 +241,37 @@ fn dispatch_step(
     if *shutdown_rx.borrow() || store.is_closed() {
         return StepResult::Settled;
     }
+    let work_dir = data_root.join("tmp").join(format!("exec-{run_id}"));
+    let _ = std::fs::remove_dir_all(&work_dir);
+    if std::fs::create_dir_all(&work_dir).is_err() {
+        finish(StepState::Failed, None, None, None, None, false);
+        settle(
+            store,
+            run_id,
+            RunState::Failed,
+            "internal_error",
+            checks.to_vec(),
+        );
+        return StepResult::Settled;
+    }
+    let request = StepRequest {
+        run_id,
+        step,
+        profile_id: &row.profile_id,
+        profile_revision: row.profile_revision,
+        goal: plan.goal,
+        report_path: plan.report_path,
+        sources: plan.sources,
+        draft: plan.draft,
+        input: plan.input,
+        timeout: step_timeout(store, &row.profile_id, row.profile_revision),
+        binding: &binding,
+        work_dir: &work_dir,
+    };
     let cancel =
         || *shutdown_rx.borrow() || store.is_closed() || authority_loss(store, run_id).is_some();
     let result = adapter.run_step(&request, &cancel);
+    let _ = std::fs::remove_dir_all(&work_dir);
     if store.is_closed() || *shutdown_rx.borrow() {
         // Restart recovery classifies the dispatched step.
         return StepResult::Settled;
@@ -374,20 +419,16 @@ pub(crate) fn execute(
     let write_input = write_step_input(goal, report_path, &sources);
     let output = match dispatch_step(
         store,
+        data_root,
         run_id,
         &wf,
         StepName::Write,
-        StepRequest {
-            run_id,
-            step: StepName::Write,
-            profile_id: &wf.write.profile_id,
-            profile_revision: wf.write.profile_revision,
+        StepPlan {
             goal,
             report_path,
             sources: &sources,
             draft: None,
             input: &write_input,
-            timeout: step_timeout(store, &wf.write.profile_id, wf.write.profile_revision),
         },
         config,
         shutdown_rx,
@@ -460,20 +501,16 @@ pub(crate) fn execute(
     let review_input = review_step_input(goal, &sources, &rendered);
     let output = match dispatch_step(
         store,
+        data_root,
         run_id,
         &wf,
         StepName::Review,
-        StepRequest {
-            run_id,
-            step: StepName::Review,
-            profile_id: &wf.review.profile_id,
-            profile_revision: wf.review.profile_revision,
+        StepPlan {
             goal,
             report_path,
             sources: &sources,
             draft: Some(&rendered),
             input: &review_input,
-            timeout: step_timeout(store, &wf.review.profile_id, wf.review.profile_revision),
         },
         config,
         shutdown_rx,

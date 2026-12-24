@@ -356,3 +356,146 @@ async fn x12_codex_cli_headless_profile_probe_submit_wait_and_reopen() {
         "restart never redispatches"
     );
 }
+
+/// WF1.2a through the CLI: two Codex profiles write and review one report on the production
+/// step adapter; the synthetic fixture stands in for `codex exec` at the process boundary.
+#[tokio::test]
+async fn wf12a_codex_cli_reviewed_report_writes_reviews_and_reopens() {
+    let dir = tempdir().unwrap();
+    let protected = dir.path().join("root");
+    profile::win::create_protected_directory(&protected).unwrap();
+    let base = PathBuf::from(
+        std::fs::canonicalize(&protected)
+            .unwrap()
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .to_string(),
+    );
+    let root = base.join("data");
+    let scope = base.join("scope");
+    let bin = base.join("codex-bin");
+    let codex_home = base.join("codex-home");
+    std::fs::create_dir_all(&scope).unwrap();
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(
+        scope.join("october.md"),
+        b"# Vendor terms, October\n\nUnit price: 12 EUR\nDelivery time: 10 days\n",
+    )
+    .unwrap();
+    std::fs::write(
+        scope.join("november.md"),
+        b"# Vendor terms, November\n\nUnit price: 14 EUR\nDelivery time: 7 days\n",
+    )
+    .unwrap();
+    std::fs::write(codex_home.join("config.toml"), b"model = \"fixture\"\n").unwrap();
+    let exe = build_fixture(&bin);
+    set_scenario(&bin, "ok");
+    let bootstrap = start_service(&root).await.expect("provision");
+    bootstrap
+        .store
+        .register_fixture_project_with_scope("vendor", &scope)
+        .unwrap();
+    for (id, file) in [("oct", "october.md"), ("nov", "november.md")] {
+        bootstrap
+            .store
+            .register_fixture_source("vendor", id, Some(file))
+            .unwrap();
+    }
+    bootstrap.shutdown().await.unwrap();
+    let _serve = ForegroundServe::spawn(&root, &exe, &codex_home);
+    wait_ready(&root).await;
+
+    for (id, role) in [("writer", "Writer"), ("reviewer", "Reviewer")] {
+        let put = [
+            "execution",
+            "profile",
+            "put",
+            id,
+            "--adapter",
+            "cli:codex",
+            "--role",
+            role,
+            "--model",
+            "gpt-6-luna",
+        ];
+        let (code, _, err) = apollo(&root, &put).await;
+        assert_eq!(code, Some(0), "{err}");
+    }
+    let destination = AdapterKind::CliCodex.canonical_destination();
+    let set = [
+        "execution",
+        "destination",
+        "set",
+        "--project",
+        "vendor",
+        "--destination",
+        destination,
+        "--approve",
+        "--note",
+        "synthetic fixture only",
+    ];
+    assert_eq!(apollo(&root, &set).await.0, Some(0));
+    for id in ["writer", "reviewer"] {
+        let (code, probe, err) = apollo(&root, &["execution", "probe", id]).await;
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(probe["data"]["readiness_state"], "fresh");
+    }
+    let select = [
+        "workspace",
+        "select",
+        "--portable-default",
+        "--mode",
+        "create",
+        "--expected-binding-rev",
+        "0",
+        "--key",
+        "wf12a-ws",
+    ];
+    let (code, _, err) = apollo(&root, &select).await;
+    assert_eq!(code, Some(0), "{err}");
+
+    let submit = [
+        "submit",
+        "--project",
+        "vendor",
+        "--goal",
+        "Summarize the unit price change",
+        "--source",
+        "oct",
+        "--source",
+        "nov",
+        "--key",
+        "wf12a.cli",
+        "--workflow",
+        "reviewed_report",
+        "--writer",
+        "writer",
+        "--reviewer",
+        "reviewer",
+        "--report-path",
+        "price.md",
+    ];
+    let (code, adm, err) = apollo(&root, &submit).await;
+    assert_eq!(code, Some(0), "{adm} {err}");
+    let run = adm["data"]["run_id"].as_str().unwrap().to_string();
+    let (code, done, err) = apollo(&root, &["wait", &run]).await;
+    assert_eq!(code, Some(0), "{done} {err}");
+    assert_eq!(done["data"]["state"], "succeeded");
+    let report = done["data"]["outcome"]["report"].clone();
+    let (code, art, _) = apollo(
+        &root,
+        &["artifact", &run, report["ref_id"].as_str().unwrap()],
+    )
+    .await;
+    assert_eq!(code, Some(0));
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(art["data"]["bytes"].as_str().unwrap())
+        .unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(
+        text.starts_with("# Report: Summarize the unit price change\n"),
+        "{text}"
+    );
+    assert!(text.contains("Unit price: 12 EUR") && text.contains("Unit price: 14 EUR"));
+    assert_eq!(exec_invocations(&bin).len(), 2, "one turn per step");
+}

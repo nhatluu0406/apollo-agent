@@ -10,10 +10,11 @@
 //! exact build is qualified, so an unqualified Codex build is blocked with `control_unverified`.
 //!
 //! A real `codex-cli` build is qualified only by a compiled-in qualified-build entry (contract
-//! §4.3.9) that also records accepted account-class, server-managed-exclusion and
-//! probe-to-spawn-binding evidence, with every local managed-policy source absent. The
-//! production table is empty and a production entry cannot carry that evidence, so production
-//! builds stay `control_unverified`. The dispatch gate repeats the lookup.
+//! §4.3.9) with a non-empty evidence record, a `chatgpt` sign-in and every local managed-policy
+//! source absent. The personal-use profile (§4.3.9a) settles account class, server-managed
+//! exclusion and the probe-to-spawn binding. The production table is empty until CX-Q0 and
+//! CX-Q1 are accepted, so production builds stay `control_unverified`. The dispatch gate
+//! repeats the lookup. The same adapter runs reviewed report steps (workflows 6.1a).
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -31,6 +32,7 @@ use apollo_core::execution::{
     RequiredControls, ResolvedIdentity, SignInState, UsageAmounts, UsageObservation,
 };
 use apollo_core::sources::{sha256_hex, validate_markdown_bytes};
+use apollo_core::workflows::{review_verdict_schema, step_prompt, writer_draft_schema, StepName};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -296,8 +298,8 @@ impl CodexCliAdapter {
             })
     }
 
-    /// Qualified only by a table entry for this exact image, boundary and account class that
-    /// records accepted binding and server-managed exclusion, with local policy absent.
+    /// Qualified only by a table entry for this exact image, boundary and account class with a
+    /// non-empty evidence record, with local policy absent (§4.3.9a).
     fn table_qualified(
         &self,
         version: &str,
@@ -320,8 +322,7 @@ impl CodexCliAdapter {
         }) else {
             return false;
         };
-        entry.binding_accepted()
-            && entry.server_managed_excluded()
+        !entry.evidence_record.is_empty()
             && (!entry.synthetic() || (self.fixture_provenance(image) && attested()))
     }
 
@@ -522,6 +523,216 @@ impl CodexCliAdapter {
             .entry(run_id)
             .or_default()
             .push(pid);
+    }
+
+    /// One `codex exec` turn under the pinned bundle: the prompt on stdin, `schema` as the
+    /// strict output schema, the run's isolated directory as `cwd` and a per-run Job Object.
+    /// Returns the final message bytes. Used by comparison and by both report steps.
+    #[allow(clippy::result_large_err, clippy::too_many_arguments)]
+    fn exec_turn(
+        &self,
+        run_id: Uuid,
+        gate: &GatedImage,
+        work_dir: &Path,
+        profile: &super::ProfileRecord,
+        prompt: &str,
+        schema: &Value,
+        deadline: Instant,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<TurnOutput, DispatchError> {
+        let refused = |reason: &'static str| DispatchError::Refused { reason };
+        if !work_dir_is_isolated(work_dir, run_id) {
+            return Err(refused("provider_error"));
+        }
+        // The gate's handle still locks the image; neither the config nor the launch path may
+        // drift before the child starts.
+        if self.config_fingerprint(&self.boundary_observation()) != gate.config_fingerprint
+            || !gate.image.launch_path_intact()
+        {
+            return Err(refused("readiness_stale"));
+        }
+        let resolved = ResolvedIdentity::from_evidence(
+            AdapterKind::CliCodex,
+            profile.destination_id.as_str(),
+            Some(gate.version.clone()),
+            None,
+            None,
+            None,
+        );
+        let exe = gate.image.launch_path.as_path();
+
+        // A pinned model is one `-m` value; the gate already refused anything that could read as
+        // a flag, and this repeats the check before the child starts.
+        let model = profile.requested_model.as_deref();
+        if model.is_some_and(|m| !model_name_ok(m)) {
+            return Err(refused("provider_error"));
+        }
+        let schema = serde_json::to_vec_pretty(schema).map_err(|_| refused("provider_error"))?;
+        std::fs::write(work_dir.join(SCHEMA_FILE), schema)
+            .map_err(|_| refused("provider_error"))?;
+
+        let job =
+            JobTree::create(Some(&run_job_name(run_id))).map_err(|_| refused("provider_error"))?;
+        self.active.lock().unwrap().insert(run_id, Vec::new());
+        let _active = ActiveRun {
+            adapter: self,
+            run_id,
+        };
+        let mut on_spawn = |pid| self.track(run_id, pid);
+        let observer = self.teardown_observer.lock().unwrap().clone();
+        let after_terminate = observer.map(|observe| move || observe(run_id));
+
+        let schema_path = work_dir.join(SCHEMA_FILE);
+        let output_path = work_dir.join(OUTPUT_FILE);
+        let mut exec_args: Vec<&OsStr> = vec![
+            OsStr::new("exec"),
+            OsStr::new("--json"),
+            OsStr::new("--output-schema"),
+            schema_path.as_os_str(),
+            OsStr::new("-o"),
+            output_path.as_os_str(),
+            OsStr::new("-s"),
+            OsStr::new("read-only"),
+            OsStr::new("-a"),
+            OsStr::new("never"),
+            OsStr::new("--ephemeral"),
+            OsStr::new("--ignore-user-config"),
+            OsStr::new("--ignore-rules"),
+            OsStr::new("--skip-git-repo-check"),
+            OsStr::new("-C"),
+            work_dir.as_os_str(),
+        ];
+        if let Some(model) = model {
+            exec_args.extend([OsStr::new("-m"), OsStr::new(model)]);
+        }
+        exec_args.push(OsStr::new("-"));
+        let run = run_in_job(
+            &job,
+            self.command(exe, &exec_args, work_dir),
+            RunSpec {
+                stdin: Some(prompt.as_bytes()),
+                timeout: deadline.saturating_duration_since(Instant::now()),
+                max_stdout: MAX_EVENT_STREAM,
+                after_terminate: after_terminate.as_ref().map(|f| f as &dyn Fn()),
+            },
+            cancel,
+            &mut on_spawn,
+        )
+        .map_err(|_| refused("provider_error"))?;
+        if !run.tree_cleared {
+            self.unresolved.lock().unwrap().insert(run_id, job);
+        }
+
+        let events = summarize_events(&run.stdout);
+        let usage = events.completed.then(|| UsageObservation {
+            measurement: MeasurementStatus::Reported,
+            amounts: UsageAmounts {
+                requests: Some(1),
+                ..events.usage.clone()
+            },
+        });
+        dispatch_ended(run.ended, run.tree_cleared, usage.clone(), &resolved)?;
+        let exit_code = match run.ended {
+            Ended::Exited(code) => code,
+            _ => None,
+        };
+        let fail_with = |reason: &'static str| DispatchError::Failed {
+            reason,
+            usage: usage.clone(),
+            resolved: Some(resolved.clone()),
+        };
+        if events.tool_call {
+            return Err(fail_with("tool_call_rejected"));
+        }
+        if exit_code != Some(0) || events.failed {
+            return Err(fail_with("provider_error"));
+        }
+        if events.invalid || !events.completed {
+            return Err(fail_with("output_invalid"));
+        }
+        let message = read_bounded_file(&output_path).ok_or_else(|| fail_with("output_invalid"))?;
+        Ok(TurnOutput {
+            message,
+            usage,
+            resolved,
+        })
+    }
+}
+
+/// The final message of one `exec` turn with its usage and resolved identity.
+struct TurnOutput {
+    message: Vec<u8>,
+    usage: Option<UsageObservation>,
+    resolved: ResolvedIdentity,
+}
+
+impl crate::reviewed_report::ReportStepAdapter for CodexCliAdapter {
+    fn adapter_kind(&self) -> AdapterKind {
+        AdapterKind::CliCodex
+    }
+
+    /// One report step (workflows 6.1a): the same dispatch gate as a comparison attempt, then
+    /// one `exec` turn with the step's role instructions and strict output schema.
+    #[allow(clippy::result_large_err)]
+    fn run_step(
+        &self,
+        request: &crate::reviewed_report::StepRequest<'_>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<crate::reviewed_report::StepOutput, DispatchError> {
+        self.dispatches.fetch_add(1, Ordering::SeqCst);
+        let deadline = Instant::now() + request.timeout;
+        let refused = |reason: &'static str| DispatchError::Refused { reason };
+        if cancel() {
+            return Err(DispatchError::Cancelled { usage: None });
+        }
+        let binding = request.binding;
+        let gate = ExecutionAdapter::verify_dispatch_gate(
+            self,
+            &DispatchGateRequest {
+                run_id: request.run_id,
+                profile: &binding.profile,
+                pinned_readiness_fingerprint: &binding.readiness_fingerprint,
+                pinned_adapter_version: binding.adapter_version.as_deref(),
+            },
+        )
+        .map_err(refused)?;
+        let gate = gate
+            .downcast_ref::<GatedImage>()
+            .filter(|gate| gate.run_id == request.run_id)
+            .ok_or(refused("readiness_stale"))?;
+        let prompt = step_prompt(
+            request.step,
+            &binding.profile.role_label,
+            request.sources,
+            request.input,
+        )
+        .ok_or(refused("output_invalid"))?;
+        let schema = match request.step {
+            StepName::Write => writer_draft_schema(),
+            StepName::Review => review_verdict_schema(),
+        };
+        let turn = self.exec_turn(
+            request.run_id,
+            gate,
+            request.work_dir,
+            &binding.profile,
+            &prompt,
+            &schema,
+            deadline,
+            cancel,
+        )?;
+        if cancel() {
+            return Err(DispatchError::Cancelled { usage: turn.usage });
+        }
+        Ok(crate::reviewed_report::StepOutput {
+            body: turn.message,
+            resolved: turn.resolved,
+            usage: turn.usage.unwrap_or(UsageObservation {
+                measurement: MeasurementStatus::Missing,
+                amounts: UsageAmounts::default(),
+            }),
+            provider_request_id: None,
+        })
     }
 }
 
@@ -731,123 +942,28 @@ impl ExecutionAdapter for CodexCliAdapter {
             .downcast_ref::<GatedImage>()
             .filter(|gate| gate.run_id == request.run_id)
             .ok_or(refused("readiness_stale"))?;
-        let work_dir = request.work_dir;
-        if !work_dir_is_isolated(work_dir, request.run_id) {
-            return Err(refused("provider_error"));
-        }
-        // The gate's handle still locks the image; neither the config nor the launch path may
-        // drift before the child starts.
-        if self.config_fingerprint(&self.boundary_observation()) != gate.config_fingerprint
-            || !gate.image.launch_path_intact()
-        {
-            return Err(refused("readiness_stale"));
-        }
-        let resolved = ResolvedIdentity::from_evidence(
-            AdapterKind::CliCodex,
-            request.profile.destination_id.as_str(),
-            Some(gate.version.clone()),
-            None,
-            None,
-            None,
-        );
-        let exe = gate.image.launch_path.as_path();
-
-        // A pinned model is one `-m` value; the gate already refused anything that could read as
-        // a flag, and this repeats the check before the child starts.
-        let model = request.profile.requested_model.as_deref();
-        if model.is_some_and(|m| !model_name_ok(m)) {
-            return Err(refused("provider_error"));
-        }
         let [left, right] = request.inputs;
         let prompt = build_prompt(request.goal, left, right).ok_or(refused("output_invalid"))?;
-        let schema = serde_json::to_vec_pretty(&comparison_output_schema())
-            .map_err(|_| refused("provider_error"))?;
-        std::fs::write(work_dir.join(SCHEMA_FILE), schema)
-            .map_err(|_| refused("provider_error"))?;
-
-        let job = JobTree::create(Some(&run_job_name(request.run_id)))
-            .map_err(|_| refused("provider_error"))?;
-        self.active
-            .lock()
-            .unwrap()
-            .insert(request.run_id, Vec::new());
-        let _active = ActiveRun {
-            adapter: self,
-            run_id: request.run_id,
-        };
-        let mut on_spawn = |pid| self.track(request.run_id, pid);
-        let observer = self.teardown_observer.lock().unwrap().clone();
-        let after_terminate = observer.map(|observe| move || observe(request.run_id));
-
-        let schema_path = work_dir.join(SCHEMA_FILE);
-        let output_path = work_dir.join(OUTPUT_FILE);
-        let mut exec_args: Vec<&OsStr> = vec![
-            OsStr::new("exec"),
-            OsStr::new("--json"),
-            OsStr::new("--output-schema"),
-            schema_path.as_os_str(),
-            OsStr::new("-o"),
-            output_path.as_os_str(),
-            OsStr::new("-s"),
-            OsStr::new("read-only"),
-            OsStr::new("-a"),
-            OsStr::new("never"),
-            OsStr::new("--ephemeral"),
-            OsStr::new("--ignore-user-config"),
-            OsStr::new("--ignore-rules"),
-            OsStr::new("--skip-git-repo-check"),
-            OsStr::new("-C"),
-            work_dir.as_os_str(),
-        ];
-        if let Some(model) = model {
-            exec_args.extend([OsStr::new("-m"), OsStr::new(model)]);
-        }
-        exec_args.push(OsStr::new("-"));
-        let run = run_in_job(
-            &job,
-            self.command(exe, &exec_args, work_dir),
-            RunSpec {
-                stdin: Some(prompt.as_bytes()),
-                timeout: deadline.saturating_duration_since(Instant::now()),
-                max_stdout: MAX_EVENT_STREAM,
-                after_terminate: after_terminate.as_ref().map(|f| f as &dyn Fn()),
-            },
+        let turn = self.exec_turn(
+            request.run_id,
+            gate,
+            request.work_dir,
+            request.profile,
+            &prompt,
+            &comparison_output_schema(),
+            deadline,
             cancel,
-            &mut on_spawn,
-        )
-        .map_err(|_| refused("provider_error"))?;
-        if !run.tree_cleared {
-            self.unresolved.lock().unwrap().insert(request.run_id, job);
-        }
-
-        let events = summarize_events(&run.stdout);
-        let usage = events.completed.then(|| UsageObservation {
-            measurement: MeasurementStatus::Reported,
-            amounts: UsageAmounts {
-                requests: Some(1),
-                ..events.usage.clone()
-            },
-        });
-        dispatch_ended(run.ended, run.tree_cleared, usage.clone(), &resolved)?;
-        let exit_code = match run.ended {
-            Ended::Exited(code) => code,
-            _ => None,
-        };
+        )?;
+        let TurnOutput {
+            message,
+            usage,
+            resolved,
+        } = turn;
         let fail_with = |reason: &'static str| DispatchError::Failed {
             reason,
             usage: usage.clone(),
             resolved: Some(resolved.clone()),
         };
-        if events.tool_call {
-            return Err(fail_with("tool_call_rejected"));
-        }
-        if exit_code != Some(0) || events.failed {
-            return Err(fail_with("provider_error"));
-        }
-        if events.invalid || !events.completed {
-            return Err(fail_with("output_invalid"));
-        }
-        let message = read_bounded_file(&output_path).ok_or_else(|| fail_with("output_invalid"))?;
         let staged = render_structured_comparison(request.goal, left, right, &message)
             .map_err(|_| fail_with("output_invalid"))?;
         if cancel() {

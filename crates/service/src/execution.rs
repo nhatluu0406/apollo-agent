@@ -263,9 +263,26 @@ impl AdapterRegistry {
 /// Registers the service's production adapters for every kind the registry does not already
 /// serve, so an explicitly configured adapter (e.g. an offline fixture) keeps precedence.
 pub fn register_production_adapters(registry: &mut AdapterRegistry) {
-    let codex: Arc<dyn ExecutionAdapter> = Arc::new(codex::CodexCliAdapter::from_env());
-    if registry.get(codex.adapter_kind()).is_none() {
-        registry.register(codex);
+    register_production(
+        registry,
+        &mut crate::reviewed_report::ReportStepRegistry::default(),
+    );
+}
+
+/// [`register_production_adapters`], and the same `cli:codex` instance as the reviewed report
+/// step adapter (workflows 6.1a) when the registry serves no step adapter of that kind. A
+/// configured Codex execution adapter keeps precedence and then no production step adapter is
+/// added, so recovery and teardown always reach the instance that ran the step.
+pub fn register_production(
+    registry: &mut AdapterRegistry,
+    report_steps: &mut crate::reviewed_report::ReportStepRegistry,
+) {
+    if registry.get(AdapterKind::CliCodex).is_none() {
+        let codex = Arc::new(codex::CodexCliAdapter::from_env());
+        registry.register(codex.clone());
+        if report_steps.get(AdapterKind::CliCodex).is_none() {
+            report_steps.register(codex);
+        }
     }
     let openai: Arc<dyn ExecutionAdapter> = Arc::new(openai::OpenAiHttpsAdapter::from_env());
     if registry.get(openai.adapter_kind()).is_none() {

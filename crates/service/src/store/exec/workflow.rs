@@ -448,6 +448,16 @@ pub struct WfStepRow {
     pub readiness_fingerprint: String,
 }
 
+/// What a step's dispatch gate checks, read in the transaction that commits its marker: the
+/// pinned profile revision, the readiness digest pinned at admission and the adapter version of
+/// the readiness record that matched it.
+#[derive(Debug, Clone)]
+pub struct StepBinding {
+    pub profile: crate::execution::ProfileRecord,
+    pub readiness_fingerprint: String,
+    pub adapter_version: Option<String>,
+}
+
 /// Everything the executor needs to drive one reviewed report run.
 #[derive(Debug, Clone)]
 pub struct WfContext {
@@ -1130,7 +1140,7 @@ impl StateStore {
         run_id: Uuid,
         step: StepName,
         input_sha256: &str,
-    ) -> Result<Result<(), StepDenial>, RunError> {
+    ) -> Result<Result<StepBinding, StepDenial>, RunError> {
         let run = run_id.to_string();
         let profile = self.wf_profile();
         let now = self.clock_now();
@@ -1154,11 +1164,21 @@ impl StateStore {
                 return Ok(Err(denial));
             }
             let readiness = load_readiness_in_tx(tx, &row.profile_id)?;
-            if !readiness.as_ref().is_some_and(|r| {
+            let Some(readiness) = readiness.filter(|r| {
                 readiness_is_fresh(r, now) && r.fingerprint == row.readiness_fingerprint
-            }) {
+            }) else {
                 return Ok(Err(StepDenial::ReadinessStale));
-            }
+            };
+            let Some(pinned_profile) =
+                load_profile_in_tx(tx, &row.profile_id, Some(row.profile_revision))?
+            else {
+                return Ok(Err(StepDenial::ReadinessStale));
+            };
+            let binding = StepBinding {
+                profile: pinned_profile,
+                readiness_fingerprint: row.readiness_fingerprint.clone(),
+                adapter_version: readiness.observation.adapter_version.clone(),
+            };
             if step == StepName::Review {
                 if ctx.write.state != StepState::Succeeded {
                     return Ok(Err(StepDenial::Inactive));
@@ -1197,7 +1217,7 @@ impl StateStore {
                 params![rfc3339(now), input_sha256, &run, step.as_str()],
             )
             .map_err(|e| internal("commit step marker", e))?;
-            Ok(Ok(()))
+            Ok(Ok(binding))
         })
     }
 

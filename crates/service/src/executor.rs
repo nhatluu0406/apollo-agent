@@ -54,8 +54,9 @@ pub struct ExecutorConfig {
     /// Profile-selected execution adapters and fixture barriers (C6.2). Empty by default.
     pub execution: ExecutionRuntime,
     pub diagnostics: Option<apollo_client::diagnostics::DiagnosticsProducer>,
-    /// Reviewed report step adapters (WF1.1). Empty by default, so the runner does not
-    /// advertise `features.reviewed_report`.
+    /// Reviewed report step adapters (WF1.1). The service adds the production `cli:codex`
+    /// step adapter at start-up (WF1.2a); the runner advertises `features.reviewed_report`
+    /// when any is registered.
     pub report_steps: crate::reviewed_report::ReportStepRegistry,
     /// The Files store that publishes reviewed reports. Set by the service at start-up.
     pub workspaces: Option<Arc<crate::workspace::Workspaces>>,
