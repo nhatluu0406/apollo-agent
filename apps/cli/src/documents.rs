@@ -412,7 +412,11 @@ pub fn doc_call(cmd: DocCommands) -> Result<Call, ExitCode> {
 pub async fn run(client: &ApiClient, feature: &str, call: Call) -> ExitCode {
     let version = client.negotiated_version();
     match client.capabilities(version).await {
-        Ok(caps) if caps.data.features.get(feature).copied() == Some(true) => {}
+        // A runner that serves document writes serves the reads too (documents 8.1).
+        Ok(caps)
+            if caps.data.features.get(feature).copied() == Some(true)
+                || (feature == "document_reads"
+                    && caps.data.features.get("documents").copied() == Some(true)) => {}
         Ok(_) => {
             super::print_error_envelope(
                 "capability_unavailable",
