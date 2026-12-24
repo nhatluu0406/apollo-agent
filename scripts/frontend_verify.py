@@ -5,6 +5,9 @@ Modes:
            fixture data stays out of the shipped bundle.
   native   The service-backed first-grant and goal journeys (`native_welcome`, `native_goal`).
   gate     Both. Any failed, missing or unattributable result exits non-zero.
+  bundle   Only the pair checks: bundle exclusion, the staged smoke and the digest recheck. The
+           hosted full gate runs the suites in `cargo test --workspace`, so CI adds this mode once
+           instead of running the scenes twice.
 
 Every mode builds and stages one executable pair (`apollo.exe` and `apollo-runner.exe`) from the
 current source, records its digests, smoke-checks the disposable staged bundle and re-checks both
@@ -326,7 +329,7 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--mode", choices=("fixture", "native", "gate"), required=True)
+    parser.add_argument("--mode", choices=("fixture", "native", "gate", "bundle"), required=True)
     parser.add_argument(
         "--reuse",
         action="store_true",
@@ -342,6 +345,7 @@ def main() -> int:
     run_fixture = args.mode in ("fixture", "gate")
     run_native = args.mode in ("native", "gate")
     suites = (FIXTURE_SUITES if run_fixture else ()) + (NATIVE_SUITES if run_native else ())
+    check_bundle = run_fixture or args.mode == "bundle"
 
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -365,7 +369,7 @@ def main() -> int:
         "suites": [],
     }
     exclusion = None
-    if run_fixture:
+    if check_bundle:
         exclusion = bundle_exclusion(pair.desktop)
         report["bundle_exclusion"] = exclusion
         print(f"bundle exclusion: {exclusion['status']}")
@@ -387,6 +391,10 @@ def main() -> int:
     report["native_status"] = verdict(native_results, shared)
 
     required = []
+    if args.mode == "bundle":
+        bundle_ok = all(part["status"] == "passed" for part in (exclusion, *shared))
+        report["bundle_status"] = "passed" if bundle_ok else "failed"
+        required.append(report["bundle_status"])
     if run_fixture:
         required.append(report["fixture_status"])
     if run_native:
@@ -405,6 +413,8 @@ def main() -> int:
     print(f"\n# frontend verify ({args.mode}): {report['status']}")
     print(f"  fixture_status: {report['fixture_status']}")
     print(f"  native_status: {report['native_status']}")
+    if "bundle_status" in report:
+        print(f"  bundle_status: {report['bundle_status']}")
     print(f"  pair recheck: {recheck['status']}; staged smoke: {smoke['status']}")
     if "gate_blocker" in report:
         print(f"  gate blocker: {report['gate_blocker']}")

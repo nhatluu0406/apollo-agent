@@ -40,6 +40,14 @@ jobs:
           CARGO_INCREMENTAL: "0"
         run: python scripts/windows_verify.py --mode full --ci
 
+      # The full gate runs the fixture and native scenes. This adds, once, what only the frontend
+      # gate checked: no fixture data in the shipped renderer or apollo.exe, and the staged pair.
+      - name: Frontend bundle checks
+        if: github.event_name != 'workflow_dispatch' || inputs.focus == 'full'
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: python scripts/frontend_verify.py --mode bundle
+
       - name: Focused V11 and WebView2 slices (diagnostic dispatch)
         if: github.event_name == 'workflow_dispatch' && inputs.focus == 'v11'
         env:
