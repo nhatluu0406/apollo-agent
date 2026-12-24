@@ -160,6 +160,11 @@ fn killed(dir: &Path) {
             go(&ui, &format!("#/chat/{run}"));
             wait_state(&ui, "interrupted");
             ui.wait("!document.querySelector('[data-connection]')");
+            // The state can show before the event line that records the interruption.
+            ui.wait(&format!(
+                "document.querySelectorAll('[data-seq]').length > {}",
+                lines.len()
+            ));
             let seen = ui.values("[data-seq]", "seq");
             assert!(seen.len() > lines.len(), "{seen:?}");
             assert_eq!(seen[..lines.len()], lines[..]);
