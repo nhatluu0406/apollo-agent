@@ -2026,3 +2026,46 @@ async fn x12_live_a_fresh_adapter_does_not_inherit_the_probed_account_class() {
     assert_refused_at_gate_with(&rig, "x12.live.fresh_adapter", "control_unverified").await;
     rig.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_requested_model_is_one_pinned_flag_and_a_flag_like_model_starts_nothing() {
+    let rig = CodexRig::start(None).await;
+    rig.ready(PROFILE, None).await;
+    let mut profile = codex_profile(None);
+    profile.requested_model = Some("gpt-6-luna".to_string());
+    rig.client
+        .put_execution_profile(PROFILE, &profile)
+        .await
+        .unwrap();
+    rig.client.probe_profile(PROFILE).await.unwrap();
+    let snap = rig.run("x12.model.pinned", PROFILE).await;
+    assert_eq!(snap.state, RunState::Succeeded, "{snap:?}");
+    let exec = rig.fixture.invocations("exec").remove(0);
+    let at: Vec<usize> = exec
+        .args
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| *a == "-m")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(at.len(), 1, "{:?}", exec.args);
+    assert_eq!(exec.args[at[0] + 1], "gpt-6-luna");
+    assert_eq!(exec.args.last().map(String::as_str), Some("-"));
+    assert!(exec.violations.is_empty(), "{exec:?}");
+
+    // A value that could read as a flag is refused before any child or per-run input.
+    profile.requested_model = Some("--dangerously-bypass-approvals-and-sandbox".to_string());
+    rig.client
+        .put_execution_profile(PROFILE, &profile)
+        .await
+        .unwrap();
+    rig.client.probe_profile(PROFILE).await.unwrap();
+    let execs = rig.fixture.invocations("exec").len();
+    let artifacts = rig.artifact_count();
+    let snap = rig.run("x12.model.flag", PROFILE).await;
+    assert_eq!(snap.state, RunState::Failed, "{snap:?}");
+    assert_eq!(outcome_reason(&snap).as_deref(), Some("provider_error"));
+    assert_eq!(rig.fixture.invocations("exec").len(), execs, "no exec");
+    assert_eq!(rig.artifact_count(), artifacts, "nothing published");
+    rig.shutdown().await;
+}

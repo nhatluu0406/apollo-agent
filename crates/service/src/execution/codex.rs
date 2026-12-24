@@ -743,6 +743,11 @@ impl ExecutionAdapter for CodexCliAdapter {
         );
         let exe = gate.image.launch_path.as_path();
 
+        // A pinned model is one `-m` value; anything that could read as a flag starts nothing.
+        let model = request.profile.requested_model.as_deref();
+        if model.is_some_and(|m| !model_name_ok(m)) {
+            return Err(refused("provider_error"));
+        }
         let [left, right] = request.inputs;
         let prompt = build_prompt(request.goal, left, right).ok_or(refused("output_invalid"))?;
         let schema = serde_json::to_vec_pretty(&comparison_output_schema())
@@ -766,7 +771,7 @@ impl ExecutionAdapter for CodexCliAdapter {
 
         let schema_path = work_dir.join(SCHEMA_FILE);
         let output_path = work_dir.join(OUTPUT_FILE);
-        let exec_args: Vec<&OsStr> = vec![
+        let mut exec_args: Vec<&OsStr> = vec![
             OsStr::new("exec"),
             OsStr::new("--json"),
             OsStr::new("--output-schema"),
@@ -783,8 +788,11 @@ impl ExecutionAdapter for CodexCliAdapter {
             OsStr::new("--skip-git-repo-check"),
             OsStr::new("-C"),
             work_dir.as_os_str(),
-            OsStr::new("-"),
         ];
+        if let Some(model) = model {
+            exec_args.extend([OsStr::new("-m"), OsStr::new(model)]);
+        }
+        exec_args.push(OsStr::new("-"));
         let run = run_in_job(
             &job,
             self.command(exe, &exec_args, work_dir),
@@ -1191,6 +1199,16 @@ fn sign_in_from(captured: &Captured) -> SignInState {
     } else {
         SignInState::AuthUnknown
     }
+}
+
+/// A model name Codex can take as one `-m` value: no leading dash, no space or control text.
+fn model_name_ok(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 128
+        && model.as_bytes()[0].is_ascii_alphanumeric()
+        && model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':'))
 }
 
 /// Sign-in mode from `login status`: only a ChatGPT sign-in can match a table entry.
