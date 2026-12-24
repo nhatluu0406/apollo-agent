@@ -6,9 +6,10 @@ Accepts a short progress preamble before the verdict. Everything ambiguous is a 
 records BLOCKED and never infers a verdict.
 #>
 
-# A line that presents itself as a verdict or SHA line, including quoted, listed and emphasized forms.
+# A line that presents itself as a verdict or SHA line, including quoted, listed, emphasized,
+# table-cell and bracketed forms.
 # A code span naming the literal marker (e.g. `VERDICT:`) is ordinary review text.
-$script:MarkerPrefix = '^(?:[\s>*_`#+\x22\x27\-]|\d+[.)])*'
+$script:MarkerPrefix = '^(?:[\s>*_`#+|\[(\x22\x27\-]|\d+[.)])*'
 $script:VerdictLike = $script:MarkerPrefix + 'VERDICT[\s*_`]*:(?!`)'
 $script:ShaLike = $script:MarkerPrefix + 'SHA[\s*_`]*:(?!`)'
 $script:MaxPreambleLines = 5

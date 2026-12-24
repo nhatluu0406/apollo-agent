@@ -42,6 +42,7 @@ def stream(response, status="SUCCESS"):
 ACCEPTED = {
     "filename": (stream("Running scripts/test_review_verdict.py\n" + GOOD), "PASS"),
     "literal_markers": (stream(GOOD + "\n- `VERDICT:` is followed by a result\n- `SHA:` pins it."), "PASS"),
+    "literal_table": (stream(GOOD + "\n| `VERDICT:` | first line |\n| `SHA:` | second line |"), "PASS"),
     "trailing_space": (stream(GOOD.replace("PASS\n", "PASS  \n").replace(SHA, SHA + "\t")), "PASS"),
     "plain": (stream(GOOD), "PASS"),
     "fail": (stream(GOOD.replace("PASS", "FAIL")), "FAIL"),
@@ -56,6 +57,9 @@ REJECTED = {
     "numbered_failure": stream(GOOD + "\n1. VERDICT: FAIL"),
     "quoted_failure": stream(GOOD + '\n"VERDICT: FAIL"'),
     "quoted_backtick": stream(GOOD + "\n- `VERDICT: FAIL`"),
+    "table_failure": stream(GOOD + "\n| VERDICT: FAIL | final |"),
+    "bracketed_failure": stream(GOOD + "\n[VERDICT: FAIL]"),
+    "table_sha": stream(GOOD + f"\n| SHA: {OTHER} |"),
     "sha_suffix": stream(GOOD + f"\nSHA: {SHA}00"),
     "sha_conflict": stream(GOOD + f"\nSHA: {OTHER} and {SHA}"),
     "wrong_sha": stream(GOOD.replace(SHA, OTHER)),
