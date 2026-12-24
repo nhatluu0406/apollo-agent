@@ -563,7 +563,8 @@ async fn main() -> ExitCode {
         }
         Commands::Doc { action } => {
             let call = documents::doc_call(action);
-            run_documents(cli.data_dir.as_deref(), "documents", call).await
+            let feature = call.as_ref().map_or("documents", documents::Call::feature);
+            run_documents(cli.data_dir.as_deref(), feature, call).await
         }
         Commands::Profile { action } => match action {
             backup::ProfileDataCommands::Backup { action } => {

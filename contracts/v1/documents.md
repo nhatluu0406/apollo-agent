@@ -403,7 +403,7 @@ No error detail contains file bytes, a foreign profile ID or a path outside the 
 
 ### 8.1 Service and CLI
 
-These routes are additive to Core 1.0. Capabilities advertise them with `features.workspace` and `features.documents`. Until FD1.2 they are not served. A client must not call a route whose feature is absent. Mutations take `Idempotency-Key`. Request bodies reject unknown and duplicate keys.
+These routes are additive to Core 1.0. Capabilities advertise them with `features.workspace`, `features.document_reads` and `features.documents`. `document_reads` covers the `GET` document routes (WF1.2d), and `documents` adds the document writes. A runner that advertises `documents` serves the reads too. Until FD1.2 they are not served. A client must not call a route whose feature is absent. Mutations take `Idempotency-Key`. Request bodies reject unknown and duplicate keys.
 
 | HTTP | CLI | Request | Response data |
 | --- | --- | --- | --- |

@@ -172,6 +172,7 @@ pub enum DocCommands {
     },
 }
 
+#[derive(PartialEq, Eq)]
 enum Method {
     Get,
     Post,
@@ -182,6 +183,17 @@ pub struct Call {
     path: String,
     key: Option<String>,
     body: Option<Value>,
+}
+
+impl Call {
+    /// A read needs `features.document_reads`; a write needs `features.documents`.
+    pub fn feature(&self) -> &'static str {
+        if self.method == Method::Get {
+            "document_reads"
+        } else {
+            "documents"
+        }
+    }
 }
 
 pub(crate) fn get(path: String) -> Call {

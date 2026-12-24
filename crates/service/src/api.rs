@@ -257,9 +257,11 @@ async fn capabilities(State(ctx): State<Arc<ApiContext>>, headers: HeaderMap) ->
             features.insert("retry".into(), true);
             features.insert("projects".into(), true);
             features.insert("run_summaries".into(), true);
-            // Documents contract 8.1. `documents` stays off until the Desktop document commands
-            // (bridge contract 4.8a) exist, so Files stays out of the navigation.
+            // Documents contract 8.1. `document_reads` offers the read routes, which Desktop shows
+            // as read-only Files (bridge contract 4.8a, WF1.2d). `documents`, which adds writes,
+            // stays off until F1.3 qualifies the Desktop document intents.
             features.insert("workspace".into(), true);
+            features.insert("document_reads".into(), true);
             features.insert("profile_backup".into(), true);
             if ctx.runtime.shutdown_enabled() {
                 features.insert("shutdown".into(), true);

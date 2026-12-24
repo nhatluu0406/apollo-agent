@@ -1437,7 +1437,7 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 #[tokio::test]
-async fn http_routes_serve_typed_envelopes_and_advertise_workspace_only() {
+async fn http_routes_serve_typed_envelopes_and_advertise_workspace_and_reads() {
     let rig = Rig::new();
     let svc = rig.start().await;
     let client = apollo_client::connect::ApiClient::connect(&rig.data)
@@ -1446,6 +1446,7 @@ async fn http_routes_serve_typed_envelopes_and_advertise_workspace_only() {
     let v = client.negotiated_version();
     let caps = client.capabilities(v).await.unwrap();
     assert_eq!(caps.data.features.get("workspace"), Some(&true));
+    assert_eq!(caps.data.features.get("document_reads"), Some(&true));
     assert!(
         !caps.data.features.contains_key("documents"),
         "features.documents stays off until the Desktop document commands"

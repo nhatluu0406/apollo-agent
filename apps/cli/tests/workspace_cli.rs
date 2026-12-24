@@ -1,7 +1,8 @@
 #![cfg(windows)]
 
-//! FD1.2 — the CLI `workspace` journey on a fresh profile, and the `doc` commands, which fail
-//! closed with `capability_unavailable` until the runner advertises `features.documents`.
+//! FD1.2 — the CLI `workspace` journey on a fresh profile, and the `doc` commands: reads open with
+//! `features.document_reads`, writes fail closed with `capability_unavailable` until the runner
+//! advertises `features.documents`.
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -77,6 +78,7 @@ async fn workspace_journey_and_gated_doc_commands() {
 
     let caps = json(&run(&["capabilities"]).await);
     assert_eq!(caps["data"]["features"]["workspace"], true);
+    assert_eq!(caps["data"]["features"]["document_reads"], true);
     assert_ne!(caps["data"]["features"]["documents"], true);
 
     // A fresh profile: nothing is chosen and nothing exists yet.
@@ -149,8 +151,32 @@ async fn workspace_journey_and_gated_doc_commands() {
     let check = json(&out);
     assert_eq!(check["data"]["verdict"], "rejected", "{check}");
 
-    // `doc` commands stay closed until the runner advertises documents.
+    // Reads are open with `features.document_reads`. Writes stay closed until the runner
+    // advertises documents.
     let out = run(&["doc", "collections"]).await;
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(json(&out)["data"]["items"].is_array(), "{out:?}");
+    let collection = "00000000-0000-0000-0000-000000000000";
+    let note = dir.path().join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    let note = note.to_str().unwrap().to_string();
+    let out = cli(
+        &root,
+        &cwd,
+        &[
+            "doc",
+            "create",
+            "--collection",
+            collection,
+            "--path",
+            "a.md",
+            "--file",
+            &note,
+            "--key",
+            "cli-doc",
+        ],
+    )
+    .await;
     assert_eq!(out.status.code(), Some(5), "{out:?}");
     let body = json(&out);
     assert_eq!(body["error"]["code"], "capability_unavailable");
