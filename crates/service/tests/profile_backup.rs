@@ -363,13 +363,12 @@ async fn backup_refuses_busy_work_then_restores_a_portable_profile_exactly() {
     ] {
         let p = rig.data.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, bytes).unwrap();
+        write_setup(&p, bytes);
     }
-    std::fs::write(
-        rig.data.join("diagnostics.pref"),
+    write_setup(
+        &rig.data.join("diagnostics.pref"),
         b"{\"level\":\"standard\"}",
-    )
-    .unwrap();
+    );
     svc.store
         .exec_put_budget_scope("scope-a", 1, None, None, None)
         .unwrap();
@@ -875,6 +874,19 @@ async fn an_older_schema_backup_restores_and_migrates_on_first_start() {
         Some("paused")
     );
     svc.shutdown().await.unwrap();
+}
+
+/// Writes a setup file, retrying a sharing violation: a system scanner may briefly hold a file
+/// that was just created in the profile while the full suite runs.
+fn write_setup(path: &Path, bytes: &[u8]) {
+    for _ in 0..40 {
+        match std::fs::write(path, bytes) {
+            Ok(()) => return,
+            Err(e) if e.raw_os_error() == Some(32) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => panic!("write {}: {e}", path.display()),
+        }
+    }
+    panic!("{} stayed locked", path.display());
 }
 
 /// Finds `name` below `root`, without following links.
