@@ -5,7 +5,7 @@
 import { h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { focusAfterRender, rerender } from "../render.js";
-import { agentsUi, checkAgents, defaultReportPath, ineligible, loadProfiles, profilesStale, reportAvailable, reportPathError, reportUi, setupAgents, shownProfiles } from "../report-request.js";
+import { agentsReason, agentsUi, checkAgents, defaultReportPath, ineligible, loadProfiles, profilesStale, reportAvailable, reportPathError, reportUi, setupAgents, shownProfiles } from "../report-request.js";
 import { selectedProject } from "../submit.js";
 import { currentDraft, fillRoles, refusalAction, refusalSpot, refusalText, setReportPath, setRole, setWorkflow, submitUi, wantsReport } from "../submit.js";
 import { errorNotice } from "./common.js";
@@ -212,6 +212,20 @@ function profilesProblem() {
   return agentSetup(profiles, eligible.length === 0 ? "empty" : "few");
 }
 
+/** After setup or a check: the Writer picker when two agents can take a step, else Check again. */
+function focusAgents() {
+  const ready = (shownProfiles() ?? []).filter((item) => !ineligible(item, null)).length >= 2;
+  focusAfterRender(ready ? "report-writer" : "agents-check");
+  rerender();
+}
+
+/** The reason from the last check, or the sign-in hint before one. */
+function notReadyHint() {
+  const reason = agentsReason() ?? "sign_in";
+  const key = { not_installed: "agents.not_installed", unqualified: "agents.unqualified", sign_in: "agents.not_ready" }[reason];
+  return h("span", { "data-agents-hint": reason }, t(key));
+}
+
 /**
  * WF1.2c: fewer than two agents can take a step. Without the two Codex profiles, one action sets
  * them up; with profiles that are not ready, one action checks them again. Either keeps the request.
@@ -223,10 +237,10 @@ function agentSetup(profiles, state) {
   const busy = agentsUi.busy;
   const actions = [];
   if (missing && project) {
-    actions.push(h("button", { class: "btn sm primary", type: "button", "data-k": "agents-setup", disabled: busy, onclick: async () => { await setupAgents(project.project_id); focusAfterRender("report-writer", "agents-check"); } }, t("agents.setup.action")));
+    actions.push(h("button", { class: "btn sm primary", type: "button", "data-k": "agents-setup", disabled: busy, onclick: async () => { await setupAgents(project.project_id); focusAgents(); } }, t("agents.setup.action")));
   }
   if (profiles.length) {
-    actions.push(h("button", { class: "btn sm", type: "button", "data-k": "agents-check", disabled: busy, onclick: async () => { await checkAgents(); focusAfterRender("report-writer", "agents-check"); } }, t("agents.check.action")));
+    actions.push(h("button", { class: "btn sm", type: "button", "data-k": "agents-check", disabled: busy, onclick: async () => { await checkAgents(); focusAgents(); } }, t("agents.check.action")));
   }
   return h(
     "div",
@@ -237,7 +251,7 @@ function agentSetup(profiles, state) {
       { class: "grow stack" },
       h("b", {}, t(state === "empty" ? "report.profiles.empty" : "report.profiles.few")),
       missing ? h("span", {}, t("agents.setup.body")) : null,
-      !missing && notReady ? h("span", { "data-agents-hint": "not-ready" }, t("agents.not_ready")) : null,
+      !missing && notReady ? notReadyHint() : null,
       busy ? h("span", { class: "status-line", "data-agents-busy": "" }, h("span", { class: "spin", "aria-hidden": "true" }), t("agents.setup.busy")) : null,
       agentsUi.error ? errorNotice(agentsUi.error, { k: "agents-error" }) : null,
       actions.length ? h("div", { class: "actions" }, actions) : null,

@@ -108,8 +108,20 @@ export function ineligible(item, other) {
   return null;
 }
 
-/** The agent setup action in flight, and its last refusal. */
-export const agentsUi = { busy: false, error: null };
+/** The agent setup action in flight, its last refusal and the last check of each profile. */
+export const agentsUi = { busy: false, error: null, checked: {} };
+
+/**
+ * Why the checked profiles cannot take a step yet: `not_installed`, `unqualified` (this CLI
+ * version is not qualified, so Apollo sends it nothing) or `sign_in`. Null before any check.
+ */
+export function agentsReason() {
+  const checked = Object.values(agentsUi.checked).filter((item) => item.readiness_state !== "fresh");
+  if (!checked.length) return null;
+  if (checked.some((item) => item.capability_state === "not_installed")) return "not_installed";
+  if (checked.some((item) => item.capability_state && item.capability_state !== "ready")) return "unqualified";
+  return "sign_in";
+}
 
 async function runAgents(action) {
   if (agentsUi.busy) return;
@@ -117,7 +129,8 @@ async function runAgents(action) {
   agentsUi.error = null;
   rerender();
   try {
-    await action();
+    const result = await action();
+    for (const item of result?.data?.profiles ?? []) agentsUi.checked[item.profile_id] = item;
   } catch (error) {
     agentsUi.error = error instanceof BridgeError ? error : new BridgeError(null);
   } finally {

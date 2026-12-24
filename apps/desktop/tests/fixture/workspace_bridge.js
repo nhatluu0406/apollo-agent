@@ -53,6 +53,15 @@ import("./js/bridge.js").then((module) => {
     if (fx.cfg.profilesError) return fail(fx.cfg.profilesError);
     return fx.cfg.profiles ? reading({ items: fx.cfg.profiles }) : fail({ code: "capability_unavailable" });
   };
+  // WF1.2c: setup and check report what the probe saw; `agentsProfiles` is the list afterwards.
+  const probed = (name, args) => {
+    log(name, args);
+    if (fx.cfg.agentsError) return fail(fx.cfg.agentsError);
+    if (fx.cfg.agentsProfiles) fx.cfg.profiles = fx.cfg.agentsProfiles;
+    return reading(fx.cfg.agentsResult ?? { profiles: [] });
+  };
+  bridge.agentsSetup = (projectId) => probed("agents_setup", { project_id: projectId });
+  bridge.profilesCheck = (ids) => probed("profiles_check", { profile_ids: ids });
   bridge.workspaceOperationGet = (operationId) => {
     log("workspace_operation_get", { operation_id: operationId });
     return fx.cfg.operation ? reading(fx.cfg.operation) : fail({ code: "not_found" });

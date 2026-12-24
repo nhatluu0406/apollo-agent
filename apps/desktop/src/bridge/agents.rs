@@ -5,7 +5,9 @@
 
 use apollo_client::connect::ApiClient;
 use apollo_client::ClientError;
-use apollo_core::execution::{AdapterKind, PutDestinationApproval, PutExecutionProfile};
+use apollo_core::execution::{
+    AdapterKind, ProfileStatus, PutDestinationApproval, PutExecutionProfile,
+};
 use apollo_core::wire::DataEnvelope;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -44,6 +46,16 @@ pub(super) struct SetupArgs {
 #[serde(deny_unknown_fields)]
 pub(super) struct CheckArgs {
     profile_ids: Vec<String>,
+}
+
+/// One probed profile: its readiness and why it is not ready, never its account identity.
+fn checked_entry(id: &str, status: &ProfileStatus) -> Value {
+    json!({
+        "profile_id": id,
+        "readiness_state": status.readiness_state,
+        "capability_state": status.capability_state,
+        "sign_in_state": status.sign_in_state,
+    })
 }
 
 /// Creates the missing Codex Writer and Reviewer, approves the Codex destination for
@@ -85,7 +97,7 @@ async fn setup(client: ApiClient, project_id: String) -> Result<DataEnvelope<Val
     let mut checked = Vec::new();
     for (id, _, _) in ROLES {
         let status = client.probe_profile(id).await?.data;
-        checked.push(json!({ "profile_id": id, "readiness_state": status.readiness_state }));
+        checked.push(checked_entry(id, &status));
     }
     Ok(DataEnvelope {
         data: json!({ "created": created, "profiles": checked }),
@@ -128,7 +140,7 @@ pub(super) async fn profiles_check(
         let mut checked = Vec::new();
         for id in &profile_ids {
             let status = client.probe_profile(id).await?.data;
-            checked.push(json!({ "profile_id": id, "readiness_state": status.readiness_state }));
+            checked.push(checked_entry(id, &status));
         }
         Ok(DataEnvelope {
             data: json!({ "profiles": checked }),

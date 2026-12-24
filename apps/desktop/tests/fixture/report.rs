@@ -611,6 +611,40 @@ pub(crate) fn states(dir: &Path) {
         let text = visible_text(ui);
         assert!(text.contains("No agent can write or review yet."), "{text}");
         ui.wait("document.querySelector('[data-agents] [data-k=\"agents-setup\"]')");
+        // With the ordinary ZIP the production table qualifies no Codex build: setup creates both
+        // profiles, the check says this version is not qualified, and nothing can be sent.
+        type_in(ui, "goal", "Review the retention change");
+        let unqualified = |id: &str| json!({ "profile_id": id, "readiness_state": "unknown", "capability_state": "unsupported_version", "sign_in_state": "signed_in" });
+        set(
+            ui,
+            "agentsProfiles",
+            json!([
+                item("reviewer", "Codex reviewer", "cli:codex", "unknown", true),
+                item("writer", "Codex writer", "cli:codex", "unknown", true),
+            ]),
+        );
+        set(
+            ui,
+            "agentsResult",
+            json!({ "created": ["writer", "reviewer"], "profiles": [unqualified("writer"), unqualified("reviewer")] }),
+        );
+        press(ui, "agents-setup");
+        ui.wait("document.querySelector('[data-agents-hint=\"unqualified\"]')");
+        assert_eq!(calls(ui, "agents_setup"), 1);
+        let text = visible_text(ui);
+        assert!(text.contains("is not qualified for Apollo yet"), "{text}");
+        assert!(
+            !text.contains("codex login"),
+            "a signed-in owner is not told to sign in: {text}"
+        );
+        assert!(send_disabled(ui));
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+            "Review the retention change"
+        );
+        ui.wait("document.querySelector('[data-k=\"agents-check\"]')");
+        ui.wait_focus("agents-check");
+        matrix(ui, "report-agents-unqualified");
         matrix(ui, "report-profiles-empty");
 
         // Profiles added from the CLI meanwhile appear when the window gains focus.
