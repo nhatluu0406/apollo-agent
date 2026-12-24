@@ -115,6 +115,10 @@ pub fn journey(dir: &Path) {
         let order = k.tab_to("goal");
         println!("Home Tab order to the goal: {order:?}");
         input::type_text(k.hwnd as _, "Compare retention");
+        // A reviewed report is the default; Compare notes is chosen with the keyboard.
+        k.tab_to("workflow-comparison");
+        k.press(&[VK_SPACE]);
+        k.ui.wait("document.querySelector('[data-k=\"workflow-comparison\"]').getAttribute('aria-pressed') === 'true'");
         k.tab_to("source-new");
         k.press(&[VK_SPACE]);
         k.ui.wait("document.querySelector('[data-hint=\"one\"]')");
@@ -376,6 +380,8 @@ pub fn vietnamese(dir: &Path) {
                 "document.querySelector('[data-k=\"{key}\"]').value"
             ))
         };
+        // The send at the end is a comparison, which is an explicit choice.
+        k.ui.click("workflow-comparison");
         k.tab_to("goal");
         // Held to the end of the scenario, so the mode returns however it ends.
         let mut switch = None;

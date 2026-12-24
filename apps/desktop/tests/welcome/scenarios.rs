@@ -163,8 +163,21 @@ fn welcome_first_project(dir: &Path) {
                 .iter()
                 .all(|s| s["grant_active"] == true));
 
-            // The goal that asked for the grant sends as it stands: both notes, and the
-            // first comparison is verified on the existing service.
+            // The goal that asked for the grant is kept with both notes. Without agents a report
+            // cannot be sent yet, so Send waits; choosing Compare notes sends it as it stands,
+            // and the first comparison is verified on the existing service.
+            ui.wait("document.querySelector('[data-k=\"workflow-reviewed_report\"]')?.getAttribute('aria-pressed') === 'true'");
+            ui.wait("document.querySelector('[data-agents] [data-k=\"agents-setup\"]')");
+            assert_eq!(
+                ui.eval("document.querySelector('[data-k=\"send\"]').disabled"),
+                true
+            );
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+                "Compare the two policies"
+            );
+            ui.click("workflow-comparison");
+            ui.wait("document.querySelector('[data-direction]')");
             ui.click("send");
             ui.wait("location.hash.startsWith('#/chat/')");
             ui.wait_within(
@@ -204,6 +217,7 @@ fn welcome_first_project(dir: &Path) {
                     "nav-chat",
                     "nav-inbox",
                     "nav-activity",
+                    "nav-files",
                     "nav-settings"
                 ]
             );

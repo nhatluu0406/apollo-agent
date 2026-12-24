@@ -192,6 +192,7 @@ fn settings_preferences(dir: &Path) {
                     "nav-chat",
                     "nav-inbox",
                     "nav-activity",
+                    "nav-files",
                     "nav-settings"
                 ]
             );
