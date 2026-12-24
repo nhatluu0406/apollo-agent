@@ -275,7 +275,7 @@ fn run_exec(conf: &Conf, args: &[String], exe: &Path, dir: &Path) -> ExitCode {
     let Some(output) = value_of(args, "-o") else {
         return ExitCode::from(4);
     };
-    let step = prompt.contains("<<<APOLLO STEP INPUT>>>");
+    let step = prompt.contains("\n<<<APOLLO STEP INPUT>>>\n");
     if step {
         let _ = std::fs::write(
             dir.join("log")
@@ -674,7 +674,9 @@ impl Parser<'_> {
 
 /// The canonical step input between the step markers.
 fn step_input(prompt: &str) -> Option<Json> {
-    let start = prompt.find("<<<APOLLO STEP INPUT>>>\n")? + "<<<APOLLO STEP INPUT>>>\n".len();
+    // The fence starts a line; a source line is numbered, so it cannot match.
+    let fence = "\n<<<APOLLO STEP INPUT>>>\n";
+    let start = prompt.rfind(fence)? + fence.len();
     let end = prompt[start..].find("\n<<<END STEP INPUT>>>")? + start;
     Parser {
         s: &prompt.as_bytes()[start..end],
