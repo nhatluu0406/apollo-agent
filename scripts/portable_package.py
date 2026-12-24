@@ -246,7 +246,8 @@ def cli(runner: Path, cwd: Path, args: list, data_dir: Path | None = None, timeo
     return code, data, err.strip()[:300]
 
 
-EXCLUDED_NAMES = ("credentials", "logs", "runtime", "webview2", "EBWebView", "staging")
+# The contract's excluded categories (profile-backup.md section 2) and the WebView2 cache name.
+EXCLUDED_NAMES = ("credentials", "logs", "runtime", "webview", "webview2", "EBWebView", "staging", "profile.json")
 
 
 def backup_restore(bundle: Path, work: Path) -> dict:
@@ -444,6 +445,16 @@ def main() -> int:
         "clean_stops": all(
             r.get(k, {}).get("runner_exit") == 0 and not r.get(k, {}).get("forced")
             for k in ("first_stop", "separate_stop", "replacement_stop", "rollback_stop")
+        )
+        and all(
+            report["backup_restore"].get(k, {}).get("runner_exit") == 0
+            and not report["backup_restore"].get(k, {}).get("forced")
+            for k in ("backup_stop", "restored_stop")
+        )
+        and all(
+            report.get("upgrade", {}).get(k, {}).get("runner_exit") == 0
+            and not report.get("upgrade", {}).get(k, {}).get("forced")
+            for k in (("older_stop", "upgraded_stop", "rollback_stop") if "upgrade" in report else ())
         ),
     }
     b = report["backup_restore"]
@@ -454,6 +465,7 @@ def main() -> int:
         and b.get("restore_exit") == 0
         and b.get("restored_same_profile")
         and b.get("restore_into_existing_profile", {}).get("exit") == 5
+        and b.get("restore_into_existing_profile", {}).get("reason") == "destination_not_empty"
     )
     if "upgrade" in report:
         u = report["upgrade"]
