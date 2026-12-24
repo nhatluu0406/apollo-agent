@@ -57,6 +57,7 @@ def main():
     print(f"Core contract: {counts[True]} valid and {counts[False]} rejected examples")
     verify_documents(contracts)
     verify_workflows(contracts)
+    verify_profile_backup(contracts)
 
 
 def decoded_digest(value):
@@ -269,6 +270,69 @@ def verify_examples(label, schema, examples, semantic_error, required, registry)
     if missing:
         raise ValueError(f"{label} examples lack an accepted case for: {', '.join(missing)}")
     return counts
+
+
+def profile_backup_semantic_error(definition, value):
+    """R1.0a rules that JSON Schema cannot express (contracts/v1/profile-backup.md section 5)."""
+    if definition == "ProfileBackupPlan":
+        ws = value["workspace"]
+        external_included = ws["state"] == "included" and ws["kind"] == "external"
+        if value["requires_review"] != external_included:
+            return "only an included external workspace requires size review"
+        if value["bytes"] != value["profile_bytes"] + ws["bytes"]:
+            return "bytes is the profile part plus the workspace part"
+        if ws["state"] == "unselected" and (
+            ws["kind"] is not None or ws["workspace_id"] is not None or ws["bytes"] != 0
+        ):
+            return "an unselected workspace has no kind, identity or bytes"
+        if ws["state"] != "unselected" and (ws["kind"] is None or ws["workspace_id"] is None):
+            return "a bound workspace names its kind and identity"
+        if ws["state"] == "not_included" and ws["kind"] == "portable_default":
+            return "the portable default workspace is always included"
+    elif definition == "ProfileBackupManifest":
+        paths = [item["path"] for item in value["files"]]
+        if len({path.lower() for path in paths}) != len(paths):
+            return "paths are unique case-insensitively"
+        if paths.count("state.sqlite") != 1:
+            return "the manifest lists the store snapshot exactly once"
+        has_workspace = any(path.startswith("workspace/") for path in paths)
+        if has_workspace and value["workspace"]["state"] != "included":
+            return "workspace files appear only when the workspace is included"
+        for item in value["files"]:
+            path = item["path"]
+            if path.startswith("workspace/objects/"):
+                parts = path.split("/")
+                if len(parts) != 4 or parts[3] != item["sha256"] or parts[2] != item["sha256"][:2]:
+                    return "an object is stored under its own digest"
+    elif definition == "ProfileBackupOperation":
+        state = value["state"]
+        if state == "committed" and (
+            value["phase"] != "done"
+            or value["bytes_done"] != value["bytes_total"]
+            or value["error"] is not None
+            or value["finished_at"] is None
+        ):
+            return "a committed backup is done, complete and has no error"
+        if state == "failed" and (value["error"] is None or value["finished_at"] is None):
+            return "a failed backup names its error"
+        if state == "running" and (value["error"] is not None or value["finished_at"] is not None):
+            return "a running backup has neither an error nor a finish time"
+    return None
+
+
+def verify_profile_backup(contracts):
+    required = {
+        "ProfileBackupPlanRequest", "ProfileBackupPlan", "CreateProfileBackup", "ProfileBackupOperation",
+        "ProfileBackupManifest", "ProfileRestoreReport", "ProfileBackupError",
+    }
+    documents = read_json(contracts / "documents.schema.json")
+    registry = Registry().with_resources([(documents["$id"], Resource.from_contents(documents))])
+    schema = read_json(contracts / "profile-backup.schema.json")
+    examples = read_json(contracts / "profile-backup.examples.json")
+    counts = verify_examples(
+        "profile backup", schema, examples, profile_backup_semantic_error, required, registry
+    )
+    print(f"Profile backup contract: {counts[True]} valid and {counts[False]} rejected examples")
 
 
 if __name__ == "__main__":

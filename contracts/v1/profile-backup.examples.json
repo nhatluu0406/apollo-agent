@@ -1,0 +1,1044 @@
+[
+  {
+    "name": "plan_request_include_workspace",
+    "definition": "ProfileBackupPlanRequest",
+    "valid": true,
+    "value": {
+      "destination_root": "E:\\Backups",
+      "include_workspace": true
+    }
+  },
+  {
+    "name": "plan_request_relative_destination",
+    "definition": "ProfileBackupPlanRequest",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "destination_root": "Backups",
+      "include_workspace": false
+    }
+  },
+  {
+    "name": "plan_no_workspace",
+    "definition": "ProfileBackupPlan",
+    "valid": true,
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "destination_root": "E:\\Backups",
+      "profile_bytes": 4096,
+      "profile_files": 3,
+      "workspace": {
+        "state": "unselected",
+        "kind": null,
+        "workspace_id": null,
+        "bytes": 0,
+        "objects": 0,
+        "files": 0
+      },
+      "bytes": 4096,
+      "requires_review": false,
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "created_at": "2026-12-24T09:30:00Z",
+      "expires_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "plan_portable_included",
+    "definition": "ProfileBackupPlan",
+    "valid": true,
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "destination_root": "E:\\Backups",
+      "profile_bytes": 4096,
+      "profile_files": 3,
+      "workspace": {
+        "state": "included",
+        "kind": "portable_default",
+        "workspace_id": "0b7c6d5e-4f3a-4b2c-8d1e-2f3a4b5c6d7e",
+        "bytes": 2048,
+        "objects": 2,
+        "files": 1
+      },
+      "bytes": 6144,
+      "requires_review": false,
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "created_at": "2026-12-24T09:30:00Z",
+      "expires_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "plan_external_included_requires_review",
+    "definition": "ProfileBackupPlan",
+    "valid": true,
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "destination_root": "E:\\Backups",
+      "profile_bytes": 4096,
+      "profile_files": 3,
+      "workspace": {
+        "state": "included",
+        "kind": "external",
+        "workspace_id": "0b7c6d5e-4f3a-4b2c-8d1e-2f3a4b5c6d7e",
+        "bytes": 8192,
+        "objects": 3,
+        "files": 2
+      },
+      "bytes": 12288,
+      "requires_review": true,
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "created_at": "2026-12-24T09:30:00Z",
+      "expires_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "plan_external_not_included",
+    "definition": "ProfileBackupPlan",
+    "valid": true,
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "destination_root": "E:\\Backups",
+      "profile_bytes": 4096,
+      "profile_files": 3,
+      "workspace": {
+        "state": "not_included",
+        "kind": "external",
+        "workspace_id": "0b7c6d5e-4f3a-4b2c-8d1e-2f3a4b5c6d7e",
+        "bytes": 0,
+        "objects": 0,
+        "files": 0
+      },
+      "bytes": 4096,
+      "requires_review": false,
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "created_at": "2026-12-24T09:30:00Z",
+      "expires_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "plan_external_without_review",
+    "definition": "ProfileBackupPlan",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "destination_root": "E:\\Backups",
+      "profile_bytes": 4096,
+      "profile_files": 3,
+      "workspace": {
+        "state": "included",
+        "kind": "external",
+        "workspace_id": "0b7c6d5e-4f3a-4b2c-8d1e-2f3a4b5c6d7e",
+        "bytes": 8192,
+        "objects": 3,
+        "files": 2
+      },
+      "bytes": 12288,
+      "requires_review": false,
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "created_at": "2026-12-24T09:30:00Z",
+      "expires_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "plan_portable_not_included",
+    "definition": "ProfileBackupPlan",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "destination_root": "E:\\Backups",
+      "profile_bytes": 4096,
+      "profile_files": 3,
+      "workspace": {
+        "state": "not_included",
+        "kind": "portable_default",
+        "workspace_id": "0b7c6d5e-4f3a-4b2c-8d1e-2f3a4b5c6d7e",
+        "bytes": 0,
+        "objects": 0,
+        "files": 0
+      },
+      "bytes": 4096,
+      "requires_review": false,
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "created_at": "2026-12-24T09:30:00Z",
+      "expires_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "plan_total_mismatch",
+    "definition": "ProfileBackupPlan",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "destination_root": "E:\\Backups",
+      "profile_bytes": 4096,
+      "profile_files": 3,
+      "workspace": {
+        "state": "included",
+        "kind": "portable_default",
+        "workspace_id": "0b7c6d5e-4f3a-4b2c-8d1e-2f3a4b5c6d7e",
+        "bytes": 2048,
+        "objects": 2,
+        "files": 1
+      },
+      "bytes": 1,
+      "requires_review": false,
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "created_at": "2026-12-24T09:30:00Z",
+      "expires_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "plan_unselected_with_kind",
+    "definition": "ProfileBackupPlan",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "destination_root": "E:\\Backups",
+      "profile_bytes": 4096,
+      "profile_files": 3,
+      "workspace": {
+        "state": "unselected",
+        "kind": "external",
+        "workspace_id": null,
+        "bytes": 0,
+        "objects": 0,
+        "files": 0
+      },
+      "bytes": 4096,
+      "requires_review": false,
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "created_at": "2026-12-24T09:30:00Z",
+      "expires_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "plan_unknown_exclusion",
+    "definition": "ProfileBackupPlan",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "destination_root": "E:\\Backups",
+      "profile_bytes": 4096,
+      "profile_files": 3,
+      "workspace": {
+        "state": "unselected",
+        "kind": null,
+        "workspace_id": null,
+        "bytes": 0,
+        "objects": 0,
+        "files": 0
+      },
+      "bytes": 4096,
+      "requires_review": false,
+      "excluded": [
+        "evidence"
+      ],
+      "created_at": "2026-12-24T09:30:00Z",
+      "expires_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "create_portable",
+    "definition": "CreateProfileBackup",
+    "valid": true,
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0"
+    }
+  },
+  {
+    "name": "create_external_reviewed",
+    "definition": "CreateProfileBackup",
+    "valid": true,
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "reviewed_bytes": 12288
+    }
+  },
+  {
+    "name": "create_unknown_key",
+    "definition": "CreateProfileBackup",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "stop_runs": true
+    }
+  },
+  {
+    "name": "operation_running",
+    "definition": "ProfileBackupOperation",
+    "valid": true,
+    "value": {
+      "operation_id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "state": "running",
+      "phase": "copying",
+      "bytes_done": 1024,
+      "bytes_total": 6144,
+      "files_done": 2,
+      "files_total": 6,
+      "backup_name": "apollo-profile-6f1d2c3b-20261224T093000Z",
+      "error": null,
+      "started_at": "2026-12-24T09:30:00Z",
+      "finished_at": null
+    }
+  },
+  {
+    "name": "operation_committed",
+    "definition": "ProfileBackupOperation",
+    "valid": true,
+    "value": {
+      "operation_id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "state": "committed",
+      "phase": "done",
+      "bytes_done": 6144,
+      "bytes_total": 6144,
+      "files_done": 6,
+      "files_total": 6,
+      "backup_name": "apollo-profile-6f1d2c3b-20261224T093000Z",
+      "error": null,
+      "started_at": "2026-12-24T09:30:00Z",
+      "finished_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "operation_failed",
+    "definition": "ProfileBackupOperation",
+    "valid": true,
+    "value": {
+      "operation_id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "state": "failed",
+      "phase": "copying",
+      "bytes_done": 1024,
+      "bytes_total": 6144,
+      "files_done": 2,
+      "files_total": 6,
+      "backup_name": "apollo-profile-6f1d2c3b-20261224T093000Z",
+      "error": {
+        "code": "digest_mismatch"
+      },
+      "started_at": "2026-12-24T09:30:00Z",
+      "finished_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "operation_committed_short",
+    "definition": "ProfileBackupOperation",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "operation_id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "state": "committed",
+      "phase": "done",
+      "bytes_done": 1024,
+      "bytes_total": 6144,
+      "files_done": 2,
+      "files_total": 6,
+      "backup_name": "apollo-profile-6f1d2c3b-20261224T093000Z",
+      "error": null,
+      "started_at": "2026-12-24T09:30:00Z",
+      "finished_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "operation_failed_without_error",
+    "definition": "ProfileBackupOperation",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "operation_id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "state": "failed",
+      "phase": "copying",
+      "bytes_done": 1024,
+      "bytes_total": 6144,
+      "files_done": 2,
+      "files_total": 6,
+      "backup_name": "apollo-profile-6f1d2c3b-20261224T093000Z",
+      "error": null,
+      "started_at": "2026-12-24T09:30:00Z",
+      "finished_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "operation_running_finished",
+    "definition": "ProfileBackupOperation",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "operation_id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "state": "running",
+      "phase": "copying",
+      "bytes_done": 1024,
+      "bytes_total": 6144,
+      "files_done": 2,
+      "files_total": 6,
+      "backup_name": "apollo-profile-6f1d2c3b-20261224T093000Z",
+      "error": null,
+      "started_at": "2026-12-24T09:30:00Z",
+      "finished_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "operation_unknown_error",
+    "definition": "ProfileBackupOperation",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "operation_id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+      "plan_id": "9e8d7c6b-5a49-4382-b716-a5f4e3d2c1b0",
+      "state": "failed",
+      "phase": "copying",
+      "bytes_done": 1024,
+      "bytes_total": 6144,
+      "files_done": 2,
+      "files_total": 6,
+      "backup_name": "apollo-profile-6f1d2c3b-20261224T093000Z",
+      "error": {
+        "code": "cancelled"
+      },
+      "started_at": "2026-12-24T09:30:00Z",
+      "finished_at": "2026-12-24T09:40:00Z"
+    }
+  },
+  {
+    "name": "manifest_portable",
+    "definition": "ProfileBackupManifest",
+    "valid": true,
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 1,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "included",
+        "kind": "portable_default",
+        "workspace_id": "0b7c6d5e-4f3a-4b2c-8d1e-2f3a4b5c6d7e",
+        "copy_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+      },
+      "files": [
+        {
+          "path": "state.sqlite",
+          "bytes": 4000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "path": "evidence/run-1/src.md",
+          "bytes": 64,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "path": "workspace/objects/bb/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bytes": 64,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "path": "workspace/working/files/wiki/home.md",
+          "bytes": 64,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      }
+    }
+  },
+  {
+    "name": "manifest_external_not_included",
+    "definition": "ProfileBackupManifest",
+    "valid": true,
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 1,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "not_included",
+        "kind": "external",
+        "workspace_id": "0b7c6d5e-4f3a-4b2c-8d1e-2f3a4b5c6d7e",
+        "copy_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+      },
+      "files": [
+        {
+          "path": "state.sqlite",
+          "bytes": 4000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "path": "evidence/run-1/src.md",
+          "bytes": 64,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      }
+    }
+  },
+  {
+    "name": "manifest_no_workspace",
+    "definition": "ProfileBackupManifest",
+    "valid": true,
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 1,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "unselected",
+        "kind": null,
+        "workspace_id": null,
+        "copy_id": null
+      },
+      "files": [
+        {
+          "path": "state.sqlite",
+          "bytes": 4000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      }
+    }
+  },
+  {
+    "name": "manifest_parent_segment",
+    "definition": "ProfileBackupManifest",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 1,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "unselected",
+        "kind": null,
+        "workspace_id": null,
+        "copy_id": null
+      },
+      "files": [
+        {
+          "path": "state.sqlite",
+          "bytes": 4000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "path": "evidence/../credentials/x",
+          "bytes": 64,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      }
+    }
+  },
+  {
+    "name": "manifest_credentials_path",
+    "definition": "ProfileBackupManifest",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 1,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "unselected",
+        "kind": null,
+        "workspace_id": null,
+        "copy_id": null
+      },
+      "files": [
+        {
+          "path": "state.sqlite",
+          "bytes": 4000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "path": "credentials/c1.bin",
+          "bytes": 64,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      }
+    }
+  },
+  {
+    "name": "manifest_backslash",
+    "definition": "ProfileBackupManifest",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 1,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "unselected",
+        "kind": null,
+        "workspace_id": null,
+        "copy_id": null
+      },
+      "files": [
+        {
+          "path": "state.sqlite",
+          "bytes": 4000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "path": "evidence\\x.md",
+          "bytes": 64,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      }
+    }
+  },
+  {
+    "name": "manifest_without_store",
+    "definition": "ProfileBackupManifest",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 1,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "unselected",
+        "kind": null,
+        "workspace_id": null,
+        "copy_id": null
+      },
+      "files": [
+        {
+          "path": "evidence/run-1/src.md",
+          "bytes": 64,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      }
+    }
+  },
+  {
+    "name": "manifest_duplicate_path",
+    "definition": "ProfileBackupManifest",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 1,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "unselected",
+        "kind": null,
+        "workspace_id": null,
+        "copy_id": null
+      },
+      "files": [
+        {
+          "path": "state.sqlite",
+          "bytes": 4000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "path": "evidence/run-1/src.md",
+          "bytes": 64,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "path": "evidence/RUN-1/SRC.md",
+          "bytes": 64,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      }
+    }
+  },
+  {
+    "name": "manifest_workspace_not_included",
+    "definition": "ProfileBackupManifest",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 1,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "not_included",
+        "kind": "external",
+        "workspace_id": "0b7c6d5e-4f3a-4b2c-8d1e-2f3a4b5c6d7e",
+        "copy_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+      },
+      "files": [
+        {
+          "path": "state.sqlite",
+          "bytes": 4000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "path": "workspace/objects/bb/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bytes": 64,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      }
+    }
+  },
+  {
+    "name": "manifest_object_name",
+    "definition": "ProfileBackupManifest",
+    "valid": false,
+    "rejects": "semantic",
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 1,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "included",
+        "kind": "portable_default",
+        "workspace_id": "0b7c6d5e-4f3a-4b2c-8d1e-2f3a4b5c6d7e",
+        "copy_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+      },
+      "files": [
+        {
+          "path": "state.sqlite",
+          "bytes": 4000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "path": "workspace/objects/bb/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bytes": 64,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      }
+    }
+  },
+  {
+    "name": "manifest_newer_format",
+    "definition": "ProfileBackupManifest",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 2,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "unselected",
+        "kind": null,
+        "workspace_id": null,
+        "copy_id": null
+      },
+      "files": [
+        {
+          "path": "state.sqlite",
+          "bytes": 4000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      }
+    }
+  },
+  {
+    "name": "manifest_absolute_owner_path",
+    "definition": "ProfileBackupManifest",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "format": "apollo.profile-backup",
+      "format_version": 1,
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "schema_version": 9,
+      "service_version": "1.0.0",
+      "created_at": "2026-12-24T09:30:00Z",
+      "workspace": {
+        "state": "unselected",
+        "kind": null,
+        "workspace_id": null,
+        "copy_id": null
+      },
+      "files": [
+        {
+          "path": "state.sqlite",
+          "bytes": 4000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "excluded": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ],
+      "restore": {
+        "schedules": "paused"
+      },
+      "owner_sid": "S-1-5-21-0"
+    }
+  },
+  {
+    "name": "restore_report_portable",
+    "definition": "ProfileRestoreReport",
+    "valid": true,
+    "value": {
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "data_root": "F:\\Apollo\\data",
+      "schema_version": 9,
+      "files": 6,
+      "bytes": 6144,
+      "workspace": {
+        "state": "restored",
+        "kind": "portable_default",
+        "root": "F:\\Apollo\\data\\workspace"
+      },
+      "credential_required": 1,
+      "schedules": "paused"
+    }
+  },
+  {
+    "name": "restore_report_running_schedules",
+    "definition": "ProfileRestoreReport",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "backup_id": "7d6c5b4a-3928-4170-a6b5-c4d3e2f1a0b9",
+      "profile_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+      "data_root": "F:\\Apollo\\data",
+      "schema_version": 9,
+      "files": 6,
+      "bytes": 6144,
+      "workspace": {
+        "state": "restored",
+        "kind": "portable_default",
+        "root": "F:\\Apollo\\data\\workspace"
+      },
+      "credential_required": 1,
+      "schedules": "active"
+    }
+  },
+  {
+    "name": "error_busy",
+    "definition": "ProfileBackupError",
+    "valid": true,
+    "value": {
+      "reason": "active_runs"
+    }
+  },
+  {
+    "name": "error_restore_newer_schema",
+    "definition": "ProfileBackupError",
+    "valid": true,
+    "value": {
+      "reason": "newer_schema"
+    }
+  },
+  {
+    "name": "error_unknown_reason",
+    "definition": "ProfileBackupError",
+    "valid": false,
+    "rejects": "schema",
+    "value": {
+      "reason": "stopped_runs"
+    }
+  }
+]

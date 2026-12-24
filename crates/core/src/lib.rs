@@ -1,4 +1,5 @@
 pub mod admission;
+pub mod backup;
 pub mod comparison;
 pub mod diagnostics;
 pub mod documents;

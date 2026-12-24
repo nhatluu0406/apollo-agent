@@ -1,0 +1,560 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://apollo.local/contracts/v1/profile-backup.schema.json",
+  "title": "Apollo R1.0a profile backup and restore contract",
+  "$defs": {
+    "ExcludedCategory": {
+      "enum": [
+        "credentials",
+        "logs",
+        "runtime",
+        "webview",
+        "staging"
+      ]
+    },
+    "WorkspacePartState": {
+      "enum": [
+        "included",
+        "not_included",
+        "unselected"
+      ]
+    },
+    "BackupPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^(state\\.sqlite|diagnostics\\.pref|(evidence|artifacts|workspace/objects|workspace/working)/[^/\\\\:*?\"<>|\\u0000-\\u001f]+(/[^/\\\\:*?\"<>|\\u0000-\\u001f]+)*)$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
+    },
+    "ProfileBackupPlanRequest": {
+      "type": "object",
+      "properties": {
+        "destination_root": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/AbsolutePath"
+        },
+        "include_workspace": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "destination_root",
+        "include_workspace"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspacePart": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/WorkspacePartState"
+        },
+        "kind": {
+          "oneOf": [
+            {
+              "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/WorkspaceKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workspace_id": {
+          "oneOf": [
+            {
+              "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "objects": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "state",
+        "kind",
+        "workspace_id",
+        "bytes",
+        "objects",
+        "files"
+      ],
+      "additionalProperties": false
+    },
+    "ProfileBackupPlan": {
+      "type": "object",
+      "properties": {
+        "plan_id": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+        },
+        "profile_id": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+        },
+        "destination_root": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/AbsolutePath"
+        },
+        "profile_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "profile_files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workspace": {
+          "$ref": "#/$defs/WorkspacePart"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "requires_review": {
+          "type": "boolean"
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExcludedCategory"
+          },
+          "uniqueItems": true
+        },
+        "created_at": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Timestamp"
+        },
+        "expires_at": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "plan_id",
+        "profile_id",
+        "destination_root",
+        "profile_bytes",
+        "profile_files",
+        "workspace",
+        "bytes",
+        "requires_review",
+        "excluded",
+        "created_at",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "CreateProfileBackup": {
+      "type": "object",
+      "properties": {
+        "plan_id": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+        },
+        "reviewed_bytes": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "plan_id"
+      ],
+      "additionalProperties": false
+    },
+    "ProfileBackupOperationError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "target_unwritable",
+            "digest_mismatch",
+            "file_missing",
+            "interrupted"
+          ]
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "ProfileBackupOperation": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+        },
+        "plan_id": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "committed",
+            "failed"
+          ]
+        },
+        "phase": {
+          "enum": [
+            "snapshot",
+            "copying",
+            "verifying",
+            "done"
+          ]
+        },
+        "bytes_done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "backup_name": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^apollo-profile-[0-9a-f]{8}-[0-9]{8}T[0-9]{6}Z$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProfileBackupOperationError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Timestamp"
+        },
+        "finished_at": {
+          "oneOf": [
+            {
+              "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "plan_id",
+        "state",
+        "phase",
+        "bytes_done",
+        "bytes_total",
+        "files_done",
+        "files_total",
+        "backup_name",
+        "error",
+        "started_at",
+        "finished_at"
+      ],
+      "additionalProperties": false
+    },
+    "ManifestFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/BackupPath"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "path",
+        "bytes",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "ManifestWorkspace": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/WorkspacePartState"
+        },
+        "kind": {
+          "oneOf": [
+            {
+              "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/WorkspaceKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workspace_id": {
+          "oneOf": [
+            {
+              "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "copy_id": {
+          "oneOf": [
+            {
+              "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "kind",
+        "workspace_id",
+        "copy_id"
+      ],
+      "additionalProperties": false
+    },
+    "ProfileBackupManifest": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "const": "apollo.profile-backup"
+        },
+        "format_version": {
+          "const": 1
+        },
+        "backup_id": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+        },
+        "profile_id": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+        },
+        "schema_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "service_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "created_at": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Timestamp"
+        },
+        "workspace": {
+          "$ref": "#/$defs/ManifestWorkspace"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestFile"
+          },
+          "minItems": 1
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExcludedCategory"
+          },
+          "uniqueItems": true
+        },
+        "restore": {
+          "type": "object",
+          "properties": {
+            "schedules": {
+              "const": "paused"
+            }
+          },
+          "required": [
+            "schedules"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "format",
+        "format_version",
+        "backup_id",
+        "profile_id",
+        "schema_version",
+        "service_version",
+        "created_at",
+        "workspace",
+        "files",
+        "excluded",
+        "restore"
+      ],
+      "additionalProperties": false
+    },
+    "RestoreWorkspaceResult": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "restored",
+            "not_included",
+            "unselected"
+          ]
+        },
+        "kind": {
+          "oneOf": [
+            {
+              "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/WorkspaceKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "root": {
+          "oneOf": [
+            {
+              "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/AbsolutePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "kind",
+        "root"
+      ],
+      "additionalProperties": false
+    },
+    "ProfileRestoreReport": {
+      "type": "object",
+      "properties": {
+        "backup_id": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+        },
+        "profile_id": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/Uuid"
+        },
+        "data_root": {
+          "$ref": "https://apollo.local/contracts/v1/documents.schema.json#/$defs/AbsolutePath"
+        },
+        "schema_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workspace": {
+          "$ref": "#/$defs/RestoreWorkspaceResult"
+        },
+        "credential_required": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "schedules": {
+          "const": "paused"
+        }
+      },
+      "required": [
+        "backup_id",
+        "profile_id",
+        "data_root",
+        "schema_version",
+        "files",
+        "bytes",
+        "workspace",
+        "credential_required",
+        "schedules"
+      ],
+      "additionalProperties": false
+    },
+    "ProfileBackupError": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "enum": [
+                "active_runs",
+                "workspace_operation",
+                "backup_running"
+              ]
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "enum": [
+                "unknown_format",
+                "newer_schema",
+                "malformed_manifest",
+                "malformed_path",
+                "reparse_point",
+                "missing_file",
+                "unexpected_file",
+                "digest_mismatch",
+                "integrity_failed",
+                "mismatched_pair",
+                "destination_invalid",
+                "destination_not_empty",
+                "destination_locked",
+                "workspace_root_required",
+                "workspace_root_invalid",
+                "write_failed"
+              ]
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}
