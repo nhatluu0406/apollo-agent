@@ -23,8 +23,12 @@ use apollo_core::execution::{
 use apollo_core::sources::sha256_hex;
 use apollo_core::wire::{Admission, RunState, Snapshot, Submit};
 use apollo_service::bootstrap::{start_service_with_metrics, ListenerMetrics, RunningService};
+use apollo_service::execution::cli_boundary::{
+    QualifiedBuild, RegistryHive, RegistryKey, HOST_CLASS, SYNTHETIC_FIXTURE_EVIDENCE,
+};
 use apollo_service::execution::codex::{
-    CodexCliAdapter, CodexCliConfig, ALLOWED_ENV_KEYS, FIXTURE_PIN_ENV,
+    CodexCliAdapter, CodexCliConfig, ACCOUNT_CLASS, ALLOWED_ENV_KEYS, BOUNDARY_REVISION,
+    FIXTURE_PIN_ENV, POLICY_REGISTRY_KEY,
 };
 use apollo_service::execution::{
     AdapterRegistry, DispatchPoint, ExecutionAdapter, ExecutionBarriers, ExecutionRuntime,
@@ -67,6 +71,8 @@ struct Fixture {
     exe: PathBuf,
     codex_home: PathBuf,
     user_profile: PathBuf,
+    /// Managed-policy directory the adapter observes; absent unless a test creates it.
+    policy_dir: PathBuf,
     /// Test-only pin: SHA-256 of the installed fixture image.
     pin: String,
 }
@@ -97,6 +103,7 @@ impl Fixture {
             exe,
             codex_home,
             user_profile,
+            policy_dir: base.join("program-data").join("OpenAI").join("Codex"),
             pin,
         };
         fixture.scenario("ok");
@@ -118,12 +125,49 @@ impl Fixture {
         self.configure(scenario, true, Some(ACCOUNT_A), "");
     }
 
+    /// Appends one `key=value` line to `fixture.conf`.
+    fn append_conf(&self, line: &str) {
+        let conf = self.bin.join("fixture.conf");
+        let mut text = std::fs::read_to_string(&conf).unwrap();
+        text.push_str(line);
+        text.push('\n');
+        std::fs::write(conf, text).unwrap();
+    }
+
     fn config(&self) -> CodexCliConfig {
         CodexCliConfig {
             executable: Some(self.exe.clone()),
             codex_home: Some(self.codex_home.clone()),
             user_profile: Some(self.user_profile.clone()),
+            managed_policy_dir: Some(self.policy_dir.clone()),
+            policy_registry: Vec::new(),
             qualified_fixture_image_sha256: Some(self.pin.clone()),
+        }
+    }
+
+    /// `%ProgramData%` for a service process, so its policy directory is the fixture's.
+    fn program_data(&self) -> PathBuf {
+        self.policy_dir
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf()
+    }
+
+    /// What a service process configured from its environment observes: the fixture's policy
+    /// directory and the host's policy registry keys.
+    fn service_config(&self) -> CodexCliConfig {
+        let key = |hive| RegistryKey {
+            hive,
+            subkey: POLICY_REGISTRY_KEY.to_string(),
+        };
+        CodexCliConfig {
+            policy_registry: vec![
+                key(RegistryHive::LocalMachine),
+                key(RegistryHive::CurrentUser),
+            ],
+            ..self.config()
         }
     }
 
@@ -1104,6 +1148,7 @@ impl ServiceProcess {
             .env("CODEX_HOME", &fixture.codex_home)
             .env("USERPROFILE", &fixture.user_profile)
             .env(FIXTURE_PIN_ENV, &fixture.pin)
+            .env("ProgramData", fixture.program_data())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1197,7 +1242,7 @@ async fn hard_kill_with_live_tree(hold_tree: bool) {
 
     // Restart in-process: startup recovery asks the adapter to prove absence.
     fixture.scenario("ok");
-    let adapter = Arc::new(CodexCliAdapter::new(fixture.config()));
+    let adapter = Arc::new(CodexCliAdapter::new(fixture.service_config()));
     let svc = start_service(&root, &adapter, None, None).await;
     let client = ApiClient::connect(&root).await.unwrap();
     let snap = client.get_run(adm.run_id).await.unwrap().data;
@@ -1262,6 +1307,11 @@ async fn ex05_hard_kill_with_unprovable_tree_requires_reconciliation_until_absen
 /// A run refused at the dispatch gate: no child of any kind, no per-run input, no report and
 /// usage released.
 async fn assert_refused_at_gate(rig: &CodexRig, key: &str) {
+    assert_refused_at_gate_with(rig, key, "readiness_stale").await;
+}
+
+/// [`assert_refused_at_gate`] with the expected gate reason.
+async fn assert_refused_at_gate_with(rig: &CodexRig, key: &str, reason: &str) {
     let dispatches = rig.adapter.dispatch_count();
     let children = rig.fixture.invocation_count();
     let artifacts = rig.artifact_count();
@@ -1276,11 +1326,7 @@ async fn assert_refused_at_gate(rig: &CodexRig, key: &str) {
     let snap = rig.run(key, PROFILE).await;
     rig.barrier.clear();
     assert_eq!(snap.state, RunState::Failed, "{key}: {snap:?}");
-    assert_eq!(
-        outcome_reason(&snap).as_deref(),
-        Some("readiness_stale"),
-        "{key}"
-    );
+    assert_eq!(outcome_reason(&snap).as_deref(), Some(reason), "{key}");
     assert!(snap.outcome.as_ref().unwrap().report.is_none(), "{key}");
     assert_eq!(
         rig.adapter.dispatch_count(),
@@ -1696,4 +1742,287 @@ async fn x12_z_owned_fixture_stall_deadline_then_fresh_profile_succeeds() {
     .await;
     assert_eq!(done.state, RunState::Succeeded, "{done:?}");
     rig2.shutdown().await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// X1.2 Live, offline: the compiled-in qualified-build table for real `codex-cli` builds
+// ---------------------------------------------------------------------------------------------
+
+const REAL_VERSION: &str = "codex-cli 0.172.0";
+
+/// A synthetic table entry for the installed fixture image, with both evidence fields accepted.
+fn live_entry(rig: &CodexRig) -> QualifiedBuild {
+    QualifiedBuild {
+        adapter_kind: CODEX,
+        version: "0.172.0".to_string(),
+        image_sha256: rig.fixture.pin.clone(),
+        boundary_revision: BOUNDARY_REVISION.to_string(),
+        host_class: HOST_CLASS.to_string(),
+        account_class: ACCOUNT_CLASS.to_string(),
+        evidence_record: SYNTHETIC_FIXTURE_EVIDENCE.to_string(),
+        probe_to_spawn_binding_accepted: Some(true),
+        server_managed_excluded: Some(true),
+    }
+}
+
+/// The fixture reports a real version; test wiring pins its image and installs `entry`.
+fn qualify_real(rig: &CodexRig, scenario: &str, entry: Option<QualifiedBuild>) {
+    rig.fixture
+        .configure(scenario, true, Some(ACCOUNT_A), REAL_VERSION);
+    rig.adapter.set_synthetic_provenance(&rig.fixture.pin);
+    rig.adapter
+        .table()
+        .replace_fixture_entries(entry.into_iter().collect());
+}
+
+fn all_verified(status: &ProfileStatus) -> bool {
+    let c = &status.required_controls;
+    [
+        c.non_interactive,
+        c.structured_output,
+        c.tool_disable_verified,
+        c.skill_disable_verified,
+        c.sign_in_probe_readonly,
+        c.process_tree_kill_verified,
+    ]
+    .iter()
+    .all(|v| *v == ControlVerification::Verified)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_live_table_entry_qualifies_a_real_version_and_tears_down_the_tree() {
+    let rig = CodexRig::start(None).await;
+    let home_before = rig.fixture.home_digest();
+    qualify_real(&rig, "ok", Some(live_entry(&rig)));
+    let status = rig.ready(PROFILE, None).await;
+    assert_eq!(status.capability_state, CapabilityState::Ready);
+    assert!(all_verified(&status), "{status:?}");
+    assert!(!status.unknown_fields.iter().any(|f| f == "qualified_build"));
+    // Only the pinned fixture image attests; the real-version path never trusts `doctor`
+    // for controls, it only checks the identity line.
+    let snap = rig.run("x12.live.ok", PROFILE).await;
+    assert_eq!(snap.state, RunState::Succeeded, "{snap:?}");
+    assert_eq!(rig.fixture.invocations("exec").len(), 1);
+    let exec = rig.fixture.invocations("exec").remove(0);
+    assert_minimal_env(&exec);
+    assert!(exec.violations.is_empty(), "{exec:?}");
+
+    // Teardown on the table path: Stop ends the whole tree, breakaway denied.
+    qualify_real(&rig, "grandchild", Some(live_entry(&rig)));
+    rig.client.probe_profile(PROFILE).await.unwrap();
+    let adm = rig.submit("x12.live.stop", PROFILE).await.unwrap();
+    wait_until("grandchild spawned", || {
+        rig.fixture.grandchildren().len() == 1 && rig.fixture.exec_for(adm.run_id).len() == 1
+    })
+    .await;
+    let (breakaway, grandchild) = rig.fixture.grandchildren().remove(0);
+    assert_eq!(breakaway, "denied");
+    let pids = [exec_pid(&rig.fixture, adm.run_id), grandchild];
+    rig.client.stop_run(adm.run_id).await.unwrap();
+    let snap = rig.client.wait_for_run(adm.run_id).await.unwrap();
+    assert_eq!(snap.state, RunState::Cancelled);
+    wait_all_dead(&pids).await;
+    assert!(rig.adapter.confirm_absent(adm.run_id));
+    wait_until("per-run dir removed", || rig.per_run_dirs().is_empty()).await;
+    assert_eq!(
+        rig.fixture.home_digest(),
+        home_before,
+        "CODEX_HOME unchanged"
+    );
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_live_any_key_mismatch_or_missing_evidence_stays_unverified() {
+    let rig = CodexRig::start(None).await;
+    rig.ready(PROFILE, None).await;
+    let base = live_entry(&rig);
+    let check = |key: &'static str, entry: Option<QualifiedBuild>| {
+        let rig = &rig;
+        async move {
+            qualify_real(rig, "ok", entry);
+            let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+            assert_eq!(status.capability_state, CapabilityState::Ready, "{key}");
+            assert_eq!(
+                status.required_controls.non_interactive,
+                ControlVerification::Unverified,
+                "{key}"
+            );
+            assert!(
+                status.unknown_fields.iter().any(|f| f == "qualified_build"),
+                "{key}: {status:?}"
+            );
+            let err = rig.submit(key, PROFILE).await.unwrap_err();
+            assert_eq!(err.code(), "control_unverified", "{key}");
+            assert!(rig.fixture.invocations("exec").is_empty(), "{key}: no exec");
+            assert_eq!(rig.adapter.dispatch_count(), 0, "{key}");
+        }
+    };
+    check("x12.live.empty", None).await;
+    let mut e = base.clone();
+    e.version = "0.172.1".to_string();
+    check("x12.live.version", Some(e)).await;
+    let mut e = base.clone();
+    e.image_sha256 = "0".repeat(64);
+    check("x12.live.image", Some(e)).await;
+    let mut e = base.clone();
+    e.boundary_revision = "codex-x1.2-r0".to_string();
+    check("x12.live.boundary", Some(e)).await;
+    let mut e = base.clone();
+    e.host_class = "windows/msix".to_string();
+    check("x12.live.host", Some(e)).await;
+    let mut e = base.clone();
+    e.account_class = "chatgpt-enterprise".to_string();
+    check("x12.live.account", Some(e)).await;
+    let mut e = base.clone();
+    e.probe_to_spawn_binding_accepted = None;
+    check("x12.live.no_binding", Some(e)).await;
+    let mut e = base.clone();
+    e.server_managed_excluded = Some(false);
+    check("x12.live.server_managed", Some(e)).await;
+
+    // An API-key sign-in never matches, even with an entry naming that class.
+    let mut e = base.clone();
+    e.account_class = "api_key".to_string();
+    qualify_real(&rig, "ok", Some(e));
+    rig.fixture.append_conf("login_mode=api_key");
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert_eq!(status.sign_in_state, SignInState::SignedIn);
+    assert_eq!(
+        status.required_controls.non_interactive,
+        ControlVerification::Unverified
+    );
+    // The same with the base entry: the observed class is `api_key`, not `chatgpt`.
+    rig.adapter
+        .table()
+        .replace_fixture_entries(vec![base.clone()]);
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert_eq!(
+        status.required_controls.non_interactive,
+        ControlVerification::Unverified
+    );
+
+    // Local managed policy, present in any source, blocks.
+    for (key, path) in [
+        (
+            "x12.live.requirements",
+            rig.fixture.policy_dir.join("requirements.toml"),
+        ),
+        (
+            "x12.live.legacy",
+            rig.fixture.codex_home.join("managed_config.toml"),
+        ),
+    ] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"# synthetic policy\n").unwrap();
+        check(key, Some(base.clone())).await;
+        std::fs::remove_file(&path).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&rig.fixture.policy_dir);
+
+    // Without trusted provenance the synthetic entry never applies, and no doctor runs:
+    // neither the image pin nor the self-report can qualify a real-version build.
+    let doctors = rig.fixture.invocations("doctor").len();
+    rig.fixture
+        .configure("ok", true, Some(ACCOUNT_A), REAL_VERSION);
+    rig.adapter.set_synthetic_provenance(&"0".repeat(64));
+    rig.adapter
+        .table()
+        .replace_fixture_entries(vec![base.clone()]);
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert_eq!(
+        status.required_controls.non_interactive,
+        ControlVerification::Unverified
+    );
+    assert_eq!(rig.fixture.invocations("doctor").len(), doctors);
+
+    // Restored, the same profile qualifies and runs once.
+    qualify_real(&rig, "ok", Some(base));
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert!(all_verified(&status), "{status:?}");
+    let snap = rig.run("x12.live.restored", PROFILE).await;
+    assert_eq!(snap.state, RunState::Succeeded, "{snap:?}");
+    assert_eq!(rig.fixture.invocations("exec").len(), 1);
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_live_gate_requalifies_and_refuses_drift_with_zero_spawns() {
+    let mut rig = CodexRig::start(None).await;
+    rig.ready(PROFILE, None).await;
+    let entry = live_entry(&rig);
+    qualify_real(&rig, "ok", Some(entry.clone()));
+
+    // Policy appears after readiness.
+    assert!(all_verified(
+        &rig.client.probe_profile(PROFILE).await.unwrap().data
+    ));
+    std::fs::create_dir_all(&rig.fixture.policy_dir).unwrap();
+    std::fs::write(rig.fixture.policy_dir.join("requirements.toml"), b"x = 1\n").unwrap();
+    assert_refused_at_gate(&rig, "x12.live.gate.policy").await;
+    std::fs::remove_dir_all(&rig.fixture.policy_dir).unwrap();
+
+    // Credential metadata changes after readiness (contents are never read).
+    assert!(all_verified(
+        &rig.client.probe_profile(PROFILE).await.unwrap().data
+    ));
+    std::fs::write(rig.fixture.codex_home.join("auth.json"), b"{}").unwrap();
+    assert_refused_at_gate(&rig, "x12.live.gate.credential").await;
+
+    // The boundary bundle changes after readiness.
+    assert!(all_verified(
+        &rig.client.probe_profile(PROFILE).await.unwrap().data
+    ));
+    rig.adapter.set_boundary_revision("codex-x1.2-r2");
+    assert_refused_at_gate(&rig, "x12.live.gate.boundary").await;
+    rig.adapter.set_boundary_revision(BOUNDARY_REVISION);
+
+    // The entry is withdrawn after readiness: the gate re-looks it up.
+    assert!(all_verified(
+        &rig.client.probe_profile(PROFILE).await.unwrap().data
+    ));
+    rig.adapter.table().replace_fixture_entries(Vec::new());
+    assert_refused_at_gate_with(&rig, "x12.live.gate.withdrawn", "control_unverified").await;
+
+    // Provenance is revoked after readiness: no attestation child, zero spawns.
+    rig.adapter
+        .table()
+        .replace_fixture_entries(vec![entry.clone()]);
+    assert!(all_verified(
+        &rig.client.probe_profile(PROFILE).await.unwrap().data
+    ));
+    rig.adapter.set_synthetic_provenance(&"0".repeat(64));
+    assert_refused_at_gate_with(&rig, "x12.live.gate.provenance", "control_unverified").await;
+
+    // A restarted service keeps the pinned binding; the same adapter still knows the class.
+    qualify_real(&rig, "ok", Some(entry));
+    assert!(all_verified(
+        &rig.client.probe_profile(PROFILE).await.unwrap().data
+    ));
+    rig.restart().await;
+    let snap = rig.run("x12.live.gate.after_restart", PROFILE).await;
+    assert_eq!(snap.state, RunState::Succeeded, "{snap:?}");
+    assert_eq!(rig.fixture.invocations("exec").len(), 1);
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_live_a_fresh_adapter_does_not_inherit_the_probed_account_class() {
+    // A new adapter instance over the same profile has no probe record for the pinned binding,
+    // so the gate reads the account class as unknown and refuses with zero spawns.
+    let mut rig = CodexRig::start(None).await;
+    rig.ready(PROFILE, None).await;
+    qualify_real(&rig, "ok", Some(live_entry(&rig)));
+    assert!(all_verified(
+        &rig.client.probe_profile(PROFILE).await.unwrap().data
+    ));
+    let fresh = Arc::new(CodexCliAdapter::new(rig.fixture.config()));
+    fresh.set_synthetic_provenance(&rig.fixture.pin);
+    fresh
+        .table()
+        .replace_fixture_entries(vec![live_entry(&rig)]);
+    rig.adapter = fresh;
+    rig.restart().await;
+    assert_refused_at_gate_with(&rig, "x12.live.fresh_adapter", "control_unverified").await;
+    rig.shutdown().await;
 }

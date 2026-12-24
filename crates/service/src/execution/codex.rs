@@ -8,6 +8,12 @@
 //! CLI gets the per-run directory as `cwd`, a cleared environment, the goal and pinned sources
 //! on stdin, and lives in a per-run Job Object. Required controls stay `unverified` unless the
 //! exact build is qualified, so an unqualified Codex build is blocked with `control_unverified`.
+//!
+//! A real `codex-cli` build is qualified only by a compiled-in qualified-build entry (contract
+//! §4.3.9) that also records accepted account-class, server-managed-exclusion and
+//! probe-to-spawn-binding evidence, with every local managed-policy source absent. The
+//! production table is empty and a production entry cannot carry that evidence, so production
+//! builds stay `control_unverified`. The dispatch gate repeats the lookup.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -28,6 +34,10 @@ use apollo_core::sources::{sha256_hex, validate_markdown_bytes};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::cli_boundary::{
+    attribute_metadata, content_state, fixture_attestation_valid, registry_key_state,
+    BoundaryObservation, BuildKey, BuildTable, FixturePin, RegistryHive, RegistryKey,
+};
 use super::cli_supervision::{
     named_job_state, run_in_job, run_job_name, tree_kill_supported, Captured, Ended, JobTree,
     NamedJob, RunSpec,
@@ -54,6 +64,13 @@ const MAX_IMAGE_HASH: u64 = 1024 * 1024 * 1024;
 pub const FIXTURE_IDENTITY: &str =
     "d2dab5b4e3567ad69fb476000f3c38fb9fa5e9f0634a51672af2c710cbf5fe5c";
 const QUALIFIED_FIXTURE_MAJOR: u64 = 1;
+/// Names the `exec` flag bundle, `ALLOWED_ENV_KEYS`, the `CODEX_HOME`/`USERPROFILE` policy and
+/// the managed-policy sources (§4.3.9). Any change to them changes this value.
+pub const BOUNDARY_REVISION: &str = "codex-x1.2-r1";
+/// The only sign-in mode a qualified-build entry can name.
+pub const ACCOUNT_CLASS: &str = "chatgpt";
+/// Registry key of Codex managed policy, observed under HKLM and HKCU.
+pub const POLICY_REGISTRY_KEY: &str = r"SOFTWARE\Policies\OpenAI\Codex";
 /// The only environment variables a Codex child process can receive.
 pub const ALLOWED_ENV_KEYS: [&str; 9] = [
     "SystemRoot",
@@ -95,8 +112,14 @@ pub struct CodexCliConfig {
     pub codex_home: Option<PathBuf>,
     /// Passed as `USERPROFILE` (Codex's default auth-home parent) when set.
     pub user_profile: Option<PathBuf>,
+    /// Directory of the file managed-policy sources (`requirements.toml`).
+    pub managed_policy_dir: Option<PathBuf>,
+    /// Registry managed-policy keys.
+    pub policy_registry: Vec<RegistryKey>,
     /// SHA-256 of the exact offline fixture image whose `doctor` self-report is trusted. Only
-    /// test wiring sets it; without it no fixture build is ever qualified.
+    /// test wiring sets it, and only a `qualification-fixture` build has the field, so no
+    /// production build can trust a fixture self-report.
+    #[cfg(feature = "qualification-fixture")]
     #[doc(hidden)]
     pub qualified_fixture_image_sha256: Option<String>,
 }
@@ -104,10 +127,22 @@ pub struct CodexCliConfig {
 impl CodexCliConfig {
     pub fn from_env() -> Self {
         let non_empty = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
+        let program_data = non_empty("ProgramData")
+            .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
+        let policy = |hive| RegistryKey {
+            hive,
+            subkey: POLICY_REGISTRY_KEY.to_string(),
+        };
         Self {
             executable: non_empty(EXECUTABLE_ENV).map(PathBuf::from),
             codex_home: non_empty("CODEX_HOME").map(PathBuf::from),
             user_profile: non_empty("USERPROFILE").map(PathBuf::from),
+            managed_policy_dir: Some(program_data.join("OpenAI").join("Codex")),
+            policy_registry: vec![
+                policy(RegistryHive::LocalMachine),
+                policy(RegistryHive::CurrentUser),
+            ],
+            #[cfg(feature = "qualification-fixture")]
             qualified_fixture_image_sha256: fixture_pin_from_env(),
         }
     }
@@ -127,11 +162,6 @@ fn fixture_pin_from_env() -> Option<String> {
         .map(|pin| pin.to_ascii_lowercase())
 }
 
-#[cfg(not(feature = "qualification-fixture"))]
-fn fixture_pin_from_env() -> Option<String> {
-    None
-}
-
 /// Called with the run id after the exec job is terminated and before absence is checked.
 pub type TeardownObserver = Arc<dyn Fn(Uuid) + Send + Sync>;
 
@@ -146,6 +176,13 @@ pub struct CodexCliAdapter {
     proven_absent: Mutex<HashSet<Uuid>>,
     dispatches: AtomicUsize,
     teardown_observer: Mutex<Option<TeardownObserver>>,
+    table: BuildTable,
+    /// Synthetic-fixture image approved by trusted test wiring for a table entry.
+    synthetic_pin: Mutex<FixturePin>,
+    boundary_revision: Mutex<String>,
+    /// Account class each readiness probe observed, by the binding it produced. The dispatch
+    /// gate reads it for the pinned binding; a missing record is `unknown`.
+    probed_class: Mutex<HashMap<String, &'static str>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,7 +215,114 @@ impl CodexCliAdapter {
             proven_absent: Mutex::new(HashSet::new()),
             dispatches: AtomicUsize::new(0),
             teardown_observer: Mutex::new(None),
+            table: BuildTable::production(AdapterKind::CliCodex),
+            synthetic_pin: Mutex::new(FixturePin::default()),
+            boundary_revision: Mutex::new(BOUNDARY_REVISION.to_string()),
+            probed_class: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Test-only: the qualified-build table's fixture entries.
+    #[cfg(feature = "qualification-fixture")]
+    pub fn table(&self) -> &BuildTable {
+        &self.table
+    }
+
+    /// Test-only: models a rebuilt adapter whose boundary bundle changed.
+    #[cfg(feature = "qualification-fixture")]
+    pub fn set_boundary_revision(&self, revision: &str) {
+        *self.boundary_revision.lock().unwrap() = revision.to_string();
+    }
+
+    /// Test-only: approves `image_sha256` as the synthetic fixture image for table entries.
+    #[cfg(feature = "qualification-fixture")]
+    pub fn set_synthetic_provenance(&self, image_sha256: &str) {
+        *self.synthetic_pin.lock().unwrap() = FixturePin {
+            image_sha256: Some(image_sha256.to_ascii_lowercase()),
+            identity: Some(FIXTURE_IDENTITY.to_string()),
+        };
+    }
+
+    fn revision(&self) -> String {
+        self.boundary_revision.lock().unwrap().clone()
+    }
+
+    fn fixture_provenance(&self, image: &LockedImage) -> bool {
+        self.synthetic_pin
+            .lock()
+            .unwrap()
+            .provenance(FIXTURE_IDENTITY, image)
+    }
+
+    /// The live boundary observations (§4.3.9): credential metadata and managed policy.
+    fn boundary_observation(&self) -> BoundaryObservation {
+        let mut observation = BoundaryObservation::default();
+        let home = self.config.auth_home();
+        let in_home = |name: &str, observe: fn(&Path) -> String| {
+            home.as_ref()
+                .map_or_else(|| "unresolved".to_string(), |dir| observe(&dir.join(name)))
+        };
+        observation.record("credential", in_home("auth.json", attribute_metadata));
+        observation.record(
+            "policy_legacy",
+            in_home("managed_config.toml", content_state),
+        );
+        observation.record(
+            "policy_dir",
+            self.config
+                .managed_policy_dir
+                .as_deref()
+                .map_or_else(|| "unresolved".to_string(), content_state),
+        );
+        for (i, source) in self.config.policy_registry.iter().enumerate() {
+            observation.record(&format!("policy_registry:{i}"), registry_key_state(source));
+        }
+        observation
+    }
+
+    /// Re-runs `doctor --json` on the locked image and checks it attests the synthetic fixture
+    /// identity. Without fixture provenance no child starts.
+    fn attest(&self, image: &LockedImage) -> bool {
+        if !self.fixture_provenance(image) {
+            return false;
+        }
+        let Some(scratch) = ScratchDir::create() else {
+            return false;
+        };
+        self.run_probe(&image.launch_path, &["doctor", "--json"], scratch.path())
+            .is_some_and(|c| {
+                c.ended == Ended::Exited(Some(0))
+                    && fixture_attestation_valid(&c.stdout, FIXTURE_BUILD, FIXTURE_IDENTITY)
+            })
+    }
+
+    /// Qualified only by a table entry for this exact image, boundary and account class that
+    /// records accepted binding and server-managed exclusion, with local policy absent.
+    fn table_qualified(
+        &self,
+        version: &str,
+        image: &LockedImage,
+        observation: &BoundaryObservation,
+        account_class: &str,
+        attested: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(semver) = version.split_whitespace().nth(1) else {
+            return false;
+        };
+        if account_class != ACCOUNT_CLASS || !policy_absent(observation) {
+            return false;
+        }
+        let Some(entry) = self.table.lookup(&BuildKey {
+            version: semver,
+            image_sha256: &image.image_sha256,
+            boundary_revision: &self.revision(),
+            account_class,
+        }) else {
+            return false;
+        };
+        entry.binding_accepted()
+            && entry.server_managed_excluded()
+            && (!entry.synthetic() || (self.fixture_provenance(image) && attested()))
     }
 
     pub fn from_env() -> Self {
@@ -307,6 +451,7 @@ impl CodexCliAdapter {
         }
     }
 
+    #[cfg(feature = "qualification-fixture")]
     fn fixture_pinned(&self, image: &LockedImage) -> bool {
         self.config
             .qualified_fixture_image_sha256
@@ -314,16 +459,25 @@ impl CodexCliAdapter {
             .is_some_and(|pin| pin.eq_ignore_ascii_case(&image.image_sha256))
     }
 
-    fn config_fingerprint(&self) -> String {
-        let config = self
-            .config
-            .auth_home()
-            .map(|home| home.join("config.toml"))
-            .and_then(|path| std::fs::read(path).ok());
-        match config {
-            Some(bytes) => sha256_hex(&bytes),
-            None => sha256_hex(b"codex-config:absent"),
-        }
+    #[cfg(not(feature = "qualification-fixture"))]
+    fn fixture_pinned(&self, _image: &LockedImage) -> bool {
+        false
+    }
+
+    /// Binds `config.toml` content, the boundary revision and every boundary observation.
+    fn config_fingerprint(&self, observation: &BoundaryObservation) -> String {
+        let config = self.config.auth_home().map_or_else(
+            || "unresolved".to_string(),
+            |home| content_state(&home.join("config.toml")),
+        );
+        sha256_hex(
+            format!(
+                "codex|{}|{config}|{}",
+                self.revision(),
+                observation.digest()
+            )
+            .as_bytes(),
+        )
     }
 
     fn observation(
@@ -407,7 +561,8 @@ impl ExecutionAdapter for CodexCliAdapter {
             return self.observation(CapabilityState::CapabilityUnknown, &["scratch"], tree_kill);
         };
         let launch = image.launch_path.as_path();
-        let config_fingerprint = self.config_fingerprint();
+        let boundary = self.boundary_observation();
+        let config_fingerprint = self.config_fingerprint(&boundary);
 
         let version = self
             .run_probe(launch, &["--version"], scratch.path())
@@ -428,10 +583,12 @@ impl ExecutionAdapter for CodexCliAdapter {
         } else {
             CapabilityState::UnsupportedVersion
         };
-        let sign_in_state = self
-            .run_probe(launch, &["login", "status"], scratch.path())
-            .map(|c| sign_in_from(&c))
+        let login = self.run_probe(launch, &["login", "status"], scratch.path());
+        let sign_in_state = login
+            .as_ref()
+            .map(sign_in_from)
             .unwrap_or(SignInState::AuthUnknown);
+        let account_class = login.as_ref().map_or("unknown", account_class_from);
 
         let mut unknown_fields = Vec::new();
         let mut required_controls = controls(ControlVerification::Unverified, tree_kill);
@@ -456,11 +613,23 @@ impl ExecutionAdapter for CodexCliAdapter {
                 None => unknown_fields.push("doctor".to_string()),
             }
         }
+        if matches!(build, Build::Codex(_)) && qualified(build) {
+            let table_qualified =
+                self.table_qualified(&version, &image, &boundary, account_class, || {
+                    self.attest(&image)
+                });
+            if table_qualified {
+                required_controls = controls(ControlVerification::Verified, tree_kill);
+            } else {
+                unknown_fields.push("qualified_build".to_string());
+            }
+        }
         if account_identity.fingerprint.is_none() {
             unknown_fields.push("account_identity".to_string());
         }
         // Observations bind only the image and config they were taken against.
-        if !image.launch_path_intact() || self.config_fingerprint() != config_fingerprint {
+        let drifted = self.config_fingerprint(&self.boundary_observation()) != config_fingerprint;
+        if !image.launch_path_intact() || drifted {
             return self.observation(
                 CapabilityState::CapabilityUnknown,
                 &["readiness_binding"],
@@ -468,6 +637,15 @@ impl ExecutionAdapter for CodexCliAdapter {
             );
         }
 
+        let binding = binding_fingerprint(
+            Some(&image.fingerprint),
+            Some(&version),
+            Some(&config_fingerprint),
+        );
+        self.probed_class
+            .lock()
+            .unwrap()
+            .insert(binding, account_class);
         ProbeObservation {
             adapter_version: Some(version),
             executable_path_hash: Some(image.fingerprint.clone()),
@@ -489,10 +667,12 @@ impl ExecutionAdapter for CodexCliAdapter {
         let exe = self.resolve_executable().map_err(|_| stale)?;
         let image = LockedImage::open(&exe).ok_or(stale)?;
         let version = request.pinned_adapter_version.ok_or(stale)?;
-        if !qualified(self.build_of(&image, version)) {
+        let build = self.build_of(&image, version);
+        if !qualified(build) {
             return Err(stale);
         }
-        let config_fingerprint = self.config_fingerprint();
+        let observation = self.boundary_observation();
+        let config_fingerprint = self.config_fingerprint(&observation);
         let observed = binding_fingerprint(
             Some(&image.fingerprint),
             Some(version),
@@ -500,6 +680,22 @@ impl ExecutionAdapter for CodexCliAdapter {
         );
         if observed != request.pinned_readiness_fingerprint {
             return Err(stale);
+        }
+        // A real build re-qualifies against the table with the account class its readiness
+        // probe observed and a fresh policy observation; fresh readiness never stands in.
+        if matches!(build, Build::Codex(_)) {
+            let account_class = self
+                .probed_class
+                .lock()
+                .unwrap()
+                .get(request.pinned_readiness_fingerprint)
+                .copied()
+                .unwrap_or("unknown");
+            if !self.table_qualified(version, &image, &observation, account_class, || {
+                self.attest(&image)
+            }) {
+                return Err("control_unverified");
+            }
         }
         Ok(Box::new(GatedImage {
             run_id: request.run_id,
@@ -532,7 +728,8 @@ impl ExecutionAdapter for CodexCliAdapter {
         }
         // The gate's handle still locks the image; neither the config nor the launch path may
         // drift before the child starts.
-        if self.config_fingerprint() != gate.config_fingerprint || !gate.image.launch_path_intact()
+        if self.config_fingerprint(&self.boundary_observation()) != gate.config_fingerprint
+            || !gate.image.launch_path_intact()
         {
             return Err(refused("readiness_stale"));
         }
@@ -994,6 +1191,31 @@ fn sign_in_from(captured: &Captured) -> SignInState {
     } else {
         SignInState::AuthUnknown
     }
+}
+
+/// Sign-in mode from `login status`: only a ChatGPT sign-in can match a table entry.
+fn account_class_from(captured: &Captured) -> &'static str {
+    let text = String::from_utf8_lossy(&captured.stdout);
+    if captured.ended != Ended::Exited(Some(0)) {
+        "unknown"
+    } else if text.lines().any(|l| l.trim() == "Logged in using ChatGPT") {
+        ACCOUNT_CLASS
+    } else if text.contains("API key") {
+        "api_key"
+    } else {
+        "unknown"
+    }
+}
+
+/// Every local managed-policy source is absent (§4.3.9).
+fn policy_absent(observation: &BoundaryObservation) -> bool {
+    let absent = |key: &str| observation.get(key) == Some("absent");
+    absent("policy_legacy")
+        && absent("policy_dir")
+        && (0..)
+            .map(|i| observation.get(&format!("policy_registry:{i}")))
+            .take_while(Option::is_some)
+            .all(|state| state == Some("absent"))
 }
 
 /// Reads the qualified fixture's doctor report: proven controls and an optional account id.

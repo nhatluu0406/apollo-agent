@@ -1,8 +1,8 @@
-//! Shared boundary for the Antigravity (`cli:agy`) and Claude Code (`cli:claude`) adapters
-//! (contract §4.3): compiled-in qualified-build tables, boundary observations and per-run
-//! supervision bookkeeping.
+//! Shared boundary for the Antigravity (`cli:agy`), Claude Code (`cli:claude`) and Codex
+//! (`cli:codex`) adapters (contract §4.3): compiled-in qualified-build tables, boundary
+//! observations and per-run supervision bookkeeping.
 //!
-//! Both production tables are empty, so a production build blocks both adapters with
+//! Every production table is empty, so a production build blocks these adapters with
 //! `control_unverified` and never spawns their CLIs for a run. Only a build with the
 //! `qualification-fixture` feature can hold a table entry, and only one that test wiring
 //! supplies for a pinned fixture image.
@@ -123,12 +123,16 @@ const AGY_PRODUCTION_BUILDS: &[QualifiedBuild] = &[];
 /// Production `cli:claude` entries: none until an accepted plan commit adds one after reviewed
 /// [Q] evidence.
 const CLAUDE_PRODUCTION_BUILDS: &[QualifiedBuild] = &[];
+/// Production `cli:codex` entries (§4.3.9): none until an accepted plan commit adds one after
+/// reviewed [Q] evidence.
+const CODEX_PRODUCTION_BUILDS: &[QualifiedBuild] = &[];
 
 /// The compiled-in production table for `kind`.
 pub fn production_builds(kind: AdapterKind) -> &'static [QualifiedBuild] {
     match kind {
         AdapterKind::CliAgy => AGY_PRODUCTION_BUILDS,
         AdapterKind::CliClaude => CLAUDE_PRODUCTION_BUILDS,
+        AdapterKind::CliCodex => CODEX_PRODUCTION_BUILDS,
         _ => &[],
     }
 }
@@ -393,6 +397,80 @@ pub fn registry_state(source: &RegistryValue) -> String {
 
 #[cfg(not(windows))]
 pub fn registry_state(_source: &RegistryValue) -> String {
+    "absent".to_string()
+}
+
+/// A registry key observed by presence, whatever values it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistryKey {
+    pub hive: RegistryHive,
+    pub subkey: String,
+}
+
+/// Presence of a registry key with its subkey and value counts and last-write time, or
+/// `absent`. Read-only; value data is never read.
+#[cfg(windows)]
+pub fn registry_key_state(source: &RegistryKey) -> String {
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, FILETIME,
+    };
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryInfoKeyW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+        KEY_READ,
+    };
+    let hive = match source.hive {
+        RegistryHive::LocalMachine => HKEY_LOCAL_MACHINE,
+        RegistryHive::CurrentUser => HKEY_CURRENT_USER,
+    };
+    let subkey: Vec<u16> = source
+        .subkey
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut key: HKEY = std::ptr::null_mut();
+    // SAFETY: NUL-terminated UTF-16 subkey; `key` receives a handle closed below.
+    let status = unsafe { RegOpenKeyExW(hive, subkey.as_ptr(), 0, KEY_READ, &mut key) };
+    if status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND {
+        return "absent".to_string();
+    }
+    if status != ERROR_SUCCESS {
+        return "unreadable".to_string();
+    }
+    let (mut subkeys, mut values) = (0u32, 0u32);
+    let mut written = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    // SAFETY: `key` is open; every out pointer is valid or null as the API allows.
+    let status = unsafe {
+        RegQueryInfoKeyW(
+            key,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            &mut subkeys,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut values,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut written,
+        )
+    };
+    // SAFETY: closes the handle opened above exactly once.
+    unsafe { RegCloseKey(key) };
+    if status != ERROR_SUCCESS {
+        return "unreadable".to_string();
+    }
+    format!(
+        "present:{subkeys}:{values}:{}",
+        (u64::from(written.dwHighDateTime) << 32) | u64::from(written.dwLowDateTime)
+    )
+}
+
+#[cfg(not(windows))]
+pub fn registry_key_state(_source: &RegistryKey) -> String {
     "absent".to_string()
 }
 
@@ -780,6 +858,16 @@ mod tests {
     fn production_tables_are_empty() {
         assert!(production_builds(AdapterKind::CliAgy).is_empty());
         assert!(production_builds(AdapterKind::CliClaude).is_empty());
+        assert!(production_builds(AdapterKind::CliCodex).is_empty());
+        let codex = BuildTable::production(AdapterKind::CliCodex);
+        assert!(codex
+            .lookup(&BuildKey {
+                version: "0.172.0",
+                image_sha256: &"0".repeat(64),
+                boundary_revision: "any",
+                account_class: "chatgpt",
+            })
+            .is_none());
         let table = BuildTable::production(AdapterKind::CliClaude);
         let key = BuildKey {
             version: "2.1.348",
@@ -788,6 +876,21 @@ mod tests {
             account_class: "claude.ai",
         };
         assert!(table.lookup(&key).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn registry_keys_report_presence_without_reading_values() {
+        let absent = RegistryKey {
+            hive: RegistryHive::CurrentUser,
+            subkey: r"SOFTWARE\Apollo-Test-Absent-7f3c\Nested".to_string(),
+        };
+        assert_eq!(registry_key_state(&absent), "absent");
+        let present = RegistryKey {
+            hive: RegistryHive::CurrentUser,
+            subkey: "SOFTWARE".to_string(),
+        };
+        assert!(registry_key_state(&present).starts_with("present:"));
     }
 
     #[test]

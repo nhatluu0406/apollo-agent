@@ -36,6 +36,8 @@ struct Conf {
     version: Option<String>,
     /// Delay before `--version` answers, so tests can act while a probe holds the image.
     version_delay_ms: u64,
+    /// `api_key` reports an API-key sign-in from `login status`; anything else ChatGPT.
+    login_mode: String,
 }
 
 fn load_conf(dir: &Path) -> Conf {
@@ -45,6 +47,7 @@ fn load_conf(dir: &Path) -> Conf {
         account: Some("fixture-account-a".to_string()),
         version: None,
         version_delay_ms: 0,
+        login_mode: String::new(),
     };
     if let Ok(text) = std::fs::read_to_string(dir.join("fixture.conf")) {
         for line in text.lines() {
@@ -59,6 +62,7 @@ fn load_conf(dir: &Path) -> Conf {
                 "account" => conf.account = optional,
                 "version" => conf.version = optional,
                 "version_delay_ms" => conf.version_delay_ms = value.parse().unwrap_or(0),
+                "login_mode" => conf.login_mode = value.to_string(),
                 _ => {}
             }
         }
@@ -103,7 +107,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "login" if args.get(1).map(String::as_str) == Some("status") => {
-            if conf.signed_in {
+            if conf.signed_in && conf.login_mode == "api_key" {
+                println!("Logged in using an API key - sk-fixture***");
+                ExitCode::SUCCESS
+            } else if conf.signed_in {
                 println!("Logged in using ChatGPT");
                 ExitCode::SUCCESS
             } else {
