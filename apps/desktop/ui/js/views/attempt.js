@@ -12,6 +12,7 @@ import { previewParts, renderMarkdown } from "../markdown.js";
 import { focusAfterRender } from "../render.js";
 import { refreshRun, terminal, useRun } from "../run.js";
 import { attached } from "../state.js";
+import { profileById } from "../report-request.js";
 import { submitUi } from "../submit.js";
 import { disclosure, errorNotice, loadingView, notFoundView, title } from "./common.js";
 import { panelAside, panelLinks, panelToggle, syncPanel } from "./panel.js";
@@ -199,6 +200,14 @@ function follow(run) {
 /** Which attempt of the task this is, and when it ran. */
 const STEP_STATES = ["pending", "running", "succeeded", "failed", "skipped", "cancelled"];
 
+/** The agent that takes a step: its name where the profile list knows it, and its ID. */
+function stepAgent(profileId) {
+  const name = profileById(profileId)?.profile.display_name;
+  return name
+    ? h("span", { class: "xs faint", "data-step-agent": profileId }, name, h("span", { class: "mono" }, ` · ${profileId}`))
+    : h("span", { class: "xs faint mono wrap-any", "data-step-agent": profileId }, profileId);
+}
+
 /**
  * The Writer and Reviewer steps of a reviewed report and, once it ends, the exact revision it saved.
  * The report name is a label of the project, so it goes with the goal when access is revoked.
@@ -230,7 +239,7 @@ function reportSteps(run, workflow, revoked) {
         h(
           "li",
           { class: "li", "data-step": step.step, "data-step-state": step.state },
-          h("span", { class: "stack grow" }, h("span", { class: "t" }, t(`report.step.${step.step === "review" ? "review" : "write"}`)), h("span", { class: "xs faint mono wrap-any" }, step.profile_id)),
+          h("span", { class: "stack grow" }, h("span", { class: "t" }, t(`report.step.${step.step === "review" ? "review" : "write"}`)), stepAgent(step.profile_id)),
           h("span", { class: "tag" }, t(STEP_STATES.includes(step.state) ? `report.step.${step.state}` : "report.step.unknown")),
         ),
       ),

@@ -529,6 +529,12 @@ fn first_request(dir: &Path) {
                 "{}",
                 headline(&ui)
             );
+            // Chat names the agent of each step and links the saved report.
+            assert_eq!(
+                ui.text("document.querySelector('[data-step-agent=\"writer\"]').textContent"),
+                "Codex writer · writer"
+            );
+            ui.wait("document.querySelector('[data-k=\"report-open-file\"]')");
             let snapshot = show(&sent, &client, &run);
             assert_eq!(
                 snapshot["workflow"]["report"]["path"],
