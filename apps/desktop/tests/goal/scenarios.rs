@@ -54,12 +54,17 @@ impl Stage {
 
     /// What a restarted runner of this stage needs, so that its requests keep being counted.
     pub(crate) fn restart_metrics(&self) -> ListenerMetrics {
+        self.restart_metrics_with(ExecutorConfig::default())
+    }
+
+    /// As `restart_metrics`, for a runner with its own executor, such as fixture step adapters.
+    pub(crate) fn restart_metrics_with(&self, executor_config: ExecutorConfig) -> ListenerMetrics {
         metrics(
             &self.posts,
             &self.stops,
             &self.retries,
             &self.fault,
-            ExecutorConfig::default(),
+            executor_config,
         )
     }
 }

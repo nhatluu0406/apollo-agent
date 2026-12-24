@@ -14,7 +14,7 @@ export const RETRYABLE = ["failed", "cancelled", "interrupted"];
  * `latest` is the newest attempt of the task, once read. `seq` is the last watch position received,
  * and `recovering` holds from a new runner generation until the attempt is read and caught up.
  */
-const EMPTY = { key: null, runId: null, run: null, error: null, busy: false, again: false, watching: false, events: [], latest: null, seq: 0, recovering: false };
+const EMPTY = { key: null, runId: null, run: null, error: null, busy: false, again: false, watching: false, events: [], latest: null, seq: 0, recovering: false, workflow: null, workflowDone: false };
 let shown = { ...EMPTY };
 
 export function terminal(run) {
@@ -25,6 +25,21 @@ export function terminal(run) {
 export async function latestAttempt(taskId) {
   const items = (await bridge.runSummariesQuery({ task_id: taskId, limit: 100 })).data.items;
   return items.reduce((newest, run) => (!newest || run.attempt_number > newest.attempt_number ? run : newest), null);
+}
+
+/**
+ * The reviewed report record of the attempt from its snapshot (workflows contract 6), `false` for
+ * a comparison. A comparison and a settled report are read once; a failed read keeps the last one.
+ */
+async function readWorkflow(target) {
+  if (target.workflow === false || target.workflowDone) return;
+  try {
+    const snapshot = (await bridge.runGet(target.runId)).data;
+    target.workflow = snapshot.workflow ?? false;
+    target.workflowDone = terminal(snapshot);
+  } catch {
+    // Shown again after the next read.
+  }
 }
 
 /** Whether what was received reaches the cursor the runner has now. */
@@ -45,7 +60,7 @@ async function read(target, asked = false) {
     return;
   }
   target.busy = true;
-  const seen = () => JSON.stringify([target.run, target.error?.code ?? null, target.latest?.run_id ?? null, target.recovering]);
+  const seen = () => JSON.stringify([target.run, target.error?.code ?? null, target.latest?.run_id ?? null, target.recovering, target.workflow]);
   const before = seen();
   if (asked) rerender();
   do {
@@ -61,6 +76,7 @@ async function read(target, asked = false) {
       target.run = answer;
       target.error = null;
       seeSummaries([target.run]);
+      await readWorkflow(target);
       if (reconcileInboxRun(answer)) rerender();
       if (RETRYABLE.includes(target.run.state)) target.latest = await latestAttempt(target.run.task_id);
       if (target.recovering && (await caughtUp(target))) target.recovering = false;
@@ -102,7 +118,7 @@ export function useRun(runId) {
   if (!same || shown.key !== key) {
     if (!same) close(shown);
     // The newest attempt is read again: another one may have been admitted meanwhile.
-    const kept = same ? { run: shown.run, events: shown.events, watching: shown.watching, seq: shown.seq, recovering: Boolean(shown.run) && attached() } : {};
+    const kept = same ? { run: shown.run, events: shown.events, watching: shown.watching, seq: shown.seq, recovering: Boolean(shown.run) && attached(), workflow: shown.workflow, workflowDone: shown.workflowDone } : {};
     const target = { ...EMPTY, events: [], ...kept, key, runId };
     shown = target;
     if (attached()) queueMicrotask(() => read(target, !target.run));

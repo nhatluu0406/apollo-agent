@@ -176,6 +176,15 @@ li.stoppable > .notice { flex-basis: 100%; }
 .goal { width: 100%; min-height: 76px; resize: vertical; padding: 10px 12px; border: 1px solid var(--line-control); border-radius: var(--r); background: var(--panel); }
 .field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .field select { height: var(--ctl); max-width: 100%; min-width: 0; padding: 0 8px; border: 1px solid var(--line-control); border-radius: var(--r); background: var(--panel); color: var(--text); }
+.report-fields { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.report-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 12px; }
+.report-role { flex-wrap: nowrap; min-width: 0; }
+.report-role > label { flex: none; min-width: 92px; }
+.report-role select { flex: 1 1 auto; width: 100%; min-width: 0; text-overflow: ellipsis; }
+.report-path { display: grid; gap: 4px; }
+.path-problem { color: var(--err); }
+.report-steps-card { display: grid; gap: 10px; }
+.report-steps-card > p { margin: 0; }
 .picker { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 6px; }
 .picker legend { padding: 0 0 6px; }
 .pick { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
@@ -338,8 +347,8 @@ summary { cursor: pointer; font-weight: 600; }
 .pick-id { min-width: 0; flex: 0 1 auto; color: var(--text-3); font-size: var(--fs-sm); }
 .pick-chev { flex: none; display: inline-flex; color: var(--text-3); transform: rotate(90deg); transition: transform .12s; }
 .pick-chev.open { transform: rotate(-90deg); }
-.pick-list { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; min-width: 100%; max-width: min(520px, calc(100vw - 32px)); max-height: 240px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r); box-shadow: var(--shadow-3); }
-.pick-list.up { top: auto; bottom: calc(100% + 4px); }
+.pick-menu { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; min-width: 100%; max-width: min(520px, calc(100vw - 32px)); max-height: 240px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r); box-shadow: var(--shadow-3); }
+.pick-menu.up { top: auto; bottom: calc(100% + 4px); }
 .pick-opt { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; border-radius: 6px; color: var(--text); cursor: pointer; }
 .pick-opt .pick-name { flex: 0 1 auto; }
 .pick-opt .pick-id { flex: 1 1 0; }

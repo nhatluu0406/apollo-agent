@@ -16,6 +16,7 @@
     "allow-run-get",
     "allow-run-summary-get",
     "allow-run-step-get",
+    "allow-profiles-list",
     "allow-run-summaries-list",
     "allow-artifact-get",
     "allow-evidence-get",

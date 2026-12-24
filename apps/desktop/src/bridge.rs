@@ -794,6 +794,7 @@ pub(crate) fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static 
         run_get,
         run_summary_get,
         run_step_get,
+        profiles_list,
         run_summaries_list,
         artifact_get,
         evidence_get,
@@ -857,6 +858,9 @@ service_commands! { Read;
     run_get(client, args: RunArgs) -> Snapshot { client.get_run(args.run_id) }
     run_summary_get(client, args: RunArgs) -> RunSummary { client.get_run_summary(args.run_id) }
     run_step_get(client, args: StepArgs) -> serde_json::Value { client.get_run_step(args.run_id, args.step) }
+    profiles_list(client, _args: NoArgs) -> apollo_core::execution::ProfileList {
+        client.list_execution_profiles()
+    }
     run_summaries_list(client, args: SummariesArgs) -> RunSummaryPage {
         client.list_run_summaries(&args.query())
     }

@@ -3,6 +3,7 @@
 
 import { BACKUP_COPY } from "./copy/backup.js";
 import { FILES_COPY } from "./copy/files.js";
+import { REPORT_COPY } from "./copy/report.js";
 import { SURFACES_COPY } from "./copy/surfaces.js";
 import { WORKSPACE_COPY } from "./copy/workspace.js";
 
@@ -848,7 +849,7 @@ const CATALOG = {
 };
 
 // Screen groups keep their copy beside their module and join the catalog here.
-for (const extra of [WORKSPACE_COPY, FILES_COPY, SURFACES_COPY, BACKUP_COPY]) {
+for (const extra of [WORKSPACE_COPY, FILES_COPY, SURFACES_COPY, BACKUP_COPY, REPORT_COPY]) {
   for (const lang of ["en", "vi"]) Object.assign(CATALOG[lang], extra[lang]);
 }
 

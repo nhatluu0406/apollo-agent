@@ -1,5 +1,6 @@
 // The goal composer and the scoped source picker (screen contract 4.2).
 
+import { REPORT_ERRORS } from "../copy/report.js";
 import { h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { focusAfterRender, rerender } from "../render.js";
@@ -11,7 +12,7 @@ import {
   currentDraft,
   discardSubmit,
   keepSelection,
-  MAX_SOURCES,
+  maxSources,
   noteShown,
   openSubmit,
   selectedProject,
@@ -22,10 +23,12 @@ import {
   submit,
   submitUi,
   toggleSource,
+  wantsReport,
 } from "../submit.js";
 import { errorNotice } from "./common.js";
 import { grantProject, grantSteps } from "./grant.js";
 import { projectItems, projectPicker } from "./project-picker.js";
+import { reportFields, reportIntentLine, workflowChoice } from "./report-request.js";
 
 export function lastPart(path) {
   const parts = (path ?? "").split(/[\\/]/).filter(Boolean);
@@ -175,7 +178,7 @@ function picker(project) {
       { class: "clean pick-list" },
       sourceLabels(project, sources).map(({ source, name, where }) => {
         const position = chosen.indexOf(source.source_id);
-        const full = position < 0 && chosen.length >= MAX_SOURCES;
+        const full = position < 0 && chosen.length >= maxSources();
         return h(
           "li",
           { "data-source": source.source_id, "data-position": position < 0 ? false : String(position + 1) },
@@ -199,7 +202,7 @@ function picker(project) {
         );
       }),
     ),
-    chosen.length === 1 ? h("p", { class: "hint", "data-hint": "one" }, t("composer.one")) : null,
+    chosen.length === 1 && !wantsReport() ? h("p", { class: "hint", "data-hint": "one" }, t("composer.one")) : null,
     chosen.length === 0 ? h("p", { class: "hint", "data-hint": "none" }, t("composer.none")) : null,
   );
 }
@@ -220,6 +223,7 @@ function intentNotice(intent) {
       h("b", {}, unknown ? t("intent.unknown") : t("submit.ready")),
       h("span", { class: "quote wrap-any", "data-intent-goal": "" }, text),
       h("span", { class: "xs muted wrap-any" }, `${t("composer.notes")}: ${names.join(", ")}`),
+      reportIntentLine(intent.summary),
       unknown ? h("span", {}, t("submit.unknown.body")) : null,
       h(
         "div",
@@ -233,6 +237,7 @@ function intentNotice(intent) {
 
 /** A refusal with owner-facing copy for the codes a submit can meet, neutral for any other. */
 function refusal(error) {
+  if (REPORT_ERRORS.includes(error.code)) return errorNotice({ code: error.code, message: t(`error.${error.code}`), disposition: "rejected" }, { k: "submit-error" });
   const known = error.code === "grant_revoked" || error.code === "invalid_request" || error.disposition === "unavailable";
   const shown = known ? error : { code: error.code, message: "", disposition: "rejected" };
   return errorNotice(shown, { k: "submit-error" });
@@ -282,8 +287,10 @@ export function composer() {
         onChoose: (projectId) => chooseProject(projectId),
       }),
     ),
+    workflowChoice(),
     staleSelection(project),
     picker(project),
+    reportFields(updateSend),
     h("p", { class: "hint" }, t("composer.permission")),
     h(
       "div",

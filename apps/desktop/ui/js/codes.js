@@ -2,6 +2,7 @@
 // deterministic workflow emits. The wire vocabulary is open, so any other code gets a neutral
 // sentence with the code beside it.
 
+import { REPORT_REASONS } from "./copy/report.js";
 import { t } from "./i18n.js";
 
 export const REASONS = [
@@ -16,6 +17,7 @@ export const REASONS = [
   "service_restarted",
   "source_replaced",
   "stop_requested",
+  ...REPORT_REASONS,
 ];
 
 export const CHECKS = ["pinned_revisions_valid", "citation_resolves", "report_structure_valid", "comparison_claims_valid", "staged_digest_matches"];

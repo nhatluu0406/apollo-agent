@@ -224,6 +224,7 @@ Names are bridge command names owned here. Each command validates arguments into
 | `run_get` | `run_id` | `get_run` | Snapshot | Chat, details |
 | `run_summary_get` | `run_id` | `get_run_summary` | RunSummary | Chat header, details |
 | `run_step_get` (WF1.2) | `run_id`, `step` (`write` or `review`) | `get_run_step` | ExecutionReceipt, or `not_found` before the step is dispatched ([workflows](../contracts/v1/workflows.md)) | Report details |
+| `profiles_list` (WF1.2) | — | `list_execution_profiles` | ProfileList: active revisions and readiness freshness, without account identity ([execution 1.3a](../contracts/v1/execution.md#13a-profile-list)) | Composer Writer and Reviewer |
 | `run_summaries_list` | Filters and cursor as [api-cli](../contracts/v1/api-cli.md#operations) | `list_run_summaries` | RunSummaryPage | Activity, Load more |
 | `run_stop` | `run_id` | `stop_run` | Snapshot, or the error `already_terminal` with the snapshot in `details` | Chat, Inbox |
 | `decision_answer` | `run_id`, `decision_id`, `response` (`DecisionResponse`) | `decide` | DecisionReceipt | Chat, Inbox |
@@ -323,7 +324,7 @@ Submit, report submit, retry, project registration and source registration need 
 | `register_project` | `project_id`, `pick_id`, `grant_read: true` |
 | `register_source` | `project_id`, `source_id`, `pick_id`, `grant_read: true` |
 
-`intent_create` refuses `submit_report` with `capability_unavailable` unless the attached runner advertises `features.reviewed_report`. Its summary names the goal, IDs, both profile IDs and the report path. The result link of a reviewed report is the snapshot's `workflow.published` revision. Its bytes read through `artifact_get` with the outcome's `report.ref_id`, which serves the retained copy of the published r1 while `features.documents` is off.
+`intent_create` refuses `submit_report` with `capability_unavailable` unless the attached runner advertises `features.reviewed_report`. Its summary names the goal, IDs, both profile IDs and the report path. The result link of a reviewed report is the snapshot's `workflow.published` revision. Its bytes read through `artifact_get` with the outcome's `report.ref_id`, which serves the retained copy of the published r1 while `features.documents` is off. The Reviewer's verdict is `check_input` evidence with media type `application/json`. The renderer shows it as raw text lines after the same digest check as Markdown evidence. The Home composer offers the workflow only with `features.reviewed_report`, and fills Writer and Reviewer from `profiles_list` ([design additions](v1-design-coverage.md#wf12-reviewed-report-design-additions)).
 
 1. `intent_create(kind, payload)` validates the payload, creates key `d1-<uuid-v4>` (valid against the key pattern), binds it to the canonical payload and the attach `profile_id`, and returns `{intent_id, kind, state: "ready", summary}`. The summary is display-safe: the goal, IDs, and the pick display names.
 2. `intent_send(intent_id)` sends once and returns `IntentResult {g, intent_id, state, data | error}`:

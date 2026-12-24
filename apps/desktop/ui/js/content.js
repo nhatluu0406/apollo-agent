@@ -8,6 +8,8 @@ import { rerender } from "./render.js";
 import { attached, revocationObserved, store } from "./state.js";
 
 const MEDIA_TYPE = "text/markdown; charset=utf-8";
+/** Evidence may also be a check input such as a reviewed report verdict, shown as raw text lines. */
+const EVIDENCE_TYPES = [MEDIA_TYPE, "application/json"];
 /** Codes after which the bytes must not stay on screen, and the state each one shows. */
 const EVICTING = { grant_revoked: "denied", evidence_unavailable: "unavailable", not_found: "not_found", invalid_request: "not_found" };
 
@@ -125,7 +127,8 @@ function seen(target) {
 async function verify(content, target) {
   const fail = (actual = null) => ({ text: null, actual });
   if (!content || content.run_id !== target.runId || content.ref_id !== target.ref.ref_id) return fail();
-  if (content.sha256 !== target.ref.sha256 || content.media_type !== MEDIA_TYPE || content.encoding !== "base64") return fail();
+  const types = target.kind === "evidence" ? EVIDENCE_TYPES : [MEDIA_TYPE];
+  if (content.sha256 !== target.ref.sha256 || !types.includes(content.media_type) || content.encoding !== "base64") return fail();
   let bytes;
   try {
     const binary = atob(content.bytes);

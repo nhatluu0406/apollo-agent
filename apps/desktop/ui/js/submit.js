@@ -9,6 +9,7 @@ import { confirmDialog } from "./dialog.js";
 import { announce } from "./dom.js";
 import { t } from "./i18n.js";
 import { focusAfterRender, rerender } from "./render.js";
+import { loadProfiles, REPORT_MAX_SOURCES, reportAvailable, reportSelection } from "./report-request.js";
 import { attached, load, loadIntents, sourcesOf, store } from "./state.js";
 
 const DRAFT_KEY = "apollo.draft";
@@ -56,9 +57,21 @@ export function currentDraft() {
     // Unreadable: start empty.
   }
   const usable = stored && stored.v === 1 && stored.profile === profile && typeof stored.goal === "string";
+  const text = (value) => (typeof value === "string" ? value : null);
   draft = usable
-    ? { v: 1, profile, goal: stored.goal, projectId: stored.projectId ?? null, sourceIds: Array.isArray(stored.sourceIds) ? stored.sourceIds : null, shown: selection(stored.shown) }
-    : { v: 1, profile, goal: "", projectId: null, sourceIds: null, shown: null };
+    ? {
+        v: 1,
+        profile,
+        goal: stored.goal,
+        projectId: stored.projectId ?? null,
+        sourceIds: Array.isArray(stored.sourceIds) ? stored.sourceIds : null,
+        shown: selection(stored.shown),
+        workflow: stored.workflow === "reviewed_report" ? "reviewed_report" : "comparison",
+        writer: text(stored.writer),
+        reviewer: text(stored.reviewer),
+        reportPath: text(stored.reportPath) ?? "",
+      }
+    : { v: 1, profile, goal: "", projectId: null, sourceIds: null, shown: null, workflow: "comparison", writer: null, reviewer: null, reportPath: "" };
   return draft;
 }
 
@@ -69,6 +82,36 @@ function saveDraft() {
 export function setGoal(goal) {
   currentDraft().goal = goal;
   saveDraft();
+}
+
+/** Whether the draft asks for a reviewed report. Comparison is the default. */
+export function wantsReport() {
+  return currentDraft().workflow === "reviewed_report";
+}
+
+export function setWorkflow(workflow) {
+  currentDraft().workflow = workflow === "reviewed_report" ? "reviewed_report" : "comparison";
+  submitUi.error = null;
+  saveDraft();
+}
+
+/** `role` is `writer` or `reviewer`. A Reviewer equal to the new Writer is cleared. */
+export function setRole(role, profileId) {
+  const current = currentDraft();
+  current[role] = profileId || null;
+  if (role === "writer" && current.reviewer === current.writer) current.reviewer = null;
+  submitUi.error = null;
+  saveDraft();
+}
+
+export function setReportPath(path) {
+  currentDraft().reportPath = path;
+  saveDraft();
+}
+
+/** How many notes one send may name. */
+export function maxSources() {
+  return wantsReport() ? REPORT_MAX_SOURCES : MAX_SOURCES;
 }
 
 /** The chosen project: the draft's, else the last used, else the first with notes. */
@@ -120,7 +163,7 @@ export function selectedSources(projectId) {
   const available = availableIds(projectId);
   const held = heldSelection();
   if (held?.projectId === projectId && (currentDraft().sourceIds || selectionLost())) {
-    return held.sourceIds.filter((id) => available.includes(id));
+    return held.sourceIds.filter((id) => available.includes(id)).slice(0, maxSources());
   }
   return available.slice(0, MAX_SOURCES);
 }
@@ -136,7 +179,7 @@ export function noteShown(projectId) {
 
 export function toggleSource(projectId, sourceId, on) {
   const chosen = selectedSources(projectId).filter((id) => id !== sourceId);
-  if (on && chosen.length < MAX_SOURCES) chosen.push(sourceId);
+  if (on && chosen.length < maxSources()) chosen.push(sourceId);
   Object.assign(currentDraft(), { projectId, sourceIds: chosen });
   submitUi.error = null;
   saveDraft();
@@ -173,7 +216,8 @@ export function canSend() {
       project &&
       currentDraft().goal !== "" &&
       selectedSources(project.project_id).length > 0 &&
-      !selectionLost(),
+      !selectionLost() &&
+      (!wantsReport() || (reportAvailable() && !reportSelection(currentDraft()).error)),
   );
 }
 
@@ -189,7 +233,8 @@ function onComposer() {
 async function accept(intentId, payload, admission) {
   const current = currentDraft();
   if (current.goal === payload.goal) {
-    Object.assign(current, { goal: "", sourceIds: null, shown: null });
+    // The workflow and its profiles stay chosen. A report name is used once.
+    Object.assign(current, { goal: "", sourceIds: null, shown: null, ...(payload.report_path ? { reportPath: "" } : {}) });
     saveDraft();
   }
   write(localStorage, PROJECT_KEY, payload.project_id);
@@ -215,6 +260,8 @@ async function settle(intentId, payload) {
     const error = new BridgeError(result.error);
     // The picker must stop offering notes that lost their grant.
     if (error.code === "grant_revoked") await load();
+    // A refused report may name a profile that changed: the pickers show it as it is now.
+    if (payload.report_path) await loadProfiles(true);
     return refuse(error);
   }
   announce(t("intent.unknown"));
@@ -239,7 +286,11 @@ async function run(action) {
   }
 }
 
-/** A normal Send: one intent, sent once. */
+/**
+ * A normal Send: one intent, sent once. A reviewed report reads the profile list again first, so a
+ * profile that changed or lost its readiness since the composer showed it is refused here, and the
+ * bridge refuses the intent when the runner no longer advertises the workflow.
+ */
 export async function submit() {
   if (!canSend()) return;
   const project = selectedProject();
@@ -248,14 +299,27 @@ export async function submit() {
     goal: currentDraft().goal,
     source_ids: selectedSources(project.project_id),
   };
+  const report = wantsReport();
   await run(async () => {
+    let kind = "submit";
+    let body = payload;
+    let shown = payload;
+    if (report) {
+      await loadProfiles(true);
+      const chosen = reportSelection(currentDraft());
+      if (chosen.error) return refuse(new BridgeError({ code: chosen.error === "path" ? "invalid_request" : "profile_unavailable", message: "" }));
+      kind = "submit_report";
+      body = { ...payload, workflow: chosen.workflow };
+      // The same fields as the bridge's summary of this intent.
+      shown = { ...payload, writer: chosen.workflow.writer.profile_id, reviewer: chosen.workflow.reviewer.profile_id, report_path: chosen.workflow.report.path };
+    }
     let intent;
     try {
-      intent = await bridge.intentCreate("submit", payload);
+      intent = await bridge.intentCreate(kind, body);
     } catch (error) {
       return refuse(error);
     }
-    await settle(intent.intent_id, payload);
+    await settle(intent.intent_id, shown);
   });
 }
 

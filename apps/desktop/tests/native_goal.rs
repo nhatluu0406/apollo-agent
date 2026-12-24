@@ -2,7 +2,8 @@
 //! attempt route, draft reload, the explicit replay of a lost response, the verified outcome and
 //! the one decision that Chat and the Inbox share. Settings, Projects revokes a note (J6). J3 and J5 cover Stop, explicit Retry and a
 //! runner that goes away and returns. The results suite opens exact reports and evidence (J1, J4 and
-//! J6). The history suite covers Activity and the command palette.
+//! J6). The history suite covers Activity and the command palette. The report suite runs the WF1.2
+//! reviewed report journey with fixture step adapters.
 
 #[cfg(windows)]
 mod common;
@@ -18,6 +19,9 @@ mod history;
 #[cfg(windows)]
 #[path = "read_bridge/page.rs"]
 mod page;
+#[cfg(windows)]
+#[path = "goal/report.rs"]
+mod report;
 #[cfg(windows)]
 #[path = "goal/results.rs"]
 mod results;
@@ -43,6 +47,7 @@ fn main() -> std::process::ExitCode {
             results::ALL,
             history::ALL,
             revocation::ALL,
+            report::ALL,
         ]
         .concat(),
     )

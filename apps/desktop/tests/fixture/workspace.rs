@@ -12,6 +12,8 @@ const BRIDGE: &str = include_str!("workspace_bridge.js");
 
 #[path = "files.rs"]
 pub(super) mod files;
+#[path = "report.rs"]
+pub(super) mod report;
 
 const WS_ID: &str = "7b1c0e52-3f0a-4d6e-9a41-1c2d3e4f5a61";
 const COPY_A: &str = "a1111111-1111-4111-8111-111111111111";

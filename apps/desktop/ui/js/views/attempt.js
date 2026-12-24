@@ -6,6 +6,7 @@ import { forgetContent, refreshContent, useContent } from "../content.js";
 import { retrySection, stopButton, stopNotice } from "../controls.js";
 import { decisionCard, decisionNotice } from "../decision.js";
 import { announce, h, icon } from "../dom.js";
+import { filesSupported } from "../files.js";
 import { dateTime, t } from "../i18n.js";
 import { previewParts, renderMarkdown } from "../markdown.js";
 import { focusAfterRender } from "../render.js";
@@ -194,6 +195,49 @@ function follow(run) {
 }
 
 /** Which attempt of the task this is, and when it ran. */
+const STEP_STATES = ["pending", "running", "succeeded", "failed", "skipped", "cancelled"];
+
+/**
+ * The Writer and Reviewer steps of a reviewed report and, once it ends, the exact revision it saved.
+ * The report name is a label of the project, so it goes with the goal when access is revoked.
+ */
+function reportSteps(run, workflow, revoked) {
+  if (!workflow || !Array.isArray(workflow.steps)) return null;
+  const published = workflow.published ?? null;
+  let saved = null;
+  if (terminal(run) && published) {
+    saved = h(
+      "div",
+      { class: "row wrap", "data-published": String(published.revision) },
+      h("span", { class: "grow" }, revoked ? t("report.published_hidden", { revision: published.revision }) : t("report.published", { path: workflow.report.path, revision: published.revision })),
+      filesSupported() && !revoked
+        ? h("a", { class: "btn sm", href: `#/files/doc/${published.document_id}/${published.revision}?sha=${published.sha256}`, "data-k": "report-open-file" }, icon("file", "s"), t("report.open_file"))
+        : null,
+    );
+  } else if (terminal(run)) {
+    saved = h("p", { "data-published": "none" }, t("report.not_published"));
+  }
+  return h(
+    "section",
+    { class: "card pad report-steps-card", "aria-labelledby": "report-steps-title", "data-section": "report-steps" },
+    h("h2", { class: "h3", id: "report-steps-title" }, t("report.steps.title")),
+    h(
+      "ol",
+      { class: "clean list report-steps" },
+      workflow.steps.map((step) =>
+        h(
+          "li",
+          { class: "li", "data-step": step.step, "data-step-state": step.state },
+          h("span", { class: "stack grow" }, h("span", { class: "t" }, t(`report.step.${step.step === "review" ? "review" : "write"}`)), h("span", { class: "xs faint mono wrap-any" }, step.profile_id)),
+          h("span", { class: "tag" }, t(STEP_STATES.includes(step.state) ? `report.step.${step.state}` : "report.step.unknown")),
+        ),
+      ),
+    ),
+    workflow.verdict === "approve" || workflow.verdict === "reject" ? h("p", { "data-verdict": workflow.verdict }, t(`report.verdict.${workflow.verdict}`)) : null,
+    saved,
+  );
+}
+
 function attemptMeta(run) {
   return h(
     "p",
@@ -207,7 +251,7 @@ function attemptMeta(run) {
 
 export function attemptView(_actions, route) {
   const runId = route.parts[1];
-  const { run, error, busy, events, latest, recovering } = useRun(runId);
+  const { run, error, busy, events, latest, recovering, workflow } = useRun(runId);
   if (!run && error) {
     // The attempt is refused or unreadable: nothing read under it stays.
     forgetContent();
@@ -245,6 +289,7 @@ export function attemptView(_actions, route) {
         : null,
       stopNotice(run),
       terminal(run) ? outcome(run) : null,
+      reportSteps(run, workflow, revoked),
       preview(run, revoked),
       retrySection(run, latest),
       progress(run, events),

@@ -13,7 +13,7 @@ import("./js/bridge.js").then((module) => {
   const log = (command, args) => fx.calls.push({ command, args: clone(args) });
   const reading = (data) => Promise.resolve({ g: 1, data: clone(data) });
   const fail = (error) => Promise.reject(new BridgeError({ code: error.code, message: error.message ?? error.code, details: error.details ?? {}, disposition: error.disposition ?? "rejected" }));
-  const mine = (kind) => typeof kind === "string" && (kind.startsWith("workspace_") || kind === "profile_backup");
+  const mine = (kind) => typeof kind === "string" && (kind.startsWith("workspace_") || kind === "profile_backup" || kind === "submit_report");
   const real = { ...bridge };
 
   bridge.workspaceGet = () => {
@@ -48,6 +48,11 @@ import("./js/bridge.js").then((module) => {
     const op = queue.length > 1 ? queue.shift() : queue[0];
     return op ? reading(op) : fail({ code: "not_found" });
   };
+  bridge.profilesList = () => {
+    log("profiles_list");
+    if (fx.cfg.profilesError) return fail(fx.cfg.profilesError);
+    return fx.cfg.profiles ? reading({ items: fx.cfg.profiles }) : fail({ code: "capability_unavailable" });
+  };
   bridge.workspaceOperationGet = (operationId) => {
     log("workspace_operation_get", { operation_id: operationId });
     return fx.cfg.operation ? reading(fx.cfg.operation) : fail({ code: "not_found" });
@@ -65,7 +70,12 @@ import("./js/bridge.js").then((module) => {
     log("intent_create", { kind, payload });
     const intent_id = crypto.randomUUID();
     fx.ours.set(intent_id, { kind, payload, sends: 0 });
-    return Promise.resolve({ intent_id, kind, state: "ready", summary: {} });
+    // A report intent's summary names the goal, IDs, both profiles and the report path (contract 4.4).
+    const summary =
+      kind === "submit_report"
+        ? { project_id: payload.project_id, goal: payload.goal, source_ids: payload.source_ids, writer: payload.workflow.writer.profile_id, reviewer: payload.workflow.reviewer.profile_id, report_path: payload.workflow.report.path }
+        : {};
+    return Promise.resolve({ intent_id, kind, state: "ready", summary });
   };
   bridge.intentDiscard = (intentId) => {
     if (!fx.ours.has(intentId)) return real.intentDiscard(intentId);

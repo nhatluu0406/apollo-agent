@@ -81,6 +81,20 @@ Routes are names from the HTML reference. The [desktop screen contract](desktop-
 | Managed-folder create, rename, move, Trash and restore with stable document IDs and revision links; read-only project sources | F1.2, FD1.1 |
 | Workspace tab strip beside Chat with empty state, `+` picker, exact-revision citations and narrow-window return | F1.3 |
 
+## WF1.2 reviewed report design additions
+
+v0.0.1 has no screen for choosing the Writer and Reviewer. WF1.2 offline adds these deliberate extensions of the Home composer and the attempt view. The fixture scenes `fixture_report_*` and the native journey `wf12_reviewed_report_journey_through_home` verify them.
+
+| Addition | Decision |
+| --- | --- |
+| Workflow choice | A two-button group, **Compare notes** (default) and **Reviewed report**, under the project field. The choice, both profiles and the report name stay in the draft across navigation and refusals |
+| Writer and Reviewer | Two labelled native selects fed by `profiles_list`. Each option shows the name, adapter and readiness. An ineligible profile stays listed, disabled, with its reason: turned off, tools allowed, a cost limit needed (cloud), check first, or already the Writer |
+| Report name | A text field for the new document in the project's Reports, checked as it is typed. A used name is cleared after an accepted send |
+| Unavailable | Without `features.reviewed_report`, the choice shows why and offers **Use Compare notes**. Nothing is sent |
+| Profiles | Send reads the list again before it creates the intent. Window focus also reads it again. A failed read offers **Read again**. An empty list names the CLI commands that add and check a profile |
+| Attempt | A **Writer and Reviewer** card lists both steps with their states, the verdict and the saved revision, with **Open in Files** when Files is enabled. The report name is hidden with the goal after revocation. The Reviewer's verdict opens as JSON evidence lines |
+| Cloud profiles | The composer sets no cost limit, so token-metered cloud profiles stay CLI-only until a spend control is designed |
+
 ## Remaining product decisions
 
 R0.1 accepted the following Core and navigation baseline after the pre-Desktop Windows gate at `157cc44`. The entries below govern the R1 preview. The stable release gate follows R11 and qualifies v1.0.0 against the full accepted product scope.

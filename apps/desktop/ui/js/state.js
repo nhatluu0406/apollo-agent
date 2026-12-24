@@ -211,7 +211,7 @@ export async function loadIntents() {
     for (const intent of settled) await bridge.intentDiscard(intent.intent_id).catch(() => {});
     if (of !== profile) return;
     store.intents = intents.filter((intent) => REGISTER_KINDS.has(intent.kind) && ["ready", "unknown"].includes(intent.state));
-    store.submitIntents = intents.filter((intent) => intent.kind === "submit");
+    store.submitIntents = intents.filter((intent) => intent.kind === "submit" || intent.kind === "submit_report");
     store.retryIntents = intents.filter((intent) => intent.kind === "retry");
   } catch {
     // Keep the last known intents. The banner already reports a lost runner.

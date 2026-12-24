@@ -14,10 +14,11 @@ import { closePalette, openPalette, paletteOpen, refreshPalette } from "./palett
 import { forgetActivity, queueRefresh } from "./past.js";
 import { apply, onPrefChange, pref, setPref } from "./prefs.js";
 import { focusAfterRender, setRenderer, takeFocusRequest } from "./render.js";
+import { refreshProfiles } from "./report-request.js";
 import { applyWatch, refreshRun, releaseRun } from "./run.js";
 import { bareFrame, destinations, frame, isCompact, openLatestChat, sidebarCollapsed } from "./shell.js";
 import { attached, changed, load, onChange, onProfileChange, onRevocation, setAttach, store } from "./state.js";
-import { reconcileSubmit } from "./submit.js";
+import { reconcileSubmit, wantsReport } from "./submit.js";
 import { hideLabels, HOME_SURFACES, readSummaries, syncProfile, takeSummaries } from "./summaries.js";
 import { attemptView } from "./views/attempt.js";
 import { forgetPanel, panelEscape } from "./views/panel.js";
@@ -312,6 +313,7 @@ async function boot() {
     if (parse().name === "activity") queueRefresh();
     if (attached()) load({ quiet: true });
     if (attached()) readWorkspace();
+    if (attached() && wantsReport()) refreshProfiles();
   });
   // A link records itself in the entry it leaves, so Back can return focus to it (section 6).
   document.addEventListener(

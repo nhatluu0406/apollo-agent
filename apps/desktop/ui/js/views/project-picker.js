@@ -136,7 +136,7 @@ export function projectPicker({ items, selected, disabled, labelId, onChoose }) 
 
   const list = h(
     "ul",
-    { class: "pick-list", id: "composer-project-list", role: "listbox", "aria-labelledby": labelId, "data-open": "true" },
+    { class: "pick-menu", id: "composer-project-list", role: "listbox", "aria-labelledby": labelId, "data-open": "true" },
     items.map((item, index) => {
       const text = projectText(item);
       return h(

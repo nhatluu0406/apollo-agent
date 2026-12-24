@@ -1,0 +1,121 @@
+// The reviewed report choice of the composer (workflows contract 2, WF1.2). Comparison stays the
+// default. The runner lists the profiles, and admission checks every one of them again on send:
+// what the composer marks eligible only spares the owner a request that would be refused.
+
+import { bridge, BridgeError } from "./bridge.js";
+import { rerender } from "./render.js";
+import { attached, store } from "./state.js";
+
+/** Most notes one reviewed report reads (workflows contract 2). */
+export const REPORT_MAX_SOURCES = 8;
+/** The report name, a `RelPath` in the project's `reports` collection that ends in `.md`. */
+const PATH_MAX = 240;
+
+/** `profiles` is the last list read for the attached profile, `error` the last failed read. */
+export const reportUi = { profiles: null, error: null, loading: false, of: null };
+
+export function reportAvailable() {
+  return attached() && store.attach?.features?.reviewed_report === true;
+}
+
+/** The attached profile and runner generation that a list belongs to. */
+function listKey() {
+  return attached() ? `${store.attach.profile_id}:${store.attach.g}` : null;
+}
+
+/** The list read for the runner attached now, or `null`: another runner's list is never shown. */
+export function shownProfiles() {
+  return reportUi.of !== null && reportUi.of === listKey() ? reportUi.profiles : null;
+}
+
+/** Whether the list on screen belongs to another runner generation or was never read. */
+export function profilesStale() {
+  return listKey() !== null && reportUi.of !== listKey() && !reportUi.loading;
+}
+
+let pending = null;
+
+/**
+ * Read the profile list once per attached runner generation, or again when `force` is set. A forced
+ * read that meets one in flight waits for it and then reads again, so Send sees the list as it is.
+ */
+export async function loadProfiles(force = false) {
+  if (pending) {
+    await pending;
+    if (!force) return;
+  }
+  const of = listKey();
+  if (!of || pending || (!force && reportUi.of === of && reportUi.profiles)) return;
+  reportUi.loading = true;
+  pending = (async () => {
+    try {
+      const items = (await bridge.profilesList()).data.items;
+      reportUi.profiles = Array.isArray(items) ? items : [];
+      reportUi.error = null;
+    } catch (error) {
+      reportUi.error = error instanceof BridgeError ? error : new BridgeError(null);
+      if (reportUi.of !== of) reportUi.profiles = null;
+    } finally {
+      reportUi.of = of;
+      reportUi.loading = false;
+    }
+  })();
+  try {
+    await pending;
+  } finally {
+    pending = null;
+  }
+}
+
+/**
+ * When the window gains focus, read a list that is on screen again: a profile checked or turned on
+ * from the CLI meanwhile becomes choosable without leaving the composer.
+ */
+export async function refreshProfiles() {
+  if (!reportUi.profiles) return;
+  await loadProfiles(true);
+  rerender();
+}
+
+export function profileById(id) {
+  return shownProfiles()?.find((item) => item.profile.profile_id === id) ?? null;
+}
+
+/**
+ * Why a profile cannot take a step, or `null`. A token-metered cloud profile needs a cost limit,
+ * which this composer does not set, so it stays with the CLI. A profile without a fresh readiness
+ * check would be refused at admission.
+ */
+export function ineligible(item, other) {
+  const { profile } = item;
+  if (!profile.enabled) return "disabled";
+  if (profile.tool_policy !== "disabled") return "tools";
+  if (profile.adapter_kind.startsWith("cloud:")) return "metered";
+  if (item.readiness_state !== "fresh") return "readiness";
+  if (other && other === profile.profile_id) return "same";
+  return null;
+}
+
+/** A report name the runner accepts: a relative path with `/` separators that ends in `.md`. */
+export function reportPathError(path) {
+  if (!path) return "empty";
+  if (path.length > PATH_MAX || !/\.md$/i.test(path) || /^[/\\]|\\|\/\/|(^|\/)\.\.?(\/|$)|[<>:"|?*\u0000-\u001f]/.test(path)) return "invalid";
+  return null;
+}
+
+/** The Writer and Reviewer selections with their current revisions, or a reason to refuse. */
+export function reportSelection(draft) {
+  const writer = draft.writer ? profileById(draft.writer) : null;
+  const reviewer = draft.reviewer ? profileById(draft.reviewer) : null;
+  if (!writer || !reviewer) return { error: "profiles" };
+  if (ineligible(writer, null) || ineligible(reviewer, draft.writer)) return { error: "profiles" };
+  if (reportPathError(draft.reportPath)) return { error: "path" };
+  return {
+    workflow: {
+      writer: { profile_id: writer.profile.profile_id, profile_revision: writer.profile.profile_revision },
+      reviewer: { profile_id: reviewer.profile.profile_id, profile_revision: reviewer.profile.profile_revision },
+      report: { path: draft.reportPath },
+      spend: { max_cost_micros_usd: null, max_total_tokens: null, max_requests: 2 },
+    },
+  };
+}

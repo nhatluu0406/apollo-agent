@@ -1,0 +1,364 @@
+//! Reviewed report composer scenes (WF1.2): the workflow choice, the labelled Writer and Reviewer
+//! pickers with eligibility, the report name, a refusal that keeps the draft, the exact attempt with
+//! its steps, and the unavailable, empty and failed-read states. `workspace_bridge.js` stands in for
+//! `profiles_list` and the `submit_report` intent. Nothing here ships.
+
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use super::*;
+
+const RUN: &str = "e0000000-0000-4000-8000-0000000000a1";
+const TASK: &str = "e0000000-0000-4000-8000-0000000000a2";
+const DOC: &str = "e0000000-0000-4000-8000-0000000000a3";
+const COLLECTION: &str = "e0000000-0000-4000-8000-0000000000a4";
+const DIGEST: &str = "4f8b42c22dd3729b519ba6f68d2da7cc5b2d606d05daed5ad5128cc03e6c6358";
+const LONG_NAME: &str = "Claude Code reviewer for the quarterly retention and transport policy comparison of the finance team";
+
+fn item(id: &str, name: &str, kind: &str, readiness: &str, enabled: bool) -> Value {
+    json!({
+        "profile": {
+            "profile_id": id,
+            "profile_revision": 3,
+            "display_name": name,
+            "role_label": "general",
+            "adapter_kind": kind,
+            "destination_id": if kind == "cli:codex" { "openai.codex.cli" } else if kind == "cli:claude" { "anthropic.claude.cli" } else { "openai.api.responses" },
+            "connection_id": if kind.starts_with("cloud:") { json!("conn-a") } else { Value::Null },
+            "requested_model": null,
+            "credential_configured": kind.starts_with("cloud:"),
+            "budget_scope": format!("{kind}-scope"),
+            "tool_policy": "disabled",
+            "bounds": { "timeout_ms": 120000, "max_output_tokens": null, "sub_caps": null },
+            "enabled": enabled,
+        },
+        "readiness_state": readiness,
+    })
+}
+
+fn profiles() -> Value {
+    json!([
+        item("codex-writer", "Codex writer", "cli:codex", "fresh", true),
+        item("claude-reviewer", LONG_NAME, "cli:claude", "fresh", true),
+        item("cold", "Unchecked", "cli:agy", "unknown", true),
+        item("off", "Turned off", "cli:codex", "fresh", false),
+        item("cloud", "OpenAI API", "cloud:openai", "fresh", true),
+    ])
+}
+
+/// The exact attempt that the settled send names: its summary and its snapshot with both steps.
+fn report_run(fixture: &ApiFixture) {
+    let mut summary = settled_run(RUN.parse().unwrap());
+    summary["task_id"] = json!(TASK);
+    summary["goal"] = json!("Review the retention change");
+    summary["submitted_source_ids"] = json!(["policy", "policy-new"]);
+    fixture.reply(
+        &format!("/v1/run-summaries/{RUN}"),
+        Reply::Json(200, json!({ "data": summary })),
+    );
+    let step = |name: &str, profile: &str| json!({ "step": name, "profile_id": profile, "profile_revision": 3, "destination_id": "openai.codex.cli", "approved_revision": 1, "budget_scope": "cli:codex", "state": "succeeded", "input_sha256": DIGEST, "output_sha256": DIGEST, "receipt_sha256": DIGEST, "consumes": null });
+    let snapshot = json!({ "data": {
+        "task_id": TASK, "run_id": RUN, "attempt_number": 1, "parent_run_id": null, "state": "succeeded",
+        "cancel_requested": false, "cursor_seq": 9, "min_retained_seq": 1, "decision": null, "outcome": null,
+        "execution": null,
+        "workflow": {
+            "kind": "reviewed_report",
+            "report": { "path": "reports/retention-review.md" },
+            "spend": { "max_cost_micros_usd": null, "max_total_tokens": null, "max_requests": 2 },
+            "destinations": [],
+            "steps": [step("write", "codex-writer"), step("review", "claude-reviewer")],
+            "checks": [],
+            "verdict": "approve",
+            "published": { "collection_id": COLLECTION, "document_id": DOC, "revision": 1, "sha256": DIGEST },
+        },
+    }});
+    fixture.reply(&format!("/v1/runs/{RUN}"), Reply::Json(200, snapshot));
+}
+
+/// The project with two notes, so a report can name both.
+fn two_notes(fixture: &ApiFixture) {
+    project_with_source(fixture);
+    let source = |id: &str, file: &str| json!({ "project_id": "fixture-notes", "source_id": id, "path": format!("C:\\fixture\\notes\\{file}"), "grant_active": true, "registration_rev": 1, "created_at": STAMP, "updated_at": STAMP });
+    let sources = json!({ "data": { "project_id": "fixture-notes", "sources": [source("policy", "policy.md"), source("policy-new", "policy-new.md")] } });
+    fixture.reply(
+        "/v1/projects/fixture-notes/sources",
+        Reply::Json(200, sources),
+    );
+}
+
+fn advertise(fixture: &ApiFixture, reviewed_report: bool) {
+    let capabilities = json!({ "data": {
+        "protocol_version": { "major": 1, "minor": 0 },
+        "features": { "projects": true, "run_summaries": true, "workspace": true, "documents": false, "reviewed_report": reviewed_report },
+        "limits": { "max_request_bytes": 65536 },
+    }});
+    fixture.reply("/v1/capabilities", Reply::Json(200, capabilities));
+}
+
+fn report_scene(
+    dir: &Path,
+    reviewed_report: bool,
+    cfg: Value,
+    body: impl FnOnce(&Ui) + Send + 'static,
+) {
+    scene_with(
+        dir,
+        move |fixture| advertise(fixture, reviewed_report),
+        |fixture| {
+            two_notes(fixture);
+            report_run(fixture);
+            surfaces(fixture, vec![], vec![], vec![]);
+        },
+        move |ui| {
+            ui.wait("document.getElementById('app').dataset.state");
+            english(ui);
+            install(ui, &cfg);
+            ui.wait("document.querySelector('[data-k=\"workflow-comparison\"]')");
+            body(ui);
+        },
+    );
+}
+
+fn cfg(profiles: Value, send: Value) -> Value {
+    let mut cfg = files::ready_cfg();
+    cfg["profiles"] = profiles;
+    cfg["send"] = send;
+    cfg
+}
+
+fn type_in(ui: &Ui, key: &str, text: &str) {
+    ui.eval(&format!(
+        "(() => {{ const f = document.querySelector('[data-k=\"{key}\"]'); f.value = {text}; f.dispatchEvent(new Event('input', {{ bubbles: true }})); f.dispatchEvent(new Event('change', {{ bubbles: true }})); }})(), true",
+        text = json!(text)
+    ));
+}
+
+fn choose(ui: &Ui, key: &str, value: &str) {
+    ui.wait(&format!("document.querySelector('[data-k=\"{key}\"]')"));
+    ui.eval(&format!(
+        "(() => {{ const s = document.querySelector('[data-k=\"{key}\"]'); s.value = '{value}'; s.dispatchEvent(new Event('change', {{ bubbles: true }})); }})(), true"
+    ));
+    ui.wait(&format!(
+        "document.querySelector('[data-k=\"{key}\"]').value === '{value}'"
+    ));
+}
+
+fn reasons(ui: &Ui, key: &str) -> Value {
+    ui.eval(&format!(
+        "Object.fromEntries([...document.querySelectorAll('[data-k=\"{key}\"] option')].filter((o) => o.value).map((o) => [o.value, o.disabled ? o.dataset.reason : null]))"
+    ))
+}
+
+fn send_disabled(ui: &Ui) -> bool {
+    ui.eval("document.querySelector('[data-k=\"send\"]').disabled") == true
+}
+
+/// Compare notes stays the default. A reviewed report names two eligible, different profiles and
+/// a valid report name, keeps them across navigation and a refusal, and opens the exact attempt.
+pub(crate) fn composer(dir: &Path) {
+    let admission = json!({ "task_id": TASK, "run_id": RUN, "attempt_number": 1, "state": "queued", "replayed": false });
+    let send = json!({ "submit_report": [
+        { "state": "rejected", "error": { "code": "path_occupied" } },
+        { "state": "settled", "data": admission },
+    ] });
+    report_scene(dir, true, cfg(profiles(), send), |ui| {
+        ui.wait("location.hash === '#/home'");
+        assert_eq!(ui.text("document.querySelector('[data-k=\"workflow-comparison\"]').getAttribute('aria-pressed')"), "true");
+        assert_eq!(ui.eval("!!document.querySelector('[data-report]')"), false);
+        assert_eq!(
+            calls(ui, "profiles_list"),
+            0,
+            "Compare notes reads no profiles"
+        );
+
+        type_in(ui, "goal", "Review the retention change");
+        ui.click("workflow-reviewed_report");
+        ui.wait(
+            "document.querySelector('[data-k=\"report-writer\"] option[value=\"codex-writer\"]')",
+        );
+        ui.wait_focus("workflow-reviewed_report");
+        assert_eq!(calls(ui, "profiles_list"), 1);
+        // Labelled pickers: each select has its own label.
+        for role in ["writer", "reviewer"] {
+            assert_eq!(
+                ui.eval(&format!(
+                    "document.querySelector('label[for=\"report-{role}\"]').textContent"
+                )),
+                json!(if role == "writer" {
+                    "Writer"
+                } else {
+                    "Reviewer"
+                })
+            );
+        }
+        assert_eq!(
+            reasons(ui, "report-writer"),
+            json!({ "codex-writer": null, "claude-reviewer": null, "cold": "readiness", "off": "disabled", "cloud": "metered" })
+        );
+        assert!(send_disabled(ui), "no profiles chosen yet");
+        choose(ui, "report-writer", "codex-writer");
+        assert_eq!(
+            reasons(ui, "report-reviewer")["codex-writer"],
+            json!("same"),
+            "the Writer cannot also review"
+        );
+        choose(ui, "report-reviewer", "claude-reviewer");
+        assert!(send_disabled(ui), "a report name is still needed");
+        type_in(ui, "report-path", "..\\escape.md");
+        ui.wait("document.querySelector('[data-path-problem=\"invalid\"]')");
+        assert!(send_disabled(ui));
+        type_in(ui, "report-path", "reports/retention-review.md");
+        ui.wait("!document.querySelector('[data-k=\"send\"]').disabled");
+        // A report reads up to eight notes, and the hint about a second note does not apply.
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-hint=\"one\"]')"),
+            false
+        );
+        // The notes list stays in the composer's flow, apart from the project menu.
+        assert_eq!(
+            ui.eval("(() => { const l = document.querySelector('.composer .picker .pick-list'); return getComputedStyle(l).position === 'static' && l.querySelectorAll('li').length === 2 && l.getBoundingClientRect().height > 40; })()"),
+            true
+        );
+        matrix(ui, "report-composer");
+
+        // The draft and both selections survive navigation.
+        ui.eval("location.hash = '#/settings', true");
+        ui.wait(
+            "document.querySelector('[data-view=\"settings\"]') || location.hash === '#/settings'",
+        );
+        ui.eval("location.hash = '#/home', true");
+        ui.wait("document.querySelector('[data-k=\"report-writer\"]') && document.querySelector('[data-k=\"report-writer\"]').value === 'codex-writer'");
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"report-reviewer\"]').value"),
+            "claude-reviewer"
+        );
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"report-path\"]').value"),
+            "reports/retention-review.md"
+        );
+
+        // A refusal keeps the draft and says what to change. Send read the profiles again first.
+        let before = calls(ui, "profiles_list");
+        ui.click("send");
+        ui.wait("document.querySelector('[data-error=\"path_occupied\"]')");
+        assert!(
+            calls(ui, "profiles_list") > before,
+            "Send rechecks the profiles"
+        );
+        let text = visible_text(ui);
+        assert!(
+            text.contains("A report with this name already exists"),
+            "{text}"
+        );
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+            "Review the retention change"
+        );
+        assert_eq!(
+            last_args(ui, "intent_create"),
+            json!({ "kind": "submit_report", "payload": {
+                "project_id": "fixture-notes",
+                "goal": "Review the retention change",
+                "source_ids": ["policy", "policy-new"],
+                "workflow": {
+                    "writer": { "profile_id": "codex-writer", "profile_revision": 3 },
+                    "reviewer": { "profile_id": "claude-reviewer", "profile_revision": 3 },
+                    "report": { "path": "reports/retention-review.md" },
+                    "spend": { "max_cost_micros_usd": null, "max_total_tokens": null, "max_requests": 2 },
+                },
+            } })
+        );
+        matrix(ui, "report-composer-error");
+
+        // The accepted send opens its exact attempt with both steps and the saved revision.
+        type_in(ui, "report-path", "reports/retention-review-2.md");
+        press(ui, "send");
+        ui.wait(&format!("location.hash === '#/chat/{RUN}'"));
+        ui.wait("document.querySelector('[data-section=\"report-steps\"] [data-published=\"1\"]')");
+        assert_eq!(
+            ui.eval("[...document.querySelectorAll('[data-step]')].map((s) => s.dataset.step + ':' + s.dataset.stepState)"),
+            json!(["write:succeeded", "review:succeeded"])
+        );
+        let text = visible_text(ui);
+        assert!(
+            text.contains("Saved in Reports as reports/retention-review.md, revision 1."),
+            "{text}"
+        );
+        assert!(
+            text.contains("The Reviewer approved every claim."),
+            "{text}"
+        );
+        // Files is off in this runner, so no Files link is offered.
+        assert_eq!(
+            ui.eval("!!document.querySelector('[data-k=\"report-open-file\"]')"),
+            false
+        );
+        matrix(ui, "report-attempt");
+        // Home again: the workflow and profiles stay chosen, the used name and goal are cleared.
+        ui.eval("location.hash = '#/home', true");
+        ui.wait("document.querySelector('[data-k=\"report-path\"]')");
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"report-path\"]').value"),
+            ""
+        );
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+            ""
+        );
+        assert_eq!(
+            ui.text("document.querySelector('[data-k=\"report-writer\"]').value"),
+            "codex-writer"
+        );
+    });
+}
+
+/// The runner does not advertise the workflow: an actionable notice, and Compare notes still works.
+pub(crate) fn unavailable(dir: &Path) {
+    report_scene(dir, false, cfg(profiles(), json!({})), |ui| {
+        type_in(ui, "goal", "Review the retention change");
+        ui.click("workflow-reviewed_report");
+        ui.wait("document.querySelector('[data-report=\"unavailable\"]')");
+        assert_eq!(
+            calls(ui, "profiles_list"),
+            0,
+            "no profiles are read without the feature"
+        );
+        assert!(send_disabled(ui), "an unavailable workflow is never sent");
+        let text = visible_text(ui);
+        assert!(
+            text.contains("Reviewed reports are not available on this runner"),
+            "{text}"
+        );
+        matrix(ui, "report-unavailable");
+        press(ui, "report-use-comparison");
+        ui.wait_focus("workflow-comparison");
+        assert_eq!(ui.text("document.querySelector('[data-k=\"workflow-comparison\"]').getAttribute('aria-pressed')"), "true");
+        ui.wait("!document.querySelector('[data-k=\"send\"]').disabled");
+    });
+}
+
+/// A failed profile read offers Read again. An empty list says how to add profiles from the CLI.
+pub(crate) fn states(dir: &Path) {
+    let mut config = cfg(json!([]), json!({}));
+    config["profilesError"] = json!({ "code": "runner_unavailable", "disposition": "unavailable" });
+    report_scene(dir, true, config, |ui| {
+        ui.click("workflow-reviewed_report");
+        ui.wait("document.querySelector('[data-k=\"report-profiles-error\"]')");
+        let text = visible_text(ui);
+        assert!(
+            text.contains("Apollo could not read the profiles."),
+            "{text}"
+        );
+        matrix(ui, "report-profiles-error");
+        ui.eval("delete window.__fx.cfg.profilesError, true");
+        press(ui, "report-profiles-retry");
+        ui.wait("document.querySelector('[data-report=\"empty\"]')");
+        let text = visible_text(ui);
+        assert!(
+            text.contains("apollo-runner execution profile put"),
+            "{text}"
+        );
+        matrix(ui, "report-profiles-empty");
+    });
+}
