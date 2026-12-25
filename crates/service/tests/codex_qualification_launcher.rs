@@ -783,6 +783,22 @@ fn live_root() -> PathBuf {
         .expect("state/dev/codex-qualification exists")
 }
 
+/// `HEAD` of this checkout when the tree has no change and no untracked file, else `None`.
+fn checked_out_candidate() -> Option<String> {
+    let git = |args: &[&str]| -> Option<String> {
+        let out = std::process::Command::new("git")
+            .args(["-C", env!("CARGO_MANIFEST_DIR")])
+            .args(args)
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let clean = git(&["status", "--porcelain"])?.is_empty();
+    clean.then(|| git(&["rev-parse", "HEAD"])).flatten()
+}
+
 fn live_stage(stage: Stage, name: &str) {
     let root = live_root();
     let bytes = std::fs::read(root.join(format!("{name}.approval.json"))).expect("approval file");
@@ -791,6 +807,13 @@ fn live_stage(stage: Stage, name: &str) {
         .expect("production resolves codex.exe");
     let (approval, _) = Approval::parse(&bytes).expect("approval");
     assert_eq!(approval.stage, stage, "the approval names another stage");
+    // The code that runs is the reviewed candidate: a clean tree at exactly that commit.
+    let candidate = approval
+        .review
+        .as_ref()
+        .map(|r| r.candidate.clone())
+        .expect("a reviewed candidate");
+    assert_eq!(checked_out_candidate().as_deref(), Some(candidate.as_str()));
     let state = root.join("state");
     let input = match stage {
         Stage::CxQ0 => None,

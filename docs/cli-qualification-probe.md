@@ -65,7 +65,7 @@ Every spent slot of every approval is appended to `turns.log` in the state folde
 
 Offline run: `cargo test --locked -p apollo-service --test codex_qualification_launcher` (fixture only).
 
-Live entry points: the ignored tests `live_cx_q0` and `live_cx_q1`. Only the owner runs them, from a shell where they set the approval digest for that one process. Each reads `state/dev/codex-qualification/<stage>.approval.json` (ignored by Git), resolves `codex.exe` as production does, and keeps the ledger, turn log and evidence in `state/dev/codex-qualification/state/`. Without the owner value each refuses before any process. CX-Q1's stdin is the production comparison prompt of the two synthetic Price list notes with fixed source references; `the_live_q1_input_is_fixed` pins its digest. A refusal or an unclean record stops the stage, and nothing is retried.
+Live entry points: the ignored tests `live_cx_q0` and `live_cx_q1`. Only the owner runs them, from a shell where they set the approval digest for that one process. Each reads `state/dev/codex-qualification/<stage>.approval.json` (ignored by Git), requires a clean checkout at exactly the reviewed candidate the approval names, resolves `codex.exe` as production does, and keeps the ledger, turn log and evidence in `state/dev/codex-qualification/state/`. Without the owner value each refuses before any process. CX-Q1's stdin is the production comparison prompt of the two synthetic Price list notes with fixed source references; `the_live_q1_input_is_fixed` pins its digest. A refusal or an unclean record stops the stage, and nothing is retried.
 
 ```powershell
 $env:APOLLO_CODEX_LIVE_APPROVAL_SHA256 = '<digest of the stage approval>'
