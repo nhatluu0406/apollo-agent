@@ -131,14 +131,71 @@ def inventory_gate() -> str:
     return "\n".join(lines)
 
 
+# Lines that name a failure: the failing test, its panic and the next lines of its message.
+FAILURE_MARKERS = (" ... FAILED", "panicked at", "error: test failed", "error[", "error:")
+MAX_SUMMARY_LINES = 40
+
+
+def failure_summary(lines: list[str]) -> list[str]:
+    """The lines that name what failed, each panic with the two lines after it, bounded."""
+    out: list[str] = []
+    follow = 0
+    for line in lines:
+        text = line.rstrip("\r\n")
+        if any(marker in text for marker in FAILURE_MARKERS):
+            out.append(text)
+            follow = 2 if "panicked at" in text else 0
+        elif follow:
+            out.append(text)
+            follow -= 1
+        if len(out) >= MAX_SUMMARY_LINES:
+            break
+    return out
+
+
+def annotation(title: str, lines: list[str]) -> str:
+    """A GitHub Actions error annotation. Annotations are readable without the job log."""
+    def escape(text: str) -> str:
+        return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+    body = "\n".join(lines)[:4000] or "no failure line matched"
+    return f"::error title={escape(title).replace(':', '%3A').replace(',', '%2C')}::{escape(body)}"
+
+
+def run_teed(cmd: tuple[str, ...], env: dict[str, str]) -> tuple[int, list[str]]:
+    """Runs `cmd`, streaming its output unchanged, and keeps its lines for the summary."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    kept: list[str] = []
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        kept.append(line)
+    return proc.wait(), kept
+
+
 def run_step(name: str, cmd: tuple[str, ...], env: dict[str, str]) -> float:
     print(f"\n==> {name}\n$ {' '.join(cmd)}")
     started = time.perf_counter()
-    completed = subprocess.run(cmd, cwd=ROOT, env=env, check=False)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        returncode, lines = run_teed(cmd, env)
+    else:
+        returncode, lines = subprocess.run(cmd, cwd=ROOT, env=env, check=False).returncode, []
     elapsed = time.perf_counter() - started
-    if completed.returncode != 0:
+    if returncode != 0:
+        if lines:
+            print(annotation(f"{name} failed", failure_summary(lines)), flush=True)
         raise SystemExit(
-            f"{name} failed (exit {completed.returncode}) after {elapsed:.1f}s"
+            f"{name} failed (exit {returncode}) after {elapsed:.1f}s"
         )
     print(f"<== {name} ok ({elapsed:.1f}s wall)")
     return elapsed
