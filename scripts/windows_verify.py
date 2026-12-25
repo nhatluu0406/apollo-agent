@@ -172,14 +172,11 @@ def run_teed(cmd: tuple[str, ...], env: dict[str, str]) -> tuple[int, list[str]]
         cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     ) as proc:
         assert proc.stdout is not None
-        try:
-            for raw in proc.stdout:
-                out.write(raw)
-                out.flush()
-                kept.append(raw.decode("utf-8", errors="replace"))
-        finally:
-            if proc.poll() is None:
-                proc.wait()
+        # `Popen.__exit__` closes the pipe before it waits, also when streaming is interrupted.
+        for raw in proc.stdout:
+            out.write(raw)
+            out.flush()
+            kept.append(raw.decode("utf-8", errors="replace"))
     return proc.returncode, kept
 
 
