@@ -876,6 +876,8 @@ async fn ex10_tool_calls_bad_output_failures_and_timeouts_fail_closed() {
 
     for (scenario, profile, reason) in [
         ("tool_call", PROFILE, "tool_call_rejected"),
+        ("model_swap", PROFILE, "control_unverified"),
+        ("managed", PROFILE, "control_unverified"),
         ("bad_json", PROFILE, "output_invalid"),
         ("fail", PROFILE, "provider_error"),
         ("timeout", "codex-short", "execution_timeout"),

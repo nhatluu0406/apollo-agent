@@ -203,6 +203,10 @@ enum Unresolved {
 #[derive(Default)]
 struct EventSummary {
     tool_call: bool,
+    /// §4.3.9a: the turn reported managed requirements (any key naming them, at any depth).
+    managed: bool,
+    /// §4.3.9a: the turn reported an effective model other than the pinned `-m`.
+    model_changed: bool,
     failed: bool,
     invalid: bool,
     completed: bool,
@@ -624,7 +628,7 @@ impl CodexCliAdapter {
             self.unresolved.lock().unwrap().insert(run_id, job);
         }
 
-        let events = summarize_events(&run.stdout);
+        let events = summarize_events(&run.stdout, model);
         let usage = events.completed.then(|| UsageObservation {
             measurement: MeasurementStatus::Reported,
             amounts: UsageAmounts {
@@ -644,6 +648,10 @@ impl CodexCliAdapter {
         };
         if events.tool_call {
             return Err(fail_with("tool_call_rejected"));
+        }
+        // §4.3.9a: managed requirements or a changed effective model void the qualified controls.
+        if events.managed || events.model_changed {
+            return Err(fail_with("control_unverified"));
         }
         if exit_code != Some(0) || events.failed {
             return Err(fail_with("provider_error"));
@@ -1393,8 +1401,32 @@ fn parse_fixture_doctor(stdout: &[u8]) -> Option<(RequiredControls, Option<Strin
     Some((required, account))
 }
 
-/// Fail-closed reading of the `exec --json` event stream.
-fn summarize_events(stdout: &[u8]) -> EventSummary {
+/// A key that names managed requirements or policy, at any depth of an event. Keys only: item
+/// text is model output and is never matched.
+fn names_managed(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, inner)| {
+            let key = key.to_ascii_lowercase();
+            key.contains("requirement") || key.contains("managed") || names_managed(inner)
+        }),
+        Value::Array(items) => items.iter().any(names_managed),
+        _ => false,
+    }
+}
+
+/// A `model` string the CLI reports outside an item (thread, turn or session metadata).
+fn reported_model(value: &Value) -> Option<&str> {
+    let map = value.as_object()?;
+    map.get("model").and_then(Value::as_str).or_else(|| {
+        map.iter()
+            .filter(|(key, _)| key.as_str() != "item")
+            .find_map(|(_, inner)| reported_model(inner))
+    })
+}
+
+/// Fail-closed reading of the `exec --json` event stream. `pinned_model` is the `-m` value; any
+/// other effective model the stream reports marks the turn (§4.3.9a).
+fn summarize_events(stdout: &[u8], pinned_model: Option<&str>) -> EventSummary {
     let mut summary = EventSummary::default();
     for raw in stdout.split(|b| *b == b'\n') {
         let Ok(line) = std::str::from_utf8(raw) else {
@@ -1409,6 +1441,23 @@ fn summarize_events(stdout: &[u8]) -> EventSummary {
             summary.invalid = true;
             continue;
         };
+        let metadata = match event.as_object() {
+            Some(map) => Value::Object(
+                map.iter()
+                    .filter(|(key, _)| key.as_str() != "item")
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            ),
+            None => event.clone(),
+        };
+        if names_managed(&metadata) {
+            summary.managed = true;
+        }
+        if let Some(model) = reported_model(&metadata) {
+            if pinned_model != Some(model) {
+                summary.model_changed = true;
+            }
+        }
         match event.get("type").and_then(Value::as_str) {
             Some("thread.started" | "turn.started") => {}
             Some("item.started" | "item.updated" | "item.completed") => {
@@ -1529,22 +1578,44 @@ mod tests {
 {"type":"item.completed","item":{"id":"i","type":"agent_message","text":"{}"}}
 {"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":2,"output_tokens":5}}
 "#;
-        let s = summarize_events(ok);
+        let s = summarize_events(ok, None);
         assert!(s.completed && !s.invalid && !s.tool_call && !s.failed);
         assert_eq!(s.usage.total_tokens, Some(15));
 
         let tool = br#"{"type":"item.started","item":{"id":"i","type":"command_execution"}}"#;
-        assert!(summarize_events(tool).tool_call);
-        assert!(summarize_events(b"not json\n").invalid);
-        assert!(summarize_events(br#"{"type":"surprise"}"#).invalid);
+        assert!(summarize_events(tool, None).tool_call);
+        assert!(summarize_events(b"not json\n", None).invalid);
+        assert!(summarize_events(br#"{"type":"surprise"}"#, None).invalid);
         let dup = br#"{"type":"turn.completed","type":"turn.completed"}"#;
-        assert!(summarize_events(dup).invalid);
+        assert!(summarize_events(dup, None).invalid);
         let overflow = format!(
             r#"{{"type":"turn.completed","usage":{{"input_tokens":{},"output_tokens":1}}}}"#,
             i64::MAX
         );
-        let s = summarize_events(overflow.as_bytes());
+        let s = summarize_events(overflow.as_bytes(), None);
         assert!(s.invalid && s.usage.total_tokens.is_none());
-        assert!(summarize_events(b"{\"type\":\"turn.started\",\"x\":\"\xff\"}\n").invalid);
+        assert!(summarize_events(b"{\"type\":\"turn.started\",\"x\":\"\xff\"}\n", None).invalid);
+    }
+
+    #[test]
+    fn a_turn_with_managed_requirements_or_another_model_is_marked() {
+        let pinned = Some("gpt-6-luna");
+        let same = br#"{"type":"thread.started","thread_id":"t","model":"gpt-6-luna"}"#;
+        let s = summarize_events(same, pinned);
+        assert!(!s.model_changed && !s.managed);
+        let swapped = br#"{"type":"thread.started","thread_id":"t","model":"gpt-6-mini"}"#;
+        assert!(summarize_events(swapped, pinned).model_changed);
+        let nested = br#"{"type":"turn.started","session":{"config":{"model":"other"}}}"#;
+        assert!(summarize_events(nested, pinned).model_changed);
+        // Without a pinned model any reported model is a change the entry cannot accept.
+        assert!(summarize_events(same, None).model_changed);
+        let managed = br#"{"type":"turn.started","managed_requirements":{"sandbox":"x"}}"#;
+        assert!(summarize_events(managed, pinned).managed);
+        let deep = br#"{"type":"thread.started","thread_id":"t","policy":[{"RequirementsSource":"cloud"}]}"#;
+        assert!(summarize_events(deep, pinned).managed);
+        // Model output is never matched: an agent message may name either word.
+        let text = br#"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"managed requirements model","model":"x"}}"#;
+        let s = summarize_events(text, pinned);
+        assert!(!s.managed && !s.model_changed && !s.invalid);
     }
 }

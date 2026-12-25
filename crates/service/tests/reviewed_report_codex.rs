@@ -493,6 +493,8 @@ async fn rejections_bad_citations_and_tool_calls_publish_nothing() {
         ("fake_approve", "review_invalid", 2, StepState::Succeeded),
         ("bad_citation", "citation_invalid", 1, StepState::Skipped),
         ("tool_call", "tool_call_rejected", 1, StepState::Skipped),
+        ("model_swap", "control_unverified", 1, StepState::Skipped),
+        ("managed", "control_unverified", 1, StepState::Skipped),
         ("bad_json", "output_invalid", 1, StepState::Skipped),
     ] {
         rig.fixture.scenario(scenario);

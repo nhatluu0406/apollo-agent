@@ -258,8 +258,18 @@ fn run_exec(conf: &Conf, args: &[String], exe: &Path, dir: &Path) -> ExitCode {
     if std::io::stdin().read_to_string(&mut prompt).is_err() {
         return ExitCode::from(4);
     }
-    emit(r#"{"type":"thread.started","thread_id":"fixture-thread"}"#);
-    emit(r#"{"type":"turn.started"}"#);
+    match conf.scenario.as_str() {
+        // §4.3.9a turn checks: the CLI reports another effective model, or managed requirements.
+        "model_swap" => emit(
+            r#"{"type":"thread.started","thread_id":"fixture-thread","model":"fixture-other-model"}"#,
+        ),
+        _ => emit(r#"{"type":"thread.started","thread_id":"fixture-thread"}"#),
+    }
+    if conf.scenario == "managed" {
+        emit(r#"{"type":"turn.started","managed_requirements":{"source":"fixture"}}"#);
+    } else {
+        emit(r#"{"type":"turn.started"}"#);
+    }
     match conf.scenario.as_str() {
         "hold" | "timeout" => hold(),
         "grandchild" => {
