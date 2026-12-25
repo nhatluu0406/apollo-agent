@@ -60,9 +60,20 @@ These D1 suites remain separate gates. Run them as focused checks when a change 
 | Accessibility matrix | `cargo test -p apollo-desktop --features interactive --test native_a11y` | Keyboard, focus, Vietnamese input and visual matrix. Same desktop requirement |
 | Launcher and WebView2 | `python scripts/windows_verify.py --mode focused --slices desktop_launcher,desktop_webview2` | Windows verifier slices |
 
-D2.8a proves the review-host boundary and D2.8b automates the clickable full-product review session on the shipping renderer with test-only data. D2.9–D2.11 close the screen groups with focused checks and paired captures. D2.12 combines the independent visual review, Telex/VNI, NVDA, DPI, and service-backed checks on the exact portable candidate. Keep the fixture session's verdict separate from the runnable preview's enabled behavior.
+D2.8a proves the review-host boundary and D2.8b automates the clickable full-product review session on the shipping renderer with test-only data. D2.9–D2.11 close the screen groups with focused checks and paired captures. D2.12 combines the independent visual review, the R1 interactive session below and the service-backed checks on the exact portable candidate. NVDA, VNI, DPI beyond 100 % and disposable-machine WebView2 policy belong to VS.3. Keep the fixture session's verdict separate from the runnable preview's enabled behavior.
 
 D2.12 adds four checks. `fixture_space_alt_digits` proves that Alt+1 to Alt+9 follow the sidebar order with every screen registered, including Files and Knowledge, and that Alt+0 does nothing. `a11y_alt_digit_targets` in `native_a11y` sends the real keys to the production window, including Alt+0 and the key past the last entry. `fixture_space_maximized` maximizes the window, checks that it fills the width of the monitor's work area and that the page has laid out at that width, and opens each main route in both languages and themes without horizontal overflow. It then checks that the window leaves the maximized state and draws at 1024 CSS px. The width depends on the host, and a hosted runner can be as narrow as 1024 CSS px. `fixture_space_wide` therefore repeats the route checks at a set 1440 CSS px, above the 1280 of the matrix. Both write capture cells when `APOLLO_FRONTEND_CAPTURES` is set.
+
+### R1 interactive session
+
+The owner runs it once on the primary machine, announced, on a desktop reserved for it, with the exact candidate built and the Windows Vietnamese keyboard set to Telex. Real keys go to the foreground window, so nothing else may take focus.
+
+1. `cargo test -p apollo-desktop --features interactive --test native_keyboard`: Tab and shortcuts reach the page, Alt and F10 leave the bridge answering, Alt+Space opens the system menu, Alt+F4 closes, folder and file dialogs by keyboard.
+2. `cargo test -p apollo-desktop --features interactive --test native_a11y`: the keyboard journey with focus return, real Alt+digit targets (including Alt+0 and the key past the last entry), real pointer, the input mode restored on failure, the EN/VI matrices and `a11y_vietnamese_input` (it reports which of Telex or VNI the input method had on; R1 needs Telex).
+3. Launch by hand: extract the candidate ZIP into a new folder whose path has a space and Vietnamese letters, open `apollo.exe`, confirm that the first launch creates the sibling `data/` and reaches Home, then close and open it again.
+4. With Telex, type a Vietnamese goal and report name in the Home composer and confirm that the composed text is kept and that Enter during composition does not send.
+
+Record the four results with the candidate SHA in the handoff. NVDA, VNI, other scales and the disposable-host policy check stay in VS.3.
 
 D2.7 scenes (`tests/fixture/space.rs`) register view-model sources from `tests/fixture/space_bridge.js` in the renderer's `surfaces` registry. The first scene proves production registers none, so the screens have no entry point there.
 
@@ -75,7 +86,7 @@ D2.7 scenes (`tests/fixture/space.rs`) register view-model sources from `tests/f
 | `fixture` | `passed` | Provenance, boundary, ledger routes opened with the expected title and state, negative controls, one action per seam, zero egress |
 | `visual_parity` | `captured` or `not_run` | Every cell exists and is intact. Parity itself is judged with the paired comparison and by reviewers |
 | `static_accessibility` | `measured` or `not_run` | Overflow and controls with no accessible name per cell (the first five are named in the measurement file). Not an assistive-technology result |
-| `interactive_accessibility` | `not_run` | Keyboard, NVDA, Telex/VNI and DPI pass belong to D2.12 |
+| `interactive_accessibility` | `not_run` | The real-key and Telex pass belongs to the R1 interactive session (D2.12). NVDA, VNI and DPI belong to VS.3 |
 | `service_integration` | `not_run` | The host runs on stand-ins. Service journeys stay in `native_goal` and the owning gates |
 
 The ledger is `apps/desktop/tests/fixture/review_ledger.json`. The host opens exactly the routes it lists, and `python scripts/review_ledger.py --check` verifies that every scene, capture, v0.0.1 reference scene, suite and PLAN subtask it names exists and that the generated page is current. An action without a fixture must be explained by the screen's `missing` list.
