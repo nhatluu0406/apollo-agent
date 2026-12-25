@@ -7,13 +7,14 @@
 //! binding from its bytes and the current config, and the lock is held until `exec` exits. The
 //! CLI gets the per-run directory as `cwd`, a cleared environment, the goal and pinned sources
 //! on stdin, and lives in a per-run Job Object. Required controls stay `unverified` unless the
-//! exact build is qualified, so an unqualified Codex build is blocked with `control_unverified`.
+//! exact build is qualified. The probe reports an unqualified Codex build as `unsupported_version`
+//! (listed as `capability_unavailable`), and the dispatch gate refuses it with `control_unverified`.
 //!
 //! A real `codex-cli` build is qualified only by a compiled-in qualified-build entry (contract
 //! §4.3.9) with a non-empty evidence record, a `chatgpt` sign-in and every local managed-policy
 //! source absent. The personal-use profile (§4.3.9a) settles account class, server-managed
 //! exclusion and the probe-to-spawn binding. The production table is empty until CX-Q0 and
-//! CX-Q1 are accepted, so production builds stay `control_unverified`. The dispatch gate
+//! CX-Q1 are accepted, so production builds stay blocked. The dispatch gate
 //! repeats the lookup. The same adapter runs reviewed report steps (workflows 6.1a).
 
 use std::collections::{HashMap, HashSet};
