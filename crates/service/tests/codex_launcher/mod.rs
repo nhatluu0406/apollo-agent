@@ -549,6 +549,10 @@ pub struct HomeDiff {
     /// A credential file's size or time changed: a token refresh, recorded, not a finding.
     pub credential_metadata_changed: bool,
     pub changed_top: BTreeSet<String>,
+    /// Each change by shape, counted: `<op> <top> d<depth> <kind> <extension class>`, where `top`
+    /// is the top-level name already in `changed_top`. No other name or content.
+    #[serde(default)]
+    pub shapes: BTreeMap<String, usize>,
 }
 
 impl HomeDiff {
@@ -561,11 +565,17 @@ impl HomeDiff {
 pub fn diff(before: &BTreeMap<String, HomeEntry>, after: &BTreeMap<String, HomeEntry>) -> HomeDiff {
     let mut d = HomeDiff::default();
     let top = |rel: &str| rel.split('/').next().unwrap_or("").to_string();
+    let shape = |op: &str, rel: &str, e: &HomeEntry| {
+        let depth = rel.matches('/').count();
+        let last = rel.rsplit('/').next().unwrap_or("");
+        format!("{op} {} d{depth} {} {}", top(rel), e.kind, file_class(last))
+    };
     for (rel, a) in after {
         match before.get(rel) {
             None => {
                 d.added += 1;
                 d.changed_top.insert(top(rel));
+                *d.shapes.entry(shape("added", rel, a)).or_insert(0) += 1;
             }
             Some(b) if b == a => {}
             Some(b) if a.kind == "credential" && b.kind == "credential" => {
@@ -576,13 +586,15 @@ pub fn diff(before: &BTreeMap<String, HomeEntry>, after: &BTreeMap<String, HomeE
             Some(_) => {
                 d.changed += 1;
                 d.changed_top.insert(top(rel));
+                *d.shapes.entry(shape("changed", rel, a)).or_insert(0) += 1;
             }
         }
     }
-    for rel in before.keys() {
+    for (rel, b) in before {
         if !after.contains_key(rel) {
             d.removed += 1;
             d.changed_top.insert(top(rel));
+            *d.shapes.entry(shape("removed", rel, b)).or_insert(0) += 1;
         }
     }
     d

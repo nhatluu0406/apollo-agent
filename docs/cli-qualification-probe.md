@@ -70,7 +70,7 @@ A `CODEX_HOME` snapshot that cannot read an entry stops the call; nothing is ski
 - a class: `not_found` (listed, then gone), `sharing_violation`, `lock_violation`, `access_denied`, `path_too_long`, `cannot_access` or `other`;
 - the folder depth and an extension class.
 
-They never carry a path, a name or content. Files are hashed in 64 KiB chunks. After a `before` fault the same command is unspent and may be started again by hand once the cause is removed; nothing retries on its own. An `after` fault leaves the slot spent. Another Codex process using the same home, such as the Codex app or an editor extension, changes and holds files there, so every other `codex.exe` must be closed before a live stage.
+They never carry a path, a name or content. Files are hashed in 64 KiB chunks. A home diff counts each change by shape (`<op> <top-level name> d<depth> <kind> <extension class>`), so a change can be located without naming it. Any change outside credential metadata is a finding, including under `CODEX_HOME\tmp`. After a `before` fault the same command is unspent and may be started again by hand once the cause is removed; nothing retries on its own. An `after` fault leaves the slot spent. Another Codex process using the same home, such as the Codex app or an editor extension, changes and holds files there, so every other `codex.exe` must be closed before a live stage.
 
 Offline run: `cargo test --locked -p apollo-service --test codex_qualification_launcher` (fixture only).
 

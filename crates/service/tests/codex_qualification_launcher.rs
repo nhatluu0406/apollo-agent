@@ -501,7 +501,18 @@ fn the_home_snapshot_reads_credentials_by_metadata_only() {
         d.changed_top.iter().map(String::as_str).collect::<Vec<_>>(),
         ["rules", "sessions"]
     );
-    assert!(!serde_json::to_string(&d).unwrap().contains(SECRET));
+    // Each change by shape only: the top-level name, depth, kind and extension class.
+    let shapes: Vec<(&str, usize)> = d.shapes.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    assert_eq!(
+        shapes,
+        [
+            ("added sessions d0 dir none", 1),
+            ("added sessions d1 file jsonl", 1),
+            ("changed rules d1 file other", 1),
+        ]
+    );
+    let json = serde_json::to_string(&d).unwrap();
+    assert!(!json.contains(SECRET) && !json.contains("s.jsonl") && !json.contains("a.rules"));
 }
 
 #[test]
