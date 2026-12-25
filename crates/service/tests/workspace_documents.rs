@@ -1613,7 +1613,44 @@ fn test_folders_are_owned_by_the_current_user() {
     let owned = rig.path("owned-child");
     owned_dir(&owned);
 
-    let ps = |p: &Path| {
+    // The owner SID through the Windows API, or the failing call and its code.
+    let owner = |p: &Path| -> Result<String, String> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::LocalFree;
+        use windows::Win32::Foundation::HLOCAL;
+        use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+        use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
+        let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
+        let mut sid = PSID::default();
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        let rc = unsafe {
+            GetNamedSecurityInfoW(
+                PCWSTR(wide.as_ptr()),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                Some(&mut sid),
+                None,
+                None,
+                None,
+                &mut sd,
+            )
+        };
+        let text = if rc.is_ok() && !sid.0.is_null() {
+            apollo_client::profile::win::sid_to_string(sid).map_err(|e| format!("sid:{e}"))
+        } else {
+            Err(format!("GetNamedSecurityInfoW:{}", rc.0))
+        };
+        if !sd.0.is_null() {
+            unsafe {
+                let _ = LocalFree(HLOCAL(sd.0));
+            }
+        }
+        text
+    };
+    // The earlier PowerShell reading, kept as a diagnostic only: its exit code and the first
+    // stderr line with the path replaced.
+    let ps_probe = |p: &Path| {
         let out = Command::new("powershell")
             .args([
                 "-NoProfile",
@@ -1622,23 +1659,27 @@ fn test_folders_are_owned_by_the_current_user() {
                 "(Get-Acl -LiteralPath $env:APOLLO_DIAG_PATH).GetOwner([System.Security.Principal.SecurityIdentifier]).Value",
             ])
             .env("APOLLO_DIAG_PATH", p)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
+            .output();
+        match out {
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr)
+                    .replace(&*p.to_string_lossy(), "<path>")
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("")
+                    .chars()
+                    .take(160)
+                    .collect::<String>();
+                format!(
+                    "exit={:?} stdout_empty={} stderr={err:?}",
+                    out.status.code(),
+                    out.stdout.iter().all(u8::is_ascii_whitespace)
+                )
+            }
+            Err(e) => format!("spawn_error={:?}", e.kind()),
+        }
     };
-    let user = {
-        let out = Command::new("whoami")
-            .args(["/user", "/fo", "csv", "/nh"])
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
-        text.rsplit(',')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .trim_matches('"')
-            .to_string()
-    };
+    let user = apollo_client::profile::win::current_user_sid_string().unwrap();
     let groups = Command::new("whoami")
         .args(["/groups", "/fo", "csv", "/nh"])
         .output()
@@ -1653,25 +1694,26 @@ fn test_folders_are_owned_by_the_current_user() {
     } else {
         "other"
     };
-    let class = |sid: String| match sid.as_str() {
-        "S-1-5-32-544" => "administrators",
-        s if !s.is_empty() && s == user => "current_user",
-        "" => "unknown",
-        _ => "other",
+    let class = |sid: Result<String, String>| match sid {
+        Ok(s) if s == "S-1-5-32-544" => "administrators".to_string(),
+        Ok(s) if s == user => "current_user".to_string(),
+        Ok(_) => "other".to_string(),
+        Err(e) => format!("unknown({e})"),
     };
-    let plain_owner = class(ps(&plain));
-    let owned_owner = class(ps(&owned));
+    let plain_owner = class(owner(&plain));
+    let owned_owner = class(owner(&owned));
+    let ps = ps_probe(&plain);
     let plain_safe = fsops::acl_safe(&fsops::normalize(&plain));
     let owned_safe = fsops::acl_safe(&fsops::normalize(&owned));
     let diag = format!(
         "integrity={integrity} std_owner={plain_owner} std_acl_safe={plain_safe} \
-         owned_owner={owned_owner} owned_acl_safe={owned_safe}"
+         owned_owner={owned_owner} owned_acl_safe={owned_safe} get_acl_probe=[{ps}]"
     );
     eprintln!("rule7 diagnostic: {diag}");
 
     assert_eq!(owned_owner, "current_user", "{diag}");
     assert!(owned_safe, "{diag}");
-    match plain_owner {
+    match plain_owner.as_str() {
         // The only difference from `owned_dir` is the owner: rule 7 must reject it.
         "administrators" => assert!(!plain_safe, "{diag}"),
         "current_user" => assert!(plain_safe, "{diag}"),
