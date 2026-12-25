@@ -613,6 +613,20 @@ fn the_turn_budget_spans_every_approval_over_one_state() {
     );
     assert_eq!((log[0].stage, log[0].turns), (Stage::CxQ0, 0));
     assert_eq!((log[1].stage, log[1].turns), (Stage::CxQ1, 1));
+    // A deleted or emptied log beside a ledger fails closed: no turn is freed.
+    for damage in [None, Some(&b""[..]), Some(&b"\n"[..])] {
+        match damage {
+            None => std::fs::remove_file(rig.state.join("turns.log")).unwrap(),
+            Some(bytes) => std::fs::write(rig.state.join("turns.log"), bytes).unwrap(),
+        }
+        let mut fresh = approval.clone();
+        fresh.deadline_ms = 40_000 + bytes_len(damage);
+        assert_eq!(
+            rig.launcher(&fresh).unwrap().run(0, Some(&input)).err(),
+            Some(Refusal::Io("turns_missing"))
+        );
+    }
+    assert_eq!(rig.starts(), 2);
     // A damaged log fails closed.
     std::fs::write(rig.state.join("turns.log"), b"{not json}\n").unwrap();
     let mut third = approval.clone();
@@ -622,6 +636,10 @@ fn the_turn_budget_spans_every_approval_over_one_state() {
         Some(Refusal::Io("turns_corrupt"))
     );
     assert_eq!(rig.starts(), 2);
+}
+
+fn bytes_len(damage: Option<&[u8]>) -> u64 {
+    damage.map_or(0, |b| b.len() as u64 + 1)
 }
 
 fn run_q0(rig: &Rig) -> String {
@@ -665,12 +683,30 @@ fn cx_q1_needs_an_accepted_clean_cx_q0_record_on_the_same_image() {
     accept(&rig, &digest);
     let path = rig.state.join(format!("evidence-{digest}-1.json"));
     let mut e: Evidence = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let original = e.clone();
     e.account_class = Some("api_key".into());
     std::fs::write(&path, serde_json::to_vec(&e).unwrap()).unwrap();
     assert_eq!(
         accepted_q0(&rig.state, &rig.fixture_sha).err(),
         Some(Refusal::Live("q0_evidence"))
     );
+    // A record that claims local policy was present, or carries an unknown key, is refused.
+    let mut e = original.clone();
+    e.local_policy_absent = false;
+    std::fs::write(&path, serde_json::to_vec(&e).unwrap()).unwrap();
+    assert_eq!(
+        accepted_q0(&rig.state, &rig.fixture_sha).err(),
+        Some(Refusal::Live("q0_evidence"))
+    );
+    let mut v = serde_json::to_value(&original).unwrap();
+    v["extra"] = serde_json::json!(true);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    assert_eq!(
+        accepted_q0(&rig.state, &rig.fixture_sha).err(),
+        Some(Refusal::Live("q0_evidence"))
+    );
+    std::fs::write(&path, serde_json::to_vec(&original).unwrap()).unwrap();
+    accepted_q0(&rig.state, &rig.fixture_sha).unwrap();
 
     // The fixture's own build line, or a help page without a production flag, never passes.
     for rig in [
@@ -754,6 +790,7 @@ fn live_stage(stage: Stage, name: &str) {
     let exe = qualification::resolve_executable(&CodexCliConfig::from_env())
         .expect("production resolves codex.exe");
     let (approval, _) = Approval::parse(&bytes).expect("approval");
+    assert_eq!(approval.stage, stage, "the approval names another stage");
     let state = root.join("state");
     let input = match stage {
         Stage::CxQ0 => None,

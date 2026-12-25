@@ -234,6 +234,31 @@ pub fn turn_log(state_dir: &Path) -> Result<Vec<TurnLine>, Refusal> {
     }
 }
 
+/// Launcher turns already spent over `state_dir`: the log, cross-checked against every
+/// per-approval ledger. A missing or emptied log beside a ledger fails closed, and the larger
+/// count wins, so deleting or truncating the log cannot free a turn.
+fn turns_spent(state_dir: &Path) -> Result<u32, Refusal> {
+    let log = turn_log(state_dir)?;
+    let mut ledgers = 0u32;
+    let mut any_ledger = false;
+    let entries = std::fs::read_dir(state_dir).map_err(|_| Refusal::Io("state_list"))?;
+    for entry in entries {
+        let entry = entry.map_err(|_| Refusal::Io("state_list"))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("ledger-") && name.ends_with(".json") {
+            any_ledger = true;
+            let bytes = std::fs::read(entry.path()).map_err(|_| Refusal::Io("ledger_read"))?;
+            let ledger: Ledger =
+                serde_json::from_slice(&bytes).map_err(|_| Refusal::Io("ledger_corrupt"))?;
+            ledgers = ledgers.saturating_add(ledger.turns);
+        }
+    }
+    if any_ledger && log.is_empty() {
+        return Err(Refusal::Io("turns_missing"));
+    }
+    Ok(log.iter().map(|l| l.turns).sum::<u32>().max(ledgers))
+}
+
 fn append_turn(state_dir: &Path, line: &TurnLine) -> Result<(), Refusal> {
     let mut bytes = serde_json::to_vec(line).map_err(|_| Refusal::Io("turns_encode"))?;
     bytes.push(b'\n');
@@ -270,14 +295,20 @@ pub fn accepted_q0(state_dir: &Path, image_sha256: &str) -> Result<(), Refusal> 
             accepted.approval_sha256
         ));
         let bytes = std::fs::read(path).map_err(|_| Refusal::Live("q0_evidence"))?;
-        let e: Evidence =
-            serde_json::from_slice(&bytes).map_err(|_| Refusal::Live("q0_evidence"))?;
+        let e: Evidence = apollo_core::comparison::parse_json_strict_no_duplicate_keys(&bytes)
+            .ok()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .ok_or(Refusal::Live("q0_evidence"))?;
         let facts = match *command {
             ["--version"] => e.version.as_deref() == Some(QUALIFIED_VERSION),
             ["login", "status"] => e.account_class.as_deref() == Some("chatgpt"),
             _ => e.help.as_ref().is_some_and(HelpFacts::clean),
         };
         if e.stage != Stage::CxQ0
+            || e.launcher != LAUNCHER_MARKER
+            || e.command_index != index
+            || !e.local_policy_absent
+            || e.turn.is_some()
             || e.approval_sha256 != accepted.approval_sha256
             || e.image_sha256 != image_sha256
             || e.argv_template
@@ -459,7 +490,11 @@ pub struct HelpFacts {
 impl HelpFacts {
     /// Every bundle flag and `-m` listed, options before `[PROMPT]`, and `-` read as stdin.
     pub fn clean(&self) -> bool {
-        self.flags_listed.len() == EXEC_FLAGS.len() - 1
+        let expected: BTreeSet<&str> = EXEC_FLAGS.iter().copied().filter(|f| *f != "-").collect();
+        self.flags_listed
+            .keys()
+            .map(String::as_str)
+            .eq(expected.iter().copied())
             && self.flags_listed.values().all(|listed| *listed)
             && self.options_before_prompt
             && self.stdin_dash
@@ -503,6 +538,7 @@ impl Evidence {
 
 /// One command's evidence. No provider text except `version`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Evidence {
     pub launcher: String,
     pub approval_sha256: String,
@@ -876,7 +912,7 @@ impl Launcher {
 
         // The slot is spent before the process exists: a crash or a failed call consumes it.
         // The global log first, so no approval can add a launcher turn past the budget.
-        let spent: u32 = turn_log(&self.state_dir)?.iter().map(|l| l.turns).sum();
+        let spent = turns_spent(&self.state_dir)?;
         if turn && spent >= LAUNCHER_TURN_BUDGET {
             return Err(Refusal::TurnCeiling);
         }
