@@ -2083,6 +2083,16 @@ async fn x12_live_entry_runs_only_its_pinned_model() {
     assert_eq!(snap.state, RunState::Succeeded, "{snap:?}");
     let exec = rig.fixture.invocations("exec").remove(0);
     assert!(exec.args.windows(2).any(|w| w == ["-m", "gpt-6-luna"]));
+
+    // A model edit without a new probe expires readiness: nothing is admitted or spawned.
+    profile.requested_model = None;
+    rig.client
+        .put_execution_profile(PROFILE, &profile)
+        .await
+        .unwrap();
+    let err = rig.submit("x12.model.unprobed", PROFILE).await.unwrap_err();
+    assert_eq!(err.code(), "readiness_stale");
+    assert_eq!(rig.fixture.invocations("exec").len(), 1, "no second exec");
     rig.shutdown().await;
 }
 

@@ -1589,8 +1589,21 @@ impl StateStore {
                     scope
                 }
             };
-            let revision = load_profile_in_tx(tx, &input.profile_id, None)?
-                .map_or(1, |p| p.profile_revision + 1);
+            let previous = load_profile_in_tx(tx, &input.profile_id, None)?;
+            let revision = previous.as_ref().map_or(1, |p| p.profile_revision + 1);
+            // A readiness probe vouches for the adapter, connection and model it was taken
+            // with: a change to any of them expires it, so admission needs a fresh probe.
+            if previous.as_ref().is_some_and(|p| {
+                p.adapter_kind != input.adapter_kind
+                    || p.connection_id != input.connection_id
+                    || p.requested_model != input.requested_model
+            }) {
+                tx.execute(
+                    "UPDATE exec_readiness SET expires_at = checked_at WHERE profile_id = ?1",
+                    params![&input.profile_id],
+                )
+                .map_err(|e| internal("expire readiness on profile change", e))?;
+            }
             let bounds_json = serde_json::to_string(&input.bounds)
                 .map_err(|e| internal("encode profile bounds", e))?;
             tx.execute(
