@@ -589,28 +589,8 @@ impl CodexCliAdapter {
 
         let schema_path = work_dir.join(SCHEMA_FILE);
         let output_path = work_dir.join(OUTPUT_FILE);
-        let mut exec_args: Vec<&OsStr> = vec![
-            OsStr::new("exec"),
-            OsStr::new("--json"),
-            OsStr::new("--output-schema"),
-            schema_path.as_os_str(),
-            OsStr::new("-o"),
-            output_path.as_os_str(),
-            OsStr::new("-s"),
-            OsStr::new("read-only"),
-            OsStr::new("-a"),
-            OsStr::new("never"),
-            OsStr::new("--ephemeral"),
-            OsStr::new("--ignore-user-config"),
-            OsStr::new("--ignore-rules"),
-            OsStr::new("--skip-git-repo-check"),
-            OsStr::new("-C"),
-            work_dir.as_os_str(),
-        ];
-        if let Some(model) = model {
-            exec_args.extend([OsStr::new("-m"), OsStr::new(model)]);
-        }
-        exec_args.push(OsStr::new("-"));
+        let exec_owned = exec_argv(&schema_path, &output_path, work_dir, model);
+        let exec_args: Vec<&OsStr> = exec_owned.iter().map(OsString::as_os_str).collect();
         let run = run_in_job(
             &job,
             self.command(exe, &exec_args, work_dir),
@@ -665,6 +645,150 @@ impl CodexCliAdapter {
             usage,
             resolved,
         })
+    }
+}
+
+/// The `exec` flag bundle of `boundary_revision`, in order. A pinned model is exactly one
+/// `-m <model>` after it, and the stdin marker `-` is always the last argument (§4.3.9 Model).
+pub const EXEC_FLAGS: [&str; 12] = [
+    "--json",
+    "--output-schema",
+    "-o",
+    "-s",
+    "-a",
+    "--ephemeral",
+    "--ignore-user-config",
+    "--ignore-rules",
+    "--skip-git-repo-check",
+    "-C",
+    "-m",
+    "-",
+];
+
+/// The exact `exec` argv of one turn. Shared by the dispatch path and the test-only launcher.
+fn exec_argv(schema: &Path, output: &Path, work_dir: &Path, model: Option<&str>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
+        "exec".into(),
+        "--json".into(),
+        "--output-schema".into(),
+        schema.as_os_str().to_owned(),
+        "-o".into(),
+        output.as_os_str().to_owned(),
+        "-s".into(),
+        "read-only".into(),
+        "-a".into(),
+        "never".into(),
+        "--ephemeral".into(),
+        "--ignore-user-config".into(),
+        "--ignore-rules".into(),
+        "--skip-git-repo-check".into(),
+        "-C".into(),
+        work_dir.as_os_str().to_owned(),
+    ];
+    if let Some(model) = model {
+        args.extend(["-m".into(), model.into()]);
+    }
+    args.push("-".into());
+    args
+}
+
+/// The narrow surface of the test-only qualification launcher (§4.3.9 Qualification launcher).
+/// It exposes the production primitives the launcher must reuse, never a way to qualify a build:
+/// nothing here reads or writes the table, constructs an entry or starts a turn on its own.
+#[doc(hidden)]
+pub mod qualification {
+    use super::*;
+
+    /// The production locked image: writers and rename/delete denied, hashed through the handle,
+    /// launched from the handle's final path.
+    pub struct Image(LockedImage);
+
+    impl Image {
+        pub fn open(exe: &Path) -> Option<Self> {
+            LockedImage::open(exe).map(Self)
+        }
+        pub fn sha256(&self) -> &str {
+            &self.0.image_sha256
+        }
+        pub fn launch_path(&self) -> &Path {
+            &self.0.launch_path
+        }
+        /// The launch path still names the locked file.
+        pub fn intact(&self) -> bool {
+            self.0.launch_path_intact()
+        }
+    }
+
+    /// The production child command: cleared environment, the `ALLOWED_ENV_KEYS` set, the
+    /// configured `CODEX_HOME` and `USERPROFILE`, `cwd` as its temp folder.
+    pub fn command(config: &CodexCliConfig, image: &Image, args: &[&OsStr], cwd: &Path) -> Command {
+        CodexCliAdapter::new(config.clone()).command(image.launch_path(), args, cwd)
+    }
+
+    /// The production `exec` argv of one turn.
+    pub fn exec_argv(
+        schema: &Path,
+        output: &Path,
+        work_dir: &Path,
+        model: Option<&str>,
+    ) -> Vec<OsString> {
+        super::exec_argv(schema, output, work_dir, model)
+    }
+
+    /// What the production reader concludes from one turn's event stream (§4.3.9a).
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct TurnFacts {
+        pub completed: bool,
+        pub tool_call: bool,
+        pub managed: bool,
+        pub model_changed: bool,
+        pub failed: bool,
+        pub invalid: bool,
+        pub input_tokens: Option<i64>,
+        pub output_tokens: Option<i64>,
+    }
+
+    pub fn turn_facts(stdout: &[u8], pinned_model: Option<&str>) -> TurnFacts {
+        let s = summarize_events(stdout, pinned_model);
+        TurnFacts {
+            completed: s.completed,
+            tool_call: s.tool_call,
+            managed: s.managed,
+            model_changed: s.model_changed,
+            failed: s.failed,
+            invalid: s.invalid,
+            input_tokens: s.usage.input_tokens,
+            output_tokens: s.usage.output_tokens,
+        }
+    }
+
+    /// The first `--version` line when it is short plain ASCII.
+    pub fn version(stdout: &[u8]) -> Option<String> {
+        parse_version_line(stdout)
+    }
+
+    /// `chatgpt`, `api_key` or `unknown`, as the production probe classifies `login status`.
+    pub fn account_class(captured: &Captured) -> &'static str {
+        account_class_from(captured)
+    }
+
+    /// The production comparison prompt of two pinned sources, as one CX-Q1 turn sends it.
+    pub fn comparison_prompt(
+        goal: &str,
+        left: &apollo_core::sources::PinnedSource,
+        right: &apollo_core::sources::PinnedSource,
+    ) -> Option<String> {
+        build_prompt(goal, left, right)
+    }
+
+    /// The production structured-output schema of a comparison turn.
+    pub fn comparison_schema() -> Value {
+        comparison_output_schema()
+    }
+
+    /// Every local managed-policy source of §4.3.9 is absent for this configuration.
+    pub fn local_policy_absent(config: &CodexCliConfig) -> bool {
+        policy_absent(&CodexCliAdapter::new(config.clone()).boundary_observation())
     }
 }
 
