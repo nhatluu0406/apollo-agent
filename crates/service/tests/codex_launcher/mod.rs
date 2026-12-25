@@ -178,26 +178,30 @@ pub struct LiveAuthorization {
 }
 
 impl LiveAuthorization {
-    /// A PASS review in the approval, and the owner-set value naming this approval's digest.
+    /// The exact approval bytes carry a PASS review, and the owner-set value names their digest.
     pub fn from_lookup(
-        approval: &Approval,
-        approval_sha256: &str,
+        approval_bytes: &[u8],
         lookup: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, Refusal> {
-        let review = approval.review.as_ref().ok_or(Refusal::Live("no_review"))?;
-        let commit =
-            review.candidate.len() == 40 && review.candidate.bytes().all(|b| b.is_ascii_hexdigit());
-        if review.verdict != "PASS" || !commit {
-            return Err(Refusal::Live("review"));
-        }
+        let (approval, approval_sha256) = Approval::parse(approval_bytes)?;
+        reviewed(&approval)?;
         match lookup(LIVE_APPROVAL_ENV) {
-            Some(v) if v == approval_sha256 => Ok(Self {
-                approval_sha256: approval_sha256.to_string(),
-            }),
+            Some(v) if v == approval_sha256 => Ok(Self { approval_sha256 }),
             Some(_) => Err(Refusal::Live("approval_mismatch")),
             None => Err(Refusal::Live("not_authorized")),
         }
     }
+}
+
+/// The approval records a PASS review of an exact commit.
+fn reviewed(approval: &Approval) -> Result<(), Refusal> {
+    let review = approval.review.as_ref().ok_or(Refusal::Live("no_review"))?;
+    let commit =
+        review.candidate.len() == 40 && review.candidate.bytes().all(|b| b.is_ascii_hexdigit());
+    if review.verdict != "PASS" || !commit {
+        return Err(Refusal::Live("review"));
+    }
+    Ok(())
 }
 
 pub enum Mode {
@@ -263,6 +267,9 @@ pub fn snapshot(home: &Path) -> Result<BTreeMap<String, HomeEntry>, Refusal> {
             };
             let (kind, sha256) = if reparse {
                 ("reparse", None)
+            } else if meta.is_dir() && credential_name(&name) {
+                // A credential folder is listed, never entered.
+                ("credential_dir", None)
             } else if meta.is_dir() {
                 stack.push((path.clone(), rel_path.clone()));
                 ("dir", None)
@@ -358,10 +365,24 @@ pub fn help_facts(stdout: &[u8]) -> HelpFacts {
     HelpFacts {
         help_sha256: sha256_hex(stdout),
         flags_listed,
-        options_before_prompt: text
-            .lines()
-            .any(|l| l.trim().ends_with("exec [OPTIONS] [PROMPT]")),
+        // `exec [OPTIONS] [PROMPT]`, also with a trailing `[COMMAND]` for subcommands.
+        options_before_prompt: text.lines().any(|l| {
+            let (o, p) = (l.find("exec [OPTIONS]"), l.find("[PROMPT]"));
+            matches!((o, p), (Some(o), Some(p)) if o < p)
+        }),
         stdin_dash: text.contains("Use - to read") || text.contains("`-`"),
+    }
+}
+
+impl Evidence {
+    /// The call is usable evidence: it exited 0, its tree was proven gone, `CODEX_HOME` kept
+    /// everything but credential metadata, and a turn passed every §4.3.9a check.
+    pub fn clean(&self) -> bool {
+        self.ended == "exited"
+            && self.exit_code == Some(0)
+            && self.tree_cleared
+            && !self.home.finding()
+            && self.turn.as_ref().is_none_or(TurnEvidence::clean)
     }
 }
 
@@ -407,11 +428,33 @@ pub struct TurnEvidence {
     pub output_sha256: Option<String>,
 }
 
+/// Strict JSON (no duplicate keys) whose top level has every `required` key of the production
+/// comparison schema and, when it is closed, no other key.
+fn matches_schema(bytes: &[u8]) -> bool {
+    let Ok(value) = apollo_core::comparison::parse_json_strict_no_duplicate_keys(bytes) else {
+        return false;
+    };
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    let schema = qualification::comparison_schema();
+    let required: Vec<&str> = schema["required"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    let closed = schema["additionalProperties"] == serde_json::Value::Bool(false);
+    let known = schema["properties"].as_object();
+    !required.is_empty()
+        && required.iter().all(|k| object.contains_key(*k))
+        && (!closed
+            || object
+                .keys()
+                .all(|k| known.is_some_and(|p| p.contains_key(k))))
+}
+
 impl TurnEvidence {
     fn from(model: &str, facts: TurnFacts, output: Option<&[u8]>) -> Self {
-        let structured_output = output.is_some_and(|b| {
-            serde_json::from_slice::<serde_json::Value>(b).is_ok_and(|v| v.is_object())
-        });
+        let structured_output = output.is_some_and(matches_schema);
         Self {
             model: model.to_string(),
             completed: facts.completed,
@@ -453,8 +496,43 @@ pub struct Launcher {
     /// Disposable per-call folders.
     sandbox: PathBuf,
     _lock: std::fs::File,
+    /// Set by a lockout in this process, whatever its writes returned.
+    locked: bool,
     /// Test seam: runs after the job is terminated and before absence is checked.
     pub after_terminate: Option<TeardownHook>,
+}
+
+/// `<name> <x.y.z>[-+suffix]`: nothing else from `--version` is kept.
+fn version_shaped(line: &str) -> bool {
+    let mut parts = line.split(' ');
+    let (Some(name), Some(ver), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let name_ok = name.len() <= 32
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let core = ver.split(['-', '+']).next().unwrap_or("");
+    let nums: Vec<&str> = core.split('.').collect();
+    let ver_ok = ver.len() <= 32
+        && nums.len() == 3
+        && nums
+            .iter()
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && ver
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'));
+    name_ok && ver_ok
+}
+
+/// The `-o` file only when it is a regular file, not a link, within the production bound.
+fn read_bounded(path: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 1 << 20 {
+        return None;
+    }
+    std::fs::read(path).ok()
 }
 
 fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), Refusal> {
@@ -479,14 +557,33 @@ impl Launcher {
             if auth.approval_sha256 != approval_sha256 {
                 return Err(Refusal::Live("approval_mismatch"));
             }
+            reviewed(&approval)?;
         }
-        if sandbox.starts_with(state_dir) || state_dir.starts_with(sandbox) {
-            return Err(Refusal::Approval("sandbox_overlaps_state"));
-        }
-        if sandbox.starts_with(&approval.codex_home) || approval.codex_home.starts_with(sandbox) {
-            return Err(Refusal::Approval("sandbox_overlaps_home"));
+        if !state_dir.is_absolute() || !sandbox.is_absolute() {
+            return Err(Refusal::Approval("relative_path"));
         }
         std::fs::create_dir_all(state_dir).map_err(|_| Refusal::Io("state_dir"))?;
+        std::fs::create_dir_all(sandbox).map_err(|_| Refusal::Io("sandbox"))?;
+        // Compared as resolved, case-folded paths: Windows paths are case-insensitive.
+        let real = |p: &Path| -> Result<PathBuf, Refusal> {
+            let c = std::fs::canonicalize(p).map_err(|_| Refusal::Approval("path_unresolved"))?;
+            Ok(PathBuf::from(c.to_string_lossy().to_lowercase()))
+        };
+        let (state_real, sandbox_real, home_real) = (
+            real(state_dir)?,
+            real(sandbox)?,
+            real(&approval.codex_home)?,
+        );
+        let overlap = |a: &Path, b: &Path| a.starts_with(b) || b.starts_with(a);
+        if overlap(&sandbox_real, &state_real) {
+            return Err(Refusal::Approval("sandbox_overlaps_state"));
+        }
+        if overlap(&sandbox_real, &home_real) {
+            return Err(Refusal::Approval("sandbox_overlaps_home"));
+        }
+        if overlap(&state_real, &home_real) {
+            return Err(Refusal::Approval("state_overlaps_home"));
+        }
         // One launcher at a time over this state.
         let lock = std::fs::OpenOptions::new()
             .create(true)
@@ -513,6 +610,7 @@ impl Launcher {
             state_dir: state_dir.to_path_buf(),
             sandbox: sandbox.to_path_buf(),
             _lock: lock,
+            locked: false,
             after_terminate: None,
         })
     }
@@ -544,17 +642,21 @@ impl Launcher {
         )
     }
 
-    fn lock_out(&self, ledger: &mut Ledger, reason: &str) {
-        ledger.lockout = Some(reason.to_string());
-        let _ = self.save(ledger);
-        let _ = write_durable(
+    /// The global lockout first, then the ledger. This launcher refuses every later call even if
+    /// a write fails, and the failure is returned.
+    fn lock_out(&mut self, ledger: &mut Ledger, reason: &str) -> Result<(), Refusal> {
+        self.locked = true;
+        write_durable(
             &self.state_dir.join("lockout.json"),
             format!(
                 "{{\"approval_sha256\":\"{}\",\"reason\":\"{reason}\"}}",
                 self.approval_sha256
             )
             .as_bytes(),
-        );
+        )
+        .map_err(|_| Refusal::Io("lockout_write"))?;
+        ledger.lockout = Some(reason.to_string());
+        self.save(ledger).map_err(|_| Refusal::Io("lockout_write"))
     }
 
     fn config(&self, work: &Path) -> CodexCliConfig {
@@ -575,7 +677,7 @@ impl Launcher {
             .get(index)
             .cloned()
             .ok_or(Refusal::Approval("command_index"))?;
-        if self.state_dir.join("lockout.json").exists() {
+        if self.locked || self.state_dir.join("lockout.json").exists() {
             return Err(Refusal::Locked("lockout"));
         }
         let mut ledger = self.ledger()?;
@@ -691,8 +793,10 @@ impl Launcher {
         let duration_ms = started.elapsed().as_millis();
         drop(image);
         if !captured.tree_cleared {
-            // Fail closed across restarts: no later call of any approval may start.
-            self.lock_out(&mut ledger, "teardown_unproven");
+            // Fail closed across restarts: no later call of any approval may start, and nothing a
+            // surviving process may still write is read.
+            self.lock_out(&mut ledger, "teardown_unproven")?;
+            return Err(Refusal::Locked("teardown_unproven"));
         }
         let after = snapshot(&self.approval.codex_home)?;
 
@@ -719,16 +823,17 @@ impl Launcher {
             stdout_sha256: sha256_hex(&captured.stdout),
             stdout_len: captured.stdout.len(),
             stderr_len: captured.stderr.len(),
-            version: is(&["--version"])
+            version: (is(&["--version"]) && captured.ended == Ended::Exited(Some(0)))
                 .then(|| qualification::version(&captured.stdout))
-                .flatten(),
+                .flatten()
+                .filter(|v| version_shaped(v)),
             account_class: is(&["login", "status"])
                 .then(|| qualification::account_class(&captured).to_string()),
             help: is(&["exec", "--help"]).then(|| help_facts(&captured.stdout)),
             turn: turn.then(|| {
                 let model = self.approval.model.as_deref().unwrap_or_default();
                 let facts = qualification::turn_facts(&captured.stdout, Some(model));
-                let out = std::fs::read(&output).ok();
+                let out = read_bounded(&output);
                 TurnEvidence::from(model, facts, out.as_deref())
             }),
             home: diff(&before, &after),

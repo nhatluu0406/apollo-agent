@@ -310,39 +310,52 @@ fn offline_mode_starts_only_the_fixture_digest_it_was_given() {
 fn live_authorization_needs_a_pass_review_and_the_owner_value() {
     let rig = Rig::new("ok");
     let mut approval = rig.approval(Stage::CxQ0, &[&["--version"]]);
-    let digest = "c".repeat(64);
+    let bytes = |a: &Approval| serde_json::to_vec(a).unwrap();
     let none = |_: &str| None;
     assert!(matches!(
-        LiveAuthorization::from_lookup(&approval, &digest, none),
+        LiveAuthorization::from_lookup(&bytes(&approval), none),
         Err(Refusal::Live("no_review"))
     ));
+    let unreviewed = bytes(&approval);
     approval.review = Some(Review {
         candidate: "d".repeat(40),
         verdict: "FAIL".into(),
     });
     assert!(matches!(
-        LiveAuthorization::from_lookup(&approval, &digest, none),
+        LiveAuthorization::from_lookup(&bytes(&approval), none),
         Err(Refusal::Live("review"))
     ));
     approval.review = Some(Review {
         candidate: "d".repeat(40),
         verdict: "PASS".into(),
     });
+    let reviewed = bytes(&approval);
+    let digest = sha256_hex(&reviewed);
     assert!(matches!(
-        LiveAuthorization::from_lookup(&approval, &digest, none),
+        LiveAuthorization::from_lookup(&reviewed, none),
         Err(Refusal::Live("not_authorized"))
     ));
     let other = |k: &str| (k == LIVE_APPROVAL_ENV).then(|| "e".repeat(64));
     assert!(matches!(
-        LiveAuthorization::from_lookup(&approval, &digest, other),
+        LiveAuthorization::from_lookup(&reviewed, other),
         Err(Refusal::Live("approval_mismatch"))
     ));
+    // The owner value naming the unreviewed file's digest builds nothing from the reviewed one,
+    // and the reviewed authorization never opens the unreviewed bytes.
+    let unreviewed_digest = sha256_hex(&unreviewed);
+    let wrong = |k: &str| (k == LIVE_APPROVAL_ENV).then(|| unreviewed_digest.clone());
+    assert!(LiveAuthorization::from_lookup(&reviewed, wrong).is_err());
     let owner = |k: &str| (k == LIVE_APPROVAL_ENV).then(|| digest.clone());
-    let auth = LiveAuthorization::from_lookup(&approval, &digest, owner).unwrap();
-    // The authorization binds one approval: a different file is refused.
-    let bytes = serde_json::to_vec(&approval).unwrap();
+    let auth = LiveAuthorization::from_lookup(&reviewed, owner).unwrap();
     assert_eq!(
-        Launcher::open(&bytes, Mode::Live(auth), &rig.exe, &rig.state, &rig.sandbox).err(),
+        Launcher::open(
+            &unreviewed,
+            Mode::Live(auth),
+            &rig.exe,
+            &rig.state,
+            &rig.sandbox
+        )
+        .err(),
         Some(Refusal::Live("approval_mismatch"))
     );
     // This process never carries the owner value.
@@ -380,6 +393,7 @@ fn one_turn_runs_the_production_argv_once_and_the_ledger_survives_a_restart() {
     drop(launcher);
     std::fs::remove_dir_all(&rig.sandbox).ok();
     let mut again = rig.launcher(&approval).unwrap();
+    assert!(e.clean(), "{e:?}");
     assert_eq!(again.run(0, Some(&input)).err(), Some(Refusal::AlreadyUsed));
     assert_eq!(rig.starts(), 1, "one process for one approved turn");
     // A second launcher over the same state is refused while one is open.
@@ -430,8 +444,15 @@ fn an_unproven_teardown_locks_every_later_call_across_restarts() {
             .stderr(std::process::Stdio::null());
         let _ = job.spawn(&mut cmd);
     }));
-    let e = launcher.run(0, Some(&input)).unwrap();
-    assert!(!e.tree_cleared && e.ended == "timed_out", "{e:?}");
+    // Nothing a surviving process may write is read: the call ends with the lockout.
+    assert_eq!(
+        launcher.run(0, Some(&input)).err(),
+        Some(Refusal::Locked("teardown_unproven"))
+    );
+    assert!(!rig
+        .state
+        .join(format!("evidence-{}-0.json", launcher.approval_sha256()))
+        .exists());
     drop(launcher);
     // Any approval, after a restart, is refused.
     let other = rig.approval(Stage::CxQ0, &[&["--version"]]);
@@ -475,6 +496,30 @@ fn the_home_snapshot_reads_credentials_by_metadata_only() {
 }
 
 #[test]
+fn a_version_line_is_kept_only_when_it_is_shaped_like_one() {
+    let rig = Rig::new("ok");
+    std::fs::write(
+        rig.exe.parent().unwrap().join("fixture.conf"),
+        "scenario=ok\nsigned_in=true\naccount=fixture-account-a\nversion=C:\\Users\\someone\\codex error\n",
+    )
+    .unwrap();
+    let approval = rig.approval(Stage::CxQ0, &[&["--version"]]);
+    let e = rig.launcher(&approval).unwrap().run(0, None).unwrap();
+    assert_eq!(e.version, None);
+    assert!(!serde_json::to_string(&e).unwrap().contains("someone"));
+}
+
+#[test]
+fn a_credential_folder_is_listed_and_never_entered() {
+    let rig = Rig::new("ok");
+    std::fs::create_dir_all(rig.home.join("credentials")).unwrap();
+    std::fs::write(rig.home.join("credentials").join("store.bin"), SECRET).unwrap();
+    let snap = snapshot(&rig.home).unwrap();
+    assert_eq!(snap["credentials"].kind, "credential_dir");
+    assert!(!snap.contains_key("credentials/store.bin"));
+}
+
+#[test]
 fn a_sandbox_inside_the_state_or_home_is_refused() {
     let rig = Rig::new("ok");
     let approval = rig.approval(Stage::CxQ0, &[&["--version"]]);
@@ -489,6 +534,27 @@ fn a_sandbox_inside_the_state_or_home_is_refused() {
     assert_eq!(
         Launcher::open(&bytes, mode(), &rig.exe, &rig.state, &rig.home.join("s")).err(),
         Some(Refusal::Approval("sandbox_overlaps_home"))
+    );
+    // Case and spelling do not matter on Windows.
+    let upper = PathBuf::from(rig.state.to_string_lossy().to_uppercase()).join("s");
+    assert_eq!(
+        Launcher::open(&bytes, mode(), &rig.exe, &rig.state, &upper).err(),
+        Some(Refusal::Approval("sandbox_overlaps_state"))
+    );
+    assert_eq!(
+        Launcher::open(
+            &bytes,
+            mode(),
+            &rig.exe,
+            &rig.home.join("state"),
+            &rig.sandbox
+        )
+        .err(),
+        Some(Refusal::Approval("state_overlaps_home"))
+    );
+    assert_eq!(
+        Launcher::open(&bytes, mode(), &rig.exe, &rig.state, Path::new("relative")).err(),
+        Some(Refusal::Approval("relative_path"))
     );
 }
 
