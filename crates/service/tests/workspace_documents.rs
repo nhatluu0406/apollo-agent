@@ -57,6 +57,14 @@ impl Rig {
     }
 }
 
+/// A folder the current user owns, as Explorer creates one for a non-elevated user. An elevated
+/// administrator on Windows Server (the hosted runner) gets `BUILTIN\Administrators` as the
+/// default owner of `std::fs` directories, which the root check (rule 7) rejects before the
+/// reason under test. See `test_folders_are_owned_by_the_current_user`.
+fn owned_dir(p: &Path) {
+    apollo_client::profile::win::create_protected_directory(p).unwrap();
+}
+
 fn ext(p: &Path) -> WorkspaceTarget {
     WorkspaceTarget::External {
         root: p.to_string_lossy().into_owned(),
@@ -261,7 +269,7 @@ async fn check_rejects_each_root_rule() {
     );
 
     let full = rig.path("full");
-    std::fs::create_dir_all(&full).unwrap();
+    owned_dir(&full);
     std::fs::write(full.join("notes.txt"), b"x").unwrap();
     assert_eq!(
         reason(ext(&full)).unwrap(),
@@ -297,7 +305,7 @@ async fn check_rejects_each_root_rule() {
     );
 
     let unsafe_dir = rig.path("shared");
-    std::fs::create_dir_all(&unsafe_dir).unwrap();
+    owned_dir(&unsafe_dir);
     let out = Command::new("icacls")
         .args([
             &*unsafe_dir.to_string_lossy(),
@@ -314,7 +322,7 @@ async fn check_rejects_each_root_rule() {
 
     // An empty folder and an absent folder are both create targets.
     let empty = rig.path("empty");
-    std::fs::create_dir_all(&empty).unwrap();
+    owned_dir(&empty);
     assert_eq!(reason(ext(&empty)).unwrap().0, Verdict::Create);
     assert_eq!(
         reason(ext(&rig.path("absent\\deeper"))).unwrap().0,
@@ -417,7 +425,7 @@ async fn missing_workspace_locate_start_new_and_reuse() {
 
     // Locate refuses folders that are not the bound copy.
     let empty = rig.path("empty");
-    std::fs::create_dir_all(&empty).unwrap();
+    owned_dir(&empty);
     let loc = |root: &Path, rev, key: &str| {
         svc.workspaces.locate(
             key,
@@ -488,7 +496,7 @@ async fn foreign_and_unknown_markers_are_rejected() {
     let rig = Rig::new();
     let svc = rig.start().await;
     let foreign = rig.path("foreign");
-    std::fs::create_dir_all(&foreign).unwrap();
+    owned_dir(&foreign);
     fsops::write_marker(
         &foreign,
         Uuid::new_v4(),
@@ -509,7 +517,7 @@ async fn foreign_and_unknown_markers_are_rejected() {
         )
     );
     let unknown = rig.path("unknown");
-    std::fs::create_dir_all(&unknown).unwrap();
+    owned_dir(&unknown);
     fsops::write_marker(
         &unknown,
         Uuid::new_v4(),
@@ -987,7 +995,7 @@ async fn restart_abandons_unfinished_operations_and_completes_committed_markers(
     let sel = select(&svc, ext(&src), SelectMode::Create, 0, "k").unwrap();
     // Emulate a crash during copying: a running operation and a staging target.
     let target = rig.path("half");
-    std::fs::create_dir_all(&target).unwrap();
+    owned_dir(&target);
     let op_id = Uuid::new_v4();
     fsops::write_marker(
         &target,
@@ -1591,4 +1599,82 @@ fn status_semantics_hold_for_previous_bindings() {
         apollo_core::documents::round_trip("WorkspaceStatus", &value).unwrap();
         svc.shutdown().await.unwrap();
     });
+}
+
+/// Hosted-runner diagnosis for rule 7 (no SID or path is printed). On a non-elevated Windows 11
+/// session a `std::fs` folder is owned by the user and passes. An elevated administrator on
+/// Windows Server owns new objects through `BUILTIN\Administrators` and the same folder fails
+/// on the owner alone, while an [`owned_dir`] folder passes in both cases.
+#[test]
+fn test_folders_are_owned_by_the_current_user() {
+    let rig = Rig::new();
+    let plain = rig.path("std-child");
+    std::fs::create_dir_all(&plain).unwrap();
+    let owned = rig.path("owned-child");
+    owned_dir(&owned);
+
+    let ps = |p: &Path| {
+        let out = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-Acl -LiteralPath $env:APOLLO_DIAG_PATH).GetOwner([System.Security.Principal.SecurityIdentifier]).Value",
+            ])
+            .env("APOLLO_DIAG_PATH", p)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let user = {
+        let out = Command::new("whoami")
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        text.rsplit(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .to_string()
+    };
+    let groups = Command::new("whoami")
+        .args(["/groups", "/fo", "csv", "/nh"])
+        .output()
+        .unwrap();
+    let groups = String::from_utf8_lossy(&groups.stdout);
+    let integrity = if groups.contains("S-1-16-16384") {
+        "system"
+    } else if groups.contains("S-1-16-12288") {
+        "high"
+    } else if groups.contains("S-1-16-8192") {
+        "medium"
+    } else {
+        "other"
+    };
+    let class = |sid: String| match sid.as_str() {
+        "S-1-5-32-544" => "administrators",
+        s if !s.is_empty() && s == user => "current_user",
+        "" => "unknown",
+        _ => "other",
+    };
+    let plain_owner = class(ps(&plain));
+    let owned_owner = class(ps(&owned));
+    let plain_safe = fsops::acl_safe(&fsops::normalize(&plain));
+    let owned_safe = fsops::acl_safe(&fsops::normalize(&owned));
+    let diag = format!(
+        "integrity={integrity} std_owner={plain_owner} std_acl_safe={plain_safe} \
+         owned_owner={owned_owner} owned_acl_safe={owned_safe}"
+    );
+    eprintln!("rule7 diagnostic: {diag}");
+
+    assert_eq!(owned_owner, "current_user", "{diag}");
+    assert!(owned_safe, "{diag}");
+    match plain_owner {
+        // The only difference from `owned_dir` is the owner: rule 7 must reject it.
+        "administrators" => assert!(!plain_safe, "{diag}"),
+        "current_user" => assert!(plain_safe, "{diag}"),
+        _ => {}
+    }
 }
