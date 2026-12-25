@@ -63,6 +63,15 @@ Live mode needs a `LiveAuthorization`. Only a PASS review recorded in the approv
 
 Every spent slot of every approval is appended to `turns.log` in the state folder before its process starts, with its turn count. The launcher refuses a turn once the log holds `LAUNCHER_TURN_BUDGET` (one, CX-Q1), so a new approval cannot add a launcher turn, and a damaged log fails closed. CX-Q1 starts only when `accepted-cx-q0.json`, written by the reviewer, names a CX-Q0 approval whose three records are clean, report `codex-cli 0.172.0`, a `chatgpt` sign-in and a clean help page, on the same image.
 
+A `CODEX_HOME` snapshot that cannot read an entry stops the call; nothing is skipped. The refusal and a `failure-<approval>-<index>-<phase>.json` record beside the ledger name only fixed values:
+- the phase: `before`, when no process started and no slot was spent, or `after`, when the slot was spent;
+- the operation: `list`, `entry`, `meta`, `open` or `read`;
+- the `io::ErrorKind` and the Windows code;
+- a class: `not_found` (listed, then gone), `sharing_violation`, `lock_violation`, `access_denied`, `path_too_long`, `cannot_access` or `other`;
+- the folder depth and an extension class.
+
+They never carry a path, a name or content. Files are hashed in 64 KiB chunks. After a `before` fault the same command is unspent and may be started again by hand once the cause is removed; nothing retries on its own. An `after` fault leaves the slot spent. Another Codex process using the same home, such as the Codex app or an editor extension, changes and holds files there, so every other `codex.exe` must be closed before a live stage.
+
 Offline run: `cargo test --locked -p apollo-service --test codex_qualification_launcher` (fixture only).
 
 Live entry points: the ignored tests `live_cx_q0` and `live_cx_q1`. Only the owner runs them, from a shell where they set the approval digest for that one process. Each reads `state/dev/codex-qualification/<stage>.approval.json` (ignored by Git), requires a clean checkout at exactly the reviewed candidate the approval names, resolves `codex.exe` as production does, and keeps the ledger, turn log and evidence in `state/dev/codex-qualification/state/`. Without the owner value each refuses before any process. CX-Q1's stdin is the production comparison prompt of the two synthetic Price list notes with fixed source references; `the_live_q1_input_is_fixed` pins its digest. A refusal or an unclean record stops the stage, and nothing is retried.

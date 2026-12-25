@@ -106,7 +106,79 @@ pub enum Refusal {
     Input,
     Live(&'static str),
     Io(&'static str),
+    /// A `CODEX_HOME` snapshot could not read an entry. Nothing is skipped: the call stops.
+    Home(Box<HomeFault>),
 }
+
+/// Which `CODEX_HOME` snapshot failed, on what, and why, without a path, a name or content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomeFault {
+    /// `before` (no process started, no slot spent) or `after` (the command ran).
+    pub phase: String,
+    /// Whether this command's slot was already spent when the snapshot failed.
+    pub consumed: bool,
+    /// `list`, `entry`, `meta`, `open` or `read`.
+    pub op: String,
+    /// `io::ErrorKind` as text, and the Windows error code when there is one.
+    pub kind: String,
+    pub os_code: Option<i32>,
+    /// `not_found` (listed, then gone), `sharing_violation`, `lock_violation`,
+    /// `access_denied`, `path_too_long`, `cannot_access` or `other`.
+    pub class: String,
+    /// Folder depth below the home (0 = top level) and a fixed extension class.
+    pub depth: usize,
+    pub file_class: String,
+}
+
+/// The Windows codes the snapshot distinguishes.
+pub fn fault_class(e: &std::io::Error) -> &'static str {
+    match e.raw_os_error() {
+        Some(2 | 3) => "not_found",
+        Some(32) => "sharing_violation",
+        Some(33) => "lock_violation",
+        Some(5) => "access_denied",
+        Some(206) => "path_too_long",
+        Some(1920) => "cannot_access",
+        _ => "other",
+    }
+}
+
+/// A fixed class from the extension only; never the name itself.
+pub fn file_class(name: &str) -> &'static str {
+    let ext = Path::new(name)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    match ext.as_deref() {
+        None => "none",
+        Some("sqlite" | "db" | "sqlite3") => "sqlite",
+        Some("wal" | "shm" | "journal") => "sqlite_side",
+        Some("log") => "log",
+        Some("jsonl") => "jsonl",
+        Some("json") => "json",
+        Some("toml") => "toml",
+        Some("md" | "txt") => "text",
+        Some("lock" | "pid") => "lock",
+        Some("tmp" | "temp") => "temp",
+        Some(_) => "other",
+    }
+}
+
+/// `before` or `after` a command, and whether its slot was already spent.
+#[derive(Debug, Clone, Copy)]
+pub struct Phase {
+    pub name: &'static str,
+    pub consumed: bool,
+}
+
+pub const BEFORE: Phase = Phase {
+    name: "before",
+    consumed: false,
+};
+pub const AFTER: Phase = Phase {
+    name: "after",
+    consumed: true,
+};
 
 fn hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -373,17 +445,29 @@ fn credential_name(name: &str) -> bool {
 }
 
 /// Walks `home` without following reparse points.
-pub fn snapshot(home: &Path) -> Result<BTreeMap<String, HomeEntry>, Refusal> {
+pub fn snapshot(home: &Path, phase: Phase) -> Result<BTreeMap<String, HomeEntry>, Refusal> {
+    let fault = |op: &str, e: &std::io::Error, depth: usize, name: &str| {
+        Refusal::Home(Box::new(HomeFault {
+            phase: phase.name.to_string(),
+            consumed: phase.consumed,
+            op: op.to_string(),
+            kind: format!("{:?}", e.kind()),
+            os_code: e.raw_os_error(),
+            class: fault_class(e).to_string(),
+            depth,
+            file_class: file_class(name).to_string(),
+        }))
+    };
     let mut out = BTreeMap::new();
-    let mut stack = vec![(home.to_path_buf(), String::new())];
-    while let Some((dir, rel)) = stack.pop() {
+    let mut stack = vec![(home.to_path_buf(), String::new(), 0usize)];
+    while let Some((dir, rel, depth)) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && rel.is_empty() => return Ok(out),
-            Err(_) => return Err(Refusal::Io("home_read")),
+            Err(e) => return Err(fault("list", &e, depth, "")),
         };
         for entry in entries {
-            let entry = entry.map_err(|_| Refusal::Io("home_read"))?;
+            let entry = entry.map_err(|e| fault("entry", &e, depth, ""))?;
             let name = entry.file_name().to_string_lossy().into_owned();
             let path = entry.path();
             let rel_path = if rel.is_empty() {
@@ -391,7 +475,8 @@ pub fn snapshot(home: &Path) -> Result<BTreeMap<String, HomeEntry>, Refusal> {
             } else {
                 format!("{rel}/{name}")
             };
-            let meta = std::fs::symlink_metadata(&path).map_err(|_| Refusal::Io("home_meta"))?;
+            let meta =
+                std::fs::symlink_metadata(&path).map_err(|e| fault("meta", &e, depth, &name))?;
             let modified_ns = meta
                 .modified()
                 .ok()
@@ -407,13 +492,15 @@ pub fn snapshot(home: &Path) -> Result<BTreeMap<String, HomeEntry>, Refusal> {
                 // A credential folder is listed, never entered.
                 ("credential_dir", None)
             } else if meta.is_dir() {
-                stack.push((path.clone(), rel_path.clone()));
+                stack.push((path.clone(), rel_path.clone(), depth + 1));
                 ("dir", None)
             } else if credential_name(&name) {
                 ("credential", None)
             } else {
-                let bytes = std::fs::read(&path).map_err(|_| Refusal::Io("home_file"))?;
-                ("file", Some(sha256_hex(&bytes)))
+                (
+                    "file",
+                    Some(hash_file(&path, |op, e| fault(op, e, depth, &name))?),
+                )
             };
             out.insert(
                 rel_path,
@@ -427,6 +514,30 @@ pub fn snapshot(home: &Path) -> Result<BTreeMap<String, HomeEntry>, Refusal> {
         }
     }
     Ok(out)
+}
+
+/// SHA-256 of a file read in bounded chunks, so a large home file costs no large buffer.
+fn hash_file(
+    path: &Path,
+    fault: impl Fn(&str, &std::io::Error) -> Refusal,
+) -> Result<String, Refusal> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| fault("open", &e))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| fault("read", &e))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// What changed in `CODEX_HOME`, by count and top-level folder name only.
@@ -810,6 +921,23 @@ impl Launcher {
         self.save(ledger).map_err(|_| Refusal::Io("lockout_write"))
     }
 
+    /// Keeps a snapshot fault as `failure-<approval>-<index>-<phase>.json` beside the ledger, then
+    /// returns it. An earlier record is never overwritten; a failed write still returns the fault.
+    fn record_failure(&self, index: usize, refusal: Refusal) -> Refusal {
+        if let Refusal::Home(fault) = &refusal {
+            let path = self.state_dir.join(format!(
+                "failure-{}-{index}-{}.json",
+                self.approval_sha256, fault.phase
+            ));
+            if !path.exists() {
+                if let Ok(bytes) = serde_json::to_vec_pretty(fault) {
+                    let _ = write_durable(&path, &bytes);
+                }
+            }
+        }
+        refusal
+    }
+
     fn config(&self, work: &Path) -> CodexCliConfig {
         let mut config = CodexCliConfig::from_env();
         config.executable = Some(self.exe.clone());
@@ -874,7 +1002,8 @@ impl Launcher {
         if !local_policy_absent {
             return Err(Refusal::Policy);
         }
-        let before = snapshot(&self.approval.codex_home)?;
+        let before = snapshot(&self.approval.codex_home, BEFORE)
+            .map_err(|r| self.record_failure(index, r))?;
 
         let schema = work.join("apollo-output-schema.json");
         let output = work.join("apollo-last-message.json");
@@ -963,7 +1092,8 @@ impl Launcher {
             self.lock_out(&mut ledger, "teardown_unproven")?;
             return Err(Refusal::Locked("teardown_unproven"));
         }
-        let after = snapshot(&self.approval.codex_home)?;
+        let after = snapshot(&self.approval.codex_home, AFTER)
+            .map_err(|r| self.record_failure(index, r))?;
 
         let (ended, exit_code) = match captured.ended {
             Ended::Exited(code) => ("exited", code),

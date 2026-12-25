@@ -10,9 +10,9 @@ use apollo_core::sources::{sha256_hex, PinnedSource};
 use apollo_service::execution::codex::qualification;
 use apollo_service::execution::codex::CodexCliConfig;
 use codex_launcher::{
-    accepted_q0, diff, snapshot, turn_log, Approval, Evidence, Launcher, LiveAuthorization, Mode,
-    Refusal, Review, Stage, CX_Q0_COMMANDS, CX_Q1_COMMAND, LAUNCHER_MARKER, LAUNCHER_TURN_BUDGET,
-    LIVE_APPROVAL_ENV, QUALIFIED_VERSION,
+    accepted_q0, diff, fault_class, file_class, snapshot, turn_log, Approval, Evidence, HomeFault,
+    Launcher, LiveAuthorization, Mode, Refusal, Review, Stage, AFTER, BEFORE, CX_Q0_COMMANDS,
+    CX_Q1_COMMAND, LAUNCHER_MARKER, LAUNCHER_TURN_BUDGET, LIVE_APPROVAL_ENV, QUALIFIED_VERSION,
 };
 use uuid::Uuid;
 
@@ -481,7 +481,7 @@ fn the_home_snapshot_reads_credentials_by_metadata_only() {
             .open(rig.home.join("auth.json"))
             .unwrap()
     };
-    let before = snapshot(&rig.home).unwrap();
+    let before = snapshot(&rig.home, BEFORE).unwrap();
     assert_eq!(before["auth.json"].sha256, None);
     assert!(before["config.toml"].sha256.is_some());
     drop(held);
@@ -494,7 +494,7 @@ fn the_home_snapshot_reads_credentials_by_metadata_only() {
     std::fs::create_dir_all(rig.home.join("sessions")).unwrap();
     std::fs::write(rig.home.join("sessions").join("s.jsonl"), "{}\n").unwrap();
     std::fs::write(rig.home.join("rules").join("a.rules"), "changed\n").unwrap();
-    let d = diff(&before, &snapshot(&rig.home).unwrap());
+    let d = diff(&before, &snapshot(&rig.home, BEFORE).unwrap());
     assert!(d.credential_metadata_changed && d.finding());
     assert_eq!((d.added, d.changed), (2, 1), "{d:?}");
     assert_eq!(
@@ -523,7 +523,7 @@ fn a_credential_folder_is_listed_and_never_entered() {
     let rig = Rig::new("ok");
     std::fs::create_dir_all(rig.home.join("credentials")).unwrap();
     std::fs::write(rig.home.join("credentials").join("store.bin"), SECRET).unwrap();
-    let snap = snapshot(&rig.home).unwrap();
+    let snap = snapshot(&rig.home, BEFORE).unwrap();
     assert_eq!(snap["credentials"].kind, "credential_dir");
     assert!(!snap.contains_key("credentials/store.bin"));
 }
@@ -852,4 +852,170 @@ fn live_cx_q0() {
 #[ignore = "live: the owner runs it with the approval digest set, after CX-Q0 is accepted"]
 fn live_cx_q1() {
     live_stage(Stage::CxQ1, "cx-q1");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Snapshot faults: why a home entry could not be read, without its path, name or content.
+// ---------------------------------------------------------------------------------------------
+
+fn held_exclusively(path: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(path)
+        .unwrap()
+}
+
+fn home_fault(r: Option<Refusal>) -> HomeFault {
+    match r {
+        Some(Refusal::Home(f)) => *f,
+        other => panic!("expected a home fault, got {other:?}"),
+    }
+}
+
+fn failure_record(rig: &Rig, sha: &str, phase: &str) -> String {
+    std::fs::read_to_string(rig.state.join(format!("failure-{sha}-0-{phase}.json"))).unwrap()
+}
+
+#[test]
+fn a_held_home_file_stops_before_any_process_and_spends_nothing() {
+    let rig = Rig::new("ok");
+    std::fs::create_dir_all(rig.home.join("sessions")).unwrap();
+    let held_path = rig.home.join("sessions").join("private-name-7f.jsonl");
+    let held = held_exclusively(&held_path);
+    let approval = rig.approval(Stage::CxQ0, &[&["--version"]]);
+    let mut launcher = rig.launcher(&approval).unwrap();
+    let fault = home_fault(launcher.run(0, None).err());
+    assert_eq!(
+        fault,
+        HomeFault {
+            phase: "before".into(),
+            consumed: false,
+            op: "open".into(),
+            kind: fault.kind.clone(),
+            os_code: Some(32),
+            class: "sharing_violation".into(),
+            depth: 1,
+            file_class: "jsonl".into(),
+        }
+    );
+    // Nothing started and nothing was spent: no ledger, no turn line, no evidence.
+    assert_eq!(rig.starts(), 0);
+    let sha = launcher.approval_sha256().to_string();
+    assert!(!rig.state.join(format!("ledger-{sha}.json")).exists());
+    assert!(turn_log(&rig.state).unwrap().is_empty());
+    let record = failure_record(&rig, &sha, "before");
+    let kept: HomeFault = serde_json::from_str(&record).unwrap();
+    assert_eq!(kept, fault);
+    for needle in ["private-name-7f", "sessions", &*rig.home.to_string_lossy()] {
+        assert!(!record.contains(needle), "the record names {needle}");
+    }
+    // Once the owner releases the file, the same unspent command may be started by hand.
+    drop(held);
+    let e = launcher.run(0, None).unwrap();
+    assert!(e.clean(), "{e:?}");
+    // The first record is kept as it was.
+    assert_eq!(failure_record(&rig, &sha, "before"), record);
+}
+
+#[test]
+fn a_home_file_the_owner_cannot_read_is_access_denied_not_skipped() {
+    let rig = Rig::new("ok");
+    let path = rig.home.join("state.sqlite");
+    std::fs::write(&path, b"synthetic").unwrap();
+    let sid = {
+        let out = std::process::Command::new("whoami")
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        text.rsplit(',')
+            .next()
+            .unwrap()
+            .trim()
+            .trim_matches('"')
+            .to_string()
+    };
+    let deny = std::process::Command::new("icacls")
+        .arg(&path)
+        .args(["/deny", &format!("*{sid}:(R)")])
+        .output()
+        .unwrap();
+    assert!(deny.status.success());
+    let fault = home_fault(snapshot(&rig.home, BEFORE).err());
+    assert_eq!(
+        (fault.op.as_str(), fault.class.as_str()),
+        ("open", "access_denied")
+    );
+    assert_eq!((fault.os_code, fault.depth), (Some(5), 0));
+    assert_eq!(fault.file_class, "sqlite");
+    let undo = std::process::Command::new("icacls")
+        .arg(&path)
+        .args(["/remove:d", &format!("*{sid}")])
+        .output()
+        .unwrap();
+    assert!(undo.status.success());
+}
+
+#[test]
+fn a_fault_after_the_command_records_the_spent_slot() {
+    let rig = Rig::new("ok");
+    let approval = rig.approval(Stage::CxQ0, &[&["--version"]]);
+    let mut launcher = rig.launcher(&approval).unwrap();
+    // A file another process holds appears in the home while the command runs.
+    let held = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (slot, path) = (held.clone(), rig.home.join("log.txt"));
+    launcher.after_terminate = Some(Box::new(move |_job| {
+        *slot.lock().unwrap() = Some(held_exclusively(&path));
+    }));
+    let fault = home_fault(launcher.run(0, None).err());
+    assert_eq!((fault.phase.as_str(), fault.consumed), ("after", true));
+    assert_eq!(
+        (fault.class.as_str(), fault.file_class.as_str()),
+        ("sharing_violation", "text")
+    );
+    assert_eq!(rig.starts(), 1);
+    let sha = launcher.approval_sha256().to_string();
+    assert!(!rig.state.join(format!("evidence-{sha}-0.json")).exists());
+    let _ = failure_record(&rig, &sha, "after");
+    // The slot is spent: no retry, now or after a restart.
+    drop(held);
+    assert_eq!(launcher.run(0, None).err(), Some(Refusal::AlreadyUsed));
+    drop(launcher);
+    assert_eq!(
+        rig.launcher(&approval).unwrap().run(0, None).err(),
+        Some(Refusal::AlreadyUsed)
+    );
+}
+
+#[test]
+fn fault_and_file_classes_are_fixed_vocabularies() {
+    let class = |code| fault_class(&std::io::Error::from_raw_os_error(code));
+    assert_eq!(class(2), "not_found");
+    assert_eq!(class(3), "not_found");
+    assert_eq!(class(32), "sharing_violation");
+    assert_eq!(class(33), "lock_violation");
+    assert_eq!(class(5), "access_denied");
+    assert_eq!(class(206), "path_too_long");
+    assert_eq!(class(1920), "cannot_access");
+    assert_eq!(class(87), "other");
+    assert_eq!(fault_class(&std::io::Error::other("x")), "other");
+    for (name, want) in [
+        ("state_5.sqlite", "sqlite"),
+        ("logs.sqlite-wal", "other"),
+        ("x.wal", "sqlite_side"),
+        ("codex-tui.log", "log"),
+        ("rollout-2026.jsonl", "jsonl"),
+        ("config.toml", "toml"),
+        ("AGENTS.md", "text"),
+        ("no_extension", "none"),
+        ("photo of me.PNG", "other"),
+    ] {
+        assert_eq!(file_class(name), want, "{name}");
+    }
+    let _ = AFTER;
 }
