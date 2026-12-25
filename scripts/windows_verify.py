@@ -163,41 +163,50 @@ def annotation(title: str, lines: list[str]) -> str:
 
 
 def run_teed(cmd: tuple[str, ...], env: dict[str, str]) -> tuple[int, list[str]]:
-    """Runs `cmd`, streaming its output unchanged, and keeps its lines for the summary."""
-    proc = subprocess.Popen(
-        cmd,
-        cwd=ROOT,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    """Runs `cmd`, copying its output bytes unchanged to this process's stdout, and keeps its
+    lines, decoded as UTF-8 with replacement, for the summary. Writing bytes avoids the console
+    code page, so no character can fail the step."""
     kept: list[str] = []
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        sys.stdout.write(line)
-        sys.stdout.flush()
-        kept.append(line)
-    return proc.wait(), kept
+    out = sys.stdout.buffer
+    with subprocess.Popen(
+        cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    ) as proc:
+        assert proc.stdout is not None
+        try:
+            for raw in proc.stdout:
+                out.write(raw)
+                out.flush()
+                kept.append(raw.decode("utf-8", errors="replace"))
+        finally:
+            if proc.poll() is None:
+                proc.wait()
+    return proc.returncode, kept
+
+
+def say(text: str) -> None:
+    """Prints `text`; a character the stdout code page lacks is replaced, never fatal."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(text.encode(encoding, errors="replace").decode(encoding), flush=True)
 
 
 def run_step(name: str, cmd: tuple[str, ...], env: dict[str, str]) -> float:
-    print(f"\n==> {name}\n$ {' '.join(cmd)}")
+    say(f"\n==> {name}\n$ {' '.join(cmd)}")
     started = time.perf_counter()
-    if os.environ.get("GITHUB_ACTIONS") == "true":
+    ci = os.environ.get("GITHUB_ACTIONS") == "true"
+    if ci:
         returncode, lines = run_teed(cmd, env)
     else:
         returncode, lines = subprocess.run(cmd, cwd=ROOT, env=env, check=False).returncode, []
     elapsed = time.perf_counter() - started
     if returncode != 0:
-        if lines:
-            print(annotation(f"{name} failed", failure_summary(lines)), flush=True)
+        if ci:
+            note = annotation(f"{name} failed", failure_summary(lines))
+            sys.stdout.buffer.write(note.encode("utf-8") + b"\n")
+            sys.stdout.buffer.flush()
         raise SystemExit(
             f"{name} failed (exit {returncode}) after {elapsed:.1f}s"
         )
-    print(f"<== {name} ok ({elapsed:.1f}s wall)")
+    say(f"<== {name} ok ({elapsed:.1f}s wall)")
     return elapsed
 
 
