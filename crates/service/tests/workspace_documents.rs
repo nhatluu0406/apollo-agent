@@ -1636,11 +1636,15 @@ fn test_folders_are_owned_by_the_current_user() {
                 &mut sd,
             )
         };
-        let text = if rc.is_ok() && !sid.0.is_null() {
-            apollo_client::profile::win::sid_to_string(sid).map_err(|e| format!("sid:{e}"))
+        if rc.is_err() {
+            return Err(format!("GetNamedSecurityInfoW:{}", rc.0));
+        }
+        let text = if sid.0.is_null() {
+            Err("null_sid".to_string())
         } else {
-            Err(format!("GetNamedSecurityInfoW:{}", rc.0))
+            apollo_client::profile::win::sid_to_string(sid).map_err(|_| "sid_text".to_string())
         };
+        // The descriptor is allocated only on success; `sid` points into it.
         if !sd.0.is_null() {
             unsafe {
                 let _ = LocalFree(HLOCAL(sd.0));
@@ -1648,8 +1652,8 @@ fn test_folders_are_owned_by_the_current_user() {
         }
         text
     };
-    // The earlier PowerShell reading, kept as a diagnostic only: its exit code and the first
-    // stderr line with the path replaced.
+    // The earlier PowerShell reading, kept as a diagnostic only: its exit code, whether it
+    // printed an owner, and a fixed class of its stderr. No stderr text is printed.
     let ps_probe = |p: &Path| {
         let out = Command::new("powershell")
             .args([
@@ -1662,16 +1666,24 @@ fn test_folders_are_owned_by_the_current_user() {
             .output();
         match out {
             Ok(out) => {
-                let err = String::from_utf8_lossy(&out.stderr)
-                    .replace(&*p.to_string_lossy(), "<path>")
-                    .lines()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("")
-                    .chars()
-                    .take(160)
-                    .collect::<String>();
+                let err = String::from_utf8_lossy(&out.stderr);
+                let class = if err.trim().is_empty() {
+                    "none"
+                } else if err.contains("CommandNotFoundException")
+                    || err.contains("is not recognized")
+                {
+                    "command_not_found"
+                } else if err.contains("module") || err.contains("Module") {
+                    "module_load"
+                } else if err.contains("UnauthorizedAccess") || err.contains("PermissionDenied") {
+                    "access_denied"
+                } else if err.contains("ItemNotFound") || err.contains("PathNotFound") {
+                    "path_not_found"
+                } else {
+                    "other"
+                };
                 format!(
-                    "exit={:?} stdout_empty={} stderr={err:?}",
+                    "exit={:?} stdout_empty={} stderr_class={class}",
                     out.status.code(),
                     out.stdout.iter().all(u8::is_ascii_whitespace)
                 )
@@ -1717,6 +1729,8 @@ fn test_folders_are_owned_by_the_current_user() {
         // The only difference from `owned_dir` is the owner: rule 7 must reject it.
         "administrators" => assert!(!plain_safe, "{diag}"),
         "current_user" => assert!(plain_safe, "{diag}"),
+        // An owner that cannot be read proves nothing either way.
+        unread if unread.starts_with("unknown") => panic!("owner not read: {diag}"),
         _ => {}
     }
 }

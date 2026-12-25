@@ -494,12 +494,13 @@ fn the_home_snapshot_reads_credentials_by_metadata_only() {
     std::fs::create_dir_all(rig.home.join("sessions")).unwrap();
     std::fs::write(rig.home.join("sessions").join("s.jsonl"), "{}\n").unwrap();
     std::fs::write(rig.home.join("rules").join("a.rules"), "changed\n").unwrap();
+    std::fs::remove_file(rig.home.join("config.toml")).unwrap();
     let d = diff(&before, &snapshot(&rig.home, BEFORE).unwrap());
     assert!(d.credential_metadata_changed && d.finding());
-    assert_eq!((d.added, d.changed), (2, 1), "{d:?}");
+    assert_eq!((d.added, d.changed, d.removed), (2, 1, 1), "{d:?}");
     assert_eq!(
         d.changed_top.iter().map(String::as_str).collect::<Vec<_>>(),
-        ["rules", "sessions"]
+        ["config.toml", "rules", "sessions"]
     );
     // Each change by shape only: the top-level name, depth, kind and extension class.
     let shapes: Vec<(&str, usize)> = d.shapes.iter().map(|(k, v)| (k.as_str(), *v)).collect();
@@ -509,6 +510,7 @@ fn the_home_snapshot_reads_credentials_by_metadata_only() {
             ("added sessions d0 dir none", 1),
             ("added sessions d1 file jsonl", 1),
             ("changed rules d1 file other", 1),
+            ("removed config.toml d0 file toml", 1),
         ]
     );
     let json = serde_json::to_string(&d).unwrap();
