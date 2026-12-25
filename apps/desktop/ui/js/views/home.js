@@ -11,6 +11,7 @@ import { errorNotice, loadingView, title } from "./common.js";
 import { composer } from "./composer.js";
 import { stateChip } from "./runs.js";
 import { homeNotice } from "./workspace.js";
+import { profileById } from "../report-request.js";
 
 function detail(run) {
   const parts = [t("run.attempt", { n: run.attempt_number })];
@@ -24,6 +25,25 @@ function detail(run) {
   return parts.join(" · ");
 }
 
+const STEP_STATES = ["pending", "running", "succeeded", "failed", "skipped", "cancelled"];
+
+/**
+ * Which agent works on a reviewed report, from the summary's durable step record (api-cli "Run
+ * progress"). A settled run shows it only when it did not succeed, to say where it stopped.
+ */
+function progressLine(run, live) {
+  const p = run.progress;
+  if (!p || typeof p.profile_id !== "string") return null;
+  if (!live && run.state === "succeeded") return null;
+  const role = t(p.step === "review" ? "report.step.review" : "report.step.write");
+  const agent = profileById(p.profile_id)?.profile.display_name ?? p.profile_id;
+  const state = t(STEP_STATES.includes(p.state) ? `report.step.${p.state}` : "report.step.unknown");
+  const parts = [];
+  if (p.step === "review" && live) parts.push(t("home.progress.drafted"));
+  parts.push(t("home.progress", { role, agent, state }));
+  return h("span", { class: "xs faint", "data-progress": p.step, "data-progress-state": p.state }, parts.join(" · "));
+}
+
 /** `stops` rows offer Stop beside the link to the attempt. */
 function row(run, stops) {
   return h(
@@ -32,7 +52,7 @@ function row(run, stops) {
     h(
       "a",
       { class: "li run-row", href: `#/chat/${run.run_id}`, "data-k": `run-${run.run_id}`, "data-run": run.run_id },
-      h("span", { class: "stack grow" }, h("span", { class: "t ell" }, run.goal ?? t("run.goal_hidden")), h("span", { class: "xs faint" }, detail(run))),
+      h("span", { class: "stack grow" }, h("span", { class: "t ell" }, run.goal ?? t("run.goal_hidden")), progressLine(run, stops), h("span", { class: "xs faint" }, detail(run))),
       stateChip(run),
       icon("chev-r", "xs"),
     ),

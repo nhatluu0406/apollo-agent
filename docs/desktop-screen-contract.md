@@ -150,7 +150,7 @@ Layout: composer first, then Needs you, Running, Recent results. No catch-up car
 | Runner strip | Ready, draining, disconnected, versions | Status, capabilities | Bridge |
 | Composer | Goal text, project (default: last used), two sources in order, Send | Projects and sources lists, `POST /v1/tasks` | Service |
 | Needs you | Waiting attempts: goal, option summary, expiry | G1 | D1.0a |
-| Running | Active attempts: goal, state, Stop | G1 | D1.0a |
+| Running | Active attempts: goal, state, Stop. A reviewed report also names its step, agent and step state from the summary's `progress` (api-cli "Run progress"), with "Draft written" once review has begun | G1 | D1.0a, WF1.2b |
 | Recent results | Last 5 terminal attempts: goal, outcome headline, report link | G1 | D1.0a |
 
 Composer rules:
@@ -162,7 +162,7 @@ Composer rules:
 - Enter submits only when not composing (`isComposing` false and no pending Telex/VNI composition). Shift+Enter inserts a newline.
 - The selection that the picker showed, default or chosen, is kept. When one of its notes or its project loses its grant, however that becomes known, the composer says so and disables Send until the owner accepts the reduced selection. No other note takes the lost one's place.
 
-A waiting attempt that lost a grant is in neither Needs you nor Running. Home finds it with the `waiting_for_input` state read and lists it under "Access revoked" with its attempt number, admission time and a link to Chat, where only Stop remains. It is not offered as a decision, and its state chip reads "Waiting, access revoked" wherever it appears. Such an attempt keeps Home. Once a lost grant is observed, open decision cards drop their note names and choices until the notes are read again.
+A Recent result shows the step line only when it did not succeed, to say where it stopped. A revoked goal keeps the step line, which names no project content. A waiting attempt that lost a grant is in neither Needs you nor Running. Home finds it with the `waiting_for_input` state read and lists it under "Access revoked" with its attempt number, admission time and a link to Chat, where only Stop remains. It is not offered as a decision, and its state chip reads "Waiting, access revoked" wherever it appears. Such an attempt keeps Home. Once a lost grant is observed, open decision cards drop their note names and choices until the notes are read again.
 
 States: no readable note shows the grant composer (section 4.1). Project grant revoked shows `denied` on the composer with a Settings link. `disconnected` keeps the draft and disables Send. `invalid_request` names the field.
 

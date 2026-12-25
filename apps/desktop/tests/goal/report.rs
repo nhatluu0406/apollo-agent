@@ -38,6 +38,10 @@ pub const ALL: &[Scenario] = &[
         "wf12c_first_request_sets_up_agents_and_files_the_report",
         first_request,
     ),
+    (
+        "wf12c_setup_probes_the_production_codex_adapter",
+        production_setup,
+    ),
 ];
 
 const WRITER: AdapterKind = AdapterKind::CliCodex;
@@ -313,6 +317,21 @@ fn journey(dir: &Path) {
             let (run, _) = attempt_shown(&ui);
             ui.wait("document.querySelector('[data-step=\"write\"][data-step-state=\"running\"]')");
             assert_eq!(steps(&ui), json!(["write:running", "review:pending"]));
+            // Home names the agent that works, from the run summary (api-cli "Run progress").
+            ui.eval("location.hash = '#/home'");
+            let row = format!("document.querySelector('[data-section=\"running\"] [data-run=\"{run}\"] [data-progress=\"write\"][data-progress-state=\"running\"]')");
+            ui.wait(&row);
+            assert_eq!(
+                ui.text(&format!("{row}.innerText")),
+                "Writer Writer profile: Working"
+            );
+            assert_eq!(
+                ui.eval(&format!("!!document.querySelector('[data-section=\"running\"] [data-run=\"{run}\"]').closest('li').querySelector('[data-k=\"stop-{run}\"]:not([disabled])')")),
+                true,
+                "Stop beside the running row"
+            );
+            ui.eval(&format!("location.hash = '#/chat/{run}'"));
+            ui.wait("document.querySelector('[data-step=\"write\"][data-step-state=\"running\"]')");
             control.hold.store(false, Ordering::SeqCst);
             control.release();
             wait_state(&ui, "succeeded");
@@ -579,6 +598,185 @@ fn first_request(dir: &Path) {
             for width in [720.0, 1280.0] {
                 ui.fits(width);
             }
+            page.assert_no_secret(&discovery);
+        },
+    );
+    runtime.block_on(service.shutdown()).unwrap();
+}
+
+const CODEX_FIXTURE_SOURCE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../crates/service/tests/bin/codex_fixture.rs"
+);
+
+/// The std-only Codex fixture, built with the active toolchain into `dir/codex.exe` and signed
+/// in. It is the only transport: the adapter is the production one with its production table.
+fn codex_fixture(dir: &Path) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let rustc = std::env::var_os("CARGO")
+        .map(PathBuf::from)
+        .and_then(|cargo| cargo.parent().map(|bin| bin.join("rustc.exe")))
+        .filter(|rustc| rustc.is_file())
+        .unwrap_or_else(|| PathBuf::from("rustc"));
+    let exe = dir.join("codex.exe");
+    let out = std::process::Command::new(rustc)
+        .args(["--edition", "2021", "--crate-name", "apollo_codex_fixture"])
+        .arg(CODEX_FIXTURE_SOURCE)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("run rustc");
+    assert!(
+        out.status.success(),
+        "fixture build failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::write(
+        dir.join("fixture.conf"),
+        "scenario=ok\nsigned_in=true\naccount=fixture-account-a\nversion=\n",
+    )
+    .unwrap();
+    exe
+}
+
+/// `(profile_id, adapter_kind, role_label, requested_model, blocked)` of a listed profile.
+type ListedRow = (String, String, String, Option<String>, Option<String>);
+
+/// What ordinary production does today (WF1.2c, the ZIP claim): setup through the real bridge
+/// creates the two Codex profiles and probes them with the production `cli:codex` adapter, whose
+/// qualified table is empty. Both profiles are then blocked (`unsupported_version`, listed as
+/// `capability_unavailable`), the composer says the
+/// version is not qualified and keeps the request, Send stays off, and the CLI ran only its
+/// read-only probes: no `exec`, so no model turn.
+fn production_setup(dir: &Path) {
+    use apollo_service::execution::codex::{CodexCliAdapter, CodexCliConfig};
+
+    let fixture = dir.join("codex-fixture");
+    let exe = codex_fixture(&fixture);
+    let home = dir.join("codex-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut config = CodexCliConfig::from_env();
+    config.executable = Some(exe);
+    config.codex_home = Some(home.clone());
+    config.user_profile = Some(home);
+    config.managed_policy_dir = Some(dir.join("no-managed-policy"));
+    config.policy_registry = Vec::new();
+    let codex = Arc::new(CodexCliAdapter::new(config));
+    let mut adapters = AdapterRegistry::default();
+    adapters.register(codex.clone());
+    let mut report_steps = ReportStepRegistry::default();
+    report_steps.register(codex);
+    let stage = stage_with(
+        dir,
+        ExecutorConfig {
+            execution: ExecutionRuntime {
+                adapters,
+                barriers: None,
+            },
+            report_steps,
+            ..ExecutorConfig::default()
+        },
+    );
+    let sent = stage.sent();
+    let root = stage.root.clone();
+    let runtime = stage.runtime;
+    let client = stage.client;
+    let service = stage.service;
+    let generation = runtime.block_on(attach(&root));
+    let discovery = generation.client.discovery();
+    with_bridge(
+        &root.clone(),
+        shell::context(),
+        Bridge::new(generation),
+        move |page: Page| {
+            let ui = Ui(&page);
+            ready(&ui);
+            english(&ui);
+            type_goal_only(&ui, "Summarize the retention change");
+            ui.wait(
+                "document.querySelector('[data-agents=\"missing\"] [data-k=\"agents-setup\"]')",
+            );
+            ui.click("agents-setup");
+            ui.wait("document.querySelector('[data-agents=\"not-ready\"] [data-agents-hint=\"unqualified\"]')");
+            let text = ui.text("document.querySelector('[data-agents=\"not-ready\"] [data-agents-hint=\"unqualified\"]').innerText");
+            assert!(
+                text.contains("not qualified for Apollo yet")
+                    && text.contains("Your request is kept"),
+                "{text}"
+            );
+            assert_eq!(
+                ui.text("document.querySelector('[data-k=\"goal\"]').value"),
+                "Summarize the retention change",
+                "the request survives setup"
+            );
+            assert_eq!(
+                ui.eval("document.querySelector('[data-k=\"send\"]').disabled"),
+                true,
+                "an unverified agent is never offered"
+            );
+
+            // The two profiles setup made, as the runner lists them after the real probe.
+            let listed = sent
+                .handle
+                .block_on(client.list_execution_profiles())
+                .unwrap()
+                .data;
+            let mut seen: Vec<ListedRow> = listed
+                .items
+                .iter()
+                .map(|item| {
+                    let p = &item.profile;
+                    (
+                        p.profile_id.clone(),
+                        p.adapter_kind.as_str().to_string(),
+                        p.role_label.clone(),
+                        p.requested_model.clone(),
+                        item.blocked.clone(),
+                    )
+                })
+                .collect();
+            seen.sort();
+            assert_eq!(
+                seen,
+                vec![
+                    (
+                        "reviewer".into(),
+                        "cli:codex".into(),
+                        "Reviewer".into(),
+                        None,
+                        Some("capability_unavailable".into())
+                    ),
+                    (
+                        "writer".into(),
+                        "cli:codex".into(),
+                        "Writer".into(),
+                        None,
+                        Some("capability_unavailable".into())
+                    ),
+                ],
+                "two Codex profiles on the account default model, both blocked as an unsupported version by the empty table"
+            );
+
+            // Only read-only probes reached the CLI.
+            let modes: Vec<String> = std::fs::read_dir(fixture.join("log"))
+                .unwrap()
+                .filter_map(Result::ok)
+                .map(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .split('-')
+                        .next()
+                        .unwrap_or("")
+                        .to_string()
+                })
+                .collect();
+            assert!(!modes.is_empty(), "the probe ran the fixture");
+            assert!(
+                modes
+                    .iter()
+                    .all(|m| m == "version" || m == "login" || m == "doctor"),
+                "{modes:?}"
+            );
             page.assert_no_secret(&discovery);
         },
     );
