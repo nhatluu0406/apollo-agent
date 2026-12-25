@@ -609,8 +609,9 @@ const CODEX_FIXTURE_SOURCE: &str = concat!(
     "/../../crates/service/tests/bin/codex_fixture.rs"
 );
 
-/// The std-only Codex fixture, built with the active toolchain into `dir/codex.exe` and signed
-/// in. It is the only transport: the adapter is the production one with its production table.
+/// The std-only Codex fixture, built with the active toolchain into `dir/codex.exe`, signed in and
+/// reporting `codex-cli 0.172.0`, so the production adapter takes the real-build path. It is the
+/// only transport: the adapter is the production one with its production table.
 fn codex_fixture(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let rustc = std::env::var_os("CARGO")
@@ -633,7 +634,7 @@ fn codex_fixture(dir: &Path) -> PathBuf {
     );
     std::fs::write(
         dir.join("fixture.conf"),
-        "scenario=ok\nsigned_in=true\naccount=fixture-account-a\nversion=\n",
+        "scenario=ok\nsigned_in=true\naccount=fixture-account-a\nversion=codex-cli 0.172.0\n",
     )
     .unwrap();
     exe
@@ -644,10 +645,9 @@ type ListedRow = (String, String, String, Option<String>, Option<String>);
 
 /// What ordinary production does today (WF1.2c, the ZIP claim): setup through the real bridge
 /// creates the two Codex profiles and probes them with the production `cli:codex` adapter, whose
-/// qualified table is empty. Both profiles are then blocked (`unsupported_version`, listed as
-/// `capability_unavailable`), the composer says the
-/// version is not qualified and keeps the request, Send stays off, and the CLI ran only its
-/// read-only probes: no `exec`, so no model turn.
+/// qualified table is empty. A `codex-cli 0.172.0` without a table entry leaves both profiles
+/// blocked with `control_unverified`, the composer says the version is not qualified and keeps the
+/// request, Send stays off, and the CLI ran only its read-only probes: no `exec`, so no model turn.
 fn production_setup(dir: &Path) {
     use apollo_service::execution::codex::{CodexCliAdapter, CodexCliConfig};
 
@@ -744,17 +744,17 @@ fn production_setup(dir: &Path) {
                         "cli:codex".into(),
                         "Reviewer".into(),
                         None,
-                        Some("capability_unavailable".into())
+                        Some("control_unverified".into())
                     ),
                     (
                         "writer".into(),
                         "cli:codex".into(),
                         "Writer".into(),
                         None,
-                        Some("capability_unavailable".into())
+                        Some("control_unverified".into())
                     ),
                 ],
-                "two Codex profiles on the account default model, both blocked as an unsupported version by the empty table"
+                "two Codex profiles on the account default model, both blocked as unverified by the empty table"
             );
 
             // Only read-only probes reached the CLI.
@@ -772,9 +772,7 @@ fn production_setup(dir: &Path) {
                 .collect();
             assert!(!modes.is_empty(), "the probe ran the fixture");
             assert!(
-                modes
-                    .iter()
-                    .all(|m| m == "version" || m == "login" || m == "doctor"),
+                modes.iter().all(|m| m == "version" || m == "login"),
                 "{modes:?}"
             );
             page.assert_no_secret(&discovery);
