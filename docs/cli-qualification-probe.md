@@ -61,4 +61,14 @@ Run: `cargo test --locked -p apollo-service --test qualification_probe_offline`.
 
 Live mode needs a `LiveAuthorization`. Only a PASS review recorded in the approval, plus the owner-set `APOLLO_CODEX_LIVE_APPROVAL_SHA256` naming that approval's digest, can build one. CX-Q0 also records whether `exec --help` lists each production flag and puts options before the stdin prompt, which pins flag placement on the exact build.
 
-Run: `cargo test --locked -p apollo-service --test codex_qualification_launcher` (offline, fixture only).
+Every spent slot of every approval is appended to `turns.log` in the state folder before its process starts, with its turn count. The launcher refuses a turn once the log holds `LAUNCHER_TURN_BUDGET` (one, CX-Q1), so a new approval cannot add a launcher turn, and a damaged log fails closed. CX-Q1 starts only when `accepted-cx-q0.json`, written by the reviewer, names a CX-Q0 approval whose three records are clean, report `codex-cli 0.172.0`, a `chatgpt` sign-in and a clean help page, on the same image.
+
+Offline run: `cargo test --locked -p apollo-service --test codex_qualification_launcher` (fixture only).
+
+Live entry points: the ignored tests `live_cx_q0` and `live_cx_q1`. Only the owner runs them, from a shell where they set the approval digest for that one process. Each reads `state/dev/codex-qualification/<stage>.approval.json` (ignored by Git), resolves `codex.exe` as production does, and keeps the ledger, turn log and evidence in `state/dev/codex-qualification/state/`. Without the owner value each refuses before any process. CX-Q1's stdin is the production comparison prompt of the two synthetic Price list notes with fixed source references; `the_live_q1_input_is_fixed` pins its digest. A refusal or an unclean record stops the stage, and nothing is retried.
+
+```powershell
+$env:APOLLO_CODEX_LIVE_APPROVAL_SHA256 = '<digest of the stage approval>'
+cargo test --locked -p apollo-service --test codex_qualification_launcher -- --ignored --exact live_cx_q0 --nocapture
+Remove-Item Env:APOLLO_CODEX_LIVE_APPROVAL_SHA256
+```

@@ -16,8 +16,11 @@
 //!   plain version line, no credential, no model output, no stderr.
 //!
 //! Live mode needs a [`LiveAuthorization`], which only a PASS review recorded in the approval
-//! together with an owner-set environment value naming the approval digest can build. Nothing in
-//! this batch sets that value.
+//! together with an owner-set environment value naming the approval digest can build. The only
+//! live entry points are the ignored `live_cx_q0` and `live_cx_q1` tests, which read that value
+//! from their own process environment ([`LiveAuthorization::from_owner_env`]); nothing in Apollo
+//! sets it. Every spent slot of every approval is appended to one log, so a new approval cannot
+//! add launcher turns past [`LAUNCHER_TURN_BUDGET`].
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,6 +48,14 @@ pub const CX_Q0_COMMANDS: [&[&str]; 3] =
 
 /// The CX-Q1 command: the production `exec` argv of one comparison turn.
 pub const CX_Q1_COMMAND: &[&str] = &["exec"];
+
+/// Launcher model turns over one state folder, across every approval: CX-Q1 is one turn
+/// (§4.3.9a Evidence order). The count is the append-only `turns.log`, not a ledger, so neither a
+/// new approval nor a restart resets it.
+pub const LAUNCHER_TURN_BUDGET: u32 = 1;
+
+/// The CX-Q0 version, sign-in mode and image the reviewed proposal names.
+pub const QUALIFIED_VERSION: &str = "codex-cli 0.172.0";
 
 const MAX_DEADLINE_MS: u64 = 300_000;
 const MAX_STDOUT: usize = 4 << 20;
@@ -190,6 +201,100 @@ impl LiveAuthorization {
             Some(_) => Err(Refusal::Live("approval_mismatch")),
             None => Err(Refusal::Live("not_authorized")),
         }
+    }
+
+    /// The real owner-set value of this process's environment. An empty value is no value.
+    pub fn from_owner_env(approval_bytes: &[u8]) -> Result<Self, Refusal> {
+        Self::from_lookup(approval_bytes, |key| {
+            std::env::var(key).ok().filter(|v| !v.is_empty())
+        })
+    }
+}
+
+/// One line of `turns.log`: a slot spent before its process existed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnLine {
+    pub approval_sha256: String,
+    pub stage: Stage,
+    pub command_index: usize,
+    pub turns: u32,
+}
+
+/// Every spent slot over `state_dir`, in order. A line that does not parse fails closed.
+pub fn turn_log(state_dir: &Path) -> Result<Vec<TurnLine>, Refusal> {
+    match std::fs::read(state_dir.join("turns.log")) {
+        Ok(bytes) => bytes
+            .split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .map(|l| serde_json::from_slice(l).map_err(|_| Refusal::Io("turns_corrupt")))
+            .collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err(Refusal::Io("turns_read")),
+    }
+}
+
+fn append_turn(state_dir: &Path, line: &TurnLine) -> Result<(), Refusal> {
+    let mut bytes = serde_json::to_vec(line).map_err(|_| Refusal::Io("turns_encode"))?;
+    bytes.push(b'\n');
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(state_dir.join("turns.log"))
+        .map_err(|_| Refusal::Io("turns_write"))?;
+    f.write_all(&bytes)
+        .map_err(|_| Refusal::Io("turns_write"))?;
+    f.sync_all().map_err(|_| Refusal::Io("turns_flush"))
+}
+
+/// The CX-Q0 record a reviewer accepted (`accepted-cx-q0.json` names its approval digest): every
+/// command's evidence clean, the qualified version, a ChatGPT sign-in, a clean `exec --help` and
+/// the same image as `image_sha256`. CX-Q1 starts only after it (§4.3.9a Evidence order).
+pub fn accepted_q0(state_dir: &Path, image_sha256: &str) -> Result<(), Refusal> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Accepted {
+        approval_sha256: String,
+    }
+    let bytes = std::fs::read(state_dir.join("accepted-cx-q0.json"))
+        .map_err(|_| Refusal::Live("q0_not_accepted"))?;
+    let accepted: Accepted =
+        serde_json::from_slice(&bytes).map_err(|_| Refusal::Live("q0_not_accepted"))?;
+    if !hex64(&accepted.approval_sha256) {
+        return Err(Refusal::Live("q0_not_accepted"));
+    }
+    let mut seen = [false; 3];
+    for (index, command) in CX_Q0_COMMANDS.iter().enumerate() {
+        let path = state_dir.join(format!(
+            "evidence-{}-{index}.json",
+            accepted.approval_sha256
+        ));
+        let bytes = std::fs::read(path).map_err(|_| Refusal::Live("q0_evidence"))?;
+        let e: Evidence =
+            serde_json::from_slice(&bytes).map_err(|_| Refusal::Live("q0_evidence"))?;
+        let facts = match *command {
+            ["--version"] => e.version.as_deref() == Some(QUALIFIED_VERSION),
+            ["login", "status"] => e.account_class.as_deref() == Some("chatgpt"),
+            _ => e.help.as_ref().is_some_and(HelpFacts::clean),
+        };
+        if e.stage != Stage::CxQ0
+            || e.approval_sha256 != accepted.approval_sha256
+            || e.image_sha256 != image_sha256
+            || e.argv_template
+                .iter()
+                .map(String::as_str)
+                .ne(command.iter().copied())
+            || !e.clean()
+            || !facts
+        {
+            return Err(Refusal::Live("q0_evidence"));
+        }
+        seen[index] = true;
+    }
+    if seen.iter().all(|s| *s) {
+        Ok(())
+    } else {
+        Err(Refusal::Live("q0_evidence"))
     }
 }
 
@@ -349,6 +454,16 @@ pub struct HelpFacts {
     pub flags_listed: BTreeMap<String, bool>,
     pub options_before_prompt: bool,
     pub stdin_dash: bool,
+}
+
+impl HelpFacts {
+    /// Every bundle flag and `-m` listed, options before `[PROMPT]`, and `-` read as stdin.
+    pub fn clean(&self) -> bool {
+        self.flags_listed.len() == EXEC_FLAGS.len() - 1
+            && self.flags_listed.values().all(|listed| *listed)
+            && self.options_before_prompt
+            && self.stdin_dash
+    }
 }
 
 pub fn help_facts(stdout: &[u8]) -> HelpFacts {
@@ -760,6 +875,20 @@ impl Launcher {
         };
 
         // The slot is spent before the process exists: a crash or a failed call consumes it.
+        // The global log first, so no approval can add a launcher turn past the budget.
+        let spent: u32 = turn_log(&self.state_dir)?.iter().map(|l| l.turns).sum();
+        if turn && spent >= LAUNCHER_TURN_BUDGET {
+            return Err(Refusal::TurnCeiling);
+        }
+        append_turn(
+            &self.state_dir,
+            &TurnLine {
+                approval_sha256: self.approval_sha256.clone(),
+                stage: self.approval.stage,
+                command_index: index,
+                turns: u32::from(turn),
+            },
+        )?;
         ledger.used.insert(index);
         if turn {
             ledger.turns += 1;

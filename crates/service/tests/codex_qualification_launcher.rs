@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 
 use apollo_core::sources::{sha256_hex, PinnedSource};
 use apollo_service::execution::codex::qualification;
+use apollo_service::execution::codex::CodexCliConfig;
 use codex_launcher::{
-    diff, snapshot, Approval, Launcher, LiveAuthorization, Mode, Refusal, Review, Stage,
-    CX_Q1_COMMAND, LAUNCHER_MARKER, LIVE_APPROVAL_ENV,
+    accepted_q0, diff, snapshot, turn_log, Approval, Evidence, Launcher, LiveAuthorization, Mode,
+    Refusal, Review, Stage, CX_Q0_COMMANDS, CX_Q1_COMMAND, LAUNCHER_MARKER, LAUNCHER_TURN_BUDGET,
+    LIVE_APPROVAL_ENV, QUALIFIED_VERSION,
 };
 use uuid::Uuid;
 
@@ -29,6 +31,11 @@ struct Rig {
 
 impl Rig {
     fn new(scenario: &str) -> Self {
+        Self::with_version(scenario, "")
+    }
+
+    /// `version` is what the fixture's `--version` reports; empty is its own build line.
+    fn with_version(scenario: &str, version: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -36,7 +43,9 @@ impl Rig {
         std::fs::copy(env!("CARGO_BIN_EXE_apollo-codex-fixture"), &exe).unwrap();
         std::fs::write(
             bin.join("fixture.conf"),
-            format!("scenario={scenario}\nsigned_in=true\naccount=fixture-account-a\nversion=\n"),
+            format!(
+                "scenario={scenario}\nsigned_in=true\naccount=fixture-account-a\nversion={version}\n"
+            ),
         )
         .unwrap();
         let home = dir.path().join("codex-home");
@@ -575,4 +584,212 @@ fn release_binaries_do_not_carry_the_launcher() {
             Path::new(bin).display()
         );
     }
+}
+
+#[test]
+fn the_turn_budget_spans_every_approval_over_one_state() {
+    let rig = Rig::new("ok");
+    // CX-Q0 slots are logged with zero turns.
+    let q0 = rig.approval(Stage::CxQ0, &[&["--version"]]);
+    rig.launcher(&q0).unwrap().run(0, None).unwrap();
+    let (approval, input) = rig.q1("gpt-6-luna");
+    rig.launcher(&approval)
+        .unwrap()
+        .run(0, Some(&input))
+        .unwrap();
+    // A second, different approval cannot add a launcher turn: nothing starts.
+    let mut other = approval.clone();
+    other.deadline_ms = 20_000;
+    assert_eq!(
+        rig.launcher(&other).unwrap().run(0, Some(&input)).err(),
+        Some(Refusal::TurnCeiling)
+    );
+    assert_eq!(rig.starts(), 2, "one CX-Q0 process and one turn");
+    let log = turn_log(&rig.state).unwrap();
+    assert_eq!(log.len(), 2);
+    assert_eq!(
+        log.iter().map(|l| l.turns).sum::<u32>(),
+        LAUNCHER_TURN_BUDGET
+    );
+    assert_eq!((log[0].stage, log[0].turns), (Stage::CxQ0, 0));
+    assert_eq!((log[1].stage, log[1].turns), (Stage::CxQ1, 1));
+    // A damaged log fails closed.
+    std::fs::write(rig.state.join("turns.log"), b"{not json}\n").unwrap();
+    let mut third = approval.clone();
+    third.deadline_ms = 30_000;
+    assert_eq!(
+        rig.launcher(&third).unwrap().run(0, Some(&input)).err(),
+        Some(Refusal::Io("turns_corrupt"))
+    );
+    assert_eq!(rig.starts(), 2);
+}
+
+fn run_q0(rig: &Rig) -> String {
+    let commands: Vec<&[&str]> = CX_Q0_COMMANDS.to_vec();
+    let approval = rig.approval(Stage::CxQ0, &commands);
+    let mut launcher = rig.launcher(&approval).unwrap();
+    for i in 0..CX_Q0_COMMANDS.len() {
+        launcher.run(i, None).unwrap();
+    }
+    launcher.approval_sha256().to_string()
+}
+
+fn accept(rig: &Rig, digest: &str) {
+    std::fs::write(
+        rig.state.join("accepted-cx-q0.json"),
+        format!("{{\"approval_sha256\":\"{digest}\"}}"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn cx_q1_needs_an_accepted_clean_cx_q0_record_on_the_same_image() {
+    let rig = Rig::with_version("ok", QUALIFIED_VERSION);
+    assert_eq!(
+        accepted_q0(&rig.state, &rig.fixture_sha).err(),
+        Some(Refusal::Live("q0_not_accepted"))
+    );
+    let digest = run_q0(&rig);
+    accept(&rig, &digest);
+    accepted_q0(&rig.state, &rig.fixture_sha).unwrap();
+    // Another image, another digest or a changed record is not the accepted evidence.
+    assert_eq!(
+        accepted_q0(&rig.state, &"0".repeat(64)).err(),
+        Some(Refusal::Live("q0_evidence"))
+    );
+    accept(&rig, &"a".repeat(64));
+    assert_eq!(
+        accepted_q0(&rig.state, &rig.fixture_sha).err(),
+        Some(Refusal::Live("q0_evidence"))
+    );
+    accept(&rig, &digest);
+    let path = rig.state.join(format!("evidence-{digest}-1.json"));
+    let mut e: Evidence = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    e.account_class = Some("api_key".into());
+    std::fs::write(&path, serde_json::to_vec(&e).unwrap()).unwrap();
+    assert_eq!(
+        accepted_q0(&rig.state, &rig.fixture_sha).err(),
+        Some(Refusal::Live("q0_evidence"))
+    );
+
+    // The fixture's own build line, or a help page without a production flag, never passes.
+    for rig in [
+        Rig::new("ok"),
+        Rig::with_version("help_without_rules", QUALIFIED_VERSION),
+    ] {
+        let digest = run_q0(&rig);
+        accept(&rig, &digest);
+        assert_eq!(
+            accepted_q0(&rig.state, &rig.fixture_sha).err(),
+            Some(Refusal::Live("q0_evidence"))
+        );
+    }
+}
+
+#[test]
+fn the_owner_value_is_read_only_from_this_process_environment() {
+    let rig = Rig::new("ok");
+    let mut approval = rig.approval(Stage::CxQ0, &[&["--version"]]);
+    approval.review = Some(Review {
+        candidate: "1".repeat(40),
+        verdict: "PASS".into(),
+    });
+    // This process never carries the owner value, so the real lookup refuses.
+    assert!(std::env::var_os(LIVE_APPROVAL_ENV).is_none());
+    assert_eq!(
+        LiveAuthorization::from_owner_env(&serde_json::to_vec(&approval).unwrap()).err(),
+        Some(Refusal::Live("not_authorized"))
+    );
+    assert_eq!(rig.starts(), 0);
+}
+
+/// The CX-Q1 stdin: the production comparison prompt of the two synthetic notes, with fixed
+/// source references so the approval can name its digest in advance.
+fn live_q1_input() -> Vec<u8> {
+    let source = |id: &str, text: &str, order: i64, n: u128| PinnedSource {
+        ref_id: Uuid::from_u128(n),
+        ..self::source(id, text, order)
+    };
+    qualification::comparison_prompt(
+        "Summarize the unit price change",
+        &source("price-v1", NOTE_A, 0, 0xa1),
+        &source("price-v2", NOTE_B, 1, 0xa2),
+    )
+    .unwrap()
+    .into_bytes()
+}
+
+/// The digest a CX-Q1 approval names as `input_sha256`.
+const LIVE_Q1_INPUT_SHA256: &str =
+    "9bf580a5e8e1b7cecd3c19cdcbc3643e7f2b4700bbc4dfcddb600da3f63a3aba";
+
+#[test]
+fn the_live_q1_input_is_fixed() {
+    let input = live_q1_input();
+    assert_eq!(sha256_hex(&input), LIVE_Q1_INPUT_SHA256);
+    let text = String::from_utf8(input).unwrap();
+    assert!(text.contains("Goal: Summarize the unit price change"));
+    assert!(text.contains("Unit price: 10") && text.contains("Unit price: 12"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Owner-run live stages (execution §4.3.9a Evidence order). Ignored: no ordinary, hosted or
+// release run starts them, and without the owner value in this process's environment each one
+// refuses before any process. They read the approval from the ignored
+// `state/dev/codex-qualification/` folder, resolve `codex.exe` as production does, and keep the
+// ledger, turn log and evidence in its `state/` subfolder. Each command runs at most once.
+// ---------------------------------------------------------------------------------------------
+
+fn live_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../state/dev/codex-qualification")
+        .canonicalize()
+        .expect("state/dev/codex-qualification exists")
+}
+
+fn live_stage(stage: Stage, name: &str) {
+    let root = live_root();
+    let bytes = std::fs::read(root.join(format!("{name}.approval.json"))).expect("approval file");
+    let auth = LiveAuthorization::from_owner_env(&bytes).expect("owner authorization");
+    let exe = qualification::resolve_executable(&CodexCliConfig::from_env())
+        .expect("production resolves codex.exe");
+    let (approval, _) = Approval::parse(&bytes).expect("approval");
+    let state = root.join("state");
+    let input = match stage {
+        Stage::CxQ0 => None,
+        Stage::CxQ1 => {
+            accepted_q0(&state, &approval.image_sha256).expect("an accepted CX-Q0 record");
+            Some(live_q1_input())
+        }
+    };
+    let mut launcher = Launcher::open(
+        &bytes,
+        Mode::Live(auth),
+        &exe,
+        &state,
+        &root.join("sandbox"),
+    )
+    .expect("launcher");
+    for index in 0..approval.commands.len() {
+        let evidence = launcher.run(index, input.as_deref());
+        // Evidence holds digests, counts and enumerated facts only.
+        println!("{name}[{index}]: {evidence:?}");
+        match evidence {
+            Ok(e) if e.clean() => {}
+            Ok(_) => panic!("{name}[{index}]: evidence is not clean; the chain stops"),
+            Err(refusal) => panic!("{name}[{index}]: refused {refusal:?}; the chain stops"),
+        }
+    }
+}
+
+#[test]
+#[ignore = "live: the owner runs it with the approval digest set"]
+fn live_cx_q0() {
+    live_stage(Stage::CxQ0, "cx-q0");
+}
+
+#[test]
+#[ignore = "live: the owner runs it with the approval digest set, after CX-Q0 is accepted"]
+fn live_cx_q1() {
+    live_stage(Stage::CxQ1, "cx-q1");
 }
