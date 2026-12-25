@@ -43,3 +43,22 @@ These are controls the offline harness does not provide. Each needs its own chan
 The live mode needs a `LiveAuthorization` value that nothing in the crate can construct. Adding it, and a launcher for a real build, is a separate change with its own review and the owner's per-provider approval.
 
 Run: `cargo test --locked -p apollo-service --test qualification_probe_offline`.
+
+## Codex launcher (option A)
+
+`crates/service/tests/codex_launcher/` is the live-capable launcher for `cli:codex` only. It collects CX-Q0 and CX-Q1 evidence and never writes the qualified table (execution contract §4.3.9 and §4.3.9a). It is a test target, so no production or release binary can construct or call it. The hosted bundle step checks that neither release executable carries its marker. It reuses the production primitives through `apollo_service::execution::codex::qualification`: the locked image, the child command and environment, the `exec` argv, the event reader with the §4.3.9a turn checks, the version and sign-in parsers and the local policy observation.
+
+| Open item above | Launcher | Status |
+| --- | --- | --- |
+| 1. OS-level isolation | `CODEX_HOME` is the approved home. `USERPROFILE`, `TEMP` and `cwd` are a disposable folder, with the production cleared environment. Credential Manager and DPAPI stay reachable | Residual |
+| 2. Outside locations | `CODEX_HOME` is snapshotted before and after each call, with credential files by metadata only. Nothing outside it is monitored | Residual |
+| 3. Locked image | Production `LockedImage`: no write or delete sharing, hashed through the handle, final path and file ID re-checked before the spawn. No owner-only ACL check and no adjacent DLL coverage | Partly closed |
+| 4. Subcommands and policy | Exact argv per stage: CX-Q0 only `--version`, `login status`, `exec --help`; CX-Q1 only the production `exec` argv with one `-m`. Every local managed-policy source must be absent before each call | Closed for Codex |
+| 5. Shared guard | Production command and environment builder | Closed |
+| 6. Lockout, ledger, approval | The approval's exact bytes are hashed and kept on first use. The ledger is written and flushed before the process starts, outside the disposable folder, so each command runs once even after a restart or a recreated folder. An unproven teardown writes a lockout that refuses every later call until the owner removes it | Closed (the owner can still delete the state folder) |
+| 7. Network and stderr | stderr is bounded and only its length is kept. The network is not observed; `login status` may refresh a token | Residual |
+| 8. Raw output | Output stays in memory. Evidence holds digests, counts and enumerated facts. The only provider text is a short plain `--version` line | Closed |
+
+Live mode needs a `LiveAuthorization`. Only a PASS review recorded in the approval, plus the owner-set `APOLLO_CODEX_LIVE_APPROVAL_SHA256` naming that approval's digest, can build one. CX-Q0 also records whether `exec --help` lists each production flag and puts options before the stdin prompt, which pins flag placement on the exact build.
+
+Run: `cargo test --locked -p apollo-service --test codex_qualification_launcher` (offline, fixture only).

@@ -445,8 +445,10 @@ Apollo v1 is a single-owner product on the owner's personal desktop (PLAN bindin
 | Spend | Subscription quota only. The owner keeps automatic credit reload disabled outside Apollo. Apollo neither reads nor records plan, pricing, organization or credit state, never treats a quota reading as proof of zero spend, and never retries, changes model or falls back to an API key |
 | Quota | Displayed from X1.5a observations only. Unknown stays unknown and never gates or enables dispatch |
 | Entry | A production entry still needs CX-Q0 and CX-Q1 on the exact image and a reviewed commit; its `evidence_record` names the accepted evidence digest. An entry with an empty `evidence_record` never matches. Unproven flags or an unavailable model keep the adapter blocked |
+| Evidence order | 1. CX-Q0 through the launcher: zero turns. 2. CX-Q1 through the launcher: one synthetic comparison with the pinned model. 3. An independent review of both records, then the reviewed commit that adds the entry. 4. WF1.2e: one Writer and one Reviewer turn through production. No step starts before the one above it is accepted, and no turn is retried |
+| Turn checks | The production event reader marks a turn whose event metadata names managed requirements at any depth, or that reports a model other than the pinned `-m` value. Without a pinned model, any reported model counts as a change. Item text is model output and is never matched. Either check fails the step with `control_unverified` before the output is read |
 
-The [Q] turns are counted in the approval that authorizes them. The test-only launcher of §4.3.9 collects CX-Q0 and CX-Q1 and never writes the table.
+The [Q] turns are counted in the approval that authorizes them. The test-only launcher of §4.3.9 ([Codex launcher](../../docs/cli-qualification-probe.md#codex-launcher-option-a)) collects CX-Q0 and CX-Q1 and never writes the table.
 
 ## 5. Read-Only CLI Capability Hints
 
