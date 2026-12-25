@@ -271,6 +271,7 @@ pub fn entry(
         host_class: HOST_CLASS.to_string(),
         account_class: account_class.to_string(),
         evidence_record: "synthetic-fixture".to_string(),
+        model: String::new(),
         probe_to_spawn_binding_accepted: binding,
         server_managed_excluded,
     }

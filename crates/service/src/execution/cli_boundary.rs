@@ -42,6 +42,11 @@ pub struct QualifiedBuild {
     pub host_class: String,
     pub account_class: String,
     pub evidence_record: String,
+    /// The pinned model the entry's [Q] evidence ran (§4.3.9a Entry). A profile qualifies under
+    /// the entry only with exactly this `requested_model`, so neither the CLI's configured
+    /// default nor another model can run on it. Empty only on a synthetic fixture entry, which
+    /// then admits any model or none; an empty model on any other entry never matches.
+    pub model: String,
     /// Test-only: an accepted probe-to-spawn account and policy binding (`cli:claude`).
     /// Production builds have no such field, so no production entry can carry one.
     #[cfg(feature = "qualification-fixture")]
@@ -77,6 +82,14 @@ impl QualifiedBuild {
         {
             false
         }
+    }
+
+    /// Whether a profile with `requested` as its model may run under this entry.
+    pub fn admits_model(&self, requested: Option<&str>) -> bool {
+        if self.model.is_empty() {
+            return self.synthetic();
+        }
+        requested == Some(self.model.as_str())
     }
 
     /// Whether the entry qualifies a synthetic fixture, which must also attest its identity
@@ -876,6 +889,34 @@ mod tests {
             account_class: "claude.ai",
         };
         assert!(table.lookup(&key).is_none());
+    }
+
+    #[test]
+    fn an_entry_admits_only_its_pinned_model() {
+        let entry = |evidence: &str, model: &str| QualifiedBuild {
+            adapter_kind: AdapterKind::CliCodex,
+            version: "0.172.0".to_string(),
+            image_sha256: "0".repeat(64),
+            boundary_revision: "r".to_string(),
+            host_class: HOST_CLASS.to_string(),
+            account_class: "chatgpt".to_string(),
+            evidence_record: evidence.to_string(),
+            model: model.to_string(),
+            #[cfg(feature = "qualification-fixture")]
+            probe_to_spawn_binding_accepted: None,
+            #[cfg(feature = "qualification-fixture")]
+            server_managed_excluded: None,
+        };
+        let real = entry(&"e".repeat(64), "gpt-6-luna");
+        assert!(real.admits_model(Some("gpt-6-luna")));
+        // The CLI default and any other model stay off a reviewed entry.
+        assert!(!real.admits_model(None));
+        assert!(!real.admits_model(Some("gpt-6-mini")));
+        assert!(!real.admits_model(Some("GPT-6-LUNA")));
+        // A real entry without a model never matches; a synthetic one admits any.
+        assert!(!entry(&"e".repeat(64), "").admits_model(Some("gpt-6-luna")));
+        let synthetic = entry(SYNTHETIC_FIXTURE_EVIDENCE, "");
+        assert!(synthetic.admits_model(None) && synthetic.admits_model(Some("other")));
     }
 
     #[cfg(windows)]

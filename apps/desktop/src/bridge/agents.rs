@@ -1,7 +1,9 @@
 //! Minimal agent setup for reviewed reports (WF1.2c). One explicit owner action creates the
 //! Writer and Reviewer profiles on the Codex CLI that is already signed in on this PC, approves
-//! the Codex destination for the chosen project and checks both. A profile that already exists is
-//! never changed. Checking runs only the adapter's read-only readiness probe; no model turn starts.
+//! the Codex destination for the chosen project and checks both. Both new profiles pin the one
+//! model R1 qualifies, so the CLI's configured default never runs; they differ in profile, label
+//! and step instructions, not model (workflows §6.1a). A profile that already exists is never
+//! changed. Checking runs only the adapter's read-only readiness probe; no model turn starts.
 
 use apollo_client::connect::ApiClient;
 use apollo_client::ClientError;
@@ -22,6 +24,8 @@ const ROLES: [(&str, &str, &str); 2] = [
     ("writer", "Writer", "Codex writer"),
     ("reviewer", "Reviewer", "Codex reviewer"),
 ];
+/// The model both setup profiles pin: the one the reviewed `cli:codex` entry qualifies (§4.3.9a).
+pub(super) const SETUP_MODEL: &str = "gpt-6-luna";
 const NOTE: &str = "Approved in Apollo agent setup for reviewed reports";
 
 fn supported(state: &super::BridgeState) -> Result<(), BridgeError> {
@@ -75,7 +79,7 @@ async fn setup(client: ApiClient, project_id: String) -> Result<DataEnvelope<Val
                     display_name: Some(name.to_string()),
                     role_label: Some(role.to_string()),
                     connection_id: None,
-                    requested_model: None,
+                    requested_model: Some(SETUP_MODEL.to_string()),
                     budget_scope: None,
                     bounds: None,
                     enabled: None,

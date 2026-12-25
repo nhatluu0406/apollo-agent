@@ -644,7 +644,7 @@ fn codex_fixture(dir: &Path) -> PathBuf {
 type ListedRow = (String, String, String, Option<String>, Option<String>);
 
 /// What ordinary production does today (WF1.2c, the ZIP claim): setup through the real bridge
-/// creates the two Codex profiles and probes them with the production `cli:codex` adapter, whose
+/// creates the two Codex profiles, both pinned to `gpt-6-luna`, and probes them with the production `cli:codex` adapter, whose
 /// qualified table is empty. A `codex-cli 0.172.0` without a table entry leaves both profiles
 /// blocked with `control_unverified`, the composer says the version is not qualified and keeps the
 /// request, Send stays off, and the CLI ran only its read-only probes: no `exec`, so no model turn.
@@ -743,18 +743,18 @@ fn production_setup(dir: &Path) {
                         "reviewer".into(),
                         "cli:codex".into(),
                         "Reviewer".into(),
-                        None,
+                        Some("gpt-6-luna".into()),
                         Some("control_unverified".into())
                     ),
                     (
                         "writer".into(),
                         "cli:codex".into(),
                         "Writer".into(),
-                        None,
+                        Some("gpt-6-luna".into()),
                         Some("control_unverified".into())
                     ),
                 ],
-                "two Codex profiles on the account default model, both blocked as unverified by the empty table"
+                "two Codex profiles pinned to the R1 model, both blocked as unverified by the empty table"
             );
 
             // Only read-only probes reached the CLI.

@@ -1762,6 +1762,7 @@ fn live_entry(rig: &CodexRig) -> QualifiedBuild {
         host_class: HOST_CLASS.to_string(),
         account_class: ACCOUNT_CLASS.to_string(),
         evidence_record: SYNTHETIC_FIXTURE_EVIDENCE.to_string(),
+        model: String::new(),
         probe_to_spawn_binding_accepted: Some(true),
         server_managed_excluded: Some(true),
     }
@@ -2032,6 +2033,56 @@ async fn x12_live_a_fresh_adapter_does_not_inherit_the_probed_account_class() {
     rig.adapter = fresh;
     rig.restart().await;
     assert_refused_at_gate_with(&rig, "x12.live.fresh_adapter", "control_unverified").await;
+    rig.shutdown().await;
+}
+
+/// §4.3.9a Entry: an entry that names its qualified model admits only a profile pinned to it.
+/// Neither the CLI default (no `-m`) nor another model runs on it, and nothing is spawned.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x12_live_entry_runs_only_its_pinned_model() {
+    let rig = CodexRig::start(None).await;
+    rig.ready(PROFILE, None).await;
+    let mut pinned = live_entry(&rig);
+    pinned.model = "gpt-6-luna".to_string();
+    for (key, model) in [
+        ("x12.model.default", None),
+        ("x12.model.other", Some("gpt-6-mini")),
+    ] {
+        let mut profile = codex_profile(None);
+        profile.requested_model = model.map(str::to_string);
+        rig.client
+            .put_execution_profile(PROFILE, &profile)
+            .await
+            .unwrap();
+        qualify_real(&rig, "ok", Some(pinned.clone()));
+        let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+        assert_eq!(
+            status.required_controls.non_interactive,
+            ControlVerification::Unverified,
+            "{key}"
+        );
+        assert!(
+            status.unknown_fields.iter().any(|f| f == "qualified_build"),
+            "{key}: {status:?}"
+        );
+        let err = rig.submit(key, PROFILE).await.unwrap_err();
+        assert_eq!(err.code(), "control_unverified", "{key}");
+        assert!(rig.fixture.invocations("exec").is_empty(), "{key}: no exec");
+        assert_eq!(rig.adapter.dispatch_count(), 0, "{key}");
+    }
+    let mut profile = codex_profile(None);
+    profile.requested_model = Some("gpt-6-luna".to_string());
+    rig.client
+        .put_execution_profile(PROFILE, &profile)
+        .await
+        .unwrap();
+    qualify_real(&rig, "ok", Some(pinned));
+    let status = rig.client.probe_profile(PROFILE).await.unwrap().data;
+    assert!(all_verified(&status), "{status:?}");
+    let snap = rig.run("x12.model.qualified", PROFILE).await;
+    assert_eq!(snap.state, RunState::Succeeded, "{snap:?}");
+    let exec = rig.fixture.invocations("exec").remove(0);
+    assert!(exec.args.windows(2).any(|w| w == ["-m", "gpt-6-luna"]));
     rig.shutdown().await;
 }
 

@@ -130,6 +130,7 @@ impl Fixture {
             host_class: HOST_CLASS.to_string(),
             account_class: ACCOUNT_CLASS.to_string(),
             evidence_record: SYNTHETIC_FIXTURE_EVIDENCE.to_string(),
+            model: String::new(),
             probe_to_spawn_binding_accepted: None,
             server_managed_excluded: None,
         }
@@ -455,6 +456,22 @@ async fn codex_writer_and_reviewer_publish_the_goal_specific_report_and_reopen_i
     // The Reviewer saw the exact revision that was published.
     let published = wf.published.clone().unwrap();
     assert!(prompts[1].contains(&format!("\"draft_sha256\":\"{}\"", published.sha256)));
+    // ...as exact bytes, with the same approved sources the Writer read and nothing else.
+    let draft_json = serde_json::to_string(&price).unwrap();
+    assert!(
+        prompts[1].contains(&format!("\"draft\":{draft_json}")),
+        "{}",
+        prompts[1]
+    );
+    let fences = |p: &str| -> Vec<String> {
+        p.lines()
+            .filter(|l| l.starts_with("<<<APOLLO SOURCE "))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(fences(&prompts[0]), fences(&prompts[1]));
+    assert!(!fences(&prompts[1]).is_empty());
+    assert!(prompts[1].contains("3| Unit price: 12 EUR\n"));
     let execs = rig.fixture.logs("exec-");
     for exec in &execs {
         assert!(exec.contains("\narg=-m\narg=gpt-6-luna\n"), "{exec}");
@@ -476,6 +493,25 @@ async fn codex_writer_and_reviewer_publish_the_goal_specific_report_and_reopen_i
     );
     assert!(!delivery.contains("Unit price"), "{delivery}");
     assert_eq!(rig.report_count(), 2);
+
+    // Distinct models stay supported: each step passes its own profile's one `-m`.
+    rig.client
+        .put_execution_profile(REVIEWER, &profile("Reviewer", "gpt-6-mini"))
+        .await
+        .unwrap();
+    rig.probe().await;
+    let (snap3, _) = rig
+        .run("price.mixed", "Summarize the unit price change", "mixed.md")
+        .await;
+    assert_eq!(snap3.state, RunState::Succeeded, "{:?}", snap3.outcome);
+    let execs = rig.fixture.logs("exec-");
+    let (writer, reviewer) = (&execs[execs.len() - 2], &execs[execs.len() - 1]);
+    assert!(writer.contains("\narg=-m\narg=gpt-6-luna\n"), "{writer}");
+    assert!(
+        reviewer.contains("\narg=-m\narg=gpt-6-mini\n"),
+        "{reviewer}"
+    );
+    assert_eq!(rig.report_count(), 3);
 
     // The exact r1 reopens after a restart.
     rig.restart().await;

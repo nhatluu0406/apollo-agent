@@ -306,13 +306,16 @@ impl CodexCliAdapter {
     }
 
     /// Qualified only by a table entry for this exact image, boundary and account class with a
-    /// non-empty evidence record, with local policy absent (§4.3.9a).
+    /// non-empty evidence record, with local policy absent, for a profile pinned to the entry's
+    /// model (§4.3.9a). An unpinned profile never runs on a reviewed entry: the CLI's configured
+    /// default was not qualified.
     fn table_qualified(
         &self,
         version: &str,
         image: &LockedImage,
         observation: &BoundaryObservation,
         account_class: &str,
+        model: Option<&str>,
         attested: impl FnOnce() -> bool,
     ) -> bool {
         let Some(semver) = version.split_whitespace().nth(1) else {
@@ -330,6 +333,7 @@ impl CodexCliAdapter {
             return false;
         };
         !entry.evidence_record.is_empty()
+            && entry.admits_model(model)
             && (!entry.synthetic() || (self.fixture_provenance(image) && attested()))
     }
 
@@ -727,6 +731,14 @@ pub mod qualification {
         CodexCliAdapter::new(config.clone()).command(image.launch_path(), args, cwd)
     }
 
+    /// The executable production resolves for `config`: the explicit path, else the first
+    /// `codex.exe` on `PATH`. `None` when production would not start one.
+    pub fn resolve_executable(config: &CodexCliConfig) -> Option<PathBuf> {
+        CodexCliAdapter::new(config.clone())
+            .resolve_executable()
+            .ok()
+    }
+
     /// The production `exec` argv of one turn.
     pub fn exec_argv(
         schema: &Path,
@@ -876,7 +888,7 @@ impl ExecutionAdapter for CodexCliAdapter {
         AdapterKind::CliCodex
     }
 
-    fn probe(&self, _input: &ProbeInput) -> ProbeObservation {
+    fn probe(&self, input: &ProbeInput) -> ProbeObservation {
         let tree_kill = if tree_kill_supported() {
             ControlVerification::Verified
         } else {
@@ -960,8 +972,9 @@ impl ExecutionAdapter for CodexCliAdapter {
             }
         }
         if matches!(build, Build::Codex(_)) && qualified(build) {
+            let model = input.profile.requested_model.as_deref();
             let table_qualified =
-                self.table_qualified(&version, &image, &boundary, account_class, || {
+                self.table_qualified(&version, &image, &boundary, account_class, model, || {
                     self.attest(&image)
                 });
             if table_qualified {
@@ -1037,7 +1050,8 @@ impl ExecutionAdapter for CodexCliAdapter {
                 .get(request.pinned_readiness_fingerprint)
                 .copied()
                 .unwrap_or("unknown");
-            if !self.table_qualified(version, &image, &observation, account_class, || {
+            let model = request.profile.requested_model.as_deref();
+            if !self.table_qualified(version, &image, &observation, account_class, model, || {
                 self.attest(&image)
             }) {
                 return Err("control_unverified");
