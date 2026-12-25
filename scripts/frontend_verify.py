@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "apps" / "desktop"
 TAURI_CONF = DESKTOP / "tauri.conf.json"
 SCENES_SOURCE = DESKTOP / "tests" / "fixture" / "scenes.rs"
+LAUNCHER_SOURCE = ROOT / "crates" / "service" / "tests" / "codex_launcher" / "mod.rs"
 REPORT_DIR = ROOT / "state" / "reports" / "frontend-verify"
 MANIFEST_PATH = ROOT / "target" / ".apollo-frontend-candidate.json"
 
@@ -115,7 +116,14 @@ def fixture_sentinel() -> str:
     return match.group(1)
 
 
-def bundle_exclusion(desktop_exe: Path) -> dict:
+def launcher_marker() -> str:
+    match = re.search(r'pub const LAUNCHER_MARKER: &str = "([^"]+)";', LAUNCHER_SOURCE.read_text(encoding="utf-8"))
+    if not match:
+        raise SystemExit(f"bundle check: no LAUNCHER_MARKER in {LAUNCHER_SOURCE.relative_to(ROOT)}")
+    return match.group(1)
+
+
+def bundle_exclusion(desktop_exe: Path, runner_exe: Path) -> dict:
     """Fixture data must stay in the test targets.
 
     Tauri embeds `frontendDist` into `apollo.exe` compressed, so the byte scan of the executable
@@ -162,6 +170,15 @@ def bundle_exclusion(desktop_exe: Path) -> dict:
         if token.encode() in exe or token.encode("utf-16-le") in exe
     ]
     check("apollo_exe_strings", not leaked, ", ".join(leaked) or "no fixture strings")
+    # The test-only Codex qualification launcher (execution 4.3.9) is in neither release binary.
+    marker = launcher_marker()
+    carried = [
+        exe_path.name
+        for exe_path in (desktop_exe, runner_exe)
+        for data in (exe_path.read_bytes(),)
+        if marker.encode() in data or marker.encode("utf-16-le") in data
+    ]
+    check("no_qualification_launcher", not carried, ", ".join(carried) or "absent from both")
     status = "passed" if all(c["status"] == "passed" for c in checks) else "failed"
     return {"status": status, "checks": checks}
 
@@ -370,7 +387,7 @@ def main() -> int:
     }
     exclusion = None
     if check_bundle:
-        exclusion = bundle_exclusion(pair.desktop)
+        exclusion = bundle_exclusion(pair.desktop, pair.runner)
         report["bundle_exclusion"] = exclusion
         print(f"bundle exclusion: {exclusion['status']}")
         for check in exclusion["checks"]:

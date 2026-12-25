@@ -94,7 +94,7 @@ fn main() -> ExitCode {
     };
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut violations = env_violations();
-    if mode == "exec" {
+    if mode == "exec" && args.get(1).map(String::as_str) != Some("--help") {
         violations.extend(exec_arg_violations(&args, &cwd));
     }
     write_log(&dir, mode, &cwd, &args, &violations);
@@ -103,6 +103,20 @@ fn main() -> ExitCode {
         return ExitCode::from(3);
     }
     match mode {
+        // A synthetic help page in the shape of the flag list recorded from `codex-cli 0.172.0`
+        // (execution contract 5.2). It exercises the launcher's parser only; it is not evidence
+        // about any vendor build.
+        "exec" if args.get(1).map(String::as_str) == Some("--help") => {
+            if conf.scenario == "help_without_rules" {
+                print!(
+                    "{}",
+                    EXEC_HELP.replace("      --ignore-rules", "      --ignore-ruless")
+                );
+            } else {
+                print!("{EXEC_HELP}");
+            }
+            ExitCode::SUCCESS
+        }
         "version" => {
             std::thread::sleep(Duration::from_millis(conf.version_delay_ms));
             let line = conf
@@ -334,6 +348,28 @@ fn run_exec(conf: &Conf, args: &[String], exe: &Path, dir: &Path) -> ExitCode {
     ));
     ExitCode::SUCCESS
 }
+
+const EXEC_HELP: &str = "Run Codex non-interactively
+
+Usage: codex exec [OPTIONS] [PROMPT]
+
+Arguments:
+  [PROMPT]  Initial instructions. Use - to read them from stdin
+
+Options:
+  -m, --model <MODEL>                 Model the agent should use
+  -s, --sandbox <SANDBOX_MODE>        read-only | workspace-write | danger-full-access
+  -a, --ask-for-approval <POLICY>     untrusted | on-failure | on-request | never
+  -C, --cd <DIR>                      Working root
+      --skip-git-repo-check           Allow running outside a Git repository
+      --ephemeral                     Do not persist the session
+      --ignore-user-config            Do not load config.toml
+      --ignore-rules                  Do not load rules
+      --output-schema <FILE>          JSON Schema for the final response
+      --json                          Print events as JSON Lines
+  -o, --output-last-message <FILE>    Write the last message to FILE
+  -h, --help                          Print help
+";
 
 fn hold() -> ! {
     loop {
