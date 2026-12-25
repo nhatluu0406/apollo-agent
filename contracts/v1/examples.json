@@ -836,6 +836,58 @@
     }
   },
   {
+    "name": "run-summary-report-progress",
+    "definition": "RunSummaryEnvelope",
+    "valid": true,
+    "value": {
+      "data": {
+        "run_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee5",
+        "task_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0",
+        "attempt_number": 1,
+        "state": "running",
+        "cancel_requested": false,
+        "reconciliation_required": false,
+        "admitted_at": "2026-12-17T01:00:00Z",
+        "checks": [],
+        "evidence": [],
+        "goal": "Summarize the unit price change",
+        "project_id": "policies",
+        "submitted_source_ids": [
+          "policy-old",
+          "policy-new"
+        ],
+        "progress": {
+          "step": "review",
+          "state": "running",
+          "profile_id": "reviewer"
+        }
+      }
+    }
+  },
+  {
+    "name": "run-summary-progress-unknown-step",
+    "definition": "RunSummaryEnvelope",
+    "valid": false,
+    "value": {
+      "data": {
+        "run_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee5",
+        "task_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0",
+        "attempt_number": 1,
+        "state": "running",
+        "cancel_requested": false,
+        "reconciliation_required": false,
+        "admitted_at": "2026-12-17T01:00:00Z",
+        "checks": [],
+        "evidence": [],
+        "progress": {
+          "step": "publish",
+          "state": "running",
+          "profile_id": "reviewer"
+        }
+      }
+    }
+  },
+  {
     "name": "run-summary-page",
     "definition": "RunSummaryPageEnvelope",
     "valid": true,

@@ -3,9 +3,10 @@
 use apollo_core::admission::{check_caller_history_access, CallerContext};
 use apollo_core::runs::RunError;
 use apollo_core::wire::{
-    DecisionPrompt, Outcome, PendingDecisionSummary, RunState, RunSummary, RunSummaryPage,
-    RUN_SUMMARY_GOAL_MAX_CHARS,
+    DecisionPrompt, Outcome, PendingDecisionSummary, RunProgress, RunState, RunSummary,
+    RunSummaryPage, RUN_SUMMARY_GOAL_MAX_CHARS,
 };
+use apollo_core::workflows::{StepName, StepState};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use rusqlite::{params, params_from_iter, OptionalExtension};
@@ -111,6 +112,7 @@ fn project_run_summary_in_tx(
     };
 
     let authorized = check_run_grants_active_in_tx(tx, profile_id, &task_id, run_id_str)?;
+    let progress = run_progress_in_tx(tx, run_id_str, state.is_terminal())?;
 
     let (checks, report, evidence, outcome_reason, reconciliation_required) = match &outcome {
         Some(o) => (
@@ -162,8 +164,59 @@ fn project_run_summary_in_tx(
         project_id: project_out,
         submitted_source_ids: sources_out,
         pending_decision,
+        progress,
         extra: Default::default(),
     })
+}
+
+/// api-cli "Run progress": the running step, else the next pending step of a live run, else the
+/// last step dispatched (its marker committed). Runs without workflow steps have none.
+fn run_progress_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    run_id: &str,
+    terminal: bool,
+) -> Result<Option<RunProgress>, RunError> {
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT step, state, profile_id, may_dispatch_at IS NOT NULL FROM wf_steps WHERE run_id = ?1
+             ORDER BY CASE step WHEN 'write' THEN 0 ELSE 1 END",
+        )
+        .map_err(|e| RunError::Internal(format!("prepare run progress: {e}")))?;
+    let rows = stmt
+        .query_map(params![run_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, bool>(3)?,
+            ))
+        })
+        .map_err(|e| RunError::Internal(format!("query run progress: {e}")))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| RunError::Internal(format!("collect run progress: {e}")))?;
+    let mut steps = Vec::with_capacity(rows.len());
+    for (step, state, profile, dispatched) in rows {
+        let step = StepName::parse(&step)
+            .ok_or_else(|| RunError::Internal(format!("corrupt step: {step}")))?;
+        let state = StepState::parse(&state)
+            .ok_or_else(|| RunError::Internal(format!("corrupt step state: {state}")))?;
+        steps.push((step, state, profile, dispatched));
+    }
+    let pick = steps
+        .iter()
+        .find(|s| s.1 == StepState::Running)
+        .or_else(|| {
+            (!terminal)
+                .then(|| steps.iter().find(|s| s.1 == StepState::Pending))
+                .flatten()
+        })
+        .or_else(|| steps.iter().rev().find(|s| s.3));
+    Ok(pick.map(|(step, state, profile, _)| RunProgress {
+        step: *step,
+        state: *state,
+        profile_id: profile.clone(),
+        extra: Default::default(),
+    }))
 }
 
 type SummaryRow = (

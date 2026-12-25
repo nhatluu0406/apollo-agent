@@ -435,6 +435,11 @@ fn api_code(err: &ClientError) -> String {
     }
 }
 
+async fn progress(rig: &Rig, run_id: Uuid) -> Option<(StepName, StepState, String)> {
+    let summary = rig.client.get_run_summary(run_id).await.unwrap().data;
+    summary.progress.map(|p| (p.step, p.state, p.profile_id))
+}
+
 async fn wait_until(what: &str, mut f: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !f() {
@@ -483,6 +488,11 @@ async fn publishes_one_exact_r1_with_chained_receipts() {
     let run_id = rig.submit("ok", "q4.md").await.unwrap();
     let (snap, wf) = rig.finish(run_id).await;
     assert_eq!(snap.state, RunState::Succeeded, "{:?}", snap.outcome);
+    // Run progress after publication: the Reviewer was the last step to run.
+    assert_eq!(
+        progress(&rig, run_id).await,
+        Some((StepName::Review, StepState::Succeeded, REVIEWER.into()))
+    );
     assert!(snap.extra.get("execution").is_some_and(|v| v.is_null()));
 
     // Steps, receipts and the chain.
@@ -716,9 +726,18 @@ async fn stop_and_revocation_leave_no_revision() {
     let run_id = rig.submit("stop", "a.md").await.unwrap();
     let writer = rig.writer.clone();
     wait_until("writer dispatch", || !writer.calls().is_empty()).await;
+    // Home reads which agent works from the summary, built from the durable step record.
+    assert_eq!(
+        progress(&rig, run_id).await,
+        Some((StepName::Write, StepState::Running, WRITER.into()))
+    );
     rig.client.stop_run(run_id).await.unwrap();
     let (snap, wf) = rig.finish(run_id).await;
     assert_eq!(snap.state, RunState::Cancelled);
+    assert_eq!(
+        progress(&rig, run_id).await,
+        Some((StepName::Write, StepState::Cancelled, WRITER.into()))
+    );
     assert_eq!(
         (wf.steps[0].state, wf.steps[1].state),
         (StepState::Cancelled, StepState::Cancelled)
@@ -733,6 +752,13 @@ async fn stop_and_revocation_leave_no_revision() {
     });
     let (snap, _) = rig.run("revoke", "b.md").await;
     assert_eq!(reason(&snap).as_deref(), Some("grant_revoked"));
+    // A revoked grant hides the goal; the step identity stays.
+    let summary = rig.client.get_run_summary(snap.run_id).await.unwrap().data;
+    assert!(summary.goal.is_none());
+    assert_eq!(
+        summary.progress.map(|p| (p.step, p.profile_id)),
+        Some((StepName::Write, WRITER.into()))
+    );
     rig.store()
         .register_fixture_source(PROJECT, NEW, Some("new.md"))
         .unwrap();
@@ -806,6 +832,12 @@ async fn restart_and_retry_publish_exactly_once_and_survive_restore() {
     assert!(snap.state.is_terminal(), "{:?}", snap.state);
     assert_ne!(snap.state, RunState::Succeeded);
     assert!(rig.reports().is_empty());
+    // After the restart the summary still names the step that was dispatched, never a later one.
+    let after = progress(&rig, run_id)
+        .await
+        .expect("progress after restart");
+    assert_eq!((after.0, after.2.as_str()), (StepName::Write, WRITER));
+    assert_ne!(after.1, StepState::Running, "{after:?}");
 
     // The retry runs both steps again and publishes r1 once.
     rig.writer
@@ -825,6 +857,10 @@ async fn restart_and_retry_publish_exactly_once_and_survive_restore() {
     let (snap, wf) = rig.finish(retried).await;
     assert_eq!(snap.state, RunState::Succeeded);
     assert_eq!(wf.published.as_ref(), Some(&published));
+    assert_eq!(
+        progress(&rig, retried).await,
+        Some((StepName::Review, StepState::Succeeded, REVIEWER.into()))
+    );
     let docs = rig.reports();
     assert_eq!(docs.len(), 1);
     assert_eq!(docs[0].head.revision, 1);

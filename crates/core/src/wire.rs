@@ -437,6 +437,20 @@ pub struct RunSummary {
     pub submitted_source_ids: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_decision: Option<PendingDecisionSummary>,
+    /// Workflow runs only (api-cli "Run progress"): the step that is working, or the last one
+    /// that ran, from the durable step records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<RunProgress>,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
+}
+
+/// The active step of a workflow run, or its last dispatched step once none is active.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RunProgress {
+    pub step: crate::workflows::StepName,
+    pub state: crate::workflows::StepState,
+    pub profile_id: String,
     #[serde(flatten)]
     pub extra: std::collections::BTreeMap<String, Value>,
 }

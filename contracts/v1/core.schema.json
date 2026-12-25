@@ -1591,6 +1591,16 @@
               "type": "null"
             }
           ]
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunProgress"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1603,6 +1613,37 @@
         "admitted_at",
         "checks",
         "evidence"
+      ],
+      "additionalProperties": true
+    },
+    "RunProgress": {
+      "type": "object",
+      "properties": {
+        "step": {
+          "enum": [
+            "write",
+            "review"
+          ]
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "running",
+            "succeeded",
+            "failed",
+            "skipped",
+            "cancelled"
+          ]
+        },
+        "profile_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "step",
+        "state",
+        "profile_id"
       ],
       "additionalProperties": true
     },
