@@ -279,10 +279,11 @@ fn run_exec(conf: &Conf, args: &[String], exe: &Path, dir: &Path) -> ExitCode {
         ),
         _ => emit(r#"{"type":"thread.started","thread_id":"fixture-thread"}"#),
     }
-    if conf.scenario == "managed" {
-        emit(r#"{"type":"turn.started","managed_requirements":{"source":"fixture"}}"#);
-    } else {
-        emit(r#"{"type":"turn.started"}"#);
+    match conf.scenario.as_str() {
+        "managed" => emit(r#"{"type":"turn.started","managed_requirements":{"source":"fixture"}}"#),
+        // A second, different model in the same turn: a change pinned or not.
+        "model_swap" => emit(r#"{"type":"turn.started","effective_model":"fixture-third-model"}"#),
+        _ => emit(r#"{"type":"turn.started"}"#),
     }
     match conf.scenario.as_str() {
         "hold" | "timeout" => hold(),

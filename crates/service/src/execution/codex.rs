@@ -7,8 +7,10 @@
 //! binding from its bytes and the current config, and the lock is held until `exec` exits. The
 //! CLI gets the per-run directory as `cwd`, a cleared environment, the goal and pinned sources
 //! on stdin, and lives in a per-run Job Object. Required controls stay `unverified` unless the
-//! exact build is qualified. The probe reports an unqualified Codex build as `unsupported_version`
-//! (listed as `capability_unavailable`), and the dispatch gate refuses it with `control_unverified`.
+//! exact build is qualified. A `codex-cli` build without a table entry is blocked with
+//! `control_unverified` at the probe and at the gate. A version Apollo does not recognize (including
+//! the offline fixture in a build without `qualification-fixture`) is `unsupported_version`, listed
+//! as `capability_unavailable`.
 //!
 //! A real `codex-cli` build is qualified only by a compiled-in qualified-build entry (contract
 //! §4.3.9) with a non-empty evidence record, a `chatgpt` sign-in and every local managed-policy
@@ -17,7 +19,7 @@
 //! CX-Q1 are accepted, so production builds stay blocked. The dispatch gate
 //! repeats the lookup. The same adapter runs reviewed report steps (workflows 6.1a).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::Read;
@@ -1525,33 +1527,63 @@ fn parse_fixture_doctor(stdout: &[u8]) -> Option<(RequiredControls, Option<Strin
     Some((required, account))
 }
 
-/// A key that names managed requirements or policy, at any depth of an event. Keys only: item
-/// text is model output and is never matched.
+/// A value that says something: not `null`, `false`, `0`, `""`, `[]` or `{}`.
+fn substantive(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        Value::Bool(true) => true,
+    }
+}
+
+/// A key naming managed requirements or policy with a substantive value, at any depth of an
+/// event, item metadata included. Keys only: string values such as an agent message's text are
+/// model output and never matched.
 fn names_managed(value: &Value) -> bool {
     match value {
         Value::Object(map) => map.iter().any(|(key, inner)| {
             let key = key.to_ascii_lowercase();
-            key.contains("requirement") || key.contains("managed") || names_managed(inner)
+            ((key.contains("requirement") || key.contains("managed")) && substantive(inner))
+                || names_managed(inner)
         }),
         Value::Array(items) => items.iter().any(names_managed),
         _ => false,
     }
 }
 
-/// A `model` string the CLI reports outside an item (thread, turn or session metadata).
-fn reported_model(value: &Value) -> Option<&str> {
-    let map = value.as_object()?;
-    map.get("model").and_then(Value::as_str).or_else(|| {
-        map.iter()
-            .filter(|(key, _)| key.as_str() != "item")
-            .find_map(|(_, inner)| reported_model(inner))
-    })
+/// A key that names a model: `model`, or one ending in `_model` or `model` (`effective_model`,
+/// `resolvedModel`), in any case. `model_provider` does not.
+fn model_key(key: &str) -> bool {
+    key.to_ascii_lowercase().ends_with("model")
 }
 
-/// Fail-closed reading of the `exec --json` event stream. `pinned_model` is the `-m` value; any
-/// other effective model the stream reports marks the turn (§4.3.9a).
+/// Every model string the event reports, at any depth, item metadata and arrays included.
+fn reported_models(value: &Value, out: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                match inner {
+                    Value::String(s) if model_key(key) => {
+                        out.insert(s.clone());
+                    }
+                    _ => reported_models(inner, out),
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| reported_models(v, out)),
+        _ => {}
+    }
+}
+
+/// Fail-closed reading of the `exec --json` event stream (§4.3.9a turn checks). With a pinned
+/// `-m` value, any other reported model marks the turn. Without one, the CLI default applies and
+/// the turn is marked only when it reports more than one model.
 fn summarize_events(stdout: &[u8], pinned_model: Option<&str>) -> EventSummary {
     let mut summary = EventSummary::default();
+    let mut models = BTreeSet::new();
     for raw in stdout.split(|b| *b == b'\n') {
         let Ok(line) = std::str::from_utf8(raw) else {
             summary.invalid = true;
@@ -1565,23 +1597,10 @@ fn summarize_events(stdout: &[u8], pinned_model: Option<&str>) -> EventSummary {
             summary.invalid = true;
             continue;
         };
-        let metadata = match event.as_object() {
-            Some(map) => Value::Object(
-                map.iter()
-                    .filter(|(key, _)| key.as_str() != "item")
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
-            ),
-            None => event.clone(),
-        };
-        if names_managed(&metadata) {
+        if names_managed(&event) {
             summary.managed = true;
         }
-        if let Some(model) = reported_model(&metadata) {
-            if pinned_model != Some(model) {
-                summary.model_changed = true;
-            }
-        }
+        reported_models(&event, &mut models);
         match event.get("type").and_then(Value::as_str) {
             Some("thread.started" | "turn.started") => {}
             Some("item.started" | "item.updated" | "item.completed") => {
@@ -1631,6 +1650,10 @@ fn summarize_events(stdout: &[u8], pinned_model: Option<&str>) -> EventSummary {
             _ => summary.invalid = true,
         }
     }
+    summary.model_changed = match pinned_model {
+        Some(pinned) => models.iter().any(|m| m != pinned),
+        None => models.len() > 1,
+    };
     summary
 }
 
@@ -1731,14 +1754,44 @@ mod tests {
         assert!(summarize_events(swapped, pinned).model_changed);
         let nested = br#"{"type":"turn.started","session":{"config":{"model":"other"}}}"#;
         assert!(summarize_events(nested, pinned).model_changed);
-        // Without a pinned model any reported model is a change the entry cannot accept.
-        assert!(summarize_events(same, None).model_changed);
+        // Without a pinned model the CLI default stands; only two models in one turn are a change.
+        assert!(!summarize_events(same, None).model_changed);
+        let two = b"{\"type\":\"thread.started\",\"model\":\"a\"}\n{\"type\":\"turn.completed\",\"effective_model\":\"b\"}\n";
+        assert!(summarize_events(two, None).model_changed);
+        // Every report counts: a later or deeper model, an array, any casing, item metadata.
+        for raw in [
+            &br#"{"type":"turn.started","model":"gpt-6-luna","effective":{"model":"gpt-6-mini"}}"#[..],
+            br#"{"type":"turn.started","requested":{"model":"gpt-6-luna"},"resolved":{"model":"gpt-6-mini"}}"#,
+            br#"{"type":"turn.started","routes":[{"model":"gpt-6-mini"}]}"#,
+            br#"{"type":"turn.started","Model":"gpt-6-mini"}"#,
+            br#"{"type":"turn.started","resolvedModel":"gpt-6-mini"}"#,
+            br#"{"type":"item.completed","item":{"id":"i","type":"agent_message","model":"gpt-6-mini","text":"{}"}}"#,
+        ] {
+            assert!(summarize_events(raw, pinned).model_changed, "{}", String::from_utf8_lossy(raw));
+        }
+        let provider = br#"{"type":"turn.started","model_provider":"openai","model":"gpt-6-luna"}"#;
+        assert!(!summarize_events(provider, pinned).model_changed);
         let managed = br#"{"type":"turn.started","managed_requirements":{"sandbox":"x"}}"#;
         assert!(summarize_events(managed, pinned).managed);
         let deep = br#"{"type":"thread.started","thread_id":"t","policy":[{"RequirementsSource":"cloud"}]}"#;
         assert!(summarize_events(deep, pinned).managed);
+        let item = br#"{"type":"item.completed","item":{"id":"i","type":"agent_message","managed_policy":{"a":1},"text":"{}"}}"#;
+        assert!(summarize_events(item, pinned).managed);
+        // A benign value is not a report.
+        for benign in [
+            &br#"{"type":"turn.started","managed":false}"#[..],
+            br#"{"type":"turn.started","managed_requirements":null}"#,
+            br#"{"type":"turn.started","requirements":[]}"#,
+            br#"{"type":"turn.started","requirements":{}}"#,
+        ] {
+            assert!(
+                !summarize_events(benign, pinned).managed,
+                "{}",
+                String::from_utf8_lossy(benign)
+            );
+        }
         // Model output is never matched: an agent message may name either word.
-        let text = br#"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"managed requirements model","model":"x"}}"#;
+        let text = br#"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"managed requirements model"}}"#;
         let s = summarize_events(text, pinned);
         assert!(!s.managed && !s.model_changed && !s.invalid);
     }
